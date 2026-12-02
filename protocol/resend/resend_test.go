@@ -94,6 +94,10 @@ func TestRecord_AForgottenSendGoesAtOnce(t *testing.T) {
 // A quote proves one send made since the last one proved, by either path, and
 // what preceded it: at every position of the kept sends once, past the bound
 // and for an empty quote never. The newest send outlives its proof.
+//
+// Scar: a Record once remembered only the last send, so it flagged receivers
+// that had applied every copy, and believed one frozen at the last push for
+// ever.
 func TestRecord_AQuoteProvesOneSendAndWhatPrecededIt(t *testing.T) {
 	t.Parallel()
 	if sentKept != 256 {

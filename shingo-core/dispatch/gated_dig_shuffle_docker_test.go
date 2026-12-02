@@ -14,19 +14,16 @@ import (
 	"shingocore/store/payloads"
 )
 
-// setupGatedDigGroup builds the geometry that broke the lane-stress rig: a group
-// holding a gated lane to dig out of, ANOTHER gated lane standing empty, and one
-// ungated lane also standing empty.
+// setupGatedDigGroup builds a group holding a gated lane to dig out of, another
+// gated lane standing empty, and (withOpenLane) one ungated lane standing empty.
 //
 //	GRP-GD
 //	├── GD-DUG   (MARKED)   D1 blocker · D2 target      <- the dig happens here
-//	├── GD-GATED (MARKED)   G1 empty   · G2 empty       <- the trap
-//	└── GD-OPEN  (unmarked) O1 empty   · O2 empty       <- the only legal answer
+//	├── GD-GATED (MARKED)   G1 empty   · G2 empty       <- another gated lane
+//	└── GD-OPEN  (unmarked) O1 empty   · O2 empty       <- an ungated lane
 //
-// Both empty lanes look equally attractive to findShuffleSlots on every measure
-// it used to consult: enabled, in the group, not the dug lane, slots free, no
-// inbound traffic. The one thing separating them is whether a plan that touches
-// the dug lane can legally also touch them.
+// Both empty lanes look the same to findShuffleSlots on every measure but one:
+// whether the lane is marked.
 func setupGatedDigGroup(t *testing.T, db *store.DB, withOpenLane bool) (grp, dug, gated, open *nodes.Node, dugSlots []*nodes.Node, bp *payloads.Payload) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")
@@ -66,34 +63,16 @@ func setupGatedDigGroup(t *testing.T, db *store.DB, withOpenLane bool) (grp, dug
 	return
 }
 
-// TestGatedDig_BlockerMayGoToAnotherGatedLane pins the LIFTING of an exclusion
-// that had outlived its reason.
+// TestGatedDig_BlockerMayGoToAnotherGatedLane pins that a dig out of a marked
+// lane may park its blocker in another marked lane. lane_gate_dispatch.go splices
+// a wait per gated lane the plan enters, each released by its own lane's
+// admission, so the plan is expressible; with no ungated lane in the fixture an
+// exclusion of marked lanes would leave the dig no candidate at all.
 //
-// -- WHAT THIS TEST USED TO ASSERT, AND WHY THAT EXPIRED -------------------
-//
-// It was TestGatedDig_BlockerNeverGoesToAnotherGatedLane, and it was right when
-// it was written (lane-stress rig, 2026-08-09). spliceLaneWait then allowed ONE
-// gated lane per plan and refused a second outright, so a dig out of a marked
-// lane whose blocker landed in a marked lane failed at the splice -- failing the
-// parent, the swap it supplied, and the evac. Four terminal orders, and nothing
-// self-cleared, because both marks stay where they are.
-//
-// lane_gate_dispatch.go rule 2 is now "A WAIT PER GATED LANE THE PLAN ENTERS".
-// The plan this test was built to prevent is expressible: it dispatches with a
-// wait at each mark, each released by its own lane's admission. The refusal that
-// forced the exclusion is gone, and findShuffleSlots' own comment said so and
-// asked for a measurement before lifting it.
-//
-// -- THE MEASUREMENT -------------------------------------------------------
-//
-// demo.yaml 2026-08-31, all 16 lanes marked for the first time anywhere. With
-// every lane gated, "park in an ungated lane" named no slot in the plant, so
-// every dig held from the first minute of the run -- six of them, each with a
+// Scar: with every lane of a plant marked, "park in an ungated lane" named no slot
+// anywhere, so every dig held from the first minute: six of them, each with a
 // partner leg behind it and a starved line behind that. A wait whose releaser is
 // "somebody un-marks a lane" is not a wait.
-//
-// So the blocker may now land in GD-GATED, and the geometry that used to be a
-// trap is just another candidate.
 func TestGatedDig_BlockerMayGoToAnotherGatedLane(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -108,9 +87,8 @@ func TestGatedDig_BlockerMayGoToAnotherGatedLane(t *testing.T) {
 		Status: StatusPending, Quantity: 1, PayloadCode: bp.Code, DeliveryNode: "LINE-GD"}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 
-	// NO UNGATED LANE EXISTS IN THIS FIXTURE, deliberately: under the old
-	// exclusion this is the shape that had no candidates at all and waited
-	// forever. It must now plan.
+	// No ungated lane exists in this fixture: an exclusion of marked lanes
+	// would leave no candidate at all. It must plan.
 	_, pe := d.planner.planBuriedReshuffle(order, &BuriedError{Bin: target, Slot: dugSlots[1], LaneID: dug.ID})
 	if pe != nil {
 		t.Fatalf("the only free slots are in the other MARKED lane %s and the dig refused to plan "+
@@ -143,24 +121,14 @@ func TestGatedDig_BlockerMayGoToAnotherGatedLane(t *testing.T) {
 	}
 }
 
-// TestGatedDig_NoSlotAnywhereWaitsRatherThanFailing is the other half, and it is
-// the half that keeps the whole thing safe.
+// TestGatedDig_NoSlotAnywhereWaitsRatherThanFailing pins that an empty candidate
+// list waits: ErrNoShuffleSlot is transient and retries, and a slot frees the
+// moment any other order clears one. The fixture fills the other marked lane, so
+// "no slot anywhere" is genuinely none.
 //
-// A candidate list can always come up empty, and that outcome must WAIT:
-// ErrNoShuffleSlot is transient and retries, and a slot frees the moment any
-// other order clears one. What changed when the gated-lane exclusion came out is
-// only WHEN empty happens -- it used to include "the only free slots are behind
-// another mark", a condition nothing in the plant clears, and now it means what
-// it says.
-//
-// The same reasoning is written next to noClaimantYet (reshuffle.go) for the
-// tightenings of this function's availability test. It is load-bearing every
-// time.
-//
-// MUTATION: drop codeNoShuffleSlot from the transient set in
-// planning_service.go's classifier. The Transient() assertion fires -- the
-// difference between a dig that resumes when a slot frees and a demand that is
-// gone.
+// MUTATION: drop codeNoShuffleSlot from the transient set in planning_service.go's
+// classifier. The Transient() assertion fires: a dig that resumes when a slot
+// frees becomes a demand that is gone.
 func TestGatedDig_NoSlotAnywhereWaitsRatherThanFailing(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -210,36 +178,20 @@ func TestGatedDig_NoSlotAnywhereWaitsRatherThanFailing(t *testing.T) {
 	}
 }
 
-// TestDig_NeverParksIntoALaneAnotherDigIsHolding is F-19 — the defect that
-// stopped the lane-stress plant dead at order 70.
+// TestDig_NeverParksIntoALaneAnotherDigIsHolding pins that a blocker never parks
+// in front of a bin somebody is coming for (a hard claim, read by
+// shuffleSlotsFrom through store.SlotsBlockedByHardClaims), and that the
+// exclusion is owner-blind: the claim belongs to the same order planning the dig.
+// Every other ownership test exempts the owner; exempting it here lets a parent
+// bury its own target bin.
 //
-// THE CASCADE, as measured 2026-08-10. A complex parent digs LS_D1 out to expose
-// the PANEL-A it wants. The dig completes in EXPOSE mode, so its lane lock is not
-// released — it is transferred to the parent and held until the parent picks the
-// bin up (extendLaneLockForExposeMode), whose documented purpose is "closes the
-// post-compound / pre-pickup re-burial window".
+// Scar: a parent re-planning for a second buried bin was handed the slots its
+// first excavation had just freed; deepest-first packing entombed the exposed bin,
+// and the cascade ran three generations (twelve legs, bins dug out twice, nothing
+// picked up) until the lane-stress plant stopped creating orders at order 70.
 //
-// Before the parent picks up, it re-plans for a second buried bin elsewhere — and
-// findShuffleSlots hands that dig the slots LS_D1 just freed. Pass 2 fills
-// DEEPEST-FIRST, so it packs from the back forward and entombs the exposed bin
-// behind a full lane. The parent then digs the third lane, buries the second
-// lane's target bin, and so on: three generations, twelve legs, eight minutes, bins
-// 2/3/4 dug out twice, nothing ever picked up, and a lane lock accumulated per
-// generation until eight of twenty-two lanes were held and the plant stopped
-// creating orders.
-//
-// The lock stopped another robot ENTERING. It never stopped the lane's freed
-// slots being handed out as shuffle space, because this function did not ask.
-//
-// THE EXCLUSION IS OWNER-BLIND ON PURPOSE, which is what this test pins. Every
-// other ownership test in the system exempts the owner — ownsDig, the claim CAS,
-// admission — and exempting it here is precisely what let a parent bury its own
-// target bin. So the dig below is owned by the SAME order that holds the other lane's
-// lock, and it still must not park there.
-//
-// MUTATION (run 2026-08-10): delete the `digLocked[c.ID]` skip in Pass 2. The
-// blocker is planned straight into the lane the same parent is holding open, on
-// top of the bin it is waiting to collect.
+// MUTATION: make shuffleSlotsFrom skip the SlotsBlockedByHardClaims exclusion:
+// the blocker should land in GD-OPEN, in front of the claimed bin.
 func TestDig_NeverParksIntoALaneAnotherDigIsHolding(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -254,41 +206,16 @@ func TestDig_NeverParksIntoALaneAnotherDigIsHolding(t *testing.T) {
 		Status: StatusPending, Quantity: 1, PayloadCode: bp.Code, DeliveryNode: "LINE-F19"}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 
-	// THE OPEN LANE HOLDS A BIN SOMEBODY IS COMING FOR. It sits at the BACK; the
-	// slots in front of it are the ones the last excavation emptied, and are
-	// exactly what must not be refilled.
-	//
-	// ── THE SPELLING CHANGED HERE; THE MEANING DID NOT ───────────────────
-	//
-	// This used to register a pending_lane_extensions row — the expose bridge's
-	// record that a completed dig had uncovered this bin and its parent was walking
-	// back to collect it. The bridge is deleted (the parent no longer walks back at
-	// all), and the fact it recorded is now carried by the CLAIM: a hard claim IS
-	// "a robot is on its way to this bin". So the fixture claims it, and
-	// findShuffleSlots refuses the slots in front of it through the same clause the
-	// store selector uses.
-	//
-	// Same owning order as the dig about to be planned, deliberately and still:
-	// exempting the owner is what let a parent bury its own target bin, and the
-	// claims-keyed exclusion is owner-blind for exactly that reason.
+	// The open lane holds a bin somebody is coming for, at the back; the
+	// slots in front of it are what must not be refilled. The claim is the
+	// same order's as the dig's, on purpose: the exclusion is owner-blind.
 	openSlots, err := db.ListLaneSlots(open.ID)
 	testutil.MustNoErr(t, err, "list open-lane slots")
 	exposed := createTestBinAtNode(t, db, bp.Code, openSlots[len(openSlots)-1].ID, "BIN-F19-EXPOSED")
 	testdb.ClaimBinForTest(t, db, exposed.ID, order.ID)
 
-	// -- WHAT THIS TEST ASSERTED BEFORE, AND WHY THE ASSERTION MOVED -------
-	//
-	// It used to expect a REFUSAL here: GD-OPEN was excluded by the claim, GD-GATED
-	// was excluded for being a second marked lane, so nothing was left and the dig
-	// waited on no-shuffle-slot. The second of those exclusions is gone (see
-	// findShuffleSlots), so this fixture now has a legal answer and the dig must
-	// take it.
-	//
-	// The F-19 claim itself is untouched and is what the assertions below still
-	// pin: whatever the pool contains, the blocker must never land in the lane a
-	// dig is holding open. "No slot anywhere still waits" moved to
-	// TestGatedDig_NoSlotAnywhereWaitsRatherThanFailing, which builds a fixture
-	// where there genuinely is none.
+	// GD-GATED is a legal answer, so the dig plans; whatever the pool holds,
+	// the blocker must not land in the lane in front of the claimed bin.
 	_, pe := d.planner.planBuriedReshuffle(order, &BuriedError{Bin: target, Slot: dugSlots[1], LaneID: dug.ID})
 	if pe != nil {
 		t.Fatalf("the dig refused (%s: %s), but the other marked lane was free and is a legal "+

@@ -23,9 +23,7 @@ func TestReplySender_SendAck(t *testing.T) {
 	rs.SendAck(env, "order-uuid-1", 42, "STOR-A")
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) != 1 {
 		t.Fatalf("outbox messages = %d, want 1", len(msgs))
 	}
@@ -65,9 +63,7 @@ func TestReplySender_SendError(t *testing.T) {
 	rs.SendError(env, "order-uuid-2", "fleet_failed", "robot stuck")
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) != 1 {
 		t.Fatalf("outbox messages = %d, want 1", len(msgs))
 	}
@@ -100,9 +96,7 @@ func TestReplySender_SendCancelled(t *testing.T) {
 	rs.SendCancelled(env, "order-uuid-3", "operator cancelled")
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) != 1 {
 		t.Fatalf("outbox messages = %d, want 1", len(msgs))
 	}
@@ -131,14 +125,10 @@ func TestReplySender_SendReply_EnvelopeConstruction(t *testing.T) {
 		OrderUUID:     "test-uuid",
 		ShingoOrderID: 99,
 	})
-	if err != nil {
-		t.Fatalf("SendReply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SendReply")
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) != 1 {
 		t.Fatalf("outbox messages = %d, want 1", len(msgs))
 	}

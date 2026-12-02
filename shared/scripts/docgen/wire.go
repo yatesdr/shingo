@@ -1,23 +1,14 @@
 package main
 
-// wire.go — the generated blocks of docs/wire-protocol.md: the message type
-// and subject registries, their TTLs, every wire struct's field table, and the
-// order status table.
-//
-// TWO KINDS OF SOURCE. The lists and values come from the protocol package
-// itself, imported (AllTypes, AllSubjects, CoreInboundSubjects, DefaultTTLFor,
-// DataTTLFor, AllStatuses, AllValidTransitions): they are the running truth,
-// not a reading of it. What only the source text carries — json tags, field
-// doc comments, constant names and comments — is read from protocol/*.go by
-// go/parser, relative to root.
-//
-// WHICH STRUCT A MESSAGE CARRIES is said nowhere in the protocol package: it
-// is the type parameter of each handler registration in the two composition
-// roots (router.Register / router.RegisterSubject in shingo-core's routers.go
-// and shingo-edge's main.go). Those are parsed too: a func literal names the
-// struct in its second parameter, a method value is resolved to the method's
-// declaration in its module. A type's direction is which side registers a
-// handler that does something; the other side's is an empty func literal.
+// wire.go: the generated blocks of docs/wire-protocol.md, the message type and
+// subject registries, their TTLs, every wire struct's field table and the order
+// status table. Lists and values come from the protocol package, imported
+// (AllTypes, AllSubjects, DefaultTTLFor, AllStatuses, ...); json tags, field
+// docs and constant comments are read from protocol/*.go by go/parser. Which
+// struct a message carries is the type parameter of each handler registration
+// in the two composition roots (shingo-core's routers.go, shingo-edge's
+// main.go), parsed too; a type's direction is the side whose handler does
+// something, the other side's being an empty func literal.
 
 import (
 	"bytes"

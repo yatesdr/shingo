@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: demand-registry persistence lives in
+// Delegate file: demand-registry persistence lives in
 // store/demands/. This file preserves the *store.DB method surface so
 // external callers don't need to change.
 

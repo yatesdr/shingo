@@ -15,34 +15,16 @@ import (
 	"shingocore/store"
 )
 
-// planner_zero_write_docker_test.go — THE PLANNER WRITES NOTHING, measured.
-//
-// B1's third proof of purity, beside the type (plan.Reader, reads only) and the
-// lint (planner-purity depguard). Every planner golden case runs its engine,
-// its picker and its resolver against a statement-counting store
-// (store.OpenCounting), and every statement issued INSIDE a planner call is
-// classified. A write, a row lock, an advisory lock or a transaction bracket
-// inside one fails the case. A door around the planner writes plenty (it
-// creates the order, takes the holds, calls the fleet), and that is not the
-// planner's; only the statements between a planner call's entry and exit are
-// judged.
-//
-// WHERE A PLANNER CALL BEGINS AND ENDS. A decider case calls the planner itself
-// and brackets the call here. A door case cannot, because the door makes the
-// call, so the planner reports its own entry and exit through plan.SetObserver.
-// The observer is keyed by the reader the part reads through, which is this
-// case's counting store, so cases running in parallel keep their own books.
-//
-// WHY OpenCounting'S COUNT IS NOT THE ASSERTION. It counts every statement pgx
-// is handed, reads and BEGIN/COMMIT alike, so "0 writes" is a classification of
-// its Statements(), not a number it keeps. And protocol/testutil's
-// classifyStatement names a CTE by its LAST consumer, so a data-modifying CTE
-// (`WITH x AS (UPDATE …) SELECT …`) reads as WITH/SELECT there. isPlannerSafe
-// looks inside instead.
-//
-// THE BUDGET LINES ARE EVIDENCE, NOT PINS. Each door case logs the statements
-// its planner calls issued and the door's whole count by kind, so a phase's
-// before/after table can be read off a run (unification-B1 PREDICTIONS.md).
+// The planner writes nothing, measured, beside the type (plan.Reader reads
+// only) and the lint (the planner-purity depguard). Every planner golden case
+// runs against a statement-counting store (store.OpenCounting), and a write, a
+// row lock, an advisory lock or a transaction bracket between a planner call's
+// entry and exit fails the case; the door around it writes plenty, unjudged. A
+// decider case brackets its own call; a door case's planner reports entry and
+// exit through plan.SetObserver, keyed by the reader (the case's counting
+// store), so parallel cases keep their own books. isPlannerSafe classifies
+// Statements() itself, looking inside a data-modifying CTE that testutil's
+// classifyStatement names by its last consumer. Each door case logs its budget.
 
 var (
 	zwMu     sync.Mutex
@@ -150,6 +132,78 @@ func (zw *zeroWrite) assertClean(t *testing.T) {
 	sort.Strings(parts)
 	t.Logf("BUDGET planner %s: %d statements in %s, 0 writes asserted | case total: %s",
 		zw.name, zw.statements, strings.Join(parts, " "), testutil.StatementBreakdown(zw.counter.Statements()))
+}
+
+// readsOnly asserts, at the end of the case, that a case with no fixture of its
+// own wrote nothing at all, inside a planner call or out of one: every statement
+// on its counting store is a read (isPlannerSafe), and the plant's contents are
+// still want (worldPrint). It is what lets such a case read a plant other cases
+// read too; a case that needs to write is given a setup, and a setup gets the
+// case a plant of its own.
+func (g *goldenPlant) readsOnly(want map[string]string) {
+	g.t.Cleanup(func() {
+		for _, s := range g.counter.Statements() {
+			if !isPlannerSafe(s) {
+				g.t.Errorf("READ-ONLY CASE WROTE: a case with no setup issued a statement that is not a read. "+
+					"Give the case a setup if it needs a fixture (it then gets a plant of its own); otherwise "+
+					"the decider wrote, which the zero-write books forbid.\n  %s", oneLine(s))
+			}
+		}
+		got := worldPrint(g.t, g.db)
+		for _, obj := range unionKeys(want, got) {
+			if want[obj] != got[obj] {
+				g.t.Errorf("READ-ONLY CASE WROTE: %s changed under a case with no setup (%q, now %q). "+
+					"Give the case a setup if it needs a fixture; otherwise find the write: the counting "+
+					"store did not issue it, so it went through another handle.", obj, want[obj], got[obj])
+			}
+		}
+	})
+}
+
+// worldPrint is a database's contents as one value per object: each table of
+// the public schema as its row count and an md5 of its rows in text order, and
+// each sequence as its last value, so a write that was rolled back still shows
+// in the sequence it drew from. One statement per kind; query_to_xml runs the
+// per-table read the catalog names.
+func worldPrint(t *testing.T, db *store.DB) map[string]string {
+	t.Helper()
+	rows, err := db.DB.Query(`
+		SELECT 'table ' || c.relname,
+		       (xpath('/row/f/text()', query_to_xml(format(
+		           'SELECT count(*) || '' rows, md5 '' || md5(COALESCE(string_agg(t::text, E''\n'' ORDER BY t::text), '''')) AS f FROM public.%I t',
+		           c.relname), false, true, '')))[1]::text
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind = 'r'
+		UNION ALL
+		SELECT 'sequence ' || sequencename, COALESCE(last_value::text, 'never drawn')
+		FROM pg_sequences WHERE schemaname = 'public'`)
+	testutil.MustNoErr(t, err, "fingerprint the plant")
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var obj, fp string
+		testutil.MustNoErr(t, rows.Scan(&obj, &fp), "scan the fingerprint")
+		out[obj] = fp
+	}
+	testutil.MustNoErr(t, rows.Err(), "fingerprint rows")
+	if len(out) == 0 {
+		t.Fatal("fingerprint the plant: the catalog named no table, so an unchanged print would prove nothing")
+	}
+	return out
+}
+
+func unionKeys(a, b map[string]string) []string {
+	keys := make([]string, 0, len(a))
+	for k := range a {
+		keys = append(keys, k)
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func topLevel(name string) string {

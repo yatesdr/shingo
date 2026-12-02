@@ -1,37 +1,12 @@
-// System-wide in-loop totals for threshold-replenishment math.
-//
-// This is intentionally separate from PreflightAvailability (which has
-// "available for sourcing right now" semantics and excludes staged,
-// flagged, maintenance, retired bins as well as bins at
-// non-storage nodes). The threshold-replenishment math has a different question:
-// "how many bins of this payload are physically in the loop right now,
-// regardless of whether they're parked at storage, en route, or staged
-// at a consumer line?"
-//
-// Inclusion policy (decided 2026-05-11 with plant lead): count bins
-// anywhere in the active lifecycle — at storage, in transit, staged at
-// a consumer line, or being filled at a loader. A bin partway through
-// being consumed at the line is still inventory; it can come back as a
-// partial.
-//
-//   - Include  : available, staged — bins still in productive
-//                circulation
-//   - Exclude  : flagged, maintenance, retired — bins
-//                that production can't rely on
-//
-// Flagged means the operator marked it for investigation; not assumed
-// to return. Maintenance is off the line and shouldn't
-// be counted as available capacity — production has to plan around them.
-// Retired is terminal.
-//
-// No node filter — bins anywhere count, including the loader itself
-// (an empty carrier sitting at the loader still represents capacity).
-//
-// A REJECT-LIST, DELIBERATELY, and spelled once (outOfLoopFilterSQL below,
-// composed by both totals). A sourcing reader fails closed on an
-// unrecognised status; a physical-inventory total fails open, because
-// under-reporting stock that is really there is the wrong error for a count.
-// store/bins/one_sourcing_predicate_test.go carries this file as its one
+// System-wide in-loop totals for threshold-replenishment math: how many bins
+// of a payload are physically in the loop, at storage, in transit, staged at a
+// line or being filled at a loader, a bin part-consumed at the line included
+// (PreflightAvailability is "available for sourcing now"). Out of the loop:
+// flagged, maintenance and retired bins; no node filter, so an empty at the
+// loader counts. A reject-list, spelled once (outOfLoopFilterSQL): a sourcing
+// reader fails closed on an unknown status, a physical count fails open,
+// since under-reporting stock that is there is the wrong error for a count;
+// TestNoBinStatusRejectListSurvives (store/bins) names this file as its one
 // frozen exception.
 
 package service
@@ -59,24 +34,16 @@ type SystemUOPForPayloadResult struct {
 	Counts []PayloadSystemUOP `json:"counts"`
 }
 
-// SystemUOPForPayload returns the total in-loop UOP for each payload —
-// the sum of bin remaining-UOP plus the sum of ACTIVE lineside-pile qty
-// (1:1 BOM assumption: bucket.qty IS UOP; a stranded pile never counts). This is the value the
-// UOP-threshold replenishment monitor compares against
-// demand_registry.replenish_uop_threshold to decide whether to create
-// retrieve orders (the wire signal it used to fire,
-// LoopBelowThresholdSignal, is gone — Core owns the whole decision).
-//
-// Lifecycle filter on bins is outOfLoopFilterSQL — bins in
-// flagged, maintenance, or retired status are excluded
-// (preserves the 2026-05-11 SNF2 fix semantics: production can't rely
-// on those bins so they don't count as loop inventory). A carrier stamped
-// undeclared_carrier_at is excluded too: nothing can fetch it. Every caller
-// is reorder-facing (the threshold monitor's decision, the inventory page's
-// rollup, the sourceability loader sample), so all three agree with the
-// decision.
-//
-// Empty payload codes in the request are rejected.
+// SystemUOPForPayload returns the total in-loop UOP for each payload: the
+// bins' remaining UOP plus the active lineside piles' qty (bucket.qty is UOP;
+// a stranded pile never counts), which the UOP-threshold monitor compares
+// with demand_registry.replenish_uop_threshold to decide on retrieve orders.
+// Bins are filtered by outOfLoopFilterSQL, and a carrier stamped
+// undeclared_carrier_at is left out, since nothing can fetch it. Every caller
+// is reorder-facing (the monitor, the inventory page's rollup, the
+// sourceability loader sample), so all three agree. Empty payload codes are
+// rejected.
+// PIN: TestSystemUOPForPayload_ExcludesOutOfLoop
 func (s *InventoryService) SystemUOPForPayload(ctx context.Context, payloads []string) (SystemUOPForPayloadResult, error) {
 	result := SystemUOPForPayloadResult{
 		Counts: make([]PayloadSystemUOP, 0, len(payloads)),
@@ -109,12 +76,10 @@ func (s *InventoryService) SystemUOPForPayload(ctx context.Context, payloads []s
 	}
 	in := string(placeholders)
 
-	// Bin sum. The lifecycle filter (outOfLoopFilterSQL), and one more predicate:
-	// a carrier stamped undeclared_carrier_at holds parts no sourcing reader
-	// will ever fetch (BinSourceableSQL refuses it), so they are not stock the
-	// reorder level can wait on. Counting them is what held a loader's total at
-	// its threshold while the part left the plant (D33). The carrier still
-	// counts on /material-flags, where a person finds it.
+	// Bin sum, by outOfLoopFilterSQL, less a carrier stamped
+	// undeclared_carrier_at: no sourcing reader fetches its parts, so the reorder
+	// level cannot wait on them. It still counts on /material-flags.
+	// Scar: service-undeclared-carrier-leaves-the-loop
 	binQuery := `SELECT payload_code, COALESCE(SUM(uop_remaining), 0) AS total
 		FROM bins
 		WHERE payload_code IN (` + in + `)
@@ -141,13 +106,10 @@ func (s *InventoryService) SystemUOPForPayload(ctx context.Context, payloads []s
 		return result, fmt.Errorf("system-uop: bins rows: %w", err)
 	}
 
-	// Bucket sum: ACTIVE piles only. A pile is on-hand from the pull until its
-	// node's cutover; at the cutover the Edge strands it, and a stranded row is
-	// a count-anomaly record that never counts on either side. The state is a
-	// column the Edge's level sets, so the rule is one predicate here and one on
-	// the Edge. It replaced the 2026-07-23 claims-derived rule (a pile counted
-	// unless the node's active style claims no longer covered its payload),
-	// which Core computed with two correlated EXISTS per row.
+	// Bucket sum: active piles only. A pile is on-hand from the pull until its
+	// node's cutover, when the Edge strands it; a stranded row is a count-anomaly
+	// record that counts on neither side. The state is a column the Edge sets, so
+	// the rule is one predicate here and one on the Edge.
 	bucketQuery := `SELECT lb.payload_code, COALESCE(SUM(lb.qty), 0) AS total
 		FROM lineside_buckets lb
 		WHERE lb.payload_code IN (` + in + `)

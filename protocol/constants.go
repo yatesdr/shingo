@@ -1,14 +1,11 @@
 package protocol
 
-// Typed step / node / actor constants. Every value here is DB- and/or
-// wire-serialised: the string values must never change. These centralise the
-// magic strings that used to be scattered across the dispatch decision paths
-// (the ALN_002 → SMN_003 incident class branched on raw "pickup"/"retrieve"
-// literals).
+// Typed step, node and actor constants. Every value here is stored or sent,
+// so a string value should not change; the dispatch decision paths compare
+// these rather than raw "pickup" or "retrieve" literals.
 
-// StepType names a leg in a reshuffle plan (dispatch.ReshuffleStep.StepType).
-// A named type so callers can build exhaustive switches over it — the typed
-// domain that directly attacks the ALN_002 incident class. Values are stable
+// StepType names a leg in a reshuffle plan (dispatch.ReshuffleStep.StepType),
+// a named type so callers can switch over it exhaustively. Values are stable
 // identifiers, not display text.
 type StepType string
 
@@ -20,46 +17,34 @@ const (
 // Step action constants name the coarse leg kind on a ComplexOrderStep /
 // dispatch.resolvedStep (the "action" field): pickup, dropoff, or wait.
 //
-// These are deliberately UNTYPED string constants, not a named type. The
-// action field is the edge↔core wire contract (ComplexOrderStep.Action,
-// json:"action") and is read as a plain string in many sites; promoting it to
-// a named type means retyping that wire field across edge and core, a larger
-// change deferred to its own dedicated step. Untyped constants de-stringify
-// every decision site today as a drop-in (no field retype, no conversions).
+// They are untyped string constants: ComplexOrderStep.Action is a plain
+// string on the wire and at many sites, and a named type would retype that
+// field across Edge and Core.
 const (
 	ActionPickup  = "pickup"
 	ActionDropoff = "dropoff"
 	ActionWait    = "wait"
 )
 
-// Node class codes — the NodeTypeCode field on a node. Untyped string
-// constants: NodeTypeCode is compared as a plain string across the whole node
-// model (core store, dispatch, www; edge style sync), so retyping it is out of
-// scope here. DB-serialised; do not change the values.
+// Node class codes: the NodeTypeCode field on a node, compared as a plain
+// string across the node model (Core's store, dispatch and www; the Edge's
+// style sync), hence untyped. Stored; the values should not change.
 const (
 	NodeClassNGRP = "NGRP" // synthetic parent grouping lanes / direct nodes
 	NodeClassLANE = "LANE" // depth-ordered slot lane
 	NodeClassSTOR = "STOR" // standalone storage node (store-order destination type)
 )
 
-// The refusals a line's legs meet when they name the wrong kind of node. Lines
-// name node groups, never lanes: a need that names a lane searches that lane
-// only, so a bin put in a sibling lane of the same group is invisible to it.
-// A staging leg names the one spot a robot waits at, and a lane has no bin of
-// its own to answer for that spot. And a kanban holds empties, so a
-// full of a part can be taken from it but never put back. Core's loader save
-// and the Edge's claim save both say these, so they are spelled once here.
-//
-// Where Core picks (a source or a destination: a claim's legs other than
-// staging, a routing row, a recipe's routing, an order the API asks for, a
-// containment destination), a line names a node group or a node in no group,
-// never a member of one. Choosing the member is Core's job, by the group's
-// store and retrieve rules; a member named in its place is a destination the
-// lane gate and the group resolver move off, and a hold that matched the
-// member then misses the carrier. Core's node list never carries a slot inside
-// a lane, so a name the list does not hold is refused in those roles too. A
-// staging spot, a keep-staged spot and a cell's own positions name where
-// something is, and name the exact node.
+// The refusals a line's legs meet when they name the wrong kind of node,
+// spelled once for Core's loader save and plan and the Edge's claim save. A
+// need that names a lane searches that lane only and misses a bin in a
+// sibling lane; a lane cannot answer for the one spot a robot waits at; a
+// kanban holds empties, so a full can be taken from it but not put back.
+// Where Core picks (a claim's legs other than staging, a routing row, a
+// recipe's routing, an order the API asks for, a containment destination),
+// a line names a group or a node in no group: not a member, which the lane
+// gate and the group resolver move off, nor a name Core's node list lacks.
+// A staging spot, a keep-staged spot and a cell's own positions name the node.
 const (
 	MsgLaneIsNotASource      = "a lane is not a source; name its group"
 	MsgLaneIsNotADestination = "a lane is not a destination; name its group"
@@ -73,82 +58,41 @@ const (
 // (the "ui" source in AuditService.Append / audit rows).
 const AuditActorUI = "ui"
 
-// ActorCoreLifecycle is the actor on a UOPAdjustment that Core generated
-// itself, from a carrier's lifecycle, rather than from a person declaring a
-// number. Its producers: the generation announcement in
-// BinManifestService.bumpEpoch, on the resets nobody is standing at — a press
-// finishing a carrier, a release, a dispatch claim; a late draw's count
-// (BinManifestService.AnnounceLateDrawTx); and every copy of a correction at a
-// seat several stations claim, a person's included, so that it binds nobody
-// (service announceLifecycle). bumpEpoch also announces the two an operator
-// performs at the bin detail modal, and those carry AuditActorUI instead at
-// any other seat; which it sends is the Declarer its caller passed.
-//
-// It is a wire value on an existing field — nothing new travels because of it.
-// It exists so the Edge can tell the two apart, which it could not before.
+// ActorCoreLifecycle is UOPAdjustment.Actor on an adjustment Core generated
+// from a carrier's lifecycle rather than from a person declaring a number:
+// the generation announcement in BinManifestService.bumpEpoch on the resets
+// nobody stands at (a press finishing a carrier, a release, a dispatch
+// claim), a late draw's count (AnnounceLateDrawTx), and every copy of a
+// correction at a seat several stations claim, so it binds nobody (service
+// announceLifecycle). bumpEpoch's caller picks it through the Declarer it
+// passes.
 const ActorCoreLifecycle = "core"
 
 // IsLifecycleActor reports whether a UOPAdjustment came from Core's own
-// bookkeeping rather than from a person.
-//
-// THE DISTINCTION IS LOAD-BEARING AND IT IS ABOUT AN EMPTY SLOT. Both kinds of
-// message carry a bin id and a count, and the Edge binds an unbound slot from
-// one of them so that a carrier delivered-but-never-bound can be reconnected —
-// a repair built for a person acting deliberately. Produce finalize is a
-// machine firing once per press cycle, and its announcement routinely arrives
-// AFTER a robot has taken the finished carrier away. Binding there attaches a
-// carrier that has physically left, and the next ticks are charged to it.
-//
-// UNATTRIBUTED COUNTS AS LIFECYCLE, deliberately. A caller that forgets to set
-// an actor gets the safe answer — the slot is left alone and the arriving
-// carrier binds itself on delivery, which costs nothing. The opposite default
-// would silently reinstate the misattribution the moment somebody added a
-// producer, with no compile error and no failing test. Every human door
-// resolves through www.resolveActor, which substitutes AuditActorUI rather
-// than returning empty, so no real operator declaration lands here blank.
-//
-// Any other non-empty actor is a person: the cycle-count door carries a
-// free-form username, so humans cannot be enumerated, only machines can.
+// bookkeeping rather than from a person. It decides whether the Edge binds
+// an unbound slot from the adjustment, a repair for a carrier delivered but
+// never bound, meant for a person acting deliberately: a produce finalize's
+// announcement often arrives after a robot has taken the carrier away, and
+// binding then charges ticks to a carrier that has left. Unattributed counts
+// as lifecycle, the safe answer (the slot is left alone and the carrier binds
+// on delivery); every human door resolves an actor (www resolveActor). Any
+// other non-empty actor is a person: the cycle-count door carries a username.
+// PIN: TestIsLifecycleActor_ClassifiesEveryActorThatTravels
 func IsLifecycleActor(actor string) bool {
 	return actor == "" || actor == ActorCoreLifecycle
 }
 
-// Declarer is the SENDING half of the distinction IsLifecycleActor reads: who
-// a carrier-reset announcement is from, chosen where the reset happens.
-//
-// IT IS NOT THE AUDIT ACTOR, and the release path is the proof. Releasing a
-// bin is audited to a named person — an operator screen pressed a button — and
-// its announcement must still say lifecycle, because a release is a carrier
-// LEAVING a node and binding an empty slot to a departing carrier is the exact
-// misattribution the Edge guard exists to stop. "Who did this" and "is this
-// somebody declaring what is in the slot" are different questions with
-// different answers on the same call, so they get different types and cannot
-// be passed to each other by mistake.
-//
-// A TYPE RATHER THAN THE STRING so the mapping to the wire lives in one place
-// and a caller cannot invent a third value. It flattens a person to
-// AuditActorUI, which is what every human door already resolves to
-// (www.resolveActor), so no named operator is lost that reached the wire
-// before.
-//
-// The zero value is DeclaredByLifecycle: a struct literal that forgets this
-// still gets the answer that leaves the slot alone, for the reason spelled out
-// on IsLifecycleActor. That is a floor, not a default — the parameter is
-// required at every call site so the compiler asks the question.
-//
-// ── A SECOND READER, AND IT IS NOT THE WIRE ───────────────────────────────
-//
-// service.carrierNoFor reads this too, to decide whether a payload written into
-// a carrier its payload_bin_types rows exclude is REFUSED or
-// ACCEPTED-AND-FLAGGED (service.judgeBinTypeCarriesPayload). A person declaring
-// ahead of anything physical is refused; Core's own bookkeeping recording what
-// a cell already did is flagged, because the parts are in the bin and a refusal
-// would record that something which happened did not. One door answers the two
-// questions differently: the loader's LOAD is refused as a person and announced
-// as lifecycle (service.LoadAtLine).
-//
-// So a third value added to this type changes two things, not one: what goes on
-// the wire, and whether a write door refuses. Read both before adding one.
+// Declarer is the sending half of the distinction IsLifecycleActor reads: who
+// a carrier-reset announcement is from, chosen where the reset happens. It
+// is not the audit actor: a release is audited to the person who pressed the
+// button and still announces lifecycle, because binding an empty slot to a
+// departing carrier is what the Edge's guard stops. A type, so the mapping to
+// the wire is in one place (Actor) and a caller cannot invent a third value;
+// its zero value is DeclaredByLifecycle, the answer that leaves a slot alone.
+// Core also reads it to judge a payload a carrier's bin types exclude
+// (service.judgeBinTypeCarriesPayload): a person's declaration is refused,
+// Core's own bookkeeping is accepted and flagged.
+// PIN: TestDeclarer_ZeroValueIsTheSafeAnswer
 type Declarer uint8
 
 const (

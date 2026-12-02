@@ -11,14 +11,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// scanner_softclaim_test.go pins Rule 1 — the simple (single-transport) path is
-// SOFT UNTIL COMPLETE: it soft-holds its destination slot and its source bin
-// (pending reservations, no hard claimed_by) while it waits, and hard-claims BOTH
-// only at dispatch, in one confirm step, immediately before the fleet call.
-//
-// These characterization tests would FAIL against the pre-Rule-1 scanner, which
-// hard-claimed the bin (ClaimForDispatch) BEFORE reserving the slot — so a bin was
-// stranded hard the moment the order waited on its slot.
+// These tests pin soft until complete (docs/reservations.md) on the plain path:
+// it soft-holds its destination slot and its source bin (pending reservations,
+// no hard claimed_by) while it waits, and the hand claims both, in one
+// transaction, just before the fleet call.
 
 // foundFinderFor returns a finder that reports a found bin at a resolved source node.
 func foundFinderFor(binID int64, nodeName string) *fakeFinder {
@@ -29,18 +25,20 @@ func foundFinderFor(binID int64, nodeName string) *fakeFinder {
 	}}
 }
 
-// storageDest seeds a node typed as a concrete storage dropoff (a STOR child) so
-// isStorageDropoff is true and the slot leg of confirm-at-dispatch actually runs.
+// storageDest seeds a node typed as a concrete storage dropoff (a STOR child), so
+// the dispatch the fake hand records names a storage destination.
 func storageDest(f *fakeStore, name string, id int64) *nodes.Node {
 	n := &nodes.Node{ID: id, Name: name, NodeTypeCode: protocol.NodeClassSTOR}
 	f.nodesByDot[name] = n
 	return n
 }
 
-// TestRule1_NoHardClaimWhileWaitingForSlot is the headline Rule-1 invariant: a
-// simple order waiting on its destination slot holds NO hard bin claim. The bin is
-// soft-reserved only; no ConfirmClaim runs until dispatch. At HEAD (pre-Rule-1) the
-// bin was hard-claimed before the slot attempt, so a slot wait stranded a hard claim.
+// TestRule1_NoHardClaimWhileWaitingForSlot pins the plain path's headline rule:
+// an order waiting on its destination slot holds no hard bin claim. The bin is
+// soft-reserved only, and the hand does not run until dispatch.
+//
+// Scar: the scanner once hard-claimed the bin before it reserved the slot, so a
+// slot wait stranded a hard claim.
 func TestRule1_NoHardClaimWhileWaitingForSlot(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -55,9 +53,6 @@ func TestRule1_NoHardClaimWhileWaitingForSlot(t *testing.T) {
 
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (parked on slot wait)", got)
-	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("waiting on a slot must record NO hard bin claim: %v", f.claimedBins)
 	}
 	if len(dispatcher.confirmCalls) != 0 {
 		t.Errorf("confirm-at-dispatch must not run while waiting on a slot: %+v", dispatcher.confirmCalls)
@@ -98,10 +93,6 @@ func TestRule1_ConfirmAtDispatchHardClaimsBoth(t *testing.T) {
 	cc := dispatcher.confirmCalls[0]
 	if cc.orderID != 201 || cc.binID != 202 || cc.dest != "STOR-02" {
 		t.Errorf("confirm call = %+v, want {order 201, bin 202, dest STOR-02}", cc)
-	}
-	// No legacy hard ClaimForDispatch ran from the scanner path.
-	if len(f.claimedBins) != 0 {
-		t.Errorf("scanner path must not use the legacy fused hard claim: %v", f.claimedBins)
 	}
 }
 
@@ -160,11 +151,8 @@ func TestRule1_ConfirmFailKeepsSoftHold(t *testing.T) {
 	f.ordersByID[203] = order
 	f.nodesByDot["SRC-04"] = &nodes.Node{ID: 904, Name: "SRC-04"}
 	storageDest(f, "STOR-04", 2004)
-	// THE SOFT HOLD HAS TO EXIST FOR "KEEPS SOFT HOLD" TO MEAN ANYTHING. The
-	// fixture did not seed one, so the order under test held nothing and the case
-	// it was named for was not the case it ran. It passed anyway, because the arm
-	// it asserted was the only arm there was. See
-	// TestRule1_ConfirmFailWithNoHoldForgetsTheBin for the other one.
+	// The soft hold is seeded, or "keeps its soft hold" would be the case with no
+	// hold, which TestRule1_ConfirmFailWithNoHoldForgetsTheBin pins.
 	f.reservedBins = append(f.reservedBins, [2]int64{heldBin, order.ID})
 	dispatcher := &recordingDispatcher{confirmErr: errors.New("pending reservation reaped")}
 	s := newScannerWith(t, f, foundFinderFor(204, "SRC-04"), dispatcher, func(int64, string, string) {
@@ -177,9 +165,6 @@ func TestRule1_ConfirmFailKeepsSoftHold(t *testing.T) {
 	if len(dispatcher.confirmCalls) != 1 {
 		t.Fatalf("confirm must be attempted once: %+v", dispatcher.confirmCalls)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("a confirm failure must leave NO hard claim stranded: %v", f.claimedBins)
-	}
 	last := f.queueReasons[len(f.queueReasons)-1]
 	if last.Code != string(protocol.QueueWaitingForMaterial) || last.Cause != "claim-failed" {
 		t.Errorf("queue on confirm fail = %+v, want waiting_for_material/claim-failed", last)
@@ -191,24 +176,16 @@ func TestRule1_ConfirmFailKeepsSoftHold(t *testing.T) {
 	}
 }
 
-// TestRule1_ConfirmFailWithNoHoldForgetsTheBin is order 22, and it is the
-// difference between a wait and a loop.
+// TestRule1_ConfirmFailWithNoHoldForgetsTheBin pins the difference between a
+// wait and a loop: keeping the hold and retrying is right for a lost race, and
+// wrong when the hold is gone, since the hand's claim seatbelt lands only over
+// this order's live reservation and dispatchHeldBin does not re-find. An order
+// whose hold was reaped forgets its bin pointer, so the finder picks again.
 //
-// "Keep the hold and retry" is the right disposition for a LOST RACE — somebody
-// else got the bin, the world moves, ask again. It is the wrong one when the
-// hold is gone: ConfirmForDispatch runs the claim seatbelt, which only lets a
-// hard claim land where this order already holds a live reservation, so an order
-// whose soft hold was reaped can never confirm. And dispatchHeldBin never
-// re-finds, by design — the pointer is the only thing keeping it in that arm.
-//
-// SIM 2026-08-31: order 22 sat in `sourcing` under claim-failed for 52
-// sim-minutes, logging several times a second
-//
-//	confirm bin 4 for order 22: bin 4 is locked, already claimed, or does not exist
-//
-// while bin 4 was available, unclaimed, unlocked and carried no reservation at
-// all. The message lists the three conditions the SQL tests and omits the one
-// that failed.
+// Scar: a sim order sat under claim-failed for 52 sim-minutes, logging several
+// times a second that its bin was "locked, already claimed, or does not exist"
+// while the bin was free and the order held no reservation: the message names
+// three conditions the SQL tests and omits the one that failed.
 func TestRule1_ConfirmFailWithNoHoldForgetsTheBin(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -243,7 +220,7 @@ func TestRule1_ConfirmFailWithNoHoldForgetsTheBin(t *testing.T) {
 }
 
 // TestRule1_ConfirmFailWithNoHoldHoldsANamedCartAgain is the named half of
-// order 22. A named order keeps its row for the cart it was issued for (the
+// the no-hold case. A named order keeps its row for the cart it was issued for (the
 // scanner's forget leaves it), so forgetting would route it straight back to
 // the held arm. Re-finding it could only ever fetch that cart, so the held arm
 // takes the soft hold on it again, in the finder's one statement, and forgets

@@ -113,11 +113,13 @@ func TestPairDelete_ReparentsStage2NodesAndDropsGroup(t *testing.T) {
 }
 
 // TestPairRename_KeepsItsGroup: a direct pair with two stage-2 windows sends to
-// a group Core named after the pair. Renaming stage 1 used to derive a new group
-// name, create that group empty, and then refuse because the windows were still
-// in the old one — after the rename and a blank stage-1 destination had already
-// been written, so the next CLEAR had nowhere to send the cart. The rename now
-// carries the group with it.
+// a group Core named after the pair, and renaming stage 1 carries that group
+// with it.
+//
+// Scar: the rename derived a new group name, created that group empty and
+// then refused because the windows were still in the old one, after the rename
+// and a blank stage-1 destination were written, so the next CLEAR had nowhere
+// to send the cart.
 func TestPairRename_KeepsItsGroup(t *testing.T) {
 	t.Parallel()
 	f := newTwoStageFixture(t)

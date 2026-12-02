@@ -73,11 +73,10 @@ func activePile(t *testing.T, db *store.DB, nodeID int64, payload string) (qty i
 
 // ── Drain ───────────────────────────────────────────────────────────────
 
-// THE CHANGEOVER WINDOW (the 2026-05-19 fix). The release captured the pulled
-// parts while the process still runs the from-style, and its ticks carry the
-// from-style. The pile drains anyway, until the cutover strands it.
-// Stays. The pile's style stamp (and the StyleID the bucket message carried)
-// went under change #1; the drain is one dirty mark carrying Drained 3.
+// THE CHANGEOVER WINDOW. The release captured the pulled parts while the
+// process still runs the from-style, and its ticks carry the from-style. The
+// pile drains anyway, until the cutover strands it; the drain is one dirty
+// mark carrying Drained 3.
 func TestCounterDelta_ChangeoverWindowDrainsThePile(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -113,7 +112,6 @@ func TestCounterDelta_ChangeoverWindowDrainsThePile(t *testing.T) {
 // A/B FALLTHROUGH. Neither side pulls; the first parked side takes the tick,
 // and it drains that side's pile first: a drain on the pile, the remainder as
 // ab_fallthrough on the bin.
-// Stays (the drain); the bucket message's shape changed under change #1.
 func TestCounterDelta_ABFallthroughDrainsTheParkedSidesPileFirst(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -150,10 +148,9 @@ func TestCounterDelta_ABFallthroughDrainsTheParkedSidesPileFirst(t *testing.T) {
 	}
 }
 
-// HOLD-AND-REPLAY WITH A PILE. No bin is bound (the pickup-to-delivery gap). The
-// tick drains the pile and marks it at once; only the remainder is held in
-// pending_uop_delta, and no bin delta goes out.
-// Stays.
+// A PILE IN THE GAP. No bin is bound (the pickup-to-delivery gap). The tick
+// drains the pile and marks it at once; only the remainder is logged in the
+// ledger, nothing is held in pending_uop_delta, and no bin delta goes out.
 func TestCounterDelta_UnboundTickDrainsPileAndLogsOnlyTheRemainder(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -234,12 +231,14 @@ func newCutoverFixture(t *testing.T, prefix string) *cutoverFixture {
 		if n.fromPart != "" {
 			fromClaimID, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
 				StyleID: f.fromStyle, CoreNodeName: name, Role: protocol.ClaimRoleConsume,
-				SwapMode: protocol.SwapModeSimple, PayloadCode: n.fromPart, UOPCapacity: 100,
+				SwapMode: protocol.SwapModeSequential, PayloadCode: n.fromPart, UOPCapacity: 100,
+				InboundSource: "CUT-SRC", OutboundDestination: "CUT-DEST",
 			})
 			testutil.MustNoErr(t, err, "from claim")
 			_, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 				StyleID: f.toStyle, CoreNodeName: name, Role: protocol.ClaimRoleConsume,
-				SwapMode: protocol.SwapModeSimple, PayloadCode: n.toPart, UOPCapacity: 100,
+				SwapMode: protocol.SwapModeSequential, PayloadCode: n.toPart, UOPCapacity: 100,
+				InboundSource: "CUT-SRC", OutboundDestination: "CUT-DEST",
 			})
 			testutil.MustNoErr(t, err, "to claim")
 			bin := int64(700 + i)
@@ -268,8 +267,8 @@ func ackOutbox(t *testing.T, db *store.DB) {
 }
 
 // cutover runs the changeover's cutover, with its gate satisfied directly as
-// TestWiring_ABPairsAcrossStyles does: this pins what the cutover does to piles,
-// not the changeover flow.
+// TestWiring_ABPairsAcrossStyles does: its tests hold what the cutover does to
+// piles, not the changeover flow.
 func (f *cutoverFixture) cutover(t *testing.T) {
 	t.Helper()
 	co, err := f.eng.StartProcessChangeover(f.processID, f.toStyle, "test", "pile pin")
@@ -346,7 +345,6 @@ func TestCompleteCutover_StrandsEveryPileAndSendsBothLevels(t *testing.T) {
 // already runs is not a flip. A stranded pile does not revive when the style
 // comes back: the from-style's tick at SWAP goes to the bin, and the next pull
 // of that part is a new active pile beside the stranded one.
-// New pin (change #2).
 func TestSetProcessActiveStyle_StrandsEveryPileAndNothingRevives(t *testing.T) {
 	t.Parallel()
 	f := newCutoverFixture(t, "FLIP-PILE")
@@ -393,7 +391,6 @@ func TestSetProcessActiveStyle_StrandsEveryPileAndNothingRevives(t *testing.T) {
 
 // A STRANDED PILE IS NOT IN THE REPORT. The seat's bucket term is the active
 // pile's level as Core holds it, and after the strand that is 0.
-// New pin (change #2).
 func TestReportLinesideLevels_StrandedPileIsNotReported(t *testing.T) {
 	t.Parallel()
 	f := newCutoverFixture(t, "REP-PILE")
@@ -437,8 +434,6 @@ func adminPileFixture(t *testing.T, prefix string, qty int) (*store.DB, *Engine,
 }
 
 // Clear deletes the pile and sends its level, 0, flushed at once.
-// Stays (Clear stays); the message became level 0 under change #1 (it was an
-// operator_correction delta of -12).
 func TestAdminClearLinesideBucket_DeletesPileAndSendsLevelZero(t *testing.T) {
 	t.Parallel()
 	db, eng, nodeID, bucketID := adminPileFixture(t, "ADM-CLEAR", 12)
@@ -458,10 +453,10 @@ func TestAdminClearLinesideBucket_DeletesPileAndSendsLevelZero(t *testing.T) {
 
 // With no inventory sink wired, Clear still deletes the pile: the delete is
 // unconditional, and only the level has nowhere to go.
-// Flipped under change #4 (was TestAdminAdjustLinesideBucket_
-// ClearWithoutSinkLeavesThePile): the row write lived inside the sink's
-// AdjustBucket, behind the `inventoryDelta != nil` gate, so the call returned
-// nil, logged "cleared" and changed nothing.
+//
+// Scar: the row write lived inside the sink's AdjustBucket, behind the
+// `inventoryDelta != nil` gate, so the call returned nil, logged "cleared" and
+// changed nothing.
 func TestAdminClearLinesideBucket_WithoutSinkStillDeletesThePile(t *testing.T) {
 	t.Parallel()
 	db, eng, nodeID, bucketID := adminPileFixture(t, "ADM-NOSINK", 7)
@@ -475,8 +470,6 @@ func TestAdminClearLinesideBucket_WithoutSinkStillDeletesThePile(t *testing.T) {
 }
 
 // A process delete takes its piles, and each one's level goes out as 0.
-// New pin (the brief's U3: deleting a process deletes its piles; it used to be
-// refused while a pile held parts).
 func TestDeleteProcess_SendsLevelZeroForItsPiles(t *testing.T) {
 	t.Parallel()
 	f := newCutoverFixture(t, "DEL-PILE")

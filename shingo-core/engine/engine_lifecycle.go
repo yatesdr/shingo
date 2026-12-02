@@ -3,11 +3,13 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"shingo/protocol"
+	"shingo/shared/planttime"
 	"shingocore/cms/client"
 	"shingocore/cms/poster"
 	"shingocore/config"
@@ -18,6 +20,7 @@ import (
 	"shingocore/material"
 	"shingocore/notify"
 	"shingocore/store"
+	"shingocore/store/nodes"
 	"shingocore/store/orders"
 )
 
@@ -39,14 +42,14 @@ func (e *Engine) Start() {
 
 	// Wire event handlers, and start the goroutine the ones that acquire hand
 	// their work to.
-	go e.after.run(e.stopChan)
+	e.loops.spawn(func() { e.after.run(e.stopChan) })
 	e.wireEventHandlers()
 
 	// Teach the fleet backend the plant's one-bin-per-node invariant. Only the
 	// simulator implements PositionGated — a real fleet gets this from physics.
 	// Without it the sim completes blocks on a timer and "delivers" onto occupied
 	// positions, which cannot happen in a plant and makes Core evict good bins as
-	// stale ghosts (2026-07-13 press-swap chase).
+	// stale ghosts.
 	if pg, ok := e.fleet.(fleet.PositionGated); ok {
 		pg.SetPositionGate(e)
 	}
@@ -74,12 +77,10 @@ func (e *Engine) Start() {
 		e.logFn("engine: retired %d leftover reshuffle_restore order(s)", n)
 	}
 
-	// Boot-time reshuffle liveness backstop: re-drive any compound (reshuffle) parent
-	// left in `reshuffling` with all children terminal. A crash between the last
-	// child's terminal transition and AdvanceCompoundOrder — or a cancelled child (no
-	// child→parent event arm) — would otherwise strand it forever. The periodic
-	// reconcile Loop repeats this; running it once at boot recovers pre-restart
-	// strands immediately. Non-fatal.
+	// Boot-time reshuffle liveness backstop: re-drive any compound parent left
+	// in `reshuffling` with every child ended, stranded by a crash before
+	// AdvanceCompoundOrder or a cancelled child. The periodic Loop repeats it;
+	// at boot it recovers pre-restart strands at once. Non-fatal.
 	if n, err := e.reconciliation.AdvanceStuckReshuffleParents(); err != nil {
 		e.logFn("engine: boot advance stuck reshuffle parents: %v", err)
 	} else if n > 0 {
@@ -113,7 +114,7 @@ func (e *Engine) Start() {
 	// fulfillment sweep does not cover: robots dwelling at a lane's mark, and
 	// compound legs not yet handed to the fleet. Started beside it because it is
 	// the same shape at the same cadence over a different set (F-22).
-	go e.laneLivenessFloorLoop()
+	e.loops.spawn(e.laneLivenessFloorLoop)
 
 	// Start tracker
 	if e.tracker != nil {
@@ -129,7 +130,7 @@ func (e *Engine) Start() {
 	e.checkConnectionStatus()
 
 	// Start periodic connection health check
-	go e.connectionHealthLoop()
+	e.loops.spawn(e.connectionHealthLoop)
 
 	// Start robot status refresh loop (2s), and the loops that read its poll.
 	e.startRobotPollLoops()
@@ -143,28 +144,24 @@ func (e *Engine) Start() {
 	// fills on its 2-second tick, so a pass at boot would run against an empty
 	// cache and decide nothing. The first tick five minutes in is the earliest
 	// the answer means anything.
-	go e.mapSyncLoop()
+	e.loops.spawn(e.mapSyncLoop)
 
-	// Demand-episode reconciler: the correctness floor under the notification
-	// close paths. Started AFTER the threshold monitor is constructed (New
-	// builds it) but independently of its startup sweep — the reconciler reads
-	// the database, not the monitor's caches, so it does not need the sweep to
-	// have finished to be correct. If it happens to run first it finds the
-	// bindings in demand_registry exactly as they are.
+	// Demand-episode reconciler, the floor under the notification close paths.
+	// Started after New builds the threshold monitor but independently of its
+	// startup sweep: it reads the database, not the monitor, so either order is
+	// correct.
 	e.startDemandReconciler()
 
 	// Start periodic reconciliation logging and auto-confirm.
 	e.startReconciliationLoop()
 
-	// ETA medians cache — initial refresh + 10-min background refresh.
-	// Errors are logged but non-fatal: a cold-start failure leaves the
-	// cache empty, the in-transit OrderUpdate path falls back to the
-	// global p70 (also empty on cold start) and then to the static
-	// default. Plant runs as before, just without per-route ETAs until
-	// the next refresh succeeds.
-	if err := e.etaCache.Start(e.stopChan); err != nil {
+	// ETA medians cache: an initial refresh and a background one. A failure is
+	// logged and non-fatal: the in-transit OrderUpdate falls back to the global
+	// p70, then to the static default, until a refresh succeeds.
+	if err := e.etaCache.Start(); err != nil {
 		e.logFn("engine: eta cache initial refresh failed: %v (will retry in %s)", err, "10m")
 	}
+	e.loops.spawn(func() { e.etaCache.Run(e.stopChan) })
 	e.backfillETAsForInTransitOrders()
 
 	// UOP-threshold monitor: startup sweep + ongoing subscription via
@@ -172,38 +169,34 @@ func (e *Engine) Start() {
 	// shutdown.
 	if e.thresholdMonitor != nil {
 		monCtx, cancel := context.WithCancel(context.Background())
-		go func() {
+		e.loops.spawn(func() {
 			<-e.stopChan
 			cancel()
-		}()
-		e.thresholdMonitor.Run(monCtx)
+		})
+		e.loops.spawn(func() { e.thresholdMonitor.Run(monCtx) })
 	}
 
 	// Sourceability monitor: startup full recompute + periodic safety net,
 	// with change-driven debounced recomputes via the bus subscriptions.
 	if e.sourceabilityMonitor != nil {
 		srcCtx, cancel := context.WithCancel(context.Background())
-		go func() {
+		e.loops.spawn(func() {
 			<-e.stopChan
 			cancel()
-		}()
+		})
 		e.sourceabilityMonitor.Run(srcCtx)
 	}
 
-	// The level keeper. Live-capable and gated ONLY by configuration: a plant with
-	// no group declaring a level gives it nothing to do, so starting it
-	// unconditionally starts nothing.
-	//
-	// LAST, and after the dispatcher exists: the keeper mints orders through
-	// AdmitCoreAsk, and Engine.New leaves e.dispatcher nil (Start constructs it
-	// above). A keeper ticking before that would panic on its first gap.
+	// The level keeper, gated only by configuration: with no group declaring a
+	// level it has nothing to do. Last, after the dispatcher exists: it mints
+	// orders through AdmitCoreAsk, and New leaves e.dispatcher nil.
 	if e.keeper != nil {
 		mntCtx, cancel := context.WithCancel(context.Background())
-		go func() {
+		e.loops.spawn(func() {
 			<-e.stopChan
 			cancel()
-		}()
-		e.keeper.Run(mntCtx)
+		})
+		e.loops.spawn(func() { e.keeper.Run(mntCtx) })
 	}
 
 	// The CMS poster's LOOP. The poster itself was built in New; only its
@@ -224,27 +217,15 @@ func (e *Engine) Start() {
 // frame, and says so once. Maintenance has no loop: a call-over is a person's
 // act (v192).
 func (e *Engine) startRobotPollLoops() {
-	go e.robotRefreshLoop()
-	go e.lidarHoursLoop()
+	e.loops.spawn(e.robotRefreshLoop)
+	e.loops.spawn(e.lidarHoursLoop)
 }
 
-// newCMSPoster builds the middleware poster when the site has one, and returns
-// nil when it does not. Configuration is the gate: a site with no cms: block
-// has no poster at all rather than a switched-off one.
-//
-// A FREE FUNCTION CALLED FROM New, not a method called from Start, because the
-// field it fills is read without a lock from the event subscriber's goroutine
-// and from HTTP handlers. Written before any of those exist, it needs no lock;
-// written at the end of Start(), it needed one nobody had given it.
-//
-// The credentials were already validated at config load — a base_url without
-// keys, or one that will not parse, refuses to boot — so a non-nil return means
-// the integration can actually run.
 // startFulfillment creates the fulfillment scanner for acquiring orders and
 // hands it to the dispatcher as the doors' lock and their one acquire
-// (dispatch/door.go, F1). The scanner shares the ONE SourceFinder seam with
-// intake planning (same resolver + DB) so replay can't drift its source
-// scoping from intake.
+// (dispatch/door.go). The scanner shares the one SourceFinder seam with intake
+// planning (same resolver and DB), so replay cannot drift its source scoping
+// from intake.
 func (e *Engine) startFulfillment(resolver dispatch.NodeResolver) {
 	sourceFinder := dispatch.NewSourceFinder(e.db, resolver, e.debugLog)
 	e.fulfillment = fulfillment.NewScanner(e.db, e.dispatcher, e.dispatcher.Lifecycle(), sourceFinder, e.binManifest, e.sendToEdge, e.failOrderAndEmit, e.logFn, e.debugLog)
@@ -272,6 +253,12 @@ func (e *Engine) startBootScan() {
 	e.fulfillment.StartBootScan(func() { close(e.bootScanned) })
 }
 
+// newCMSPoster builds the middleware poster when the site has one, and returns
+// nil when it does not: a site with no cms: block has no poster at all. A free
+// function called from New, not a method from Start, because the field it
+// fills is read without a lock by the event subscriber and the HTTP handlers;
+// written before those exist, it needs none. Config load has already validated
+// the credentials, so a non-nil return means the integration can run.
 func newCMSPoster(cfg *config.Config, db *store.DB, logFn func(string, ...any)) *poster.Poster {
 	if !cfg.CMS.Enabled() {
 		return nil
@@ -286,11 +273,11 @@ func (e *Engine) runCMSPoster() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
+	e.loops.spawn(func() {
 		<-e.stopChan
 		cancel()
-	}()
-	go e.cmsPoster.Run(ctx)
+	})
+	e.loops.spawn(func() { e.cmsPoster.Run(ctx) })
 
 	// An empty feed is a legitimate state before cutover, and it is
 	// indistinguishable from a broken one without saying which this is.
@@ -317,17 +304,11 @@ func (e *Engine) warnIfNoCMSBoundaries() {
 	}
 }
 
-// backfillETAsForInTransitOrders re-stamps ETAs for orders that are
-// already in_transit (or staged) at boot. Without this, an order that
-// was mid-delivery when Core restarted would lose its ETA pill on the
-// HMI until it next transitioned status — by which point it would be
-// delivered and the pill irrelevant anyway. The fix is to look up each
-// order's last in_transit timestamp in order_history and ship a fresh
-// OrderUpdate so Edge can re-populate the pill.
-//
-// Skips orders that are already overdue past the grace window — those
-// would render as "running late" immediately and the operator already
-// knows the system is degraded; a backwards-pointing ETA adds noise.
+// backfillETAsForInTransitOrders re-stamps ETAs for orders already in_transit
+// (or staged) at boot, so an order mid-delivery when Core restarted keeps its
+// ETA pill on the HMI: each order's last in_transit timestamp from
+// order_history, shipped as a fresh OrderUpdate. An order already overdue past
+// the grace window is skipped: it would render as running late at once.
 func (e *Engine) backfillETAsForInTransitOrders() {
 	if e.etaCache == nil {
 		return
@@ -367,12 +348,10 @@ WHERE o.status IN ('in_transit', 'staged') AND NOT o.station_unaware
 		if etaStr == "" {
 			continue
 		}
-		// THE ETA ONLY, NO STATUS. The order's status reached its station from
-		// the write that set it (store queueTellTx); this restores a pill a Core
-		// restart lost, and claims nothing about the status. An empty status is
-		// no status claim: an Edge applies the ETA and leaves the status as it
-		// is. It once carried the row's status, which made the backfill the only
-		// thing that ever told a station a Core-side release happened.
+		// The ETA only, no status: the status reached the station from the write
+		// that set it (store queueTellTx). An empty status is no status claim,
+		// so an Edge applies the ETA and leaves the status as it is.
+		// PIN: TestStatusTellPin_BootETABackfillCarriesTheETAOnly
 		if err := e.sendToEdge(protocol.TypeOrderUpdate, stationID, &protocol.OrderUpdate{
 			OrderUUID: edgeUUID,
 			Detail:    "eta restored on boot",
@@ -388,17 +367,54 @@ WHERE o.status IN ('in_transit', 'staged') AND NOT o.station_unaware
 	}
 }
 
-// Stop is in this order:
+// engineStopDrainLimit is the one deadline over every wait in Stop, a safety
+// net like the RDS poller's stopDrainLimit: each loop returns on stopChan, so
+// a wait this long means one is wedged. It fits inside the service's stop
+// timeout: shingo-core/deploy/shingo-core.service sets no TimeoutStopSec, so
+// systemd's default (90 s unless the host changes it) applies, and the same
+// shutdown also spends up to 5 s in the HTTP server's awaitShutdown and waits
+// on the outbox drainer and the Kafka client's Close.
+// PIN: TestEngineStop_OneDeadlineOverEveryWait
+const engineStopDrainLimit = 30 * time.Second
+
+// Stop ends the engine: it takes no new work, what is running finishes, what
+// is still queued is dropped (afterQueue.run says what a restart redoes), and
+// it returns by engineStopDrainLimit whatever is still running.
+func (e *Engine) Stop() { e.stopBounded(engineStopDrainLimit) }
+
+// stopBounded is Stop with its limit given.
+func (e *Engine) stopBounded(limit time.Duration) {
+	e.stopOnce.Do(func() { close(e.stopChan) })
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		e.stopAndWait()
+	}()
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
+	select {
+	case <-drained:
+	case <-deadline.C:
+		e.logFn("engine: stop: work was still running after %s; not waiting longer", limit)
+	}
+	e.logFn("engine: stopped")
+}
+
+// stopAndWait stops each subsystem and waits for what it had running, after
+// stopChan has closed (every loop ends and none starts another turn), in this
+// order:
 //
-//  1. stopChan closes: every loop ends and none starts another turn.
-//  2. The work in hand that reads the database is joined, all of it at once
+//  1. The work in hand that reads the database is joined, all of it at once
 //     under one bound (joinStopped). Stop holds no lock while it waits, so
 //     whatever waits for the scan lock gets it when the running pass ends at
 //     its next order boundary.
-//  3. The tracker stops, after the joins, so a dispatch made by the order in
+//  2. The tracker stops, after the joins, so a dispatch made by the order in
 //     hand is still tracked.
-func (e *Engine) Stop() {
-	e.stopOnce.Do(func() { close(e.stopChan) })
+//  3. The engine's tracked group, last.
+//
+// The joins bound themselves; the waits after them do not, and stopBounded's
+// limit covers them all.
+func (e *Engine) stopAndWait() {
 	e.joinStopped()
 	if e.tracker != nil {
 		e.tracker.Stop()
@@ -406,7 +422,10 @@ func (e *Engine) Stop() {
 	if e.sourceabilityMonitor != nil {
 		e.sourceabilityMonitor.stop()
 	}
-	e.logFn("engine: stopped")
+	// Last: every loop has seen stopChan close, and a hand-off still running
+	// (an after-queue item, a scan a subscriber started) finishes here, before
+	// the caller closes the database (Engine.loops).
+	e.loops.stop()
 }
 
 // joinStopped waits, for all of them at once and never past the bound, for the
@@ -487,23 +506,11 @@ func (e *Engine) loadActiveOrders() {
 	}
 	e.rearmReleasedOrders()
 
-	// ── AND ASK THE FLEET WHETHER IT AGREES THESE MISSIONS EXIST ──────────
-	//
-	// Re-registering an order into the tracker is Core saying "I am still
-	// commanding this mission". Nothing has ever checked the other half of that
-	// sentence. Against a real RDS the check is nearly always redundant: it is a
-	// separate durable process and this restart did not touch it. Against the
-	// in-process simulator it is the entire story — the restart emptied the
-	// fleet, and every mission reloaded here is one Core will drive, append to,
-	// and wait on forever, against nobody.
-	//
-	// One measured window was read as a §R.91 regression on exactly this. The
-	// line below is what would have said so in the first thirty seconds.
-	//
-	// It reports and does nothing else. Not knowing where a robot is has never
-	// been grounds for terminating an order and is not grounds now (§R.98,
-	// refused 4/4) — the fix for a mission the fleet has lost is upstream, in
-	// the backends that now refuse to append to one.
+	// And ask the fleet whether it agrees these missions exist: re-registering
+	// an order is Core saying it still commands the mission. Against RDS this is
+	// nearly always redundant; against the in-process simulator a restart
+	// emptied the fleet. It reports and does nothing else: not knowing where a
+	// robot is is no grounds for terminating an order.
 	missing := 0
 	if reg, ok := e.fleet.(fleet.MissionRegistry); ok {
 		for _, id := range ids {
@@ -535,6 +542,9 @@ func (e *Engine) newDispatcher(emitter dispatch.Emitter, resolver *dispatch.Defa
 		resolver,
 	)
 	d.SetBinsRowsFunc(e.nodeService.BinsRows)
+	// A refusal's sentence writes its time on the plant's clock: the zone Core's
+	// screens use (www's plantLocation), resolved the same way.
+	d.SetPlantZone(planttime.ResolveZone(e.cfg.Timezone).Loc)
 	// The table turn: the fleet's turner, if it has one, and the robot status
 	// from the poll robotRefreshLoop already makes (dispatch/table_turn.go).
 	if t, ok := e.fleet.(fleet.TableTurner); ok {
@@ -593,7 +603,8 @@ func (e *Engine) polledRobotStatus(vehicleID string) (fleet.RobotStatus, bool) {
 //     stranded-bin placement gate, which refuses it. One line at boot is how a
 //     half-finished config gets finished;
 //   - the claim legs where Core picks that name a member of a node group
-//     (reportMemberLegs).
+//     (reportMemberLegs);
+//   - the nodes with no name (reportNamelessNodes).
 func (e *Engine) reportSetups() {
 	if names, err := e.db.NodesAcceptingNothing(); err != nil {
 		e.dbg("engine: audit nodes accepting no bin type: %v", err)
@@ -602,6 +613,45 @@ func (e *Engine) reportSetups() {
 			"assigned, so their config accepts nothing: %s", len(names), strings.Join(names, ", "))
 	}
 	e.reportMemberLegs()
+	e.reportNamelessNodes()
+}
+
+// reportNamelessNodes names, at start, every node with no name
+// (nodes.NameIsBlank): by id, with its parent and the bins standing on it. The
+// store refuses to write one, so such a row was saved before the guard or by
+// hand, and no order can name it. It changes nothing: no rename, no delete.
+// PIN: TestBootReport_NamesANodeWithNoName
+func (e *Engine) reportNamelessNodes() {
+	all, err := e.db.ListNodes()
+	if err != nil {
+		e.dbg("engine: audit nodes with no name: %v", err)
+		return
+	}
+	var said []string
+	for _, n := range all {
+		if !nodes.NameIsBlank(n.Name) {
+			continue
+		}
+		parent := "no parent"
+		if n.ParentID != nil {
+			parent = fmt.Sprintf("parent %d %q", *n.ParentID, n.ParentName)
+		}
+		standing := "no bins"
+		if bs, err := e.db.ListBinsByNode(n.ID); err != nil {
+			standing = fmt.Sprintf("bins unread: %v", err)
+		} else if len(bs) > 0 {
+			labels := make([]string, len(bs))
+			for i, b := range bs {
+				labels[i] = b.Label
+			}
+			standing = "bins " + strings.Join(labels, ", ")
+		}
+		said = append(said, fmt.Sprintf("node %d (%s; %s)", n.ID, parent, standing))
+	}
+	if len(said) > 0 {
+		e.logFn("engine: %d node(s) have no name, so no order can name one; Core changes nothing: %s",
+			len(said), strings.Join(said, "; "))
+	}
 }
 
 // reportMemberLegs logs, at start, every claim leg where Core picks (inbound
@@ -641,7 +691,9 @@ func (e *Engine) reportMemberLegs() {
 // abandon keys.
 func (e *Engine) startReconciliationLoop() {
 	e.sayRetiredAbandonKeys()
-	go e.reconciliation.Loop(e.stopChan, e.cfg.Staging.SweepInterval, e.cfg.Staging.AutoConfirmDelivered)
+	e.loops.spawn(func() {
+		e.reconciliation.Loop(e.stopChan, e.cfg.Staging.SweepInterval, e.cfg.Staging.AutoConfirmDelivered)
+	})
 }
 
 // sayRetiredAbandonKeys logs, once at start, a config file that still sets the

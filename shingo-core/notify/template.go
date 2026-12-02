@@ -99,11 +99,10 @@ func FaultClearedSubject(robotID string) string {
 	return "Shingo Fault Cleared"
 }
 
-// ReplySubject prefixes a base subject as a reply. Threaded emails (the
-// cleared/fail/grace-expired notes that answer a fault alert) carry it so
-// subject-grouping clients (Outlook's conversation view chiefly) fold the
-// reply under the original — the In-Reply-To/References header chain is not
-// enough on its own for the clients that matter at a plant.
+// ReplySubject prefixes a base subject as a reply. The fault-cleared note that
+// answers a fault alert carries it, so subject-grouping clients (Outlook's
+// conversation view chiefly) fold the reply under the original, which the
+// In-Reply-To/References header chain alone does not do for every client.
 func ReplySubject(base string) string {
 	return "Re: " + base
 }

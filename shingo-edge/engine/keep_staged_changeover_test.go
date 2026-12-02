@@ -175,10 +175,16 @@ func startKSChangeover(t *testing.T, fx *coFixture) int64 {
 	return co.ID
 }
 
-// S5: the line keeps its spot and the part changes. The spare standing there is
-// the outgoing part: it goes back to the outgoing claim's source carrying its
-// own part, the supply leg fetches from the market, and the start orders no
-// refill. (It ordered two until 2026-10-15, one behind an assumed lift.)
+// S5: the line keeps its spot and the part changes. The spare standing there
+// is the outgoing part: it goes back to the outgoing claim's source carrying
+// its own part, the supply leg fetches from the market, and the start orders
+// no refill.
+//
+// Scar: a changeover's start once ordered the spot's refill itself, behind a
+// lift it assumed; at Springfield's ALN_011 the leg lifted the spare the start
+// had just judged wrong and sent back, leaving a return with nothing to carry
+// and two refills bound for a one-bin spot. The start orders no refill; the
+// keeper orders it at the lift.
 func TestKeepStagedChangeover_PartChangeSendsTheSpareBack(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []protocol.SwapMode{protocol.SwapModeTwoRobot, protocol.SwapModeSingleRobot,
@@ -498,18 +504,14 @@ func TestKeepStagedSave_LeavingTheSpotReadsTheTable(t *testing.T) {
 	}
 }
 
-// A REQUEST LET IN AFTER A CHANGEOVER ARMED IS REFUSED (sim F4). The level
-// keeper's request passed the changeover guard, then waited on the cell lock the
-// start was holding; let in after the changeover armed, it built an
-// outgoing-style swap that no changeover leg owns, which the cancel then left
-// standing and the sweep kept pointing at. Here the test holds the lock the way
-// a start does and arms the changeover while the request waits.
-//
-// The changeover is armed only once the request is parked on that lock, read
-// from the request goroutine's own stack, so the request has always passed its
-// first guard with nothing armed and only the check under the lock can refuse
-// it. Arming after a fixed sleep let a slow request meet the armed changeover
-// at the first guard instead, and the test passed without reaching that check.
+// A REQUEST LET IN AFTER A CHANGEOVER ARMED IS REFUSED. The level keeper's
+// request passes the changeover guard, then waits on the cell lock the start
+// holds; let in after the changeover armed, it would build an outgoing-style
+// swap no changeover leg owns. The test holds the lock as a start does and
+// arms the changeover only once the request is parked on that lock, read from
+// the request goroutine's own stack, so only the check under the lock can
+// refuse it (a fixed sleep let a slow request meet the armed changeover at
+// the first guard, and the test passed without reaching that check).
 func TestKeepStagedRequest_ARequestLetInAfterAStartIsRefused(t *testing.T) {
 	t.Parallel()
 	rows := map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"},
@@ -599,32 +601,6 @@ func waitParkedOnCellLock(t *testing.T, gid string, done <-chan error) {
 		default:
 		}
 		runtime.Gosched()
-	}
-}
-
-// A single-robot changeover onto a keep-staged claim has no stage order: its
-// leg collects the spare standing on the spot. The manual stage button on that
-// line stages nothing. It used to send a complex fetch from the market onto the
-// spot, a second bin for one place, and no complex leg may set down on a
-// keep-staged spot.
-func TestKeepStagedChangeover_TheStageButtonStagesNothing(t *testing.T) {
-	t.Parallel()
-	fx := seedKeepStagedChangeover(t,
-		[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, true, false}},
-		[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, true, false}},
-		map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"},
-			"SPOT": {Occupied: true, PayloadCode: "PART-OLD"}})
-	startKSChangeover(t, fx)
-	before, err := fx.db.ListActiveOrders()
-	testutil.MustNoErr(t, err, "orders before")
-	order, err := fx.eng.StageNodeChangeoverMaterial(fx.processID, fx.nodeIDs["L1"])
-	if err == nil || order != nil {
-		t.Fatalf("the stage button made %+v (err %v), want a refusal: the spare on the spot is the incoming bin", order, err)
-	}
-	after, err := fx.db.ListActiveOrders()
-	testutil.MustNoErr(t, err, "orders after")
-	if len(after) != len(before) {
-		t.Errorf("the stage button made %d order(s), want none", len(after)-len(before))
 	}
 }
 

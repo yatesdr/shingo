@@ -169,7 +169,7 @@ connected AS (
 	SELECT DISTINCT pos.kanban_node_id, e.process_id, e.style_id
 	  FROM effective e
 	  JOIN style_claims sc ON sc.process_id = e.process_id AND sc.style_id = e.style_id
-	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node)
 ),
 claimed AS (
 	SELECT c.kanban_node_id, sp.bin_type_id, COUNT(DISTINCT pos.node_name) AS claimed,
@@ -179,7 +179,7 @@ claimed AS (
 	                      AND sc.role = '` + string(protocol.ClaimRoleProduce) + `'
 	  JOIN style_part sp ON sp.process_id = sc.process_id AND sp.style_id = sc.style_id AND sp.payload_code = sc.payload_code
 	  JOIN positions pos ON pos.kanban_node_id = c.kanban_node_id
-	                    AND pos.node_name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+	                    AND pos.node_name IN (sc.core_node_name, sc.paired_core_node)
 	 WHERE sp.bin_type_id IS NOT NULL
 	 GROUP BY c.kanban_node_id, sp.bin_type_id
 ),
@@ -188,7 +188,7 @@ style_family AS (
 	  FROM style_claims sc
 	  JOIN style_part sp ON sp.process_id = sc.process_id AND sp.style_id = sc.style_id AND sp.payload_code = sc.payload_code
 	  JOIN bin_types bt ON bt.id = sp.bin_type_id
-	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node)
 	 WHERE sc.role = '` + string(protocol.ClaimRoleProduce) + `'
 	 GROUP BY pos.kanban_node_id, sc.process_id, sc.style_id, bt.family_id
 ),
@@ -219,7 +219,7 @@ fallen AS (
 	SELECT pos.kanban_node_id, json_agg(DISTINCT e.process_id ORDER BY e.process_id) AS processes
 	  FROM effective e
 	  JOIN style_claims sc ON sc.process_id = e.process_id
-	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node)
 	 WHERE e.fell_back
 	 GROUP BY pos.kanban_node_id
 ),

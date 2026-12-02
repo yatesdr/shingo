@@ -11,11 +11,6 @@ import (
 // produce_hold_limit_test.go — a strict claim's hold limit (hold_limit): the
 // most its seat sets aside off the cart, what the line's packer, conveyor or
 // accumulator holds while the cart is full or swapping.
-//
-// SPR ALN_011 2026-11-19: the limit was one pack (132). Each cart's wait made a
-// pile of 117 to 119, under it, which the next cart took on its first stroke,
-// so the count read 132 minutes after a swap and auto-reorder asked for the
-// next one at once.
 
 const holdLimit = 20
 
@@ -35,6 +30,11 @@ func limitSeat(t *testing.T, count, limit int) (eng *Engine, sink *fakeDeltaSink
 // 21st throws the whole pile of 20 away with one hold_cap row and stops the
 // seat, so the strokes after it are set aside nowhere. The next cart binds and
 // counts only its own strokes.
+//
+// Scar: at Springfield each cart's wait at a strict produce seat made a pile of
+// 117 to 119 parts that the next cart took at once, so its count read full a
+// few minutes after the swap. HoldLimit caps the pile at what the line can
+// hold.
 func TestHoldLimit_PastItThePileIsThrownAwayAndTheNextCartStartsClean(t *testing.T) {
 	t.Parallel()
 	eng, sink, processID, nodeID, styleID := limitSeat(t, strictPack, holdLimit)

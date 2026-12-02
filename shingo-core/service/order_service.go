@@ -10,16 +10,9 @@ import (
 	"shingocore/store/orders"
 )
 
-// OrderService centralizes order-facing mutations that the www/ handlers
-// used to drive directly against *store.DB. Audit logging and event
-// emission stay at the handler layer — the service owns validation +
-// the "call fleet and DB in the right order" composition.
-//
-// Stage 4 of the architecture plan introduces OrderService alongside
-// NodeService as the follow-up to BinService. Queries (GetOrder,
-// ListOrders, etc.) remain on the engine; this service is only for
-// mutations and composite flows where more than one subsystem is
-// touched.
+// OrderService centralizes the order-facing reads and mutations the www/
+// handlers need, so they do not drive *store.DB directly; it owns validation
+// and the "call fleet and DB in the right order" composition.
 type OrderService struct {
 	db    *store.DB
 	fleet fleet.Backend
@@ -38,9 +31,8 @@ func NewOrderService(db *store.DB, f fleet.Backend) *OrderService {
 
 // --- Status & vendor transitions -----------------------------------------
 
-// NO UpdateStatus HERE either: a status write goes through the lifecycle's
-// typed transitions, and the passthrough that sat here had no caller but its
-// own tests (dropped 2026-09-27).
+// No UpdateStatus here: a status write goes through the lifecycle's typed
+// transitions (dispatch.LifecycleService).
 
 // UpdateVendor records vendor-side identifiers on the order (vendor
 // order id, current vendor state, and the assigned robot id).
@@ -75,9 +67,8 @@ func (s *OrderService) SetPriority(orderID int64, priority int) (*orders.Order, 
 
 // --- Bin claims -----------------------------------------------------------
 
-// No ClaimBin delegate: a claim goes through ClaimForDispatch (reserve ->
-// claim -> confirm); the bare passthrough here had no caller but its own
-// tests (dropped 2026-09-27).
+// No ClaimBin delegate: dispatch holds a bin soft (ReserveForDispatch) and
+// claims it at dispatch (BinManifestService.ConfirmClaimTx).
 
 // ReleaseClaimForBin is the coupled rollback (clears claimed_by AND releases the
 // reservation). The manual-order rollback uses it instead of a bare claimed_by
@@ -99,8 +90,7 @@ func (s *OrderService) ReleaseReservation(orderID, binID int64) error {
 
 // --- Queries --------------------------------------------------------------
 
-// GetOrder loads an order by ID. Absorbed from engine_db_methods.go as
-// part of the www-handler service migration (PR 3a.3a).
+// GetOrder loads an order by ID.
 func (s *OrderService) GetOrder(id int64) (*orders.Order, error) {
 	return s.db.GetOrder(id)
 }
@@ -114,30 +104,26 @@ func (s *OrderService) ListOrderStations() ([]string, error) {
 	return s.db.ListOrderStations()
 }
 
-// GetOrderByUUID loads an order by its edge UUID. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.3a).
+// GetOrderByUUID loads an order by its edge UUID.
 func (s *OrderService) GetOrderByUUID(uuid string) (*orders.Order, error) {
 	return s.db.GetOrderByUUID(uuid)
 }
 
-// ListActiveOrders returns every order currently in an active (not
-// terminal) status. Absorbed from engine_db_methods.go as part of the
-// www-handler service migration (PR 3a.3a).
+// ListActiveOrders returns every order currently in an active (not terminal)
+// status.
 func (s *OrderService) ListActiveOrders() ([]*orders.Order, error) {
 	return s.db.ListActiveOrders()
 }
 
-// CountActiveOrders returns the count of non-terminal orders — the dashboard
-// "in flight" KPI (plan §3.A / §15.A). Cheaper than ListActiveOrders when
-// only the number is needed.
+// CountActiveOrders returns the count of non-terminal orders, the dashboard's
+// "in flight" KPI: cheaper than ListActiveOrders when only the number is
+// needed.
 func (s *OrderService) CountActiveOrders() (int, error) {
 	return s.db.CountActiveOrders()
 }
 
-// ListOrders returns orders filtered by status (empty string = all),
-// capped at limit rows. Absorbed from engine_db_methods.go as part of
-// the www-handler service migration (PR 3a.3a).
+// ListOrders returns orders filtered by status (empty string = all), capped at
+// limit rows.
 func (s *OrderService) ListOrders(status string, limit int) ([]*orders.Order, error) {
 	return s.db.ListOrders(status, limit)
 }
@@ -154,9 +140,8 @@ func (s *OrderService) CountOrdersFiltered(f orders.Filter) (int, error) {
 	return s.db.CountOrdersFiltered(f)
 }
 
-// ListOrderHistory returns the historical status transitions for a
-// single order. Absorbed from engine_db_methods.go as part of the
-// www-handler service migration (PR 3a.3a).
+// ListOrderHistory returns the historical status transitions for a single
+// order.
 func (s *OrderService) ListOrderHistory(orderID int64) ([]*orders.History, error) {
 	return s.db.ListOrderHistory(orderID)
 }
@@ -192,9 +177,8 @@ func (s *OrderService) LatestOrderHistoryTimes(orderIDs []int64) (map[int64]time
 	return s.db.LatestOrderHistoryTimes(orderIDs)
 }
 
-// ListChildOrders returns the sequenced child orders for a compound
-// parent order. Absorbed from engine_db_methods.go as part of the
-// www-handler service migration (PR 3a.3a).
+// ListChildOrders returns the sequenced child orders for a compound parent
+// order.
 func (s *OrderService) ListChildOrders(parentOrderID int64) ([]*orders.Order, error) {
 	return s.db.ListChildOrders(parentOrderID)
 }
@@ -206,38 +190,32 @@ func (s *OrderService) GetOrderRecovering(cancelledID int64) (*orders.Order, err
 	return s.db.GetOrderRecovering(cancelledID)
 }
 
-// ListOrdersByStation returns the most recent orders originated by a
-// specific station id, capped at limit rows. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.3b).
+// ListOrdersByStation returns the most recent orders originated by a specific
+// station id, capped at limit rows.
 func (s *OrderService) ListOrdersByStation(stationID string, limit int) ([]*orders.Order, error) {
 	return s.db.ListOrdersByStation(stationID, limit)
 }
 
-// ── PR 3a.6 additions: remaining www-reachable queries + terminals ───────
+// ── Lookups and terminals ───────────────────────────────────────────────
 
-// ListActiveBySourceRef returns active (non-terminal) orders whose
-// source_ref matches any of the supplied names. Used by the
-// node-group-shutdown flow to find orders that still reference a
-// group about to be torn down. Absorbed from engine_db_methods.go as
-// part of the Phase 3a closeout (PR 3a.6).
+// ListActiveBySourceRef returns active (non-terminal) orders whose source_ref
+// matches any of the supplied names. Used by the node-group-shutdown flow to
+// find orders that still reference a group about to be torn down.
 func (s *OrderService) ListActiveBySourceRef(names []string) ([]*orders.Order, error) {
 	return s.db.ListActiveOrdersBySourceRef(names)
 }
 
-// ListByBin returns the most recent orders that touched a single bin,
-// capped at limit rows. Absorbed from engine_db_methods.go as part of
-// the Phase 3a closeout (PR 3a.6).
+// ListByBin returns the most recent orders that touched a single bin, capped at
+// limit rows.
 func (s *OrderService) ListByBin(binID int64, limit int) ([]*orders.Order, error) {
 	return s.db.ListOrdersByBin(binID, limit)
 }
 
-// FailAtomic transitions an order to "failed" and releases every bin
-// claim in a single transaction, and the write tells the order's station
-// (store queueTellTx). It reports whether this call ended the order: a
-// failure that lost to another ending wrote nothing and tells nothing, so its
-// caller must not announce one either. Absorbed from engine_db_methods.go as
-// part of the Phase 3a closeout (PR 3a.6); the handler-layer entry point only.
+// FailAtomic transitions an order to "failed" and releases every bin claim in a
+// single transaction, and the write tells the order's station (store
+// queueTellTx). It reports whether this call ended the order: a failure that
+// lost to another ending wrote nothing and tells nothing, so its caller must
+// not announce one either. It is the handler-layer entry point only.
 func (s *OrderService) FailAtomic(orderID int64, detail string) (bool, error) {
 	return s.db.TerminalizeOrder(orderID, protocol.StatusFailed, detail)
 }

@@ -35,8 +35,9 @@
 #
 # The stack stays up afterwards, for the pages. A run owns the stack: this script
 # refuses while shingo-dev has containers running, because its first act is `down -v`.
-# KANBAN_RIG_REPLACE=1 says the running stack is yours to drop. It takes the gate lock,
-# so a gate and a run never overlap.
+# KANBAN_RIG_REPLACE=1 says the running stack is yours to drop. With GATE_LOCK=1 it takes
+# the gate lock, so it and a gate that takes the lock too never overlap; without it (the
+# default since 2026-11-29, scripts/gate-lock.sh) it takes none.
 #
 # Env: KANBAN_RIG_OUT, KANBAN_RIG_REPLACE, KANBAN_RIG_NO_BUILD=1 (reuse the images),
 #      SHINGO_BIND (default 127.0.0.1), KANBAN_RIG_P5_CANCEL_ON_ROBOT=1 (P5's CANCEL waits

@@ -1,30 +1,13 @@
-// routers.go — the two inbound dispatch tables, and the completeness
-// assertions over them.
-//
-// WHY THESE LEFT main(): the assertions were correct and fired at the worst
-// possible moment. Both were `log.Fatalf` inside main(), over routers assembled
-// inside main() and reachable from nowhere else, so a subject or envelope type
-// declared without a handler produced "Core does not start" — discovered at a
-// deploy, on a plant, with the line down, by whoever was standing there. Nothing
-// in the test suite could see it, because there was no seam to call.
-//
-// Extracted, the same checks run in a unit test in milliseconds and the failure
-// becomes a red build. THE PRINCIPLE: AN ASSERTION SHOULD FIRE AS EARLY AS IT
-// POSSIBLY CAN. A boot assertion that could have been a test assertion is the
-// same check at a much worse moment.
+// routers.go holds the two inbound dispatch tables and the completeness
+// assertions over them, out of main() so a unit test runs the same checks: a
+// subject or envelope type with no handler is a red build, not a Core that
+// will not start at a plant. An assertion should fire as early as it can.
 //
 // Both builders take their dependencies as parameters and return an error
-// instead of exiting, which is what makes them callable from a test at all —
-// they register method VALUES, so a zero-valued service is enough to build the
-// table. main() turns the error back into log.Fatalf: at boot an incomplete
-// composition root is still fatal, and it is now merely the second line of
-// defence rather than the only one.
-//
-// Ledger item B10. The generalisation B10 asked for was run: main() holds nine
-// log.Fatalf calls and exactly TWO are composition-root assertions — these. The
-// other seven (debug log, config load, DB reset/open, sim fleet backend, web
-// server bind, www.NewRouter) are environment failures that depend on a config
-// file, a database or a port, and cannot be answered by a test. They stay.
+// instead of exiting; they register method values, so a zero-valued service
+// builds the table. main() turns the error back into log.Fatalf, the second
+// line of defence. main's other log.Fatalf calls are environment failures (a
+// config file, a database, a port) that no test can answer.
 
 package main
 
@@ -44,11 +27,10 @@ import (
 // CoreDataService method and then asserts the table covers
 // protocol.CoreInboundSubjects().
 //
-// Adding a subject is a THREE-PART change — the const, the
-// CoreInboundSubjects() entry, and the RegisterSubject call here — and the
-// assertion is what makes the third part non-optional. Seam 3's demand.origin
-// is the live example: an entry in the list without a handler here used to mean
-// a Core that would not boot.
+// Adding a subject is a three-part change (the const, the
+// CoreInboundSubjects() entry, and the RegisterSubject call here), and the
+// assertion makes the third part non-optional.
+// PIN: TestSubjectRouter_CoversEveryInboundSubject
 func buildSubjectRouter(svc *messaging.CoreDataService, askServer *asks.Server) (*router.SubjectRouter, error) {
 	r := router.NewSubject()
 	router.RegisterSubject(r, protocol.SubjectEdgeRegister, svc.HandleEdgeRegister)
@@ -82,8 +64,7 @@ func buildSubjectRouter(svc *messaging.CoreDataService, askServer *asks.Server) 
 // covers protocol.AllTypes().
 //
 // The 7 order-channel Types share the inbox-dedup middleware via UseFor;
-// TypeData and the reply-channel Types pass through ungated, which matches the
-// order-channel scoping of the legacy InboxDedup decorator this replaced.
+// TypeData and the reply-channel Types pass through ungated.
 func buildProtocolRouter(
 	h *messaging.CoreHandler,
 	subjectRouter *router.SubjectRouter,

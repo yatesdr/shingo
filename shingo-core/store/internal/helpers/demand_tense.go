@@ -1,30 +1,20 @@
 package helpers
 
-// ── THE TENSE OF A DEMAND RECORD, SPELLED ONCE ──────────────────────────────
-//
-// One demand_origins row carries a demand from forecast to open to settled.
-// The tense is not stored; it is derived from the two timestamps the row
-// already has, so there is no third column that could disagree with them:
+// The tense of a demand record, spelled once. A demand_origins row carries a
+// demand from forecast to open to settled, derived from its two timestamps so
+// that no third column can disagree with them:
 //
 //	forecast   opened_at IS NULL     AND closed_at IS NULL
 //	open       opened_at IS NOT NULL AND closed_at IS NULL
 //	settled    closed_at IS NOT NULL  (with opened_at NULL: a forecast that
 //	                                   settled without its demand opening)
 //
-// "Unsettled" is forecast or open: the slot the partial unique index
-// idx_demand_origins_open_key (v59, WHERE closed_at IS NULL) allows one of per
-// episode key. The index predicate and DemandUnsettledSQL are the same text,
-// and the drift test reads both.
-//
-// Every query that decides a row's tense composes one of these; the Go twin is
-// domain.DemandTenseOf. TestDemandTense_NoQueryDecidesTenseOutsideTheHelpers
-// fails on a statement or a Go site that spells the predicate itself. Before
-// these existed, eleven statements read "open" as "not closed", which stopped
-// being true the moment a row could be a forecast.
-//
-// alias is the table alias the statement uses ("o", "d"), or "" for an
-// unaliased demand_origins. Each fragment is parenthesised so it composes
-// safely beside OR.
+// "Unsettled" is forecast or open: the one slot per episode key that the partial
+// unique index idx_demand_origins_open_key allows, and DemandUnsettledSQL is its
+// predicate's text. Every query deciding a tense composes one of these (the Go
+// twin is domain.DemandTenseOf); alias is the statement's alias, or "" for none,
+// and each fragment is parenthesised so it composes beside OR.
+// PIN: TestDemandTense_NoQueryDecidesTenseOutsideTheHelpers
 
 func demandCol(alias, col string) string {
 	if alias == "" {

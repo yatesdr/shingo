@@ -26,11 +26,11 @@ func rowFor(t *testing.T, v LoopView, node string) LoopRow {
 	return LoopRow{}
 }
 
-// TestBuildLoopView_ChipsAndBelow pins the owner's chip rule (2026-10-29): a
-// one-bin dedicated home at a UoP threshold of a pack or more refills when it
-// empties and is not read as below threshold; a threshold over what a
-// multi-bin home (a shared loader's windows) can hold is above home capacity,
-// not below either; a home under a pack with less in the loop is below.
+// TestBuildLoopView_ChipsAndBelow pins the chip rule: a one-bin dedicated
+// home at a UoP threshold of a pack or more refills when it empties and is not
+// read as below threshold; a threshold over what a multi-bin home (a shared
+// loader's windows) can hold is above home capacity, not below either; a home
+// under a pack with less in the loop is below.
 func TestBuildLoopView_ChipsAndBelow(t *testing.T) {
 	t.Parallel()
 	v := BuildLoopView(LoopInputsRead{
@@ -166,16 +166,14 @@ func TestBuildLoopView_DoubtOffHomeAndLines(t *testing.T) {
 	}
 }
 
-// TestBuildLoopView_Lines pins the Lines table's row for each role (owner,
-// correction 2, 2026-10-30): one row per claim of a running style, consume and
-// produce; time left until the bin is empty (consume) or full (produce) at the
-// node's tick rate, absent with no rate; past the threshold when a consume bin
-// is at or under its cell reorder point, or a produce bin at or over the level
-// its cell decides at (protocol.ClaimDemandLevel: the reorder point when it is
-// under the pack, else the pack) or over its pack. No bin or an empty one at a
-// consume spot, and a full one at a produce spot, is nothing left whatever the
-// rate (SPR 2026-10-30: SNF3's full bin read "?" while it waited for its swap,
-// because a full bin stops the line); no bin at a produce spot is nothing to
+// TestBuildLoopView_Lines pins the Lines table's row for each role: one row
+// per claim of a running style, consume and produce; time left until the bin
+// is empty (consume) or full (produce) at the node's tick rate, absent with no
+// rate; past the threshold when a consume bin is at or under its cell reorder
+// point, or a produce bin at or over the level its cell decides at
+// (protocol.ClaimDemandLevel) or over its pack. No bin or an empty one at a
+// consume spot, and a full one at a produce spot, is nothing left whatever
+// the rate (a full bin stops the line); no bin at a produce spot is nothing to
 // fill.
 func TestBuildLoopView_Lines(t *testing.T) {
 	t.Parallel()
@@ -278,14 +276,13 @@ func TestBuildLoopView_LineOnTheWay(t *testing.T) {
 	}
 }
 
-// TestBuildLoopView_LookRule pins the default view (owner, correction 2): a
-// position shows when its in-loop UoP is at or under its UoP threshold (a home
-// that refills when it empties: when that home is empty), its threshold is
-// above home capacity, its part's count is in doubt, or a bin is on the way; a
-// line when it is past its threshold, the bin at it is in doubt, or a bin is on
-// the way. Everything else folds. The second plant is the one
-// where nothing qualifies: every row healthy, so the page shows "All N
-// positions healthy" and never an empty table.
+// TestBuildLoopView_LookRule pins the default view: a position shows when its
+// in-loop UoP is at or under its UoP threshold (a home that refills when it
+// empties: when that home is empty), its threshold is above home capacity, its
+// part's count is in doubt, or a bin is on the way; a line when it is past its
+// threshold, the bin at it is in doubt, or a bin is on the way. Everything
+// else folds. The second plant is the one where nothing qualifies, so the page
+// shows "All N positions healthy" and never an empty table.
 func TestBuildLoopView_LookRule(t *testing.T) {
 	t.Parallel()
 	coming := binding("SMN_004", "P-COMING", loaders.LayoutDedicatedPositions, 100, 500, 1)
@@ -326,10 +323,8 @@ func TestBuildLoopView_LookRule(t *testing.T) {
 	}
 
 	// A home that refills when it empties (one bin, a threshold of a pack or
-	// more: SPR's pack+1 thresholds) shows when its home is empty, not when
-	// in-loop sits at or under its threshold, which it does whenever its one
-	// bin is all the part has (orc, 2026-10-30: 15 of SPR's 22 opened by
-	// default under the plain rule).
+	// more) shows when its home is empty, not when in-loop sits at or under its
+	// threshold, which it does whenever its one bin is all the part has.
 	refill := BuildLoopView(LoopInputsRead{
 		Bindings: []inventory.Binding{
 			binding("SMN_018", "P-HOME", loaders.LayoutDedicatedPositions, 251, 250, 1),   // its bin at home
@@ -375,11 +370,13 @@ func TestBuildLoopView_LookRule(t *testing.T) {
 	}
 }
 
-// TestBuildLoopView_SuggestionNeedsACompletedL1 pins when a row carries the
-// calculator's suggestion: only once the position has a completed threshold L1
-// cycle in the window (I9). At 03198443 it carried one whenever the part had a
-// measured rate and a lead time — SPR's SMN_020: one order queued and
-// dispatched, never completed, a 0.023 s lead and a suggestion of 1.
+// TestBuildLoopView_SuggestionNeedsACompletedL1 pins that a row carries the
+// calculator's suggestion only once the position has a completed threshold L1
+// cycle in the window.
+//
+// Scar: the suggestion appeared whenever a part had a measured rate and a
+// lead time: at Springfield one order queued and dispatched, never completed,
+// gave a 0.023 s lead and a suggestion of 1.
 func TestBuildLoopView_SuggestionNeedsACompletedL1(t *testing.T) {
 	t.Parallel()
 	none := binding("SMN_020", "P-NOCYCLE", loaders.LayoutDedicatedPositions, 100, 500, 1)

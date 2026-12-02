@@ -8,20 +8,14 @@ import (
 	"shingoedge/store"
 )
 
-// node_list_apply_feedspin_test.go — what a second node-list reply and a
+// node_list_apply_feedspin_test.go: what a second node-list reply and a
 // repeated catalog reply write on the Edge: the plant generation, the
 // EventCoreNodesUpdated count, the rows touched (total_changes) and the scene
 // held. A reply carrying the digest the Edge holds moves only the scene; one
-// with no digest (an older Core) applies whole.
-//
-// The pins were written as predictions before "perf(core,edge): node list,
-// scene and catalog sent when the digest differs, not every two minutes" and
-// each case now asserts the landed value. The `after` and `label` columns are
-// that prediction, read only by the failure messages.
-//
-// applyNodeListReply is what the SubjectNodeListResponse closure in
-// cmd/shingoedge/main.go does (TestFeedsPin_SubjectClosureSteps pins it):
-// eng.ApplyNodeList.
+// with no digest (an older Core) applies whole. The `after` and `label`
+// columns are read only by the failure messages. applyNodeListReply is what
+// the SubjectNodeListResponse closure in cmd/shingoedge/main.go does
+// (TestFeedsPin_SubjectClosureSteps): eng.ApplyNodeList.
 
 func applyNodeListReply(e *Engine, resp *protocol.NodeListResponse) {
 	e.ApplyNodeList(resp)

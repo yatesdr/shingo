@@ -1,6 +1,5 @@
-// flow_presets.go — named flows saved per process, inside the processes
-// aggregate. See domain/flow_preset.go for what a preset is and what it may
-// not carry. Store and validation only; the UI and endpoints are a later unit.
+// flow_presets.go — named flows saved per process. domain/flow_preset.go says
+// what a preset is and what it may not carry.
 
 package processes
 
@@ -67,15 +66,14 @@ func GetFlowPreset(db *sql.DB, id int64) (*FlowPreset, error) {
 	return &p, nil
 }
 
-// CreateFlowPreset validates and saves a preset as the NEXT version of its
-// name in its process — a preset is never edited in place, because claims
-// record which version they came from. Returns the new row id.
-//
-// The node universe the flow is checked against is the process's positions
-// plus EVERY member of its routing set, adopted or not (owner ruling R4):
-// `enabled` filters what operators are offered, not what a flow may name, and
-// a preset validation stricter than `flow/save` refuses to name flows the
-// press already runs. See RoutingSetNames.
+// CreateFlowPreset validates and saves a preset as the next version of its
+// name in its process, and returns the new row id: a preset is never edited in
+// place, because claims record which version they came from. The flow is
+// checked against the process's positions and every member of its routing
+// set, enabled or not (RoutingSetNames): enabled filters what operators are
+// offered, not what a flow may name, so a preset may name any flow the press
+// runs.
+// PIN: TestFlowPreset_CreateListGetArchive
 func CreateFlowPreset(db *sql.DB, in FlowPresetInput) (int64, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
@@ -113,23 +111,15 @@ func CreateFlowPreset(db *sql.DB, in FlowPresetInput) (int64, error) {
 	return res.LastInsertId()
 }
 
-// refuseNameOfAnotherShape is owner ruling F2 (2026-09-12): a repeated name is
-// a new VERSION of one recipe, never a second recipe under one name. What a
-// recipe is, for this, is its structure (domain.RecipeStructureKey, owner
-// 2026-10-22): a version may move its nodes, its routing and its groups, and
-// keeps its name; a different structure is refused.
-//
-// It compares against the name's NEWEST version. Every version this guard let
-// in shares the newest one's structure, so that is the lineage's structure;
-// a row written before the guard keyed on structure is still compared as it
-// stands. Archived rows count: archiving hides a version from the chooser and
-// leaves every member's provenance pointing at it, so the name is still
-// spoken for.
-//
-// A shape that does not parse is not a shape to compare against, and the
-// refusal would then be about a row nobody can read. That row is already
-// logged and skipped everywhere it is offered (composerPresets), so this lets
-// the new version through rather than blocking a name on a broken row.
+// refuseNameOfAnotherShape refuses a preset whose name another structure
+// holds: a repeated name is a new version of one recipe, never a second recipe
+// under one name. A recipe is its structure (domain.RecipeStructureKey): a
+// version may move its nodes, routing and groups and keep its name. It
+// compares with the name's newest version, archived or not (archiving hides a
+// version and leaves its members' provenance on it, so the name stays spoken
+// for). A stored shape that does not parse is let through: composerPresets
+// already logs and skips that row.
+// PIN: TestFlowPresets_ARepeatedNameIsAVersionOnlyOfTheSameShape
 func refuseNameOfAnotherShape(db *sql.DB, in FlowPresetInput) error {
 	var flowJSON string
 	err := db.QueryRow(`SELECT flow_json FROM flow_presets
@@ -155,20 +145,13 @@ func refuseNameOfAnotherShape(db *sql.DB, in FlowPresetInput) error {
 	return fmt.Errorf("%q %w", in.Name, domain.ErrFlowPresetNameIsAnotherShape)
 }
 
-// RenameFlowPreset renames EVERY VERSION of a preset's name in its process,
-// and changes nothing else (owner ruling R6, 2026-09-12).
-//
-// EVERY VERSION, because a name is not a property of a version. UNIQUE is per
-// (process, name, version), so renaming one row of a two-version name would
-// leave two presets that mean one shape's history — `Index Swap v1` and
-// whatever v2 was renamed to — with no way to tell from either list that they
-// are the same lineage. The id is what provenance points at and the id does
-// not move, so a member claim's source_preset_id keeps resolving to the same
-// version of the same shape under its new name.
-//
-// A name already in use by ANOTHER lineage is refused by name rather than
-// merged into it: two lineages under one name would interleave versions and a
-// v2 would mean a different shape from its own v1.
+// RenameFlowPreset renames every version of a preset's name in its process
+// and changes nothing else: UNIQUE is per (process, name, version), so
+// renaming one version would split one shape's history into two lineages no
+// list could tie together. Ids do not move, so a member claim's
+// source_preset_id keeps resolving. A name another lineage holds is refused,
+// not merged: two lineages under one name would interleave versions.
+// PIN: TestFlowPreset_RenameMovesEveryVersionAndNothingElse
 func RenameFlowPreset(db *sql.DB, id int64, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {

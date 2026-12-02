@@ -1,43 +1,25 @@
 package protocol
 
-// ephemeral.go — the live topic: short-lived, lossy messages on a Kafka topic
-// of their own (messaging.ephemeral_topic, default shingo.ephemeral), named for
-// the class of data and not for what rides it today (owner ruling, shared-map
-// brief step 8; LEAD-NOTES D1–D4).
-//
-// WHAT MAKES A MESSAGE EPHEMERAL. Its successor carries the same truth a
-// moment later, so a lost one costs nothing and a late one is worth less than
-// nothing. So it is published straight to the topic: no outbox row, no retry,
-// and every one carries an `exp` EphemeralTTL after it was stamped. A reader
-// joins no consumer group and starts at the topic's last offset, so a reader
-// that (re)starts sees only what is published after it, and it commits nothing.
-// What a reader drops — a bad signature, a message past its `exp`, one not
-// addressed to it — it drops without a log line: on this topic those are the
-// ordinary case, and a line for each would be a line every two seconds.
-//
-// WHO TOUCHES THE TOPIC. Core creates it (retention.ms and segment.ms 60 s),
-// reads its config back and corrects it, and only then names it to the Edges
-// (EdgeRegistered.EphemeralTopic, EdgeHeartbeatAck.EphemeralTopic). An Edge
-// reads and writes it only while it holds that name. The plant brokers
-// auto-create topics, so a reader that came first would bring the topic into
-// being with the broker's 7-day default; the order of the two is what stops it.
-//
-// TYPES, NOT DATA SUBJECTS, and outside AllTypes. These never ride the two
-// durable topics and never reach the Ingestor or the durable topics' routers:
-// each side reads the topic through router.ReadEphemeral (DecodeEphemeral,
-// then a router of its own holding only the types that side reads). A data
-// subject would wrap every body in {"subject","data"} (about 40 bytes on a
-// message sent every 2 s per watching station) and would put two entries in
-// the subject routers' inbound lists that those routers never dispatch. They
-// are kept out of AllTypes for the same reason: AllTypes is what both durable
-// routers must register, and the docs' type registry is built from it.
+// ephemeral.go — the live topic (messaging.ephemeral_topic): short-lived,
+// lossy messages whose successor carries the same truth a moment later. Each
+// is published straight to the topic (no outbox row, no retry) with an exp
+// EphemeralTTL after its stamp. A reader joins no consumer group, starts at
+// the last offset, commits nothing, and drops a bad, late or misaddressed
+// message without a log line (DecodeEphemeral). Core creates the topic with
+// 60 s retention and verifies it before naming it to the Edges
+// (EdgeRegistered.EphemeralTopic, EdgeHeartbeatAck.EphemeralTopic), and an
+// Edge uses it while it holds that name, so no reader brings the topic into
+// being at a broker's auto-create default retention.
 
 import (
 	"encoding/json"
 	"time"
 )
 
-// Message types on the ephemeral topic.
+// Message types on the ephemeral topic. They are types, not data subjects (a
+// subject would wrap in {"subject","data"} a body sent every 2 s per watching
+// station), and outside AllTypes, which both durable routers must register:
+// each side reads them through router.ReadEphemeral, not the Ingestor.
 const (
 	// TypeRobotWatch — Edge → Core: the Core orders this Edge's operator
 	// stations are showing a robot for (RobotWatch). Sent every
@@ -55,7 +37,7 @@ func EphemeralTypes() []string {
 }
 
 // EphemeralTTL is how long an ephemeral message is worth reading: every one
-// carries exp = its stamp + EphemeralTTL (owner ruling, 10 s).
+// carries exp = its stamp + EphemeralTTL.
 //
 // IT IS ALSO THE CLOCK SKEW A STATION TOLERATES, as the heartbeat's TTL is
 // (expiry.go): exp is stamped on the sender's clock and read on the receiver's,
@@ -77,7 +59,7 @@ const (
 // robots (engine robotRefreshLoop), and so how often a live watch is answered.
 // Every robot.positions says it (RobotPositions.IntervalMS), and so does the
 // Edge's {available} frame on a robot panel's stream, so a panel can count
-// missed positions before its first position arrives (LEAD-NOTES D13, D17).
+// missed positions before its first position arrives.
 const RobotPollInterval = 2 * time.Second
 
 // RobotWatch is one Edge's watch request (TypeRobotWatch). Core keys it on

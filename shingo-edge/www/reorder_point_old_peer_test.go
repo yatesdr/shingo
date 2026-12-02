@@ -15,14 +15,14 @@ import (
 //
 //   - An older desktop build still sends it, in a flow save's Advanced block
 //     as "reorder_point_source": the body is taken and writes the point and
-//     Auto reorder it carries. (The Replenishment page's PUT, the other
-//     sender, went with the page.)
+//     Auto reorder it carries.
 //   - An older page reading this Edge gets the reorder point and Auto reorder
 //     it draws, and nothing it needs is missing (its own defaults stand in
 //     for an absent key).
 //   - Core never had it: the claim Edge sends Core names the reorder point
 //     and no stamp, so a Core of either age reads the same message.
 func TestReorderPoint_APeerEitherSideOfTheDeployStillTalks(t *testing.T) {
+	t.Parallel()
 	f := newPress6(t)
 	cookie := f.engineer(t)
 

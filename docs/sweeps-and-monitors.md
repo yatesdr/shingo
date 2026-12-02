@@ -1,6 +1,6 @@
 # Sweeps, monitors and re-evaluation paths
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 The inventory of every recurring or event-driven thing that can cause
 replenishment to be re-evaluated, or that sweeps state on a timer. This is the
@@ -48,7 +48,7 @@ Every loop Core's `Engine.Start` starts, in the order it starts them.
 | `DriverStarter.StartDriver` | `shingo-core/fleet/fleet.go` | `Engine.Start` | set by the implementation | DriverStarter is an optional interface implemented by fleet backends whose driver goroutine must launch AFTER the engine's event handlers are wired (the sim driver, which emits FINISHED events immediately, would fire into a dead handler before wireEventHandlers). |
 | `Scanner.runPasses` | `shingo-core/fulfillment/scanner.go` | `Scanner.StartPeriodicSweep` | no ticker | runPasses is the one goroutine that runs triggered passes, one after another, until Stop. |
 | `Scanner.StartPeriodicSweep` | `shingo-core/fulfillment/scanner.go` | `Engine.Start` | 60s | StartPeriodicSweep starts the pass worker and the timer that triggers it every interval, as a safety net. |
-| `laneLivenessFloorLoop` | `shingo-core/engine/engine_background.go` | `Engine.Start` | 60s (`laneLivenessFloorInterval`) | laneLivenessFloorLoop is the lane liveness floor: the periodic pass over the two wait populations no other floor covers — gate-staged dwellers and compound legs Core has not yet handed to the fleet. |
+| `laneLivenessFloorLoop` | `shingo-core/engine/engine_background.go` | `Engine.Start` | 60s (`laneLivenessFloorInterval`) | laneLivenessFloorLoop is the lane liveness floor: the periodic pass over the two wait populations no other floor covers, gate-staged dwellers and compound legs Core has not yet handed to the fleet. |
 | `OrderTracker.Start` | `shingo-core/fleet/tracker.go` | `Engine.Start` | set by the implementation | OrderTracker tracks active vendor orders and emits status change events. |
 | `connectionHealthLoop` | `shingo-core/engine/engine_connection.go` | `Engine.Start` | 30s | connectionHealthLoop runs checkConnectionStatus every 30 seconds until the engine stops. |
 | `robotRefreshLoop` | `shingo-core/engine/engine_background.go` | `startRobotPollLoops` | 2s (`protocol.RobotPollInterval`) | robotRefreshLoop polls robot status every 2 seconds, answers each live robot watch from the poll, and emits EventRobotsUpdated only when the robot state has actually changed. |
@@ -59,8 +59,8 @@ Every loop Core's `Engine.Start` starts, in the order it starts them.
 | `mapSyncLoop` | `shingo-core/engine/engine_map_sync.go` | `Engine.Start` | 5m (`mapSyncInterval`) | mapSyncLoop evaluates both gates on a slow ticker. |
 | `runDemandReconciler` | `shingo-core/engine/demand_reconciler.go` | `startDemandReconciler` | config `demand.reconcile_interval` | runDemandReconciler runs reconcileDemandEpisodes every demand reconcile interval until the engine stops. |
 | `ReconciliationService.Loop` | `shingo-core/engine/reconciliation_service.go` | `startReconciliationLoop` | config `staging.sweep_interval`, else 5m (`config.DefaultStagingSweepInterval`) | Loop runs the reconciliation passes every interval until stopCh closes: the summary (logged when not ok), auto-confirm of stuck delivered orders (when its timeout is set), the stuck reshuffle-parent re-drive, the orphaned-reservation reap, the stranded-bin sweep and the shadow logs. |
-| `Cache.run` | `shingo-core/dispatch/eta/medians.go` | `Cache.Start` | 10m (`refreshInterval`) | run refreshes the cache every refreshInterval until stopChan closes. |
-| `ThresholdMonitor.Run` | `shingo-core/engine/threshold_monitor.go` | `Engine.Start` | once, after 3s | Run performs the startup sweep then returns. |
+| `Cache.Run` | `shingo-core/dispatch/eta/medians.go` | `Engine.Start` | 10m (`refreshInterval`) | Run refreshes the cache every refreshInterval until stopChan closes. |
+| `ThresholdMonitor.Run` | `shingo-core/engine/threshold_monitor.go` | `Engine.Start` | once, after 3s | Run waits a short grace period, performs the startup sweep, then returns; ctx cancelled ends it early. |
 | `SourceabilityMonitor.Run` | `shingo-core/engine/sourceability_monitor.go` | `Engine.Start` | 2m (`sourceabilityFullInterval`) | Run does a startup full recompute, then runs the periodic full recompute until ctx is cancelled. |
 | `KanbanKeeper.Run` | `shingo-core/engine/kanban_keeper.go` | `Engine.Start` | 30s (`keeperTickInterval`) | Run ticks until ctx is cancelled. |
 | `Poster.Run` | `shingo-core/cms/poster/poster.go` | `runCMSPoster` | `Poster.cfg.PollInterval` | Run drains until ctx is done. |
@@ -113,6 +113,55 @@ none of them will notice a problem on their own if the path is never taken.
 |---|---|---|
 | `noteUngatedDigProposal` / `UngatedDigTally` | `dispatch/ungated_dig_tripwire.go` | a dig proposed without passing the gate |
 | `refuseArrival` / `ArrivalRefusal` | `engine/arrival_guard.go` | an arrival that cannot be applied, carrying a reason and context |
+| `NoteBurialShadow` / `BurialTally` | `service/burial_shadow.go` | an order-driven arrival into a lane slot, after its commit |
+
+### The burial shadow
+
+A burial is a placement landing shallower in a lane than a bin a live order holds. The burial
+shadow reads, logs and counts burials and refuses nothing. Its two halves mean opposite things:
+
+- **Soft holds are data.** The burial guard (the burial clause of `findStoreSlot`) refuses a store
+  slot in front of a hard-claimed bin and does not look at soft holds: a soft hold is a plan, and the
+  held-bin path re-resolves a buried plan into a dig. The count sizes how often that re-plan is paid
+  for.
+- **Hard claims are a tripwire.** The guard makes such a burial impossible through the store-slot
+  selector, so an event means a placement reached a lane without consulting it; expected zero
+  (`Bypass`). Three populations are counted apart so they cannot make the tripwire read dirty: a dig
+  leg's placement, whose shuffle slots never consult the selector (`DigUncovered`); a claim created
+  after the selector looked (`Churn`); and a dig admitted past a granted mouth (`DigPastGrant`).
+
+It runs at the order-driven arrival funnels (`BinService.ApplyArrival`, and the engine for the
+multi-bin settle), after the arrival transaction commits, and returns nothing:
+
+1. Arrival is the one moment a burial is a fact; a count at the slot confirm records an intended
+   burial that a cancel, or a holder pulling its bin out first, can undo.
+2. The population is the right one: an operator's hand Move does not come through these funnels,
+   and the bin event carries no field that would tell the two apart.
+3. A bin lands once, where the slot confirm re-runs every dispatch tick.
+4. A caller has nothing to branch on, so the instrument cannot refuse a placement.
+
+The log line is the dataset: one line per buried bin, prefixed `burial-shadow`, naming
+`holder_order`. `held_for` is the hold's age at burial, a lower bound on what protecting that class
+would have cost; the full interval joins `holder_order` to `order_history`. The since-boot counters
+(`BurialTally`) are a reading aid, reset on restart, printed once per reconciliation pass.
+
+## Core — BinUpdatedEvent's two reader classes
+
+`BinUpdatedEvent`'s subscribers split by what being wrong costs them, not by what
+they read, and a new subscriber says which class it joins where it subscribes.
+
+- **Nudge** subscribers re-read authoritative state: the fulfillment scanner
+  trigger, the lane gate, the sourceability monitor, SSE and the threshold
+  monitor. A duplicate event is harmless and a miss costs latency. Each but the
+  threshold monitor has a periodic floor (the scanner's pass, the lane gate's
+  waiter sweep, the sourceability full recompute); the threshold monitor re-reads
+  on the payload's next bin event (`ThresholdMonitor.handleBinUpdated`).
+- **Record** subscribers write a fact: the audit journal and the CMS ledger
+  (`RecordMovementTransactions`). A duplicate is a false journal row or a phantom
+  transfer at the plant's inventory boundary, and a miss is a permanent hole,
+  since nothing re-derives a physical move. The event can fire more than once for
+  one move, so a record subscriber carries its own dedup: for CMS, the event's
+  `Replay` flag and the `idx_cms_txn_one_movement` unique index.
 
 ## Edge — background loops
 
@@ -130,8 +179,9 @@ Every loop Edge's `Engine.Start` starts, in the order it starts them.
 | `runDemandReconciler` | `shingo-edge/engine/demand_reconciler.go` | `startDemandReconciler` | 60s (`demandReconcileInterval`) | runDemandReconciler runs reconcileDemand every demandReconcileInterval until the engine stops. |
 | `runLinesideReporter` | `shingo-edge/engine/lineside_reporter.go` | `startLinesideReporter` | 60s (`linesideReportInterval`) | runLinesideReporter sends this Edge's lineside report every linesideReportInterval until the engine stops (reportLinesideLevels). |
 | `catidMonitor.run` | `shingo-edge/engine/plc_catid_monitor.go` | `startCatidMonitor` | 500ms (`plcPollInterval`) | run is the monitor's goroutine: a read every plcPollInterval on the process clock, each stamped with it, so every time the monitor writes (a read, a confirm, the declaration's window, a refusal, the verify deadline) is on the clock the engine stamps its rows and changeovers with. |
-| `catidMonitor.runSlotWatch` | `shingo-edge/engine/catid_slot_watch.go` | `startCatidMonitor` | 1m (`slotWatchInterval`) | runSlotWatch is the watch's goroutine: a pass a minute of the process clock until the engine stops. |
+| `catidMonitor.runSlotWatch` | `shingo-edge/engine/catid_slot_watch.go` | `startCatidMonitor` | 1m (`slotWatchInterval`) | runSlotWatch is the watch's goroutine: a pass a minute of the process clock until the engine stops, apart from the monitor's tick. |
 | `startIntentWorker` | `shingo-edge/engine/release_act.go` | `Engine.Start` | 15s (`intentFloor`) | startIntentWorker runs the worker goroutine, the 15 s floor, and the boot sweep of every node holding an intent. |
+| `runKeeperWorker` | `shingo-edge/engine/keep_staged_keeper.go` | `startKeeperWorker` | no ticker | runKeeperWorker is the keeper's worker: one drain of the marked passes per wake, until the engine stops (startKeeperWorker). |
 | `robotWatchLoop` | `shingo-edge/engine/robot_watch.go` | `startRobotWatchLoop` | 5s (`protocol.RobotWatchInterval`) | robotWatchLoop opens and closes the ephemeral link as Core names the topic, and sends robot.watch at once when the shown orders change and again each interval (every) while any are shown, until the engine stops. |
 
 <!-- /generated -->
@@ -148,3 +198,47 @@ Every loop Edge's `Engine.Start` starts, in the order it starts them.
 | `applyHoldAndReplay` | `engine/wiring_counter_delta.go` | counter delta with no bound bin | per tick |
 | `StartupReconcile` (the order reconcile alone) | `engine/reconciliation.go` | boot, Core's register request, `edge.stale`, the first ack after `feedAckGap` | per event |
 | owned-map floor (`buildAllOwned`) | `engine/owned.go` | Start, then the heartbeat's quote (`OwnedDigests`) | boot once; **5m** (`ownedFloor`): every Edge-owned family (claims, watch list, cells) read again, under their save hooks |
+
+## Edge — the idle cancel rule
+
+When a line has counted no part for its idle hour (`idle_cancel.go`), the Edge sends back the robots parked at that
+line waiting on a person, tells Core, and the positions they were parked at go off until the line counts a part
+after the stop or someone gives a go. On a running line nothing is cancelled. Core keeps no clock of its own for
+this: the Edge has the counter.
+
+- **The line's clock** is `reporting_points.last_poll_at`, the engine's clock at the last read that counted, stamped
+  before the stroke reaches the engine, so a stroke the strict-pack hold sets aside still moves it. One reporting
+  point per process (`counters.ListPolledReportingPoints`); a process with no counter is outside the rule.
+- **The hour starts** at the latest of the line's last counted part, the end of its last changeover, the position's
+  last go (a REQUEST, or turning auto-reorder on: `reorder_go_at`), and when the group parked (the latest
+  `orders.staged_at` among its legs). `orders.created_at` is never read: it is SQLite's wall clock.
+- **It stands down**, with no limit, while a changeover is open, and while the counter has not read since this Edge
+  started or has failed since (`stationHealthTracker.readSinceBoot`): a silence it cannot hear is not a stopped line.
+- **What it sends back** is a parked group, a lone order or a whole swap pair, every live leg staged at a station
+  wait this Edge authored (`parkedLeg`): never an order no robot has reached, one moving, one Core released, or a leg
+  Core made. Cancelling a leg makes Core cancel its partner, so a pair goes back only whole.
+- **Within a pass** it runs first (`reconcileDemand`) and writes the off at a group's position before it cancels, so
+  the level pass after it asks for nothing. The cancels go through `orders.Manager.AskCancel`, with
+  `protocol.CancelReasonLineIdle` and `protocol.CancelActorEdge`; the cancel never expires.
+- **A part after a stop ends an off.** The rule's own off (`domain.IsIdleOff`) ends when the line's last counted part
+  (`reporting_points.last_part_at`) passes the off's `reorder_hold_at`, read from the database, so a restart while
+  the Edge was down ends it too. An off an older Core wrote may have been written at a running line, so for that one
+  the rule remembers in memory whether the line was stopped at the last pass (`lineStops`); a go still ends it.
+- **Cost per pass:** one statement (the polled points); per line silent for its hour, one more (`ChangeoverBounds`)
+  and its live orders when no changeover is open; only for a group parked past its hour, the line's nodes and a
+  re-read under the locks. Nothing per PLC tick.
+
+## Edge — the anomaly board's staleness bounds
+
+The Edge's anomaly board (`ListAnomalies` in `shingo-edge/store/reconciliation`) flags a live order that has not
+advanced: after two hours when its `queue_code` is `waiting_for_material`, after thirty minutes otherwise. That
+mirrors Core's split (`stuckOrderAge` and `materialWaitAge` in `shingo-core/store/reconciliation`): an order
+waiting on material is waiting by definition, and a board that flags every such wait at thirty minutes trains
+people to ignore it.
+
+It keys on the code, not the cause, because the cause is Core's alone and does not cross the wire. So it is coarser
+than Core's by construction: `waiting_for_material` covers the real shortages and the fail-closed family
+(read-failed, claim-failed), which Core separates by cause, so an outage on an Edge order gets two hours of quiet
+where Core raises it at thirty minutes; Core's board is the one to read for that. The node-group resolver's two
+causes land on the same answer on both boards: the long bound under `waiting_for_material`, the short one under
+`waiting_for_slot`. Pinned by `TestListAnomalies_MaterialWaitGetsTheLongerBound`.

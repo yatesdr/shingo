@@ -1,4 +1,4 @@
-// Overview Section D — Plant footprint (plan §15.D). The "how much has shingo
+// Overview Section D — Plant footprint. The "how much has shingo
 // taken over" exec narrative: cells/bins under management with growth
 // sparklines, plus a combined daily loaded/unloaded velocity chart. Data:
 // /api/footprint (plant-wide; ignores the station/robot filters).
@@ -17,7 +17,7 @@ export function createFootprintSection(store) {
         installChartThemeHook();
         const body = document.getElementById('ops-footprint-body');
         if (!body) return;
-        // P8b: Bins managed is the hero (full/empty as its subtitle); Lines and
+        // Bins managed is the hero (full/empty as its subtitle); Lines and
         // Processes demote to the supporting row.
         body.innerHTML = h`
             <div class="ov-hero">
@@ -52,11 +52,11 @@ export function createFootprintSection(store) {
 
     function render(fp) {
         if (!fp) return;
-        setText('fp-cells', fp.cells_managed); // edge/line registrations (Q-034: not physical cells yet)
+        setText('fp-cells', fp.cells_managed); // edge/line registrations, not physical cells
         setText('fp-processes', fp.processes_managed);
         setText('fp-bins', fp.bins_managed); // total stays the headline
         setText('fp-bins-split', binSplitText(fp));
-        spark('fp-cells-spark', fp.cells_spark, 'var(--viz-teal)'); // P19: palette sparkline (teal)
+        spark('fp-cells-spark', fp.cells_spark, 'var(--viz-teal)'); // a palette sparkline (teal)
         renderBinsChart(fp.bins_series || []);
         renderChart(fp.load_series || []);
     }
@@ -81,8 +81,8 @@ export function createFootprintSection(store) {
             data: {
                 labels,
                 datasets: [
-                    { label: 'Full', data: series.map((b) => b.full), borderColor: c.vizTeal, backgroundColor: withAlpha(c.vizTeal, 0.4), fill: true, stack: 'bins' }, // P19: teal
-                    { label: 'Empty', data: series.map((b) => b.empty), borderColor: c.vizIndigo, backgroundColor: withAlpha(c.vizIndigo, 0.28), fill: true, stack: 'bins' }, // P19: indigo
+                    { label: 'Full', data: series.map((b) => b.full), borderColor: c.vizTeal, backgroundColor: withAlpha(c.vizTeal, 0.4), fill: true, stack: 'bins' }, // teal
+                    { label: 'Empty', data: series.map((b) => b.empty), borderColor: c.vizIndigo, backgroundColor: withAlpha(c.vizIndigo, 0.28), fill: true, stack: 'bins' }, // indigo
                 ],
             },
             options: { scales: { y: { min: 0, stacked: true, ticks: { precision: 0 } } }, plugins: { legend: { display: true, labels: { color: c.text, boxWidth: 12 } } } },
@@ -105,8 +105,8 @@ export function createFootprintSection(store) {
             data: {
                 labels,
                 datasets: [
-                    { label: 'Loaded', data: series.map((b) => b.loaded), borderColor: c.vizTeal, backgroundColor: c.vizTeal, fill: false }, // P19: teal
-                    { label: 'Unloaded', data: series.map((b) => b.unloaded), borderColor: c.vizIndigo, backgroundColor: c.vizIndigo, fill: false }, // P19: indigo
+                    { label: 'Loaded', data: series.map((b) => b.loaded), borderColor: c.vizTeal, backgroundColor: c.vizTeal, fill: false }, // teal
+                    { label: 'Unloaded', data: series.map((b) => b.unloaded), borderColor: c.vizIndigo, backgroundColor: c.vizIndigo, fill: false }, // indigo
                 ],
             },
             options: { scales: { y: { min: 0, ticks: { precision: 0 } } }, plugins: { legend: { display: true, labels: { color: c.text, boxWidth: 12 } } } },
@@ -122,7 +122,7 @@ function spark(id, data, color) {
     el.textContent = '';
     if (Array.isArray(data) && data.length >= 2) el.appendChild(Sparkline(data, { color, width: 160, height: 18 }));
 }
-// binSplitText renders the current full/empty split (Q-032) under the Bins-
+// binSplitText renders the current full/empty split under the Bins-
 // managed headline. full = uop_remaining > 0; full + empty = total.
 function binSplitText(fp) {
     return (fp.bins_full || 0) + ' full · ' + (fp.bins_empty || 0) + ' empty';

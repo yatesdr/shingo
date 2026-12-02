@@ -15,29 +15,18 @@ import (
 // is scoring, so a longer horizon would buy storage and no answer.
 const TTERetention = 45 * 24 * time.Hour
 
-// maxSampleParams keeps one INSERT inside Postgres' 65535-parameter ceiling.
-// Ten placeholders per row, chunked well under it — a plant does not come
-// close, but the failure if it ever did would be a whole pass's samples lost to
-// a driver error on a path whose whole job is to be unobtrusive.
+// maxSampleParams keeps one INSERT inside Postgres' 65535-parameter ceiling:
+// ten placeholders per row, chunked well under it, so no pass loses its samples
+// to a driver error.
 const sampleChunkRows = 1000
 
 // RecordTTESamples writes one pass's time-to-empty projections and ages out the
-// ones past retention.
-//
-// ONE MULTI-ROW INSERT AND ONE DELETE, per full pass — the two-minute cadence
-// that already exists. Not per claim, and not on the 300 ms debounced path:
-// see the call site in recomputeAll for why the debounce must stay clean.
-//
-// computed_at is POSTGRES' now(), not a Go timestamp, so every row of a pass
-// shares one instant and "the samples from that pass" is expressible without a
-// tolerance. It also keeps the sample clock and the demand_origins.opened_at
-// clock the score compares it against on the same server — a workstation whose
-// clock is hours out (this estate has one) would otherwise produce error
-// figures that are really clock skew.
-//
-// BEST-EFFORT BY CONTRACT. The caller logs and continues: losing a history row
-// must not stop the monitor telling Edge what it can source. Same rule
-// persistChanges already follows.
+// ones past retention: one multi-row INSERT and the prunes per full pass, not
+// per claim and not on the debounced path. computed_at is Postgres' now(), so
+// a pass's rows share one instant and the sample clock is the server
+// demand_origins.opened_at is stamped on: a host clock hours out would turn
+// the score's errors into clock skew. Best-effort: the caller logs and
+// continues, so a lost history row does not stop the verdicts.
 func RecordTTESamples(db *sql.DB, samples []TTESample, retain time.Duration) error {
 	if err := insertTTESamples(db, samples); err != nil {
 		return err
@@ -111,9 +100,9 @@ func pruneTTESamples(db *sql.DB, retain time.Duration) error {
 		`DELETE FROM tte_samples WHERE computed_at < NOW() - make_interval(secs => $1)`, secs); err != nil {
 		return fmt.Errorf("sourceability: prune tte samples: %w", err)
 	}
-	// The drain ledger rides the same sweep (v120): the rate window is 30
-	// minutes and 45 days is forensic slack, same as the samples. One more
-	// bounded DELETE per pass, not a second timer to configure and watch.
+	// The drain ledger rides the same sweep: the rate window is 30 minutes and
+	// the retention is forensic slack, as for the samples. One more bounded
+	// DELETE per pass, not a second timer.
 	if _, err := db.Exec(
 		`DELETE FROM lineside_drain_ledger WHERE applied_at < NOW() - make_interval(secs => $1)`, secs); err != nil {
 		return fmt.Errorf("sourceability: prune lineside drain ledger: %w", err)

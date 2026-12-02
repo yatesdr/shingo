@@ -65,9 +65,7 @@ func TestSaveAndLoad_Roundtrip(t *testing.T) {
 	testutil.MustNoErr(t, orig.Save(path), "Save")
 
 	loaded, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Load")
 	if loaded == nil {
 		t.Fatal("Load returned nil config")
 	}
@@ -89,9 +87,7 @@ func TestSaveAndLoad_Roundtrip(t *testing.T) {
 	// map. yaml.v3 is the marshaller the package itself uses, so this
 	// guards against corruption sneaking past the Load path.
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReadFile")
 	var bare map[string]any
 	testutil.MustNoErr(t, yaml.Unmarshal(raw, &bare), "written file is not valid YAML")
 	if _, ok := bare["web"]; !ok {
@@ -101,19 +97,10 @@ func TestSaveAndLoad_Roundtrip(t *testing.T) {
 
 func TestLoad_MissingFile_Behaviour(t *testing.T) {
 	t.Parallel()
-	// Note on intent: the implementation deliberately returns
-	// (Defaults(), nil) when the config file does not exist —
-	// see config.Load. The user-facing test brief asked for a
-	// "non-nil error" assertion; we instead assert the documented
-	// behaviour and leave a TODO so a future contributor doesn't
-	// "fix" the test the wrong way.
-	//
-	// TODO(reviewer): if Load is intended to error on missing files,
-	// the os.IsNotExist branch in config.Load is the suspected bug.
+	// Load returns (Defaults(), nil) for a missing file, as its doc says; an
+	// error here would mean the os.IsNotExist branch changed.
 	cfg, err := Load("/definitely/does/not/exist/shingocore.yaml")
-	if err != nil {
-		t.Fatalf("Load nonexistent path: unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Load nonexistent path: unexpected error")
 	if cfg == nil {
 		t.Fatal("Load nonexistent path: returned nil cfg, want Defaults()")
 	}

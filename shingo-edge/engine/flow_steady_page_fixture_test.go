@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -36,24 +37,18 @@ type steadyPageEntry struct {
 
 // TestSteady_PageHarnessFixture writes the steady state the Processes page's
 // harness serves for flow/preview?steps=1 (process-setup-harness/pins.js), so
-// the page's work-list pins draw the builders' own legs and the harness holds
-// no step of its own.
-//
-// Each of the harness fixture's stored claims is drafted as the page sends it
-// unedited (domain.Collapse, then the preview's own draftFlow path: Expand and
-// MaterializeClaim over the claim as prior) and, on an index press, once more
-// per Next carrier (the cell's Advanced, as the page sends it once Next
-// carrier is set); a 2-Robot Swap and a Sequential A/B once more with its
-// destination cleared, a swap not complete, with the validator's findings on
-// it. The harness serves an entry only for a cell that matches it field for
-// field, its findings with it; any other draft gets no steady state and no
+// the page's work-list pins draw the builders' own legs. Each stored claim of
+// the harness fixture is drafted as the page sends it unedited
+// (domain.Collapse, then draftFlow: Expand and MaterializeClaim over the claim
+// as prior) and, on an index press, once more per Next carrier; a 2-Robot Swap
+// and a Sequential A/B once more with its destination cleared, with the
+// validator's findings. The harness serves an entry only for a cell that
+// matches it field for field; any other draft gets no steady state and no
 // finding.
 func TestSteady_PageHarnessFixture(t *testing.T) {
 	dir := filepath.Join("..", "www", "testdata", "process-setup-harness")
 	raw, err := os.ReadFile(filepath.Join(dir, "fixture.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var fx struct {
 		Composer struct {
 			Styles []struct {
@@ -62,9 +57,7 @@ func TestSteady_PageHarnessFixture(t *testing.T) {
 			} `json:"styles"`
 		} `json:"composer"`
 	}
-	if err := json.Unmarshal(raw, &fx); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &fx), "")
 	var out []steadyPageEntry
 	add := func(styleID int64, prior processes.NodeClaim, cell domain.FlowCell, r protocol.RefillBy, incomplete bool) {
 		if r != "" {
@@ -106,15 +99,11 @@ func TestSteady_PageHarnessFixture(t *testing.T) {
 		t.Fatal("the harness fixture has no stored claims")
 	}
 	got, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got = append(got, '\n')
 	path := filepath.Join(dir, "steady.json")
 	if *updateSteadyPageFixture {
-		if err := os.WriteFile(path, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(path, got, 0o644), "")
 		return
 	}
 	want, err := os.ReadFile(path)

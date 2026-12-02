@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // The board's window parameters — the 24h fix and the from/to range.
@@ -32,9 +34,7 @@ func getBoard(t *testing.T, h *Handlers, query string) (*httptest.ResponseRecord
 	var body struct {
 		Window map[string]any `json:"window"`
 	}
-	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-		t.Fatalf("decode board payload: %v", err)
-	}
+	testutil.MustNoErr(t, json.NewDecoder(rec.Body).Decode(&body), "decode board payload")
 	return rec, body.Window
 }
 

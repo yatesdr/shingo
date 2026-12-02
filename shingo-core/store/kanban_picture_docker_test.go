@@ -160,7 +160,7 @@ func TestKanbanPicture_Cover(t *testing.T) {
 		r.wantCover("distinct", map[string]int{"PIC-SMALL": 4})
 	})
 
-	t.Run("the paired and second nodes of a claim connect it", func(t *testing.T) {
+	t.Run("the paired node of a claim connects it", func(t *testing.T) {
 		r := newPictureRig(t)
 		r.part("P-SMALL", "PIC-SMALL")
 		outside := &nodes.Node{Name: "PIC-OUTSIDE", Enabled: true}
@@ -169,8 +169,8 @@ func TestKanbanPicture_Cover(t *testing.T) {
 			[]plantclaims.StyleRow{{ProcessID: "PRESS", StyleID: "S", ConfigGen: 1, IsActive: true}},
 			[]plantclaims.ClaimRow{{ProcessID: "PRESS", StyleID: "S", CoreNodeName: "PIC-OUTSIDE",
 				Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapMode("press_index"), PayloadCode: "P-SMALL",
-				SecondPairedCoreNode: "PIC-SECOND"}}, 0), "mirror")
-		r.wantCover("second paired", map[string]int{"PIC-SMALL": 1})
+				PairedCoreNode: "PIC-SECOND"}}, 0), "mirror")
+		r.wantCover("paired", map[string]int{"PIC-SMALL": 1})
 	})
 
 	t.Run("a process on no supported node does not count", func(t *testing.T) {

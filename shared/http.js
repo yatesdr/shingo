@@ -1,8 +1,7 @@
-// http.js — the one HTTP door (style guide §17, "The HTTP door"). It never
-// throws: every call resolves to
+// http.js is the one HTTP door; docs/ui-style-guide/17-javascript-primitives.md
+// ("The HTTP door") states its rules. It never throws: every call resolves to
 //
 //   { ok, status, body, error, fieldErrors }
-//
 //   ok           the answer was a 2xx, and not a lapsed session's login page
 //   status       the HTTP status; 0 when nothing answered (no connection, a
 //                timeout); 401 for a lapsed session however the server said it
@@ -16,30 +15,21 @@
 //   fieldErrors  {field: message}: Core's configRefusal `errors`, or a
 //                `field_errors` list of {field, message}; {} when none
 //
-// and, only when the caller's own signal aborted it, aborted: true; and, when
-// the door put the failure on the notice itself, shown: true.
-//
-// A FAILURE IS SHOWN ONCE, HERE. The door puts the error on the notice, so a
-// page never has a write that fails with nothing on screen. A caller that
-// draws the error itself, beside the field it is about, passes
-// {notice: false} for that call. A 401 is the exception: it always goes on
-// the notice, which alone carries the Sign in link, and the answer says
-// shown: true, so the caller draws nothing more for it.
-//
-// A LAPSED SESSION IS NOT A SUCCESS (ruling 3). The Edge's admin routes answer
-// an expired session with a 303 to /login, fetch follows it, and the page used
-// to read the login page's 200 as "saved". A redirect that lands on the login
-// path, or HTML where JSON was asked for, is {ok:false, status:401, error:
-// 'Signed out'}, and the notice offers the sign-in link back to this page.
-//
-// EVERY REQUEST HAS A DEADLINE: REQUEST_TIMEOUT_MS, the operator station's
-// POST_TIMEOUT_MS (operator-util.js), set well above the slowest legitimate
-// answer so it only ends one that is not coming. It is the request's own
-// AbortController and its own timer, cleared when the answer is read: nothing
-// outlives the request.
+// plus aborted: true when the caller's own signal aborted it, and shown: true
+// when the door put the failure on the notice. The door shows a failure once,
+// itself, unless the caller passes {notice: false}; a 401 goes on the notice
+// regardless, since only the notice carries Sign in. A lapsed session (a 401,
+// a redirect that lands on /login, HTML where JSON was asked) is {ok: false,
+// status: 401, error: 'Signed out'}.
+// PIN: TestSharedComponentSpecs (testdata/components/http.test.js)
 
 import { toast } from '/static/shared/notice.js';
 
+// REQUEST_TIMEOUT_MS is every request's deadline unless opts.timeout sets
+// another: the operator station's own (operator-util.js POST_TIMEOUT_MS),
+// well above the slowest legitimate answer, so it ends only one that is not
+// coming. Each request has its own AbortController and timer, cleared when the
+// answer is read.
 export const REQUEST_TIMEOUT_MS = 30000;
 const LOGIN_PATH = '/login';
 const SIGNED_OUT = 'Signed out';
@@ -85,8 +75,8 @@ export async function send(method, url, body, opts) {
         if (caller) caller.removeEventListener('abort', pass);
     }
     // A 401 goes on the notice whatever the caller asked: only the notice
-    // carries the Sign in link (the wave C ruling), so a page that draws its
-    // refusals in place draws nothing more for a shown answer.
+    // carries the Sign in link, so a page that draws its refusals in place
+    // draws nothing more for a shown answer.
     if (!out.ok && !out.aborted && (o.notice !== false || out.status === 401)) {
         say(out);
         out.shown = true;
@@ -94,9 +84,8 @@ export async function send(method, url, body, opts) {
     return out;
 }
 
-// http is the door by verb. A write given no body sends {}, as Core's apiPost
-// and utils.js's api.post do, for a handler that decodes one; null sends none
-// (send's own rule), as the Processes page's postJSON did.
+// http is the door by verb. A write given no body sends {}, for a handler
+// that decodes one; null sends none (send's own rule).
 export const http = {
     get: (url, opts) => send('GET', url, undefined, opts),
     post: (url, body, opts) => send('POST', url, body === undefined ? {} : body, opts),
@@ -109,8 +98,8 @@ export const http = {
 // uses: a 4xx/5xx partial (htmx:responseError), no answer (htmx:sendError) and
 // htmx's own timeout (htmx:timeout). It listens on root (default
 // document.body), the events bubble to it, and returns the function that
-// takes the listeners off. Nothing calls it yet: wave C installs it on the
-// Edge admin pages that load htmx.
+// takes the listeners off. The Edge admin hub (shingoedge.js) installs it at
+// load; importing the door installs nothing.
 export function hookHtmxErrors(root) {
     const target = root || document.body;
     const onResponse = (ev) => {

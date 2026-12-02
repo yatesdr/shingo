@@ -1,6 +1,6 @@
 ## Dialog UX — confirmation, prompt, toast
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 ### Never use native dialogs
 

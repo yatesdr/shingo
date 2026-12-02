@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store/plantclaims"
@@ -50,21 +51,15 @@ func TestHandlePlantClaims_MirrorRebuildAfterWipe(t *testing.T) {
 
 	// Sanity: dirty index reflects both processes before the wipe.
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index before wipe: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index before wipe")
 	if got := payloadTargets(idx, "BIN-A"); !reflect.DeepEqual(got, []string{"SNF2|A"}) {
 		t.Fatalf("dirty index BIN-A before wipe = %v, want [SNF2|A]", got)
 	}
 
 	// Wipe the mirror — a late-joining Core starts empty.
-	if err := db.WipePlantClaims(); err != nil {
-		t.Fatalf("wipe: %v", err)
-	}
+	testutil.MustNoErr(t, db.WipePlantClaims(), "wipe")
 	idx, err = plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index after wipe: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index after wipe")
 	if len(idx) != 0 {
 		t.Fatalf("dirty index after wipe = %v, want empty", idx)
 	}
@@ -83,9 +78,7 @@ func TestHandlePlantClaims_MirrorRebuildAfterWipe(t *testing.T) {
 	)
 
 	idx, err = plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index after rebuild: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index after rebuild")
 	// BIN-A → SNF2|A ; BIN-B → SNF2|B ; BIN-C and BIN-D → SNF3|X (allowed-set match).
 	for payload, want := range map[string]string{
 		"BIN-A": "SNF2|A", "BIN-B": "SNF2|B", "BIN-C": "SNF3|X", "BIN-D": "SNF3|X",
@@ -115,9 +108,7 @@ func TestHandlePlantClaims_PerProcessReplaceIsAuthoritative(t *testing.T) {
 	}))
 
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index")
 	if got := payloadTargets(idx, "BIN-B"); len(got) != 0 {
 		t.Errorf("BIN-B after style B removed = %v, want empty (process replace must drop it)", got)
 	}
@@ -143,9 +134,7 @@ func TestHandlePlantClaims_StaleSnapshotIgnored(t *testing.T) {
 	}))
 
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index")
 	if _, stale := idx["OLD"]; stale {
 		t.Errorf("stale snapshot (config_gen 3) was applied over newer (5); mirror has OLD")
 	}
@@ -168,17 +157,14 @@ func TestHandlePlantClaims_EmptyProcessClearsMirror(t *testing.T) {
 	svc.HandlePlantClaims(nil, plantClaimsReport("SNF2", 2, nil))
 
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index")
 	if len(idx) != 0 {
 		t.Errorf("dirty index after empty process publish = %v, want empty", idx)
 	}
 }
 
-// TestPlantClaimsMirror_MigrationTablesExist pins the migration created both
-// mirror tables (the "migrations up" gate). A clean template DB must have them
-// after the migration stack runs.
+// TestPlantClaimsMirror_MigrationTablesExist pins that a fresh database has both
+// mirror tables.
 func TestPlantClaimsMirror_MigrationTablesExist(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -195,10 +181,9 @@ func TestPlantClaimsMirror_MigrationTablesExist(t *testing.T) {
 	}
 }
 
-// TestPlantClaimsMirror_MigrationIdempotent pins the "migrations down/up" gate:
-// dropping both tables and re-running ReplaceProcess (the migration's CREATE
-// TABLE IF NOT EXISTS re-creates them on the next migrate) restores the mirror.
-// This models the down-then-up cycle: the cache is rebuildable from the feed.
+// TestPlantClaimsMirror_MigrationIdempotent pins that the mirror is rebuildable
+// from the feed: with both tables dropped and re-created in their baseline
+// shape (reseedMirrorTables), re-applying the snapshot restores it.
 func TestPlantClaimsMirror_MigrationIdempotent(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -216,9 +201,7 @@ func TestPlantClaimsMirror_MigrationIdempotent(t *testing.T) {
 		}
 	}
 	// Recreate them in their migrated shape, as a re-migrate would.
-	if err := reseedMirrorTables(db.DB); err != nil {
-		t.Fatalf("re-create mirror tables: %v", err)
-	}
+	testutil.MustNoErr(t, reseedMirrorTables(db.DB), "re-create mirror tables")
 
 	// "Up" again: re-apply the snapshot.
 	svc.HandlePlantClaims(nil, plantClaimsReport("SNF2", 1, []styleSpec{
@@ -226,9 +209,7 @@ func TestPlantClaimsMirror_MigrationIdempotent(t *testing.T) {
 	}))
 
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index after reseed: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index after reseed")
 	if got := payloadTargets(idx, "BIN-A"); !reflect.DeepEqual(got, []string{"SNF2|A"}) {
 		t.Errorf("BIN-A after down/up cycle = %v, want [SNF2|A]", got)
 	}
@@ -247,7 +228,6 @@ type claimSpec struct {
 	inbound  string
 	outbound string
 	paired   string
-	second   string
 }
 
 type styleSpec struct {
@@ -269,17 +249,16 @@ func plantClaimsReport(process string, configGen int64, styles []styleSpec) *pro
 				swap = protocol.SwapModeSingleRobot
 			}
 			ws.Claims = append(ws.Claims, protocol.PlantClaim{
-				CoreNodeName:         c.node,
-				Role:                 role,
-				SwapMode:             swap,
-				PayloadCode:          c.payload,
-				AllowedPayloadCodes:  c.allowed,
-				UOPCapacity:          c.cap,
-				ReorderPoint:         c.reorder,
-				InboundSource:        c.inbound,
-				OutboundDestination:  c.outbound,
-				PairedCoreNode:       c.paired,
-				SecondPairedCoreNode: c.second,
+				CoreNodeName:        c.node,
+				Role:                role,
+				SwapMode:            swap,
+				PayloadCode:         c.payload,
+				AllowedPayloadCodes: c.allowed,
+				UOPCapacity:         c.cap,
+				ReorderPoint:        c.reorder,
+				InboundSource:       c.inbound,
+				OutboundDestination: c.outbound,
+				PairedCoreNode:      c.paired,
 			})
 		}
 		out.Styles = append(out.Styles, ws)
@@ -299,17 +278,16 @@ func payloadTargets(idx map[string][]plantclaims.ProcessKey, payload string) []s
 	return out
 }
 
-// snapshotPath is the committed pg_dump of the fully migrated schema,
-// relative to this package. internal/schemadump's TestSchemaSnapshotIsCurrent
+// baselinePath is the committed pg_dump of the fully migrated schema,
+// relative to this package. internal/schemadump's TestBaselineIsCurrent
 // keeps it equal to what the migrations produce.
-const snapshotPath = "../store/schema/schema.snapshot.sql"
+const baselinePath = "../store/schema/baseline.sql"
 
 // reseedMirrorTables recreates the two mirror tables, with their constraints
-// and indexes, from the schema snapshot — the migrated shape, whatever
-// migrations have since added to it. Hand-written DDL here fell a column
-// behind once (v133's containment_destination), and ReplaceProcess's INSERT
-// then failed inside a transaction HandlePlantClaims only logs, which reads
-// as an empty mirror rather than a schema error.
+// and indexes, from the baseline: the migrated shape, whatever migrations have
+// since added to it. Hand-written DDL here falls a column behind, and
+// ReplaceProcess's INSERT then fails inside a transaction HandlePlantClaims
+// only logs, which reads as an empty mirror rather than a schema error.
 func reseedMirrorTables(db *sql.DB) error {
 	stmts, err := snapshotStatementsFor("process_styles", "style_claims")
 	if err != nil {
@@ -323,13 +301,13 @@ func reseedMirrorTables(db *sql.DB) error {
 	return nil
 }
 
-// snapshotStatementsFor returns the snapshot's CREATE TABLE, ALTER TABLE ONLY
+// snapshotStatementsFor returns the baseline's CREATE TABLE, ALTER TABLE ONLY
 // (constraints) and CREATE [UNIQUE] INDEX statements for the named tables, in
 // file order. pg_dump ends every statement with ";" at the end of a line, so
 // splitting there yields whole statements. A table with no CREATE TABLE in the
-// snapshot is an error, not an empty result.
+// baseline is an error, not an empty result.
 func snapshotStatementsFor(tables ...string) ([]string, error) {
-	b, err := os.ReadFile(snapshotPath)
+	b, err := os.ReadFile(baselinePath)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +331,7 @@ func snapshotStatementsFor(tables ...string) ([]string, error) {
 	}
 	for _, t := range tables {
 		if !created[t] {
-			return nil, fmt.Errorf("%s: no CREATE TABLE public.%s", snapshotPath, t)
+			return nil, fmt.Errorf("%s: no CREATE TABLE public.%s", baselinePath, t)
 		}
 	}
 	return out, nil
@@ -361,9 +339,8 @@ func snapshotStatementsFor(tables ...string) ([]string, error) {
 
 // TestHandlePlantClaims_MirrorsTheRunningStyle pins the running-style signal end
 // to end: Edge marks one style active on the feed, Core persists it, and the
-// sourcing read returns it. Core had no notion of a running style before this —
-// the feed carried a process's styles and claims but no active flag, so the
-// sourcing page could only say what a process COULD change over to.
+// sourcing read returns it, so the sourcing page can say what a process runs,
+// not only what it could change over to.
 func TestHandlePlantClaims_MirrorsTheRunningStyle(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -376,9 +353,7 @@ func TestHandlePlantClaims_MirrorsTheRunningStyle(t *testing.T) {
 	}))
 
 	active, err := sourceability.ActiveStyles(db.DB)
-	if err != nil {
-		t.Fatalf("ActiveStyles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ActiveStyles")
 	if got := active["SNF2"]; got != "SYN-PART11E.95" {
 		t.Fatalf("running style = %q, want SYN-PART11E.95", got)
 	}
@@ -402,9 +377,7 @@ func TestHandlePlantClaims_NoActiveStyleIsNotGuessed(t *testing.T) {
 	}))
 
 	active, err := sourceability.ActiveStyles(db.DB)
-	if err != nil {
-		t.Fatalf("ActiveStyles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ActiveStyles")
 	if got, ok := active["P47"]; ok {
 		t.Fatalf("running style = %q, want absent — no style was marked active", got)
 	}
@@ -432,9 +405,7 @@ func TestHandlePlantClaims_ActiveStyleFollowsAChangeover(t *testing.T) {
 	svc.HandlePlantClaims(nil, plantClaimsReport("SNF4", 2, after))
 
 	active, err := sourceability.ActiveStyles(db.DB)
-	if err != nil {
-		t.Fatalf("ActiveStyles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ActiveStyles")
 	if got := active["SNF4"]; got != "B" {
 		t.Fatalf("running style after changeover = %q, want B", got)
 	}
@@ -442,25 +413,25 @@ func TestHandlePlantClaims_ActiveStyleFollowsAChangeover(t *testing.T) {
 
 // ── THE CLAIM'S LEGS IN THE MIRROR ────────────────────────────────────────
 
-// legsOf reads one claim's four leg columns straight out of style_claims.
+// legsOf reads one claim's three leg columns straight out of style_claims.
 // Deliberately a raw query and not a store reader: no store reader projects
 // these columns, and adding one to make this test shorter would be the test
 // inventing the very coupling the sourceability guard exists to prevent.
-func legsOf(t *testing.T, db *sql.DB, process, style, node string) [4]string {
+func legsOf(t *testing.T, db *sql.DB, process, style, node string) [3]string {
 	t.Helper()
-	var legs [4]string
+	var legs [3]string
 	if err := db.QueryRow(
-		`SELECT inbound_source, outbound_destination, paired_core_node, second_paired_core_node
+		`SELECT inbound_source, outbound_destination, paired_core_node
 		   FROM style_claims WHERE process_id = $1 AND style_id = $2 AND core_node_name = $3`,
 		process, style, node,
-	).Scan(&legs[0], &legs[1], &legs[2], &legs[3]); err != nil {
+	).Scan(&legs[0], &legs[1], &legs[2]); err != nil {
 		t.Fatalf("read legs for %s|%s|%s: %v", process, style, node, err)
 	}
 	return legs
 }
 
 // TestHandlePlantClaims_MirrorsTheClaimLegs pins the lane end to end on Core's
-// side: the four node names a claim reports arrive in style_claims exactly as
+// side: the three node names a claim reports arrive in style_claims exactly as
 // sent. Without them Core's mirror holds a set of nodes and no edges between
 // them, which is a list and not a loop — the demand loop compiler has nothing
 // to read.
@@ -473,11 +444,11 @@ func TestHandlePlantClaims_MirrorsTheClaimLegs(t *testing.T) {
 		{name: "A", claims: []claimSpec{{
 			node: "PLN_002", payload: "BIN-A", allowed: []string{"BIN-A"},
 			inbound: "SMN_SYN_A", outbound: "SMN_SYN_B",
-			paired: "PLN_003", second: "PLN_004",
+			paired: "PLN_003",
 		}}},
 	}))
 
-	want := [4]string{"SMN_SYN_A", "SMN_SYN_B", "PLN_003", "PLN_004"}
+	want := [3]string{"SMN_SYN_A", "SMN_SYN_B", "PLN_003"}
 	if got := legsOf(t, db.DB, "SNF7", "A", "PLN_002"); got != want {
 		t.Errorf("mirrored legs = %v, want %v", got, want)
 	}
@@ -504,14 +475,12 @@ func TestHandlePlantClaims_AnOlderEdgeLandsBlankLegs(t *testing.T) {
 		{name: "A", claims: []claimSpec{{node: "PLN_002", payload: "BIN-A", allowed: []string{"BIN-A"}}}},
 	}))
 
-	if got := legsOf(t, db.DB, "SNF8", "A", "PLN_002"); got != [4]string{} {
-		t.Errorf("legs from an older Edge = %v, want four blanks", got)
+	if got := legsOf(t, db.DB, "SNF8", "A", "PLN_002"); got != [3]string{} {
+		t.Errorf("legs from an older Edge = %v, want three blanks", got)
 	}
 	// And the rest of the mirror is untouched by their absence.
 	idx, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index")
 	if got := payloadTargets(idx, "BIN-A"); !reflect.DeepEqual(got, []string{"SNF8|A"}) {
 		t.Errorf("dirty index BIN-A = %v, want [SNF8|A] — blank legs must not disturb sourceability", got)
 	}
@@ -539,15 +508,11 @@ func TestHandlePlantClaims_LegsDoNotDirtyTheRecompute(t *testing.T) {
 
 	svc.HandlePlantClaims(nil, withLegs(1, "SMN_SYN_A"))
 	before, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index before: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index before")
 
 	svc.HandlePlantClaims(nil, withLegs(2, "SMN_SYN_C"))
 	after, err := plantClaimsDirtyIndex(db.DB)
-	if err != nil {
-		t.Fatalf("dirty index after: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dirty index after")
 
 	if !reflect.DeepEqual(before, after) {
 		t.Errorf("moving a leg changed the dirty index:\n before: %v\n after:  %v", before, after)
@@ -560,10 +525,10 @@ func TestHandlePlantClaims_LegsDoNotDirtyTheRecompute(t *testing.T) {
 }
 
 // plantClaimsDirtyIndex is payload_code → the (process, style) pairs whose
-// claims require it: a claim's primary payload plus every allowed payload. It
-// was plantclaims.DirtyIndex (removed), which no production code read — the sourceability
-// monitor keeps its own index — so the query lives here, with the only tests
-// that ask it, as their view of what the ingest wrote.
+// claims require it: a claim's primary payload plus every allowed payload. No
+// production code reads it (the sourceability monitor keeps its own index), so
+// the query lives here, with the only tests that ask it, as their view of what
+// the ingest wrote.
 func plantClaimsDirtyIndex(db *sql.DB) (map[string][]plantclaims.ProcessKey, error) {
 	rows, err := db.Query(
 		`SELECT process_id, style_id, payload_code, allowed_payload_codes

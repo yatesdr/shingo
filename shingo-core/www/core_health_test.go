@@ -194,10 +194,13 @@ func resetExpiredDropGauge() {
 	expiredDropGauge.baselineAt = time.Time{}
 }
 
-// protocol.ExpiredDrops is a process-LIFETIME total, so reporting it raw would
-// latch the verdict degraded forever after one bad afternoon — the same defect
-// sql.DBStats.WaitCount had. Springfield dropped 797 envelopes on 2026-08-20;
-// a Core that reported that number until restart would be useless the next day.
+// TestExpiredDropGauge_DoesNotLatch pins that protocol.ExpiredDrops, a
+// process-LIFETIME total, is reported from a baseline, not raw: raw, it would
+// latch the verdict degraded after one bad afternoon, the defect
+// sql.DBStats.WaitCount had.
+//
+// Scar: Springfield dropped 797 envelopes in one afternoon; a Core that
+// reported that number until restart would be useless the next day.
 func TestExpiredDropGauge_DoesNotLatch(t *testing.T) {
 	resetExpiredDropGauge()
 	base := time.Date(2026, 8, 22, 9, 0, 0, 0, time.UTC)

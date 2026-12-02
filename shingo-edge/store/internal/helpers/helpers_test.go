@@ -6,24 +6,15 @@ import (
 	"time"
 )
 
-// A GENERIC SCAN HELPER READING A COLUMN ITS WRITER DID NOT WRITE FOR IT.
+// TestScanTimeAcceptsBothLayouts pins that ScanTime reads both TimeLayout and
+// RFC3339Nano, the layout several columns are written in on purpose
+// (demand_origins_open.opened_at, supply_refusals,
+// style_node_claims.below_reorder_since).
 //
-// Most of this schema stores TimeLayout, but several columns are deliberately
-// RFC3339Nano — demand_origins_open.opened_at, supply_refusals, and
-// style_node_claims.below_reorder_since. The first two grew a local time.Parse
-// next to their own writer. The third is read by scanNodeClaim, a generic
-// helper, and the mismatch had no symptom at the seam: the parse failed, the
-// zero time came back, and every claim loaded from the database reported its
-// falling edge as UNSET while the column plainly held a timestamp.
-//
-// What that cost: evaluateCellLevel stamps the falling edge only when it reads
-// nil, so it re-stamped on every tick — an episode that had been open for hours
-// always looked as if it had just started. And the rising edge only clears a
-// flag it can see, so it never cleared one, which left CellLevelStillBreached
-// answering "still breached" forever and cell episodes unable to close by
-// either route.
-//
-// The parse is the whole fix, so the parse is what this pins.
+// Scar: below_reorder_since is read by scanNodeClaim, a generic helper; the
+// parse failed, the zero time came back, and every claim reported its falling
+// edge unset. evaluateCellLevel re-stamped it on every tick, and the rising
+// edge did not clear a flag it could not see, so cell episodes could not close.
 func TestScanTimeAcceptsBothLayouts(t *testing.T) {
 	want := time.Date(2026, 9, 1, 13, 44, 21, 0, time.UTC)
 

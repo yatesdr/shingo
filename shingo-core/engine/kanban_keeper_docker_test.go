@@ -339,8 +339,8 @@ func TestKanbanKeeper_OldestAskSaysWhyInWords(t *testing.T) {
 }
 
 // TestKanbanKeeper_AsksNothingOfARemovedStation: a kanban whose station was
-// removed (Remove station) makes no ask addressed to it. Closing ruling
-// 2026-11-22: after the removal Core addresses nothing to the removed uid.
+// removed (Remove station) makes no ask addressed to it: after the removal
+// Core addresses nothing to the removed uid.
 func TestKanbanKeeper_AsksNothingOfARemovedStation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

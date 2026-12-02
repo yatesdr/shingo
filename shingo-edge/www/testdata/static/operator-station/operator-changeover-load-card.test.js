@@ -1,20 +1,14 @@
-// Rendering test for the card a loader draws when a served cell changes over
-// to a part it has none of.
+// operator-changeover-load-card.test.js, a case of TestJSUnits: the card a
+// loader draws when a served cell changes over to a part it has none of,
+// asserted by RENDERING it, as the deliverable is a sentence an operator reads
+// off a board. The board draws a Load card whose colour follows the cell's
+// state, not the kind of demand: a cell changing over to a part it has none
+// of is red, the same card as a cell that ran out, and no card says
+// "changeover". The model (operator-board-model.js), the window model it
+// reads and the renderer (operator-board.js) run as they ship, in one vm.
 //
-// The deliverable is a sentence an operator reads off a board while standing
-// at a loader, so it is asserted by RENDERING it. Round 1's changeover banner
-// ("1 participant node HAVE no process node configured") and round 2's modal
-// geometry both survived review and died the moment they were rendered.
-//
-// The banner is gone: the board draws a Load card, and its colour follows the
-// cell's state, never the kind of demand. A cell changing over to a part it has
-// none of is red, the same card as a cell that ran out, and no card says
-// "changeover".
-//
-// Runs under plain Node (no npm): the model (operator-board-model.js), the
-// window model it reads and the board's renderer (operator-board.js), as they
-// ship, in one vm with a minimal element. Exit 0 = pass, 1 = any failure. Run
-// via the Go wrapper operator_changeover_load_card_test.go.
+// Scar: an earlier changeover banner and an earlier modal geometry both
+// passed review and failed the moment they were put on a screen.
 
 'use strict';
 

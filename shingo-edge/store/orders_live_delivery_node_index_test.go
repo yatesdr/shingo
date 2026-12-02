@@ -7,30 +7,25 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/orders"
 )
 
-// orders_live_delivery_node_index_test.go — the read of live orders bound for a
-// node goes through idx_orders_live_delivery_node, not a scan of every order the
-// Edge has ever held.
-//
-// The index is partial (WHERE status NOT IN terminal), and SQLite only chooses
-// a partial index when the query carries the same term. The queries spell their
-// term with protocol.TerminalStatusSQLList; the migration spells it as a
-// literal. This test is what notices the two drifting apart: a status added to
-// or dropped from the terminal set leaves the index unused and the read back to
-// a full scan, with no error anywhere else.
+// orders_live_delivery_node_index_test.go: the reads of live orders by node go
+// through the partial live indexes, not a scan of every order the Edge has held.
+// SQLite uses a partial index only when the query carries the same term; the
+// queries spell it with protocol.TerminalStatusSQLList and the schema as a
+// literal (store/schema/baseline.sql), so a status added to or dropped from the
+// terminal set leaves the index unused, with no error anywhere else.
 
-// TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead asserts the PLAN for the
-// set shape orders.ListActiveByDeliveryNodeSet issues, and the single-name
-// shape (its last reader, the legacy empty request, is gone; the plan is kept
-// so a read of one node that comes back does not scan).
+// TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead asserts the plan for the
+// set shape orders.ListActiveByDeliveryNodeSet issues, and for the single-name
+// shape, which nothing issues now, so a read of one node that comes back does
+// not scan.
 func TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead(t *testing.T) {
 	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "idx.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 
 	live := ` AND o.status NOT IN (` + protocol.TerminalStatusSQLList() + `)`
@@ -75,17 +70,15 @@ func TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead(t *testing.T) {
 	}
 }
 
-// TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex — the produce hold's
-// question, "is a live order placing a carrier at this node", is one statement
+// TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex pins that the produce
+// hold's question, "is a live order placing a carrier at this node", is one statement
 // that walks only the live rows: through idx_orders_live_process_node, the
 // partial index whose WHERE is the terminal list, never a scan of every order
 // the Edge has held. The statement is taken from the counting driver as issued.
 func TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex(t *testing.T) {
 	t.Parallel()
 	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "placing.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 	counter.Reset()
 	if _, err := db.LiveOrderPlacing("A", "B"); err != nil {
@@ -96,17 +89,13 @@ func TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex(t *testing.T) {
 		t.Fatalf("statements = %q, want exactly one", stmts)
 	}
 	rows, err := db.DB.Query(`EXPLAIN QUERY PLAN `+stmts[0], `["A","B"]`)
-	if err != nil {
-		t.Fatalf("explain: %v", err)
-	}
+	testutil.MustNoErr(t, err, "explain")
 	defer rows.Close()
 	var plan []string
 	for rows.Next() {
 		var id, parent, notUsed int
 		var detail string
-		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
-			t.Fatalf("scan plan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&id, &parent, &notUsed, &detail), "scan plan")
 		plan = append(plan, detail)
 	}
 	joined := strings.Join(plan, "\n")
@@ -115,7 +104,7 @@ func TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex(t *testing.T) {
 	}
 }
 
-// TestLiveOrderPlacing_Answers — what the statement answers, row by row, at
+// TestLiveOrderPlacing_Answers pins what the statement answers, row by row, at
 // node A, keyed on the row's type. A leg's places come from its persisted
 // release facts; a plain order places at its delivery node, with or without a
 // plan; a leg with no facts (steps never stored, as a row Core projected down,
@@ -147,9 +136,7 @@ func TestLiveOrderPlacing_Answers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db, err := Open(filepath.Join(t.TempDir(), "placing.db"))
-			if err != nil {
-				t.Fatalf("open: %v", err)
-			}
+			testutil.MustNoErr(t, err, "open")
 			defer db.Close()
 			for i, r := range tc.rows {
 				f := strings.Split(r, "|")
@@ -163,9 +150,7 @@ func TestLiveOrderPlacing_Answers(t *testing.T) {
 				}
 			}
 			got, err := db.LiveOrderPlacing("A")
-			if err != nil {
-				t.Fatalf("placing: %v", err)
-			}
+			testutil.MustNoErr(t, err, "placing")
 			if got["A"] != tc.want {
 				t.Errorf("placing at A = %v, want %v", got["A"], tc.want)
 			}
@@ -173,16 +158,14 @@ func TestLiveOrderPlacing_Answers(t *testing.T) {
 	}
 }
 
-// TestLiveOrderPlacing_OneStatementAnswersEachNode — the set form, as REQUEST
+// TestLiveOrderPlacing_OneStatementAnswersEachNode pins the set form, as REQUEST
 // asks a press's dependent positions: one statement, an answer per asked node,
 // each node judged on its own (a leg's places name B and not A; a plain order
 // is at A only), and a node nothing places at reads none.
 func TestLiveOrderPlacing_OneStatementAnswersEachNode(t *testing.T) {
 	t.Parallel()
 	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "placing-set.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 	for i, r := range [][4]string{{`complex`, `[{}]`, `{"places":["B"]}`, ``}, {`retrieve`, ``, ``, `A`}} {
 		if _, err := db.DB.Exec(`INSERT INTO orders (uuid, order_type, status, steps_json, release_facts, delivery_node)
@@ -192,9 +175,7 @@ func TestLiveOrderPlacing_OneStatementAnswersEachNode(t *testing.T) {
 	}
 	counter.Reset()
 	got, err := db.LiveOrderPlacing("A", "B", "C")
-	if err != nil {
-		t.Fatalf("placing: %v", err)
-	}
+	testutil.MustNoErr(t, err, "placing")
 	if n := len(counter.Statements()); n != 1 {
 		t.Errorf("statements = %d, want one for the whole set", n)
 	}

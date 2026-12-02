@@ -1,33 +1,13 @@
-// layer.js — the one overlay stack. Every sheet, modal, confirm, prompt and
+// layer.js is the one overlay stack: every sheet, modal, confirm, prompt and
 // popover a page opens is an entry here, innermost last, and one set of rules
-// answers for all of them (style guide §10, "The layer"):
-//
-//   - Escape closes the innermost entry, and only it.
-//   - A backdrop click is Escape for the innermost entry, where the entry opts
-//     in; a press that began inside the card never closes it.
-//   - An entry with typed work asks before Escape or the backdrop discards it.
-//   - The body's scroll lock is COUNTED: it lifts when the last locking entry
-//     closes, back to whatever the page had set.
-//   - Focus moves into an entry when it opens and back to its opener when it
-//     closes.
-//   - Fields go back to their defaults when an entry closes, unless it keeps
-//     its state.
-//   - A confirm or prompt always resolves, whatever closes it.
-//
-// WHY ONE STACK. The three copies of showModal (Core's app.js, Edge's
-// shingoedge.js, utils.js) and the Processes page's sheet stack each kept
-// their own idea of "the open one". Escape closed the last open overlay in
-// document order rather than the last opened, a prompt's own Escape and the
-// document's both fired, a confirm's overlay was stripped of .active by a
-// handler that did not know it was a confirm and its promise never resolved,
-// and a backdrop close on the Edge left the page scroll-locked. One list of
-// what is open, in the order it opened, makes each of those a question with
-// one answer. The P0 helper pins hold each old behaviour; this module's spec
-// (shared/testdata/components/layer.test.js) names each as cannot-happen.
-//
-// NOTHING HAPPENS AT IMPORT. The document listeners (one keydown, one press,
-// one click) go on with the first entry and stay: a page that never opens one
-// pays nothing.
+// answers for all of them (docs/ui-style-guide/10-modals.md, "The layer: one
+// stack"). Escape, and the backdrop where an entry opts in, close the
+// innermost entry, asking first where it holds typed work; the scroll lock is
+// counted; focus goes in on open and back to the opener on close; fields reset
+// on close unless the entry keeps them; a confirm or prompt resolves whatever
+// closes it. Nothing happens at import: the document listeners (one keydown,
+// one press, one click) go on with the first entry and stay.
+// PIN: TestSharedComponentSpecs (testdata/components/layer.test.js)
 
 import { el } from '/static/shared/dom.js';
 
@@ -54,8 +34,8 @@ let overflowBefore = '';
 //                 'hidden' (the hidden property), 'remove' (taken out of the
 //                 document on close) or 'none' (the page shows and hides it)
 //   backdrop      true: a click on the backdrop (the node itself, pressed
-//                 and released there) is Escape for this entry (ruling 2:
-//                 opt-in per entry)
+//                 and released there) is Escape for this entry; opt-in per
+//                 entry
 //   ask           ask before Escape or the backdrop discards typed work
 //   preserveState keep the fields as they are when it closes
 //   anchor        a popover's control: a press on it is not outside
@@ -66,9 +46,8 @@ let overflowBefore = '';
 //                 it out of the document without closing it)
 //
 // It returns a handle: { el, state, open, close(why), run(fn), status(text,
-// bad), markClean() }. `state` is the entry's own: it lives while the entry is
-// open and is dropped when it closes (ruling 5: a chain's progress is kept by
-// the sheet that made it, and only while it is open).
+// bad), markClean() }. `state` is the entry's own: a chain's progress lives
+// there while the entry is open and is dropped when it closes.
 //
 // Opening a node that is already open returns its handle and changes nothing.
 export function openLayer(node, opts) {
@@ -133,7 +112,7 @@ export function layerDepth() { return stack.length; }
 // showModal opens a markup modal (.modal-overlay, shown by .active) as an
 // entry. The backdrop closes it where the overlay carries data-backdrop-close
 // or the caller passes closeOnBackdrop; no install call is needed for either.
-// A missing id is no error, as utils.js has it.
+// A missing id is no error.
 export function showModal(id, opts) {
     const m = typeof id === 'string' ? document.getElementById(id) : id;
     if (!m) return null;
@@ -165,7 +144,7 @@ export function hideModal(id, opts) {
 // confirm resolves true on its OK and false on anything else that closes it:
 // Cancel, Escape, the backdrop where opts.backdrop opts in, a page closing it.
 // opts: ok, cancel (button words), danger (default true: the OK is
-// .btn-danger, as both hubs' confirms are), backdrop.
+// .btn-danger), backdrop.
 export function confirm(message, opts) {
     return dialog(message, opts || {}, null, (yes) => yes);
 }
@@ -186,25 +165,23 @@ export function prompt(message, opts) {
         (yes) => (yes ? input.value : null));
 }
 
-// confirmWithInput is a confirm with an optional free-text field (Core's
-// uiConfirmWithInput): {ok, value}, ok false on anything but its OK.
+// confirmWithInput is a confirm with an optional free-text field, resolving
+// {ok, value}, ok false on anything but its OK.
 export function confirmWithInput(message, opts) {
     const o = opts || {};
     const input = el('input', { className: 'layer-input', type: 'text', placeholder: o.placeholder || null });
     return dialog(message, o, input, (yes) => ({ ok: yes, value: input.value }));
 }
 
-// openSheet is the Processes page's sheet shell, moved: a card with a title,
-// a body, a status line and Cancel and OK. OK runs opts.run through the
-// entry's run (one run per press, the OK disabled while it runs); Cancel
-// closes without asking, because it is a deliberate click. opts: title, sub,
-// body (a Node, or markup the page built and escaped), ok, cancel (false
-// draws no Cancel: a sheet whose every control is already a draft edit has
-// nothing to cancel, and closes with its OK), danger,
-// run(state, handle), backdrop, ask, focus, opener (where focus returns on
-// close, as openLayer's: a sheet opened from a menu row names the menu's
-// trigger, since the row is gone by then), onClose, cardClass (the card's
-// class instead of .layer-card .layer-sheet, for a page that keeps its own).
+// openSheet opens a sheet: a card with a title, a body, a status line and
+// Cancel and OK. OK runs opts.run through the entry's run (one run per press);
+// Cancel closes without asking, as a deliberate click. opts: title, sub, body
+// (a Node, or markup the page built and escaped), ok, cancel (false draws no
+// Cancel, for a sheet whose every control is a draft edit and which closes
+// with its OK), danger, run(state, handle), backdrop, ask, focus, opener
+// (where focus returns, as openLayer's: a sheet opened from a menu row names
+// the menu's trigger, the row being gone by then), onClose, cardClass (the
+// card's class instead of .layer-card .layer-sheet).
 export function openSheet(opts) {
     const o = opts || {};
     const body = el('div', { className: 'layer-body' });
@@ -329,8 +306,8 @@ function closeEntry(e, why, keepOverride) {
     else if (e.reveal === 'remove') e.el.remove();
     if (!(keepOverride !== undefined ? keepOverride : e.keep)) resetFields(e.el);
     if (e.lock) unlock();
-    // A page that keeps state beside a modal listens for this (orders.js,
-    // bins.js): hiding is not closing.
+    // backdropclose is for a page that keeps state beside a modal: hiding is
+    // not closing.
     if (why === 'backdrop') e.el.dispatchEvent(new CustomEvent('backdropclose', { bubbles: true }));
     e.handle.state = null;
     if (hadFocus) refocus(e);
@@ -349,11 +326,11 @@ function refocus(e) {
     if (f) f.focus();
 }
 
-// ONE RUN PER PRESS (the Processes page's runSheet): a second press while a
-// run is out does nothing, the entry's OK buttons ([data-layer-ok]) are
-// disabled for the run, and the finally gives them back whatever the run did,
-// so a write that never answers cannot leave the sheet saying "Saving…" with
-// nothing left to press.
+// runEntry runs fn once per press: a second press while a run is out does
+// nothing, the entry's OK buttons ([data-layer-ok]) are disabled for the run,
+// and the finally gives them back whatever the run did, so a write that never
+// answers does not leave the sheet saying "Saving…" with nothing to press.
+// PIN: TestSharedComponentSpecs (layer.test.js, "a sheet runs once per press")
 async function runEntry(e, fn) {
     if (e.closed || e.running || typeof fn !== 'function') return undefined;
     e.running = true;
@@ -392,14 +369,14 @@ function unlock() {
 
 // ─── fields ─────────────────────────────────────────────────────────────────
 //
-// TYPED IS WHAT CHANGED SINCE IT OPENED. The value of every field is noted
-// when the entry opens; a field whose value differs now is typed work. A field
+// Typed work is what changed since the entry opened: every field's value is
+// noted at open, and a field whose value differs now is typed work. A field
 // drawn after the entry opened (a sheet that redraws part of itself) is read
-// the Processes page's way instead: against the value its markup was drawn
-// with (data-was, or the value / checked attribute). A field marked
-// data-scratch (a search box) is never work; an element marked data-dirty
-// (a picker whose selection moved) always is. A page that fills its fields
-// after opening calls the handle's markClean().
+// against the value its markup was drawn with (data-was, or the value /
+// checked attribute). A field marked data-scratch (a search box) is never
+// work; an element marked data-dirty (a picker whose selection moved) always
+// is. A page that fills its fields after opening calls the handle's markClean().
+// PIN: TestSharedComponentSpecs (layer.test.js, the typed-work cases)
 
 function fields(root) {
     return Array.prototype.filter.call(root.querySelectorAll('input, select, textarea'), (f) =>

@@ -7,9 +7,9 @@ import (
 	"shingocore/store/orders"
 )
 
-// HoldsAtRest renders every violation of orders.HoldsAtRestSQL as one line: an
-// order that has not reached `dispatched` holding bins.claimed_by or
-// nodes.claimed_by.
+// HoldsAtRest renders every violation of orders.HoldsAtRestSQL as one line: a
+// top-level order at rest before the fleet holding anything hard, a claim
+// column or a confirmed slot, mouth (not a dig lock) or occupancy row.
 func HoldsAtRest(t testing.TB, db *store.DB) []string {
 	t.Helper()
 	held, err := orders.ListHoldsAtRest(db.DB)
@@ -23,7 +23,8 @@ func HoldsAtRest(t testing.TB, db *store.DB) []string {
 	return out
 }
 
-// AssertNoHoldsAtRest fails the test if any waiting order holds a hard claim.
+// AssertNoHoldsAtRest fails the test if any waiting order holds anything hard
+// (HoldsAtRest).
 func AssertNoHoldsAtRest(t testing.TB, db *store.DB, when string) {
 	t.Helper()
 	if v := HoldsAtRest(t, db); len(v) != 0 {
@@ -36,12 +37,9 @@ func AssertNoHoldsAtRest(t testing.TB, db *store.DB, when string) {
 // passes and logs them. The moment they are gone the test fails, telling whoever
 // fixed it to replace the call with the invariant's own assertion (for held
 // claims, AssertNoHoldsAtRest). It knows nothing of the invariant, so its
-// message names none.
-//
-// This keeps the gate green while the red stays checked on every run: a
-// predicted red that quietly went green would otherwise be invisible until
-// someone looked, and a fixture that stopped reaching the bug would read as a
-// fix.
+// message names none. The gate stays green while the red is checked on every
+// run: a predicted red that went green, or a fixture that stopped reaching the
+// bug, fails instead of reading as a fix.
 func VerifyRed(t *testing.T, name string, violations []string) {
 	t.Helper()
 	if len(violations) == 0 {

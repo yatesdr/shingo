@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store"
 	"shingoedge/store/processes"
@@ -32,9 +33,7 @@ func (s loaderSet) LoaderForNode(n domain.NodeID) (*domain.Loader, error) {
 func mustLoader(t *testing.T) func(*domain.Loader, error) *domain.Loader {
 	return func(l *domain.Loader, err error) *domain.Loader {
 		t.Helper()
-		if err != nil {
-			t.Fatalf("build loader: %v", err)
-		}
+		testutil.MustNoErr(t, err, "build loader")
 		return l
 	}
 }
@@ -63,13 +62,9 @@ func binsPlant(t *testing.T, db *store.DB) (*StationService, int64, int64) {
 	})
 	stationWith := func(code string, nodes ...string) (int64, int64) {
 		pid, err := db.CreateProcess(code+"-PROC", "", "", "", false)
-		if err != nil {
-			t.Fatalf("create process: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create process")
 		sid, err := db.CreateOperatorStation(stations.Input{ProcessID: pid, Code: code, Name: code, Sequence: 1, Enabled: true})
-		if err != nil {
-			t.Fatalf("create station: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create station")
 		for i, n := range nodes {
 			if _, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, OperatorStationID: &sid,
 				CoreNodeName: n, Code: n, Name: n, Sequence: i + 1, Enabled: true}); err != nil {
@@ -140,9 +135,7 @@ func TestBinNodes_ReadWhenThePlantMovesNotPerBuild(t *testing.T) {
 func stampJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	return string(b)
 }
 
@@ -504,9 +497,7 @@ func TestBinNodes_TheWatchCarriesTheProduceMarkets(t *testing.T) {
 	db, _ := countingDB(t)
 	svc, a, _ := binsPlant(t, db)
 	all, err := db.ListProcessNodes()
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	var node *processes.Node
 	for i := range all {
 		if all[i].CoreNodeName == "H1" {
@@ -518,13 +509,9 @@ func TestBinNodes_TheWatchCarriesTheProduceMarkets(t *testing.T) {
 	}
 	for i, market := range []string{"MKT-RUN", "MKT-OTHER"} {
 		styleID, err := db.CreateStyle("STYLE-"+market, "", node.ProcessID)
-		if err != nil {
-			t.Fatalf("create style: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create style")
 		if i == 0 {
-			if err := db.SetActiveStyle(node.ProcessID, &styleID); err != nil {
-				t.Fatalf("set active style: %v", err)
-			}
+			testutil.MustNoErr(t, db.SetActiveStyle(node.ProcessID, &styleID), "set active style")
 		}
 		if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: styleID, CoreNodeName: "H1", Role: protocol.ClaimRoleProduce,
@@ -555,9 +542,7 @@ func TestBinNodes_TheWatchCarriesTheSpotsAndTheStaging(t *testing.T) {
 	db, _ := countingDB(t)
 	svc, a, _ := binsPlant(t, db)
 	all, err := db.ListProcessNodes()
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	var node *processes.Node
 	for i := range all {
 		if all[i].CoreNodeName == "H1" {
@@ -568,17 +553,13 @@ func TestBinNodes_TheWatchCarriesTheSpotsAndTheStaging(t *testing.T) {
 		t.Fatal("no H1")
 	}
 	styleID, err := db.CreateStyle("STYLE-SPOT", "", node.ProcessID) // not the running style
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: "H1", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PART-A", UOPCapacity: 10,
 		InboundSource: "SMN_IN", InboundStaging: "SPOT-1", OutboundDestination: "SMN_OUT",
 	})
-	if err != nil {
-		t.Fatalf("claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "claim")
 	if _, err := db.DB.Exec(`UPDATE style_node_claims SET keep_staged_node='SPOT-1' WHERE id=?`, id); err != nil {
 		t.Fatalf("keep the spot: %v", err)
 	}
@@ -589,9 +570,7 @@ func TestBinNodes_TheWatchCarriesTheSpotsAndTheStaging(t *testing.T) {
 		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PART-B", UOPCapacity: 10,
 		InboundSource: "SMN_IN", InboundStaging: "IN-STG", OutboundDestination: "SMN_OUT",
 	})
-	if err != nil {
-		t.Fatalf("claim H2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "claim H2")
 	if _, err := db.DB.Exec(`UPDATE style_node_claims SET outbound_staging='OUT-STG', paired_core_node='PAIR-1' WHERE id=?`, id2); err != nil {
 		t.Fatalf("outbound staging: %v", err)
 	}
@@ -615,9 +594,7 @@ func TestBinNodes_TheWatchCarriesEveryProcessNode(t *testing.T) {
 	db, _ := countingDB(t)
 	svc, a, b := binsPlant(t, db)
 	pid, err := db.CreateProcess("LONE-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	if _, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: "LONE-1", Code: "L1",
 		Name: "LONE-1", Sequence: 1, Enabled: true}); err != nil {
 		t.Fatalf("create node: %v", err)
@@ -646,9 +623,7 @@ func TestAssignmentAt_CarriesCoresWords(t *testing.T) {
 		"U3": `{"bin_type":"SMALL"}`,
 	} {
 		got, err := json.Marshal(AssignmentAt(groups, node))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		if string(got) != want {
 			t.Errorf("%s: tile assignment %s, want %s", node, got, want)
 		}

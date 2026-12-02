@@ -10,16 +10,15 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestIsPairedOnDeckNode pins the A1 detection query (hop 2026-07-23): a node is
-// "on-deck" when a press-index claim in the same process names it as the paired
-// (back) or second-paired position. The core/front position is NOT on-deck, an
-// unrelated node is not, a blank name is not, and the check is process-scoped.
+// TestIsPairedOnDeckNode: a node is on-deck when a press-index claim of the
+// process names it as its paired (back) position (processes.IsPairedOnDeckNode
+// reads paired_core_node). The front position, an unrelated node and a blank
+// name are not, and the check is process-scoped. A retired style or claim is
+// not exercised here.
 func TestIsPairedOnDeckNode(t *testing.T) {
 	t.Parallel()
 	d, err := Open(filepath.Join(t.TempDir(), "od.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open store")
 	t.Cleanup(func() { d.Close() })
 
 	processID, err := d.CreateProcess("OD-PROC", "on-deck test", "", "", false)
@@ -27,20 +26,18 @@ func TestIsPairedOnDeckNode(t *testing.T) {
 	styleID, err := d.CreateStyle("OD-STYLE", "od", processID)
 	testutil.MustNoErr(t, err, "create style")
 
-	// 3-position press-index: front = PRESS-FRONT (core), back = PRESS-BACK
-	// (paired), and PRESS-BACK2 (second paired). Only the two back positions are
-	// on-deck.
+	// A press-index: front = PRESS-FRONT (core), back = PRESS-BACK (paired).
+	// The back position alone is on-deck.
 	_, err = d.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
-		StyleID:              styleID,
-		CoreNodeName:         "PRESS-FRONT",
-		Role:                 "produce",
-		SwapMode:             protocol.SwapModeTwoRobotPressIndex,
-		PayloadCode:          "WIDGET",
-		UOPCapacity:          100,
-		PairedCoreNode:       "PRESS-BACK",
-		SecondPairedCoreNode: "PRESS-BACK2",
-		InboundSource:        "EMPTY",
-		OutboundDestination:  "OUT",
+		StyleID:             styleID,
+		CoreNodeName:        "PRESS-FRONT",
+		Role:                "produce",
+		SwapMode:            protocol.SwapModeTwoRobotPressIndex,
+		PayloadCode:         "WIDGET",
+		UOPCapacity:         100,
+		PairedCoreNode:      "PRESS-BACK",
+		InboundSource:       "EMPTY",
+		OutboundDestination: "OUT",
 	})
 	testutil.MustNoErr(t, err, "upsert press-index claim")
 
@@ -49,7 +46,6 @@ func TestIsPairedOnDeckNode(t *testing.T) {
 		want bool
 	}{
 		{"PRESS-BACK", true},   // paired (back) position
-		{"PRESS-BACK2", true},  // second paired position
 		{"PRESS-FRONT", false}, // the core/front position holds the filling bin
 		{"UNRELATED", false},
 		{"", false},

@@ -3,6 +3,7 @@ package binresolver
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/nodes"
 	"shingocore/store/reservations"
 )
@@ -11,8 +12,8 @@ import (
 // through resolveStoreLKND: with resolve_around ON, the store ranker prefers a
 // mouth-compatible lane among equal-depth candidates — even when the blocked lane
 // is emptier (which wins on the count tiebreak when the arm is OFF). This pins
-// both the flip (ON) and byte-identical behavior (OFF), and that the arm is gated
-// strictly on the group property.
+// both the flip (ON) and the unchanged ranking (OFF), and that the arm is gated
+// on the group property.
 func TestResolveStore_ResolveAround_PrefersCompatibleLane(t *testing.T) {
 	t.Parallel()
 
@@ -47,13 +48,11 @@ func TestResolveStore_ResolveAround_PrefersCompatibleLane(t *testing.T) {
 
 		gr := &GroupResolver{DB: f}
 		res, err := gr.ResolveStore(group, "", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-		if err != nil {
-			t.Fatalf("ResolveStore: %v", err)
-		}
+		testutil.MustNoErr(t, err, "ResolveStore")
 		return res.Node
 	}
 
-	// OFF: emptiest lane wins — byte-identical to the pre-arm ranker.
+	// OFF: emptiest lane wins, as with no arm.
 	if got := build(false); got.Name != "BLOCKED-1" {
 		t.Errorf("arm OFF: got %q, want BLOCKED-1 (emptiest lane wins, unchanged)", got.Name)
 	}

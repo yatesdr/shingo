@@ -20,7 +20,7 @@ import (
 // the wire, so Core lifts that carrier or none.
 func TestRequestNodeMaterial_AWrongCarrierIsClearedThenPrimedThenSwapped(t *testing.T) {
 	t.Parallel()
-	eng, db, nodeID := seedCensusPress(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobotPressIndex, 30, false)
+	eng, db, nodeID := seedCensusCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobotPressIndex, 30)
 	var calls atomic.Int32
 	bridgeCore(t, eng, censusStub(t, &calls, ksLine, censusDeck).URL)
 	holdPlaces(t, eng, func(n string) (protocol.NodeBinInfo, bool) {

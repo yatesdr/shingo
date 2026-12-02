@@ -5,25 +5,20 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// TestSourceabilityEventsHasAUIConsumer.
+// TestSourceabilityEventsHasAUIConsumer pins that a page script fetches
+// `GET /api/sourceability/events`, the table both of SourceabilityMonitor's
+// recompute paths write: every other drift test here checks that a thing
+// referenced exists, and this is the mirror, a thing that exists and is
+// referenced by nothing. It is narrow on purpose: "every read-only /api GET
+// route has a consumer" would need an allowlist, since a URL built by
+// concatenation has no textual reference.
 //
-// `GET /api/sourceability/events` shipped in 4975247c — routed, filterable,
-// written to by both of SourceabilityMonitor's recompute paths — and had ZERO UI
-// consumers for a whole release. The commit said "No new page" in as many words,
-// so nothing was broken; the endpoint simply answered a question nobody could
-// ask. That is a failure mode no existing test covers: every drift test here
-// checks that a thing REFERENCED exists, and this was the mirror — a thing that
-// exists and is referenced by nothing.
-//
-// This test is narrow on purpose. The general version — "every read-only /api
-// GET route has a consumer" — was measured while writing it: 17 of Core's 107
-// non-parameterised GET routes have no textual reference under www/static or
-// www/templates, and some of those are false positives (a URL built by
-// concatenation) while others are real. Notably `/api/parts/mission-duration` was
-// among them (removed 2026-10-05, with /parts/produced and /parts/consumption). That is worth building and worth an owner's attention; it is not
-// worth guessing an allowlist for here.
+// Scar: the endpoint shipped routed, filterable and written to, with ZERO UI
+// consumers for a whole release: it answered a question nobody could ask.
 func TestSourceabilityEventsHasAUIConsumer(t *testing.T) {
 	const endpoint = "/api/sourceability/events"
 
@@ -45,9 +40,7 @@ func TestSourceabilityEventsHasAUIConsumer(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk static: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk static")
 
 	if len(consumers) == 0 {
 		t.Errorf("no page script fetches %s, so the sourceability verdict history is unreadable again.\n"+
@@ -56,26 +49,17 @@ func TestSourceabilityEventsHasAUIConsumer(t *testing.T) {
 	}
 }
 
-// TestSourcingPaneCarriesAVerdictHistoryContainer.
-//
-// The panel is filled client-side, keyed off `data-process` — so the container
-// has to be emitted per pane, inside the {{range}} over processes, or the JS
-// finds nothing and the page silently loses the history with no error anywhere.
-// A missing container is invisible: the fetch succeeds, the grouping succeeds,
-// and the loop writes to zero elements.
-//
-// It also pins WHERE the panel lives, which was a decision rather than a
-// default. Row 7.2 proposed putting it beside the ledger-exceptions panel on
-// /inventory. It is here instead because sourceability_events is keyed by
-// (process_key, style_id) — exactly this page's rail-and-pane key — so the pane
-// IS the filter and no filter UI is needed; the ledger-exceptions panel is keyed
-// by bin/carrier and would make the reader re-supply a process context that page
-// does not have.
+// TestSourcingPaneCarriesAVerdictHistoryContainer: the panel is filled
+// client-side, keyed off `data-process`, so the container is emitted per pane,
+// inside the {{range}} over processes; a missing one is invisible (the fetch
+// and the grouping succeed and the loop writes to zero elements). It also pins
+// WHERE the panel lives: sourceability_events is keyed by (process_key,
+// style_id), this page's rail-and-pane key, so the pane IS the filter; the
+// ledger-exceptions panel is keyed by bin and carrier and would make the
+// reader re-supply a process context.
 func TestSourcingPaneCarriesAVerdictHistoryContainer(t *testing.T) {
 	body, err := fs.ReadFile(templateFS, "templates/sourcing.html")
-	if err != nil {
-		t.Fatalf("read sourcing.html: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read sourcing.html")
 	src := string(body)
 
 	if !strings.Contains(src, `class="src-history" data-process=`) {
@@ -91,8 +75,8 @@ func TestSourcingPaneCarriesAVerdictHistoryContainer(t *testing.T) {
 			"\n  or keyed on something the JS does not group by. Both render an empty panel with no error.")
 	}
 
-	// No chips. The page already has a verdict pill vocabulary (.src-v-*) and a
-	// second one on the same screen for the same concept is how U5 started.
+	// No chips: the page has a verdict pill vocabulary (.src-v-*), and a
+	// second one on the same screen for the same concept confuses both.
 	if strings.Contains(src, `"chip`) || strings.Contains(src, ` chip-`) {
 		t.Error("sourcing.html references a chip class. This page's verdict vocabulary is .src-v-*; two pill vocabularies " +
 			"for one concept on one screen is the U5 shape.")

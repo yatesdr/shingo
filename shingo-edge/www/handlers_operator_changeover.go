@@ -1,23 +1,18 @@
-// handlers_operator_changeover.go — changeover ACTION endpoints
-// (preview, start, cancel, release-wait, cutover, stage/evac/deliver
-// per-node, switch-to-target).
-//
-// There is no "sequential cutover" endpoint. It was deleted with
-// SequentialChangeoverCutover (owner ruling 2026-08-28): a sequential
-// press cuts over with the two ordinary controls — the A/B flip and the
-// per-node release — each carrying its own physical guard.
-//
-// Distinct from handlers_changeover.go, which renders the changeover
-// PAGE and holds the view-DTO types (changeoverNodeView,
-// changeoverViewData). Mirrors the engine-side operator_changeover_*.go
-// family so action endpoints live near their engine entry points
-// rather than in the operator-station catch-all.
+// handlers_operator_changeover.go — changeover ACTION endpoints: preview,
+// start, cancel, the changeover-wide release, cutover, the post-cutover
+// flag, a node's Retry and abandon, switch-to-target, the gate status and
+// the part-identity health reads. A sequential press has no cutover endpoint
+// of its own: it cuts over through the per-node release, which flips the
+// pair. handlers_changeover.go renders the changeover PAGE and holds its
+// view types; these sit beside the engine's operator_changeover_*.go.
 
 package www
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"shingoedge/domain"
@@ -184,27 +179,15 @@ func (h *Handlers) apiDismissPostCutoverFlag(w http.ResponseWriter, r *http.Requ
 }
 
 // apiReleaseChangeoverProcess is the operator's "the setup is finished" click:
-// ONE call that releases every staged leg of this changeover.
-//
-// ── IT WAS DELETED, AND THAT WAS RIGHT AT THE TIME ─────────────────────────
-//
-// Its ancestor, apiReleaseChangeoverWait, was removed in 2026-08 as an HMI
-// orphan — a registered route with no caller is a door nobody checks, and the
-// note left behind said a future "Release All Ready Nodes" button would compose
-// the engine methods again in a handler written for the button it serves. This
-// is that handler, and the button is the one the floor described: a tool change
-// is human work at the asset, and when the humans are done they say so ONCE.
-//
-// The alternative is what the sim measured on 2026-08-24: four legs staged, the
-// per-node RELEASE refusing them, and the only working door being per-order
-// release from a screen the operator is not standing at — four clicks, none of
-// them in front of them.
-//
-// Body is the shared release shape (called_by required, optional disposition),
-// so this endpoint inherits the same audit guard as every other release. The
-// engine's per-slot rules are untouched: an evac leg carries the operator's
-// disposition, a supply leg paired with one defers to its pickup, and a lone
-// supply leg — which is what a cleared position's single order is — fires now.
+// one call that releases every staged leg of this changeover, because a tool
+// change is human work at the asset and the people say once when it is done.
+// A node_id (body or URL) narrows it to that node's task with the button's
+// purpose: the station's per-node release buttons post that. The body is the
+// shared release shape (parseReleaseRequest: a body required, an optional
+// disposition). release.PlanChangeover decides each leg; the changeover-wide
+// sweep declines a position the line still pulls from (needs_flip), which
+// that node's own release flips.
+// PIN: TestReleaseChangeoverProcess_ReleasesEveryLegAndReportsCounts
 func (h *Handlers) apiReleaseChangeoverProcess(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
 	if err != nil {
@@ -228,37 +211,12 @@ func (h *Handlers) apiReleaseChangeoverProcess(w http.ResponseWriter, r *http.Re
 	writeJSONWithTrigger(w, r, res, "refreshChangeover")
 }
 
-// apiReleaseChangeoverWait WAS HERE, and is gone.
-//
-// It documented itself as an HMI orphan on 2026-05-10 and said the endpoint,
-// handler and router registration were safe to remove together if neither of
-// its two reasons for existing panned out "within a reasonable window". Three
-// months on, neither did: no HMI surface posts to it, and the per-node scope it
-// grew in the meantime was never wired to a button either. The operator board
-// releases per node through /process-nodes/{id}/release-staged.
-//
-// A registered route with no caller is a door nobody checks. It still parses a
-// body, still builds a disposition, and still fires the SSE broadcast — so it
-// is reachable by anything that can reach the API, and it is the one release
-// path no operator flow exercises.
-//
-// The ENGINE side stays: Engine.ReleaseChangeoverWait and
-// ReleaseChangeoverWaitForNode keep Phase 2's evac-first sequencing and its
-// pending-supply counter, and both are covered by tests. What is gone is the
-// HTTP wrapper. A future "Release All Ready Nodes" button composes them again
-// in a handler written for the button it serves.
-
 // apiChangeoverGateStatus is the read-only "what is the changeover waiting
-// on" endpoint behind the live panel. GET, no mutation, safe to poll.
-//
-// It exists because the gate's answer was previously only observable by
-// ATTEMPTING a cutover and reading the 400 toast — so an operator watching a
-// changeover that would not complete had no way to see why without clicking
-// the one button that must not be clicked speculatively. Same computation,
-// same blockers, no side effects.
-//
-// No active changeover is not an error: can_complete=true with an empty list,
-// which the panel renders as "nothing pending".
+// on" read: the cutover gate's computation and blockers without pressing
+// CUTOVER. GET, no mutation. No active changeover is not an error:
+// can_complete=true with an empty list. Its caller is the desktop's Mark as
+// running sheet (processes-desktop.js openRunningSheet), which names the
+// blockers the switch goes past.
 func (h *Handlers) apiChangeoverGateStatus(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
 	if err != nil {
@@ -313,41 +271,72 @@ func (h *Handlers) apiCatidHealthSummary(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, rows)
 }
 
+// apiCompleteProcessProductionCutover is the operator's CUTOVER. It answers
+// "ok", and tells the stations, only for a cutover this press made. The
+// engine's CUTOVER is a logged no-op when nothing is open or the changeover
+// ends before its door takes it, and its internal callers rely on that, so
+// the no-op is named here: with none open the press is refused before the
+// engine is asked, and after it returns, the changeover read open must be
+// completed by a CUTOVER ("manual", the engine's triggeredManual), else it is
+// refused with how it ended. Both refusals are 400. The engine's door takes
+// no changeover id, so a second station's CUTOVER of the same changeover
+// inside this request reads "ok" on both presses.
+// PIN: TestOperatorStations_CompleteProductionCutover_OpenChangeoverCutsOver
+// PIN: TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused
 func (h *Handlers) apiCompleteProcessProductionCutover(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid process id")
 		return
 	}
+	open, err := h.orchestration.ChangeoverService().GetActive(processID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusBadRequest, "no changeover is open on this process: nothing to cut over")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if err := h.orchestration.CompleteProcessProductionCutover(processID); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	co, err := h.orchestration.ChangeoverService().Get(open.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if refusal := cutoverNotMade(open.ID, co); refusal != "" {
+		writeError(w, http.StatusBadRequest, refusal)
 		return
 	}
 	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("cutover-complete", processID)})
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshChangeover")
 }
 
-func (h *Handlers) apiStageNodeChangeoverMaterial(w http.ResponseWriter, r *http.Request) {
-	processID, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid process id")
-		return
+// cutoverNotMade is the CUTOVER's refusal when the engine returned with
+// changeover id (co, read after) not completed by a CUTOVER, or "" when it was.
+func cutoverNotMade(id int64, co *domain.Changeover) string {
+	switch {
+	case co == nil:
+		return fmt.Sprintf("changeover %d is gone: nothing to cut over", id)
+	case co.State == domain.ChangeoverCancelled:
+		return fmt.Sprintf("changeover %d was cancelled before this CUTOVER reached it: nothing to cut over", id)
+	case co.State != domain.ChangeoverCompleted:
+		return fmt.Sprintf("changeover %d is still open after the CUTOVER: nothing was cut over", id)
+	case co.TriggeredBy != "manual":
+		return fmt.Sprintf("changeover %d was completed (%s) before this CUTOVER reached it: nothing to cut over",
+			id, triggeredByLabel(co.TriggeredBy))
 	}
-	nodeID, err := parseID(r, "nodeID")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
-		return
-	}
-	_, err = h.orchestration.StageNodeChangeoverMaterial(processID, nodeID)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("stage-material", processID)})
-	writeActionOK(w, r, "refreshChangeover")
+	return ""
 }
 
-func (h *Handlers) apiEvacuateNode(w http.ResponseWriter, r *http.Request) {
+// apiReplanChangeoverNode is a changeover node's Retry: the engine plans that
+// one node as START does and orders it (ReplanChangeoverNode). Its refusals
+// (a live order, a held Sequential side, a plan that fails) answer 400 with
+// the reason, which the page's toast shows.
+func (h *Handlers) apiReplanChangeoverNode(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid process id")
@@ -358,40 +347,11 @@ func (h *Handlers) apiEvacuateNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid node id")
 		return
 	}
-	var req struct {
-		Qty int64 `json:"qty"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	if req.Qty < 0 {
-		writeError(w, http.StatusBadRequest, "qty must be 0 or more")
-		return
-	}
-	_, err = h.orchestration.EvacuateNode(processID, nodeID, req.Qty)
-	if err != nil {
+	if err := h.orchestration.ReplanChangeoverNode(processID, nodeID); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("evacuate-node", processID)})
-	writeActionOK(w, r, "refreshChangeover")
-}
-
-func (h *Handlers) apiDeliverNewMaterialForChangeover(w http.ResponseWriter, r *http.Request) {
-	processID, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid process id")
-		return
-	}
-	nodeID, err := parseID(r, "nodeID")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
-		return
-	}
-	_, err = h.orchestration.DeliverNewMaterialForChangeover(processID, nodeID)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("deliver-new-material", processID)})
+	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("replan-node", processID)})
 	writeActionOK(w, r, "refreshChangeover")
 }
 
@@ -467,7 +427,7 @@ func (h *Handlers) apiSwitchOperatorStationToTarget(w http.ResponseWriter, r *ht
 
 // changeoverAction is a changeover-update's payload: what happened, and the
 // process it happened on, so a station refetches only when it draws that
-// process (operator.js eventConcerns). The start's payload is the changeover
+// process (operator-state.js eventConcerns). The start's payload is the changeover
 // itself, which carries process_id too.
 func changeoverAction(action string, processID int64) map[string]any {
 	return map[string]any{"action": action, "process_id": processID}

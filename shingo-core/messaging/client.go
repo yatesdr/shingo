@@ -1,3 +1,6 @@
+// Package messaging is Core's Kafka side: the client, the outbox drainer, the
+// order-channel handler (CoreHandler), and the data subjects and feeds the
+// Edges are kept current with (CoreDataService).
 package messaging
 
 import (
@@ -21,31 +24,19 @@ import (
 	"shingocore/internal/lockorder"
 )
 
+// MessageHandler handles one message read off topic.
 type MessageHandler func(topic string, payload []byte)
 
-// writerBatchTimeout bounds how long the Kafka writer waits to fill a batch
-// before flushing it.
-//
-// kafka-go defaults this to 1 SECOND when left unset, and the outbox drainer
-// (protocol/outbox) publishes synchronously, one message at a time — so the
-// writer's batch never reaches BatchSize and every single Publish blocks for
-// the full default timeout, capping the wire at ~1 msg/sec. See the matching
-// constant in shingo-edge/messaging for the Hopkinsville incident that surfaced
-// this (2026-07-28: orders wedged in "submitted" behind minutes of queued
-// telemetry).
-//
-// Keep the writer SYNCHRONOUS. The drainer relies on WriteMessages returning
-// the publish error to drive its retry and dead-letter path; setting
-// Async: true would swallow that and silently drop messages.
-//
-// For the same reason the writer MUST set RequiredAcks explicitly. The zero
-// value of kafka.Writer.RequiredAcks is RequireNone, under which the broker
-// sends no response at all and WriteMessages returns nil for a message the
-// broker rejected — the drainer would mark the outbox row sent and the
-// message would be gone. kafka-go's 0-means-RequireAll fixup lives inside
-// NewWriter, which this struct literal does not go through, so the default
-// does not apply here. Edge sets RequireOne the same way
-// (shingo-edge/messaging/client.go).
+// writerBatchTimeout bounds how long the Kafka writer waits to fill a batch.
+// kafka-go's default is 1 s, and the outbox drainer (protocol/outbox) publishes
+// one message at a time, synchronously, so every Publish would wait it out:
+// about one message a second (shingo-edge/messaging's constant has the same
+// reason). The writer stays synchronous, since the drainer's retry and
+// dead-letter path reads WriteMessages' error, and it sets RequiredAcks: the
+// zero value, RequireNone, reports success for a message the broker rejected,
+// and kafka-go fills RequireAll only in NewWriter, which this struct literal
+// skips. The Edge's writer is built the same way.
+// PIN: TestKafkaWriterSetsRequiredAcks
 const writerBatchTimeout = 10 * time.Millisecond
 
 type Client struct {
@@ -62,16 +53,10 @@ type Client struct {
 	Turnover *liveness.Loop
 
 	// PartitionKey is stamped on every outbound message as the Kafka record
-	// key. The Edge sets it to its station uid; Core never sets it, so Core's
-	// records carry no key.
-	//
-	// Topics are created with NumPartitions=1 (shingo-core/messaging/client.go
-	// ensureTopics), so the key decides no partition until the broker's
-	// partition count is raised. The writer's balancer is kafka.Hash, which
-	// routes by key (kafka.LeastBytes would ignore it), so raising the count
-	// gives per-station ordering and consumer assignment with no change here.
-	// Meanwhile the key travels with the record: an Edge message dumped off the
-	// topic carries its station without being decoded.
+	// key. The Edge sets it to its station uid; Core sets none. Topics are
+	// created with one partition (ensureTopics), so the key routes nothing
+	// until the count is raised; the writer's balancer, kafka.Hash, routes by
+	// key, so a raised count gives per-station ordering with no change here.
 	PartitionKey string
 
 	// ephemeralHandler is what SubscribeEphemeral registered: every message
@@ -85,14 +70,34 @@ type Client struct {
 	// (attemptEphemeral), ephemeralRetry the wait between attempts while it
 	// does not verify (ephemeralRetryEvery), and ephemeralClock the clock that
 	// wait is timed on: the wall clock (clock.Real), never the sim clock,
-	// because the broker it waits on is real (docs/dev-env/sim.md: Kafka
-	// backoff stays wall). Fields so a test can stand in a broker that is
+	// because the broker it waits on is real (docs/dev-env/sim.md, "Which
+	// loops scale with sim time"). Fields so a test can stand in a broker that is
 	// silent, then answers, count the attempts, and step the waits itself on a
 	// manual clock instead of sleeping through them. Set once, in NewClient.
 	attemptEphemeral func(brokers []string, timeout time.Duration, topic string) error
 	ephemeralRetry   time.Duration
 	ephemeralClock   clock.Clock
+
+	// inHand is held shared by a read loop from the moment it takes a message
+	// until that message's offset is committed (readLoop). Close takes it whole
+	// once the stop channel is closed, so Close returns with no message in
+	// hand: the handler finished with the engine and the database still up.
+	// Never taken under mu.
+	inHand sync.RWMutex
+	// closeWait is the longest Close waits for a message in hand
+	// (closeWaitLimit); a field so a test can wedge a handler without waiting
+	// that long. Set once, in NewClient.
+	closeWait time.Duration
 }
+
+// closeWaitLimit is the longest Close waits for the message in hand. A safety
+// net, as the engine's stop limit is (engine.engineStopDrainLimit, 30 s): a
+// handler is one message's work, so a wait this long means it is wedged, and
+// the stop goes on and closes under it. It fits the service's stop timeout
+// with the engine's: systemd's 90 s default, of which the web server takes up
+// to 5 s and the engine up to 30 s.
+// PIN: TestClose_AWedgedHandlerHoldsCloseNoLongerThanItsLimit
+const closeWaitLimit = 30 * time.Second
 
 type kafkaState struct {
 	readers map[string]kafkaReader
@@ -122,6 +127,7 @@ func NewClient(cfg *config.MessagingConfig) *Client {
 		attemptEphemeral: attemptEphemeral,
 		ephemeralRetry:   ephemeralRetryEvery,
 		ephemeralClock:   clock.Real(),
+		closeWait:        closeWaitLimit,
 	}
 }
 
@@ -287,9 +293,10 @@ func (c *Client) readLoop(topic string, reader kafkaReader, handler MessageHandl
 	c.mu.RUnlock()
 
 	for {
-		// Fetch, handle, then commit. ReadMessage committed before returning,
-		// so a crash inside the handler lost the message; now the offset moves
-		// only after the handler has run, and a crash redelivers it once.
+		// Fetch, handle, then commit: the offset moves only after the handler
+		// has run, so a crash delivers the message again, and the inbox dedup
+		// handles that redelivery and drops a repeat of a message handled to
+		// the end (middleware.NewInboxDedup).
 		msg, err := reader.FetchMessage(context.Background())
 		if err != nil {
 			select {
@@ -323,15 +330,23 @@ func (c *Client) readLoop(topic string, reader kafkaReader, handler MessageHandl
 			}
 			c.mu.Unlock()
 
-			// No Reset here. Resetting on the error path re-arms the
-			// backoff to base on every failure, so a down broker is
-			// reconnected against at the base interval forever and the
-			// "reconnecting in %v" log above always prints ~base.
-			// protocol/backoff's own doc shows reset-on-success, which is
-			// what the reset below the loop body does.
+			// No Reset here: a reset on the error path would retry a down
+			// broker at the base interval forever. The backoff resets on a
+			// successful read, below, as protocol/backoff's doc shows.
 			continue
 		}
 
+		// The message is in hand until its offset is committed: Close waits
+		// for it (inHand). One taken after the stop is left alone, neither
+		// handled nor committed, so the next reader is given it and handles
+		// it whole.
+		c.inHand.RLock()
+		select {
+		case <-stop:
+			c.inHand.RUnlock()
+			return
+		default:
+		}
 		// Reset backoff on successful read.
 		bo.Reset()
 		c.dbg("received: topic=%s size=%d", msg.Topic, len(msg.Value))
@@ -351,6 +366,7 @@ func (c *Client) readLoop(topic string, reader kafkaReader, handler MessageHandl
 		if err := reader.CommitMessages(context.Background(), msg); err != nil {
 			log.Printf("kafka commit error: topic=%s offset=%d: %v", topic, msg.Offset, err)
 		}
+		c.inHand.RUnlock()
 	}
 }
 
@@ -370,23 +386,13 @@ func (c *Client) IsConnected() bool {
 	return c.kafka != nil
 }
 
-// EnsureConnected keeps retrying Connect() in the background until it succeeds
-// (or the client is Closed), then starts readers for every handler that was
-// registered via Subscribe while the connection was down.
-//
-// This closes the startup ordering race behind the Springfield "Kafka down"
-// wedge (2026-07-24): when the box reboots, shingo-core and its co-located
-// Kafka broker restart together, and core boots first — the initial Connect()
-// gets `connection refused`, Subscribe() then returns "kafka not connected"
-// without creating a reader, and nothing retries. The process runs Kafka-dead
-// (no dispatch out, no ingest in) until someone restarts it by hand. With this,
-// core reconnects the moment the broker is up and restores its subscriptions.
-//
-// Only the INITIAL connect needs this. Once a reader exists, readLoop's own
-// backoff keeps it alive across later broker blips, and kafka.Writer manages
-// its own reconnects. No-op when already connected. Idempotent-safe: guarded by
-// IsConnected so a second call while the first goroutine is still retrying just
-// returns.
+// EnsureConnected keeps retrying Connect in the background until it succeeds
+// or the client is closed, then starts readers for every handler Subscribe
+// recorded while the connection was down, so a Core that boots before its
+// broker connects when the broker comes up. Only the first connect needs it:
+// readLoop's backoff keeps a reader alive across later broker blips, and
+// kafka.Writer reconnects itself. A no-op when connected.
+// PIN: TestClient_EnsureConnected_RetriesWhileDown
 func (c *Client) EnsureConnected() {
 	if c.IsConnected() {
 		return
@@ -471,14 +477,24 @@ func (c *Client) Reconfigure(cfg *config.MessagingConfig) error {
 	return nil
 }
 
+// Close stops the read loops, waits for the message in hand, then closes the
+// readers and the writer. A read loop that holds a message when the stop comes
+// finishes it: its handler runs and its offset is committed before Close
+// returns, so a stop does not cut a handler in half. A message taken after the
+// stop is left for the next reader. A handler still running at closeWait is
+// closed under, with a log line.
+// PIN: TestCoreHandler_AnOrderCutInHalfIsCreatedOnceAfterRedelivery
 func (c *Client) Close() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	c.closeOnce.Do(func() {
 		close(c.stopChan)
 	})
+	c.mu.Unlock()
 
+	c.waitForMessageInHand()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.kafka != nil {
 		for _, r := range c.kafka.readers {
 			r.Close()
@@ -488,5 +504,24 @@ func (c *Client) Close() {
 		}
 		c.kafka.ephemeral.close()
 		c.kafka = nil
+	}
+}
+
+// waitForMessageInHand returns once no read loop holds a message, or at
+// closeWait. Called with the stop channel closed and mu not held: a loop takes
+// mu to replace a failed reader, and a handler may read the client.
+func (c *Client) waitForMessageInHand() {
+	idle := make(chan struct{})
+	go func() {
+		c.inHand.Lock()
+		defer c.inHand.Unlock()
+		close(idle) // no read loop holds a message
+	}()
+	timer := time.NewTimer(c.closeWait)
+	defer timer.Stop()
+	select {
+	case <-idle:
+	case <-timer.C:
+		log.Printf("messaging: close: a message was still being handled after %s; closing under it", c.closeWait)
 	}
 }

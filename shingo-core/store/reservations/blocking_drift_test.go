@@ -16,14 +16,10 @@ import (
 // QUERY IN ANOTHER PACKAGE deciding for itself what "spoken for" means.
 const blockingHome = "shingo-core/store/reservations/"
 
-// migrationsAreTheDefinition is the one exemption, and it is not a loophole.
-//
-// store/migrations.go carries `state IN ('pending','confirmed')` as the
-// PREDICATE OF THE PARTIAL UNIQUE INDEXES (v43, v44). That is not a copy of the
-// Go fragment, it is the thing the Go fragment transcribes — and a migration
-// that has shipped is immutable by house rule, so it could not be rewritten to
-// call a renderer even if that were desirable. When the narrowing changes what
-// blocks, it changes BOTH, in one migration, deliberately.
+// migrationsAreTheDefinition is the one exemption: store/migrations.go carries
+// `state IN ('pending','confirmed')` as the predicate of the partial unique
+// indexes, the thing the Go fragment transcribes, and a shipped migration is
+// immutable. A change to what blocks changes both, in one migration.
 const migrationsAreTheDefinition = "shingo-core/store/migrations.go"
 
 // stateSpelling matches a reservations state predicate written into a SQL
@@ -31,24 +27,13 @@ const migrationsAreTheDefinition = "shingo-core/store/migrations.go"
 // `state IN ('pending','confirmed')`, with or without a table alias.
 var stateSpelling = regexp.MustCompile(`state\s*(=\s*'pending'|IN\s*\(\s*'pending')`)
 
-// TestBlockingPredicateHasExactlyOneSpelling is dig_exclusion's guard applied to
-// the question underneath it: does a reservation row on this resource make the
-// resource unavailable?
-//
-// That question was written out by hand at twenty-three queries in eight
-// packages. They agreed — which is the dangerous case, because agreement by
-// coincidence looks exactly like agreement by design right up until somebody
-// edits twenty-two of them. The reservation tier changes the answer (a
-// reservation is Core sourcing ahead of the call, and must not hide a bin from
-// the demand being called for), so the twenty-three copies were about to become
-// twenty-three chances to get one wrong.
-//
-// EXPECTED COUNT IS ZERO OUTSIDE THE PACKAGE, which is the same standard the
-// dig exclusion holds itself to. A match means somebody wrote the state
-// predicate at a query instead of composing reservations.BinSpokenForSQL,
-// HeldByOwnerSQL, SlotSpokenForByStrangerSQL, OnTheBooksSQL, or — for a fragment
-// this file does not shape, like a lane cordon or a presence witness —
-// ActiveStateSQL / BlockingStateSQL.
+// TestBlockingPredicateHasExactlyOneSpelling pins that no SQL string outside
+// this package (and the migrations) spells a reservation's state predicate: a
+// query composes BinSpokenForSQL, HeldByOwnerSQL, SlotSpokenForByStrangerSQL,
+// OnTheBooksSQL, or for a fragment this file does not shape (a lane cordon, a
+// presence row) ActiveStateSQL / BlockingStateSQL. Expected count zero. The
+// hand-written copies agreed, which looks like agreement by design until
+// someone edits all but one of them.
 func TestBlockingPredicateHasExactlyOneSpelling(t *testing.T) {
 	t.Parallel()
 	var found []string

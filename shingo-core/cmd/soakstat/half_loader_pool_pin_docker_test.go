@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
@@ -14,9 +15,9 @@ import (
 // TestPinExhaustedCarrierPool_EmptiesOnlyOnUnloaderWindowsAreReported: an
 // ORDINARY type whose every carrier is an empty standing on a live unloader's
 // window is "NONE sourceable", because a live loader's own position is outside
-// the empty population (D5). A bare type is permanently in that state, which is
-// why the check skips bare types (TestExhaustedCarrierPool_ABareTypeIsNotAPool)
-// rather than report them.
+// the empty population (bins.EmptyCarrierWhere). A bare type is always in that
+// state, which is why the check skips bare types
+// (TestExhaustedCarrierPool_ABareTypeIsNotAPool) rather than report them.
 func TestPinExhaustedCarrierPool_EmptiesOnlyOnUnloaderWindowsAreReported(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -26,17 +27,11 @@ func TestPinExhaustedCarrierPool_EmptiesOnlyOnUnloaderWindowsAreReported(t *test
 		Name: "SOAK-HALF-UNLOADER", Role: loaders.RoleConsume,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator,
 	})
-	if err != nil {
-		t.Fatalf("create loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create loader")
 	for i := 1; i <= 2; i++ {
 		win := &nodes.Node{Name: fmt.Sprintf("SOAK-HALF-W%d", i), Enabled: true}
-		if err := db.CreateNode(win); err != nil {
-			t.Fatalf("create window: %v", err)
-		}
-		if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: win.ID}); err != nil {
-			t.Fatalf("window: %v", err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(win), "create window")
+		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: win.ID}), "window")
 		seedCarrier(t, db, typeCode, win.ID, fmt.Sprintf("%s-%d", typeCode, i), "")
 	}
 

@@ -10,16 +10,11 @@ import (
 	"shingocore/store/nodes"
 )
 
-// closeout_test.go — the memory close-out's owner rulings (2026-09-24).
-//
-// 2a: "the edges should always report even if nothing is happening". The Edge
-// reports every seat it runs, an empty one as a row with nothing bound, and
-// sends a report every interval even when it has no rows. So a Core carrier at
-// a seat the Edge says is empty is caught from the report itself, with no
-// station-to-seat map, and an episode closes when its seat reports empty.
-// Before the ruling the Edge left an empty seat out and sent nothing when all
-// were empty, and Core dropped a row with no payload and returned on a report
-// with no rows (the pins these tests inverted).
+// The Edge reports every seat it runs, an empty one as a row with nothing
+// bound, and sends a report every interval even when it has no rows. So a Core
+// carrier at a seat the Edge says is empty is caught from the report itself,
+// with no station-to-seat map, and an episode closes when its seat reports
+// empty.
 
 // emptySeatRow is the row an Edge sends for a seat it runs with nothing bound:
 // no carrier, no count, no bucket, and no part to report under.
@@ -27,11 +22,11 @@ func emptySeatRow(node string) string {
 	return fmt.Sprintf(`{"core_node_name":%q,"payload_code":"","bin_count":0,"bin_uop":0,"bucket_qty":0}`, node)
 }
 
-// A STAGED, UNBOUND CARRIER AT A SEAT THE EDGE REPORTS EMPTY opens an
-// empty_seat episode naming the carrier. The seat has never been reported with
-// anything on it and the plant-claims mirror does not list it: the report
-// naming it is what makes it one of the station's seats. Inverts the pin that
-// nothing was raised.
+// TestCloseout_2a_CoreCarrierAtASeatTheEdgeReportsEmptyIsAnAnomaly pins that a
+// staged, unbound carrier at a seat the Edge reports empty opens an empty_seat
+// episode naming the carrier. The seat has never been reported with anything
+// on it and the plant-claims mirror does not list it: the report naming it is
+// what makes it one of the station's seats.
 func TestCloseout_2a_CoreCarrierAtASeatTheEdgeReportsEmptyIsAnAnomaly(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "EMPTYSEAT")
@@ -49,9 +44,9 @@ func TestCloseout_2a_CoreCarrierAtASeatTheEdgeReportsEmptyIsAnAnomaly(t *testing
 	}
 }
 
-// AN EPISODE CLOSES WHEN ITS SEAT REPORTS EMPTY. The Edge's bucket at the seat
-// disagreed with Core's mirror; the bucket is used up and the seat reports
-// empty, and the episode is recovered. Inverts the pin that it stayed open.
+// TestCloseout_2a_EpisodeClosesWhenItsSeatReportsEmpty pins that an episode
+// closes when its seat reports empty: the Edge's bucket at the seat disagreed
+// with Core's mirror, the bucket is used up, and the episode is recovered.
 func TestCloseout_2a_EpisodeClosesWhenItsSeatReportsEmpty(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "SEATEMPTIES")
@@ -67,8 +62,8 @@ func TestCloseout_2a_EpisodeClosesWhenItsSeatReportsEmpty(t *testing.T) {
 	}
 }
 
-// A REPORT WITH NO ROWS CLOSES THE STATION'S EPISODES. An Edge that runs no
-// consume seats says so every interval. Inverts the pin that it was ignored.
+// TestCloseout_2a_ReportWithNoRowsClosesTheStationsEpisodes pins that a report
+// with no rows, an Edge running no consume seat, closes the station's episodes.
 func TestCloseout_2a_ReportWithNoRowsClosesTheStationsEpisodes(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "NOROWS")
@@ -81,11 +76,11 @@ func TestCloseout_2a_ReportWithNoRowsClosesTheStationsEpisodes(t *testing.T) {
 	}
 }
 
-// A REPORT WITH NO ROWS THAT IS OLDER THAN THE STATION'S LATEST CHANGES
-// NOTHING. It moves no row, so the latest-wins upsert cannot tell it is stale;
-// the handler compares it only when it is newer than every row the station has
-// stored. A late or redelivered empty report must not close what a current one
-// found. Green before and after: before, a report with no rows was ignored.
+// TestCloseout_2a_StaleReportWithNoRowsChangesNothing pins that a report with
+// no rows older than the station's latest changes nothing. It moves no row, so
+// the latest-wins upsert cannot tell it is stale; the handler compares it only
+// when it is newer than every row the station has stored, so a late or
+// redelivered empty report does not close what a current one found.
 func TestCloseout_2a_StaleReportWithNoRowsChangesNothing(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "STALENOROWS")

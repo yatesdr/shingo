@@ -1,3 +1,7 @@
+// Package eventbus is the in-process event bus each server's engine emits on:
+// synchronous, subscribers called in registration order on the emitting
+// goroutine, and a subscriber's panic recovered and logged. SubscribeTyped and
+// EmitTyped add a payload type the compiler checks (Payload).
 package eventbus
 
 import (

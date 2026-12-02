@@ -11,7 +11,7 @@ import (
 // TestCatalogRows_CarryManifestLines: the catalog feed's row for a payload
 // carries that payload's manifest template lines, in the order read, beside
 // the fields it already had; a payload with no lines carries none (nil, so the
-// row encodes as it did before). Only the lines' part, ratio and description
+// row encodes as an older Core's does). Only the lines' part, ratio and description
 // cross: the line ids, the part id and the part's cat id stay on Core.
 func TestCatalogRows_CarryManifestLines(t *testing.T) {
 	t.Parallel()

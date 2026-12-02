@@ -15,12 +15,10 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// Lane 0 item 5 (BRIEF-unification-D1; RULINGS-C2c-certification §4.1). A
-// lifecycle announcement (bumpEpoch's, announceCount's) is addressed by the
+// A lifecycle announcement (bumpEpoch's, announceCount's) is addressed by the
 // landing's rule for a placement with no order: not a seat, not sent; one
 // claiming station, to it; several, to each; none, the last arm (every
-// registered Edge). It used to go to every Edge, and on a two-Edge plant the
-// Edge that does not model the node logged "process node not found" for each.
+// registered Edge).
 
 // adjustmentDsts returns the destination station of every UOPAdjustment row
 // in the outbox for binID ("" is the broadcast address).
@@ -180,7 +178,7 @@ func TestLifecycleAnnounce_AnUnclaimedSeatTakesTheLastArm(t *testing.T) {
 }
 
 // TestLifecycleAnnounce_ASeatTwoStationsClaimGoesToBoth: several claiming: a
-// correction goes to each (owner ruling 2026-11-22; it went to nobody).
+// correction goes to each.
 func TestLifecycleAnnounce_ASeatTwoStationsClaimGoesToBoth(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -204,8 +202,8 @@ func TestLifecycleAnnounce_ASeatTwoStationsClaimGoesToBoth(t *testing.T) {
 }
 
 // TestLifecycleAnnounce_ALoadAtAPublishedLoaderWindowGoesToItsStation: the
-// loader window no claim names, published as a position (Lane 0 item 6): the
-// load's announcement goes to the publishing station alone, not the last arm.
+// loader window no claim names, published as a position: the load's
+// announcement goes to the publishing station alone, not the last arm.
 func TestLifecycleAnnounce_ALoadAtAPublishedLoaderWindowGoesToItsStation(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -225,6 +223,40 @@ func TestLifecycleAnnounce_ALoadAtAPublishedLoaderWindowGoesToItsStation(t *test
 
 	if got := adjustmentDsts(t, db, bin.ID); !slices.Equal(got, []string{a}) {
 		t.Fatalf("load at a published loader window addressed to %q, want exactly one, to %q", got, a)
+	}
+}
+
+// TestLifecycleAnnounce_ACountInAGroupGoesToTheStationPublishingTheChild: a
+// person's count on a bin at a group's child a station publishes is announced
+// to that station alone (bins.LifecycleAddressSQL reads the landing's
+// not-a-seat judgement); at the child nobody claims it is told to nobody, not
+// the last arm (the storage-slot guard). Budgets, exact: 9 statements at the
+// published child (the count's 8 and the outbox row), 8 at the other.
+func TestLifecycleAnnounce_ACountInAGroupGoesToTheStationPublishingTheChild(t *testing.T) {
+	t.Parallel()
+	g := newGroupSeats(t, "syn-seat-count")
+	svc := NewBinService(g.cdb, announcingService(g.cdb))
+	for _, c := range []groupChild{
+		{name: "published child", node: g.published, seat: true, budget: 9},
+		{name: "child nobody claims", node: g.unclaimed, seat: false, budget: 8},
+	} {
+		bin := createTestBin(t, g.db, c.node.ID, c.node.Name+"-BIN", "PART-A", 60)
+		b, err := g.db.GetBin(bin.ID)
+		testutil.MustNoErr(t, err, c.name+": read the bin")
+		g.counter.Reset()
+		_, err = svc.RecordCount(b, 55, "operator")
+		testutil.MustNoErr(t, err, c.name+": the count")
+		cost, why := g.counter.Count(), testutil.StatementBreakdown(g.counter.Statements())
+		got := adjustmentDsts(t, g.db, bin.ID)
+		if c.seat && !slices.Equal(got, []string{g.a}) {
+			t.Errorf("%s %s: the count announced to %q, want exactly one row, to the publishing station %q", c.name, c.node.Name, got, g.a)
+		}
+		if !c.seat && len(got) != 0 {
+			t.Errorf("%s %s: the count announced to %q, want nobody (storage, not the last arm)", c.name, c.node.Name, got)
+		}
+		if cost != c.budget {
+			t.Errorf("%s %s: the count cost %d statements, want exactly %d\n%s", c.name, c.node.Name, cost, c.budget, why)
+		}
 	}
 }
 
@@ -312,8 +344,8 @@ func TestLifecycleAnnounce_EveryCorrectionAtATwoClaimSeat(t *testing.T) {
 
 // TestLandingStations_SeveralClaimants: the landing's rule where several
 // stations claim the node. A landing binds, so it needs one addressee: the
-// order's station when it is one of them, else nobody (owner ruling
-// 2026-11-22: landingStations is unchanged where corrections go to all).
+// order's station when it is one of them, else nobody, though corrections go
+// to every claimant.
 func TestLandingStations_SeveralClaimants(t *testing.T) {
 	t.Parallel()
 	a, b := plantclaims.AddressedStation{StationID: "a"}, plantclaims.AddressedStation{StationID: "b"}

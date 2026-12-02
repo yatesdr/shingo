@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // privateIPv4Re is the Go twin of the repolint's plant-addresses rule, with the
@@ -23,9 +25,10 @@ var privateIPv4Re = regexp.MustCompile(
 
 const octet = `(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])`
 
-// exemptDocRange is the one exemption the shell guard makes: 192.168.1.0/24,
-// the example range the docs use. A fixture has no business in it either, but
-// the rule is kept identical to the shell guard's so the two cannot disagree.
+// exemptDocRange is the one exemption the repolint's plant-addresses rule
+// makes: 192.168.1.0/24, the example range the docs use. A fixture has no
+// business in it either, but the rule is kept identical to the repolint's so
+// the two cannot disagree.
 func exemptDocRange(addr string) bool { return strings.HasPrefix(addr, "192.168.1.") }
 
 func privateHits(data string) []string {
@@ -64,17 +67,13 @@ func TestScanFixturesForPrivateAddresses(t *testing.T) {
 	}
 
 	files, err := filepath.Glob(filepath.Join("testdata", "*"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if len(files) == 0 {
 		t.Fatal("no testdata files found — scan is not looking at anything (fixtures live in this package's testdata/)")
 	}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		if h := privateHits(string(data)); len(h) != 0 {
 			t.Errorf("%s carries private IPv4 addresses %q — derive fixtures with "+
 				"shared/scripts/anonymiserobotsstatus (TEST-NET only); this scan is the CI twin "+

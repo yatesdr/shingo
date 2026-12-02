@@ -9,25 +9,16 @@ import (
 	"testing"
 )
 
-// /heartbeat is a CHROMELESS route, and its redirect has to stay chromeless.
-//
-// The handler advertises a bare kiosk — its fallback is renderBare, and the
-// route comment says "public, no nav, meant to run full-screen on a floor
-// monitor". But when a heartbeat wall display exists it stops rendering and
-// redirects to that display instead, and the hop was built without ?kiosk=1.
-// It landed on the FRAMED page: Core's nav bar, an iframe border, on a screen
-// bolted to a wall.
-//
-// THE FALLBACK IS UNREACHABLE, which is why this was never a conditional bug.
+// TestHeartbeatKiosk_RedirectStaysChromeless pins that /heartbeat, a
+// CHROMELESS route, redirects to the heartbeat wall display with ?kiosk=1. It
+// first pins that a started engine redirects with nothing created:
 // engine.Start() calls SeedDefaultDashboards, which creates an enabled
-// full-plant "Plant Heartbeat" if no heartbeat display exists — so every Core
-// has one from first boot and /heartbeat has ALWAYS redirected. Both plants
-// carry a row named exactly "Plant Heartbeat", i.e. the seed, unrenamed. The
-// first assertion below pins that: a started engine with nobody having created
-// anything still redirects. If a future change makes the bare kiosk reachable
-// again, this test says so rather than the fallback quietly rotting further.
+// full-plant "Plant Heartbeat" when no heartbeat display exists, so the bare
+// kiosk fallback (renderBare) is unreachable, and a change that makes it
+// reachable says so here. Then it pins the chromeless hop.
 //
-// The second assertion is the regression. Only it failed.
+// Scar: the hop was built without ?kiosk=1 and landed on the FRAMED page,
+// Core's nav bar and an iframe border, on a screen bolted to a wall.
 func TestHeartbeatKiosk_RedirectStaysChromeless(t *testing.T) {
 	t.Parallel()
 	h, _ := testHandlersForPages(t)

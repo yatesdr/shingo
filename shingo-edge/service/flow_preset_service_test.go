@@ -14,15 +14,10 @@ import (
 	"shingoedge/store"
 )
 
-// flow_preset_service_test.go — the Presets tab's whole read, against a whole
-// plant rather than a hand-built process.
-//
-// The three things it has to get right are the three the round argued about:
-// MEMBERS are the styles whose claims point at the preset (provenance), DRIFT
-// is computed by collapsing each member and comparing shapes (never from the
-// stored version), and CANDIDATES are the migration offer — one entry per
-// distinct shape that matches no active preset, so an engineer naming them all
-// ends with a named shape per flow the press actually runs.
+// The tests in this file drive the Presets tab's whole read against a whole
+// plant: members by provenance, drift by comparing each member's collapsed
+// shape (never the stored version), and candidates as one entry per distinct
+// shape matching no active preset.
 
 func presetFixture(t *testing.T) (*ProcessService, testdb.SeededPlant, *store.DB) {
 	t.Helper()
@@ -44,9 +39,7 @@ func TestPresets_CandidatesAreOneEntryPerDistinctShape(t *testing.T) {
 	t.Parallel()
 	svc, seeded, db := presetFixture(t)
 	view, err := svc.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	if len(view.Presets) != 0 {
 		t.Errorf("a press with no presets listed %d", len(view.Presets))
 	}
@@ -100,27 +93,23 @@ func TestPresets_CandidatesAreOneEntryPerDistinctShape(t *testing.T) {
 }
 
 // TestPresets_NamingACandidateStampsExactlyItsMembers: the two-column write,
-// and every other column byte-equal before and after (the U3 carry-through
-// pin's shape).
+// and every other column byte-equal before and after.
+//
+// Scar: the stamp once moved updated_at too, and naming a preset stamps every
+// style of that shape, so the set-up card's "Flow saved" date jumped to today
+// on styles nobody had touched.
 func TestPresets_NamingACandidateStampsExactlyItsMembers(t *testing.T) {
 	t.Parallel()
 	svc, seeded, db := presetFixture(t)
 	view, err := svc.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	cand := view.Candidates[0]
 
-	// BACKDATE FIRST, so updated_at CAN differ.
-	//
-	// The blobs below hold updated_at, and SQLite's datetime('now') has second
-	// resolution — so with the seed and the stamp inside one second a stamp
-	// that moved it would compare equal and this pin would pass on the defect
-	// it exists to catch. This used to be time.Sleep(1100ms) to cross a whole
-	// second; putting the seeded rows an hour into the past buys the same
-	// separation for nothing (store_test.go:818's pattern). Verified: with
-	// `updated_at = datetime('now')` put back in StampClaimPresetProvenance
-	// this test is red, and green without it.
+	// Backdate first, so updated_at can differ: datetime('now') has second
+	// resolution, and a stamp inside the seed's second that moved it would
+	// compare equal (backdateClaims).
+	// MUTATION: put updated_at = datetime('now') back in
+	// StampClaimPresetProvenance and this test is red.
 	backdateClaims(t, db, seeded.ProcessID)
 
 	before := map[int64][]byte{}
@@ -129,14 +118,10 @@ func TestPresets_NamingACandidateStampsExactlyItsMembers(t *testing.T) {
 	}
 
 	id, err := svc.CreateFromCandidate(seeded.ProcessID, "Named by the test", cand.ShapeKey, "s.brown")
-	if err != nil {
-		t.Fatalf("CreateFromCandidate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateFromCandidate")
 
 	p, err := db.GetFlowPreset(id)
-	if err != nil {
-		t.Fatalf("GetFlowPreset: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetFlowPreset")
 	if p.Version != 1 || p.CreatedBy != "s.brown" {
 		t.Errorf("preset = v%d by %q, want v1 by s.brown", p.Version, p.CreatedBy)
 	}
@@ -172,9 +157,8 @@ func TestPresets_NamingACandidateStampsExactlyItsMembers(t *testing.T) {
 		}
 	}
 
-	// AND NOTHING ELSE MOVED. Two columns, a dedicated narrow update: the
-	// 18-unconditional-column write of updateClaim is not the tool, and this
-	// is the pin that says so.
+	// Nothing else moved: a narrow two-column update, not updateClaim's
+	// write of every column.
 	for _, sid := range allStyleIDs(t, db, seeded.ProcessID) {
 		if got := claimsBlob(t, db, sid); string(got) != string(before[sid]) {
 			t.Errorf("style %d: a column outside source_preset_id/version changed.\n before %s\n after  %s",
@@ -193,9 +177,7 @@ func TestPresets_DriftIsComputedFromTruth(t *testing.T) {
 	testutil.MustNoErr(t, err, "svc.PresetsFor")
 	cand := view.Candidates[0]
 	id, err := svc.CreateFromCandidate(seeded.ProcessID, "Drifty", cand.ShapeKey, "s.brown")
-	if err != nil {
-		t.Fatalf("CreateFromCandidate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateFromCandidate")
 
 	view, err = svc.PresetsFor(seeded.ProcessID)
 	testutil.MustNoErr(t, err, "svc.PresetsFor")
@@ -225,10 +207,8 @@ func TestPresets_DriftIsComputedFromTruth(t *testing.T) {
 	if len(p.Drifted) != 1 || p.Drifted[0].StyleID != victim {
 		t.Fatalf("drifted = %+v, want exactly style %d", p.Drifted, victim)
 	}
-	// THE WORD IS flowspec's, not this package's. A field is called what the
-	// claim calls it (owner ruling F3) and there is one table of those words,
-	// so the sentence here is the same one a refusal about the same field
-	// would use.
+	// The field's word is flowspec's, the one table a refusal about the same
+	// field uses too.
 	want := flowspec.Label(flowspec.OutboundDestination)
 	if len(p.Drifted[0].Fields) == 0 || !strings.Contains(p.Drifted[0].Fields[0], want) {
 		t.Errorf("the first differing field reads %v, want the position and %q", p.Drifted[0].Fields, want)
@@ -240,16 +220,9 @@ func TestPresets_DriftIsComputedFromTruth(t *testing.T) {
 		t.Error("editing a member dropped its provenance; drift is computed, not recorded")
 	}
 
-	// AND THE DRIFTED MEMBER IS NOT BACK ON OFFER. Its shape now matches no
-	// active preset, so the letter of §1a would list it under FOUND IN YOUR
-	// FLOWS — with a suggested name built from the mode and the positions,
-	// which is to say the name the preset it drifted from already has, because
-	// `outbound destination` is not a field a suggested name is built from.
-	//
-	// Naming that row would write version 2 of the preset holding a DIFFERENT
-	// shape under a name that means the first one. The offer is for parts
-	// nobody has migrated; this one has been migrated and has since drifted,
-	// and its control is the preset's own `Apply to parts…`.
+	// The drifted member is not back on offer: its suggested name would be
+	// its preset's own (the outbound destination builds no name), and naming
+	// it would write a second version of that name with another shape.
 	for _, c := range view.Candidates {
 		for _, m := range c.Members {
 			if m == victim {
@@ -267,13 +240,9 @@ func TestPresets_ArchiveHidesItAndKeepsProvenance(t *testing.T) {
 	view, err := svc.PresetsFor(seeded.ProcessID)
 	testutil.MustNoErr(t, err, "svc.PresetsFor")
 	id, err := svc.CreateFromCandidate(seeded.ProcessID, "Doomed", view.Candidates[0].ShapeKey, "s.brown")
-	if err != nil {
-		t.Fatalf("CreateFromCandidate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateFromCandidate")
 	members := view.Candidates[0].Members
-	if err := svc.Archive(id); err != nil {
-		t.Fatalf("Archive: %v", err)
-	}
+	testutil.MustNoErr(t, svc.Archive(id), "Archive")
 	view, err = svc.PresetsFor(seeded.ProcessID)
 	testutil.MustNoErr(t, err, "svc.PresetsFor")
 	for _, p := range view.Presets {
@@ -304,15 +273,11 @@ func TestPresets_CreateFromStyleStripsThePart(t *testing.T) {
 	svc, seeded, db := presetFixture(t)
 	sid := allStyleIDs(t, db, seeded.ProcessID)[0]
 	id, err := svc.CreateFromStyle(seeded.ProcessID, sid, "From a style", "s.brown")
-	if err != nil {
-		t.Fatalf("CreateFromStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateFromStyle")
 	p, err := db.GetFlowPreset(id)
 	testutil.MustNoErr(t, err, "db.GetFlowPreset")
 	cells, err := domain.ParsePresetShape(p.FlowJSON)
-	if err != nil {
-		t.Fatalf("the stored preset does not parse as a preset: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the stored preset does not parse as a preset")
 	for _, c := range cells {
 		if c.PayloadCode != "" {
 			t.Errorf("%s kept its part %q", c.CoreNodeName, c.PayloadCode)
@@ -320,9 +285,7 @@ func TestPresets_CreateFromStyleStripsThePart(t *testing.T) {
 	}
 	// A second preset of the same name is version 2.
 	id2, err := svc.CreateFromStyle(seeded.ProcessID, sid, "From a style", "s.brown")
-	if err != nil {
-		t.Fatalf("second create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second create")
 	p2, err := db.GetFlowPreset(id2)
 	testutil.MustNoErr(t, err, "db.GetFlowPreset")
 	if p2.Version != 2 {
@@ -330,13 +293,10 @@ func TestPresets_CreateFromStyleStripsThePart(t *testing.T) {
 	}
 }
 
-// backdateClaims puts every claim of a process an hour into the past.
-//
-// SQLite's datetime('now') has second resolution, so a test that seeds rows and
-// then asserts a write did NOT move updated_at cannot tell "unchanged" from
-// "changed within the same second". Separating them by an hour costs nothing;
-// the alternative is sleeping past a second boundary, which costs a second of
-// every gate run for the life of the test.
+// backdateClaims puts every claim of a process an hour into the past, so a
+// test asserting a write did not move updated_at can tell "unchanged" from
+// "changed within the same second" (datetime('now') has second resolution)
+// without sleeping.
 func backdateClaims(t *testing.T, db *store.DB, processID int64) {
 	t.Helper()
 	old := time.Now().UTC().Add(-1 * time.Hour).Format("2006-01-02 15:04:05")
@@ -349,9 +309,7 @@ func backdateClaims(t *testing.T, db *store.DB, processID int64) {
 func allStyleIDs(t *testing.T, db *store.DB, processID int64) []int64 {
 	t.Helper()
 	styles, err := db.ListStylesByProcess(processID)
-	if err != nil {
-		t.Fatalf("list styles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list styles")
 	out := make([]int64, 0, len(styles))
 	for _, s := range styles {
 		out = append(out, s.ID)
@@ -360,31 +318,18 @@ func allStyleIDs(t *testing.T, db *store.DB, processID int64) []int64 {
 }
 
 // claimsBlob is every column of every claim of one style, as bytes, with the
-// two provenance columns blanked — so a diff of it before and after a stamp is
-// "did anything ELSE move".
-//
-// updated_at IS COMPARED, and that is the point of the change that made it
-// possible. The stamp used to move it, the way every other write here does, and
-// this helper blanked it to get on with comparing the rest. But updated_at has
-// one reader — flowProvenance, which turns it into the operator's set-up card
-// sentence `Flow saved 09-12 from the desktop` — so naming a candidate on a
-// press with ninety parts moved ninety of those dates to today and told the
-// floor an engineer had changed ninety flows. The stamp leaves it alone now
-// (store/processes/claims.go), so this helper can hold it like any other column
-// and a stamp that starts moving it again is red here.
+// two provenance columns blanked, so a diff before and after a stamp is "did
+// anything else move". updated_at is compared: its reader is flowProvenance
+// (the set-up card's "Flow saved" line), and the stamp leaves it alone.
 func claimsBlob(t *testing.T, db *store.DB, styleID int64) []byte {
 	t.Helper()
 	claims, err := db.ListStyleNodeClaims(styleID)
-	if err != nil {
-		t.Fatalf("claims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "claims")
 	var b strings.Builder
 	for _, c := range claims {
 		c.SourcePresetID, c.SourcePresetVersion = nil, nil
 		blob, err := json.Marshal(c)
-		if err != nil {
-			t.Fatalf("marshal claim: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal claim")
 		b.Write(blob)
 		b.WriteByte('\n')
 	}
@@ -403,21 +348,22 @@ func containsID(ids []int64, id int64) bool {
 // TestPresets_ARecipeRowItsModeCannotRunIsRefusedAtSave: the row a new
 // draft's first "+ Add a position" makes on a routing set with no source and
 // no destination — a 2-Robot Swap with no staging and no destination — is
-// refused at save, in the words a style's save uses for the same claim.
+// refused at save, in the words a style's save uses for the same claim. Its
+// staging is optional (No staging), so the destination is what it lacks.
 func TestPresets_ARecipeRowItsModeCannotRunIsRefusedAtSave(t *testing.T) {
 	t.Parallel()
 	svc, seeded, _ := presetFixture(t)
 	_, err := svc.CreateFromCells(seeded.ProcessID, "Fresh", "test", []domain.FlowCell{
 		{CoreNodeName: "PLN_01", Role: "consume", SwapMode: "two_robot"},
 	}, nil)
-	want := "cell 1 (PLN_01): 2‑Robot Swap requires inbound staging — fill it on the row before saving"
+	want := "cell 1 (PLN_01): 2‑Robot Swap requires an outbound destination — fill it on the row before saving"
 	if err == nil || err.Error() != want {
 		t.Fatalf("a recipe row with no staging and no destination: err %v, want %q", err, want)
 	}
 }
 
 // TestPresets_TheReadOffersNoGeneratedShapes: a recipe is built by hand from
-// an empty draft (owner, 2026-10-26), so the Recipes tab's read proposes none
+// an empty draft, so the Recipes tab's read proposes none
 // — no Suggested section to fill. The shapes the press already runs, the
 // candidates, are not proposals and stay.
 func TestPresets_TheReadOffersNoGeneratedShapes(t *testing.T) {

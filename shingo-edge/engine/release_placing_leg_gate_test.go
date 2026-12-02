@@ -14,7 +14,7 @@ import (
 func seedSwapPairAt(t *testing.T, mode protocol.SwapMode, evacStatus, supplyStatus protocol.Status) (*Engine, int64, int64, int64) {
 	t.Helper()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, mode, "")
+	nodeID, _, _ := seedSwapClaim(t, db, mode)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)
@@ -49,9 +49,7 @@ func TestReleaseStagedOrders_DeferredSiblingStillRemembered(t *testing.T) {
 	eng, nodeID, evacID, supplyID := seedSwapPairAt(t,
 		protocol.SwapModeTwoRobotPressIndex, protocol.StatusStaged, protocol.StatusQueued)
 
-	if err := eng.ReleaseStagedOrders(nodeID, ReleaseDisposition{CalledBy: "gate-test"}); err != nil {
-		t.Fatalf("release: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ReleaseStagedOrders(nodeID, ReleaseDisposition{CalledBy: "gate-test"}), "release")
 	o, err := eng.db.GetOrder(supplyID)
 	testutil.MustNoErr(t, err, "read supply")
 	in, err := release.DecodeIntent(o.ReleaseIntent)

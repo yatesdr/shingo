@@ -28,7 +28,6 @@ import (
 	"shingo/protocol/debuglog"
 	"shingo/protocol/router"
 
-	coremessaging "shingocore/messaging"
 	"shingocore/service"
 	corestore "shingocore/store"
 	corenodes "shingocore/store/nodes"
@@ -68,17 +67,6 @@ type debugRig struct {
 	acks    int            // heartbeat acks the Edge took
 }
 
-// countIn routes subject to handle on Core's subjects, counting each message
-// that reaches it.
-func countIn[T any](r *debugRig, subjects *router.SubjectRouter, subject string, handle func(*protocol.Envelope, *T)) {
-	router.RegisterSubject(subjects, subject, func(env *protocol.Envelope, body *T) {
-		r.mu.Lock()
-		r.reached[subject]++
-		r.mu.Unlock()
-		handle(env, body)
-	})
-}
-
 func newDebugRig(t *testing.T) *debugRig {
 	t.Helper()
 	r := &debugRig{t: t, reached: map[string]int{}}
@@ -86,24 +74,20 @@ func newDebugRig(t *testing.T) *debugRig {
 	r.sd = coreharness.SetupStandardData(t, r.core)
 	_, err := r.core.EnrollEdge(debugStation, "")
 	mustNil(t, err, "enroll the station")
-	svc := coremessaging.NewCoreDataService(r.core,
-		coremessaging.NewCoreHandler(r.core, nil, "core", "shingo.dispatch", nil), service.EpochAnnounce{})
+
+	// Core: main's tables with no engine, routing what a boot, its heartbeats
+	// and the page send, each counted on the way in.
+	sent := []string{protocol.SubjectEdgeRegister, protocol.SubjectEdgeHeartbeat, protocol.SubjectBinsWatch,
+		protocol.SubjectPlantClaims, protocol.SubjectEdgeCells}
+	core := coreharness.NewTables(t, r.core, nil, coreharness.RoutesOnly(sent...),
+		coreharness.Tap(func(_ *protocol.Envelope, subject string) {
+			r.mu.Lock()
+			r.reached[subject]++
+			r.mu.Unlock()
+		}, sent...))
 	// The ack names the kinds Core answers, as cmd/shingocore hands it its ask
 	// server's (SetAskKinds).
-	svc.SetAskKinds(protocol.AskKinds)
-
-	// Core: what a boot, its heartbeats and the page send, as cmd/shingocore
-	// buildSubjectRouter routes them, each counted on the way in.
-	coreSubjects := router.NewSubject()
-	countIn(r, coreSubjects, protocol.SubjectEdgeRegister, svc.HandleEdgeRegister)
-	countIn(r, coreSubjects, protocol.SubjectEdgeHeartbeat, svc.HandleEdgeHeartbeat)
-	countIn(r, coreSubjects, protocol.SubjectBinsWatch, svc.HandleBinWatch)
-	countIn(r, coreSubjects, protocol.SubjectPlantClaims, svc.HandlePlantClaims)
-	countIn(r, coreSubjects, protocol.SubjectEdgeCells, svc.HandleEdgeCells)
-	coreRouter := router.New[string]()
-	router.Register(coreRouter, protocol.TypeData, func(env *protocol.Envelope, p *protocol.Data) { coreSubjects.Dispatch(env, p) })
-	coreIngestor := protocol.NewIngestor(nil)
-	coreIngestor.Dispatch = func(env *protocol.Envelope) { coreRouter.Dispatch(env, env.Type) }
+	core.Data.SetAskKinds(protocol.AskKinds)
 
 	// The Edge: a process claiming Core's line node, so the node is on its bins
 	// watch list (a process node) and in its plant claims, and a counted
@@ -196,7 +180,7 @@ func newDebugRig(t *testing.T) *debugRig {
 	edgeIngestor.Dispatch = func(env *protocol.Envelope) { edgeRouter.Dispatch(env, env.Type) }
 	r.bus = harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: db, EdgeIngestor: edgeIngestor},
-		harness.CoreSide{CoreStore: r.core, CoreIngestor: coreIngestor})
+		harness.CoreSide{CoreStore: r.core, CoreIngestor: core.Ingestor})
 
 	// The Edge's web server, as main.go starts it, and an admin signed in: the
 	// page is an admin page.
@@ -209,12 +193,11 @@ func newDebugRig(t *testing.T) *debugRig {
 	r.page = srv.URL
 	r.cookie = r.login()
 
-	// The boot burst, as Heartbeater.SendBootBurst sends it but for the node
-	// list and catalog asks: the register as the heartbeater builds it, the
-	// watch list, a heartbeat. Then a heartbeat a minute later, by which every
-	// family Core lacked (the claims; the cells, which the register leaves
-	// unconfirmed) has been sent, and one more, which answers every family at
-	// the Edge's quote.
+	// The boot burst as Heartbeater.SendBootBurst sends it, less the node list
+	// and catalog asks: the register, the watch list, a heartbeat. Then a
+	// heartbeat a minute later, by which every family Core lacked (the claims;
+	// the cells, which the register leaves unconfirmed) has been sent, and one
+	// more, which answers every family at the Edge's quote.
 	cells, err := catalog()
 	mustNil(t, err, "read the cell catalog")
 	r.send(protocol.SubjectEdgeRegister, &protocol.EdgeRegister{Hostname: "debug-host",
@@ -372,13 +355,15 @@ func (r *debugRig) sentToStation(mark int64) (landed, bound int) {
 	return landed, bound
 }
 
-// The page's register carries the Edge's schema version (engine SchemaVersion),
-// so the station keeps its landings. Core keeps the last register's version, and
-// a v0.19.0 Core sends a station below v20 a Bound in place of a
-// set-down's landing and nothing for an order's final drop (service
-// BinService.sendLanding). The page's register used to carry none: Core stored
-// v0, and the station got those until its next real register, which comes at a
-// restart, a reconnect or when Core asks for one.
+// TestScenario_TheDebugPagesRegisterKeepsTheStationsLandings: the page's
+// register carries the Edge's schema version (engine SchemaVersion), so the
+// station keeps its landings. Core keeps the last register's version, and a
+// v0.19.0 Core sends a station below v20 a Bound in place of a set-down's
+// landing and nothing for an order's final drop (service BinService.sendLanding).
+//
+// Scar: the page's register carried no version, so Core stored v0 and the
+// station got Bounds until its next real register, which comes at a restart,
+// a reconnect or when Core asks for one.
 func TestScenario_TheDebugPagesRegisterKeepsTheStationsLandings(t *testing.T) {
 	t.Parallel()
 	r := newDebugRig(t)
@@ -422,18 +407,18 @@ func TestScenario_TheDebugPagesRegisterKeepsTheStationsLandings(t *testing.T) {
 	}
 }
 
-// The page's heartbeat is the heartbeater's own body (engine HeartbeatBody), so
-// Core's ack to it, which goes to the station's Edge as every ack does, answers
-// the Edge's own digests. After it the Edge still asks every kind Core answers
-// and may decide from its bins copy, and Core still holds the station's zone and
-// every family the Edge owns: the next heartbeat sends none of them again.
+// TestScenario_TheDebugPagesHeartbeatLeavesTheStationAsItWas: the page's
+// heartbeat is the heartbeater's own body (engine HeartbeatBody), so Core's ack
+// to it, which goes to the station's Edge as every ack does, answers the Edge's
+// own digests. After it the Edge still asks every kind Core answers and may
+// decide from its bins copy, and Core still holds the station's zone and every
+// family the Edge owns: the next heartbeat sends none of them again.
 //
-// The page used to send a heartbeat naming the station alone, which a v0.19.0 Core took
-// as an older Edge's (HandleEdgeHeartbeat): an ack with no ask kinds and no feed
-// confirmed, the station's watch list forgotten and its zone
-// blanked. On the Edge, OnCoreAck took that ack as Core's last word: every ask
-// refused and every bins decision held until the next real heartbeat, up to a
-// minute, and the watch list sent again then.
+// Scar: the page sent a heartbeat naming the station alone, which a v0.19.0
+// Core took as an older Edge's: an ack with no ask kinds and no feed confirmed,
+// the watch list forgotten and the zone blanked. The Edge's OnCoreAck took that
+// ack as Core's last word: every ask refused and every bins decision held until
+// the next real heartbeat, up to a minute.
 func TestScenario_TheDebugPagesHeartbeatLeavesTheStationAsItWas(t *testing.T) {
 	t.Parallel()
 	r := newDebugRig(t)

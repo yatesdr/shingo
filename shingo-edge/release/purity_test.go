@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestReleaseIsPure: the release package imports the protocol and the
@@ -17,9 +19,7 @@ import (
 func TestReleaseIsPure(t *testing.T) {
 	t.Parallel()
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read package dir")
 	fset := token.NewFileSet()
 	checked := 0
 	for _, e := range entries {

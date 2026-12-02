@@ -11,37 +11,24 @@ import (
 	"shingoedge/store/stations"
 )
 
-// The edge claimed-nodes API did no validation at all, and process_nodes are
-// matched by core_node_name everywhere. So a node GROUP label pasted where a
-// node name belongs produced a row resolving to nothing on Core, rendering on no
-// board — and because SetNodes ADOPTS by name, it stayed adoptable onto a live
-// station indefinitely. Springfield carried three (`Unloader Pull From`,
-// `Unloader Send To`, `SNF2 Loader`).
-//
-// The two fail-open rules are as load-bearing as the check itself, so they are
-// asserted first.
+// The tests in this file hold SetNodes' check of names against Core's
+// (unknownCoreNodes), its two fail-open rules first.
 
 func newStationFixture(t *testing.T) (*StationService, int64) {
 	t.Helper()
 	db := testdb.Open(t)
 	svc := NewStationService(db)
 	pid, err := db.CreateProcess("Press 4", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	id, err := db.CreateOperatorStation(stations.Input{ProcessID: pid, Name: "Unloader"})
-	if err != nil {
-		t.Fatalf("CreateOperatorStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOperatorStation")
 	return svc, id
 }
 
 func nodeNames(t *testing.T, svc *StationService, stationID int64) []string {
 	t.Helper()
 	nodes, err := svc.db.ListProcessNodesByStation(stationID)
-	if err != nil {
-		t.Fatalf("ListProcessNodesByStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListProcessNodesByStation")
 	out := make([]string, 0, len(nodes))
 	for _, n := range nodes {
 		out = append(out, n.CoreNodeName)
@@ -74,6 +61,13 @@ func TestSetNodes_EmptyCacheAcceptsAnything(t *testing.T) {
 	}
 }
 
+// TestSetNodes_RejectsANameCoreDoesNotHave: a name Core does not hold refuses
+// the save, naming it.
+//
+// Scar: the claimed-nodes door once checked nothing, so node-group labels
+// pasted as node names made rows resolving to nothing on Core and rendering
+// on no board, and since SetNodes adopts by name they stayed adoptable onto
+// live stations; Springfield carried three.
 func TestSetNodes_RejectsANameCoreDoesNotHave(t *testing.T) {
 	t.Parallel()
 	svc, id := newStationFixture(t)
@@ -153,8 +147,6 @@ func TestSetNodes_ExpandsAGroupToItsNodes(t *testing.T) {
 
 // TestSetNodes_DropsARoutingRowThatBecomesAPosition: a name in the routing set
 // that the station now claims as a position leaves the set, in the same save.
-// The boot-time backfill used to sweep this up after the fact; it was deleted
-// (pick-a-part unit A), and the collision is resolved where it is born.
 func TestSetNodes_DropsARoutingRowThatBecomesAPosition(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

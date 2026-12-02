@@ -67,18 +67,14 @@ func TestReapplyOrderCompletion_Success(t *testing.T) {
 
 	// Order completed_at set.
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.CompletedAt == nil {
 		t.Error("CompletedAt should be set")
 	}
 
 	// Bin moved + claim released.
 	gotBin, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("reload bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload bin")
 	if gotBin.NodeID == nil || *gotBin.NodeID != lineNode.ID {
 		t.Errorf("bin node = %v, want %d", gotBin.NodeID, lineNode.ID)
 	}
@@ -99,17 +95,14 @@ func TestReapplyOrderCompletion_Success(t *testing.T) {
 	}
 }
 
-// TestReapplyOrderCompletion_SkipsCMSBuildForReplay pins the emit site.
-// A reapply re-runs the side effects of a completion whose bin is already
-// at the destination; the CMS ledger booked that move the first time, and
-// a second source-decrement / dest-increment pair is a phantom transfer
-// across the plant's inventory boundary.
-//
-// The first half of the test is not scenery. Without it the zero-row
-// assertion at the end passes just as well for a node tree that could
-// never have produced a CMS row at all — an untagged boundary, a bin with
-// no manifest, a subscriber that was never wired. Proving the same tree
-// DOES emit for a real move is what makes the second half mean anything.
+// TestReapplyOrderCompletion_SkipsCMSBuildForReplay pins the emit site: a
+// reapply re-runs the side effects of a completion whose bin is already at the
+// destination, and the CMS ledger booked that move the first time, so a second
+// source-decrement / dest-increment pair is a phantom transfer across the
+// plant's inventory boundary. The first half proves the same tree does emit for
+// a real move, so the zero-row assertion cannot pass on a tree that could never
+// produce a CMS row (an untagged boundary, a bin with no manifest, no
+// subscriber).
 func TestReapplyOrderCompletion_SkipsCMSBuildForReplay(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -132,13 +125,9 @@ func TestReapplyOrderCompletion_SkipsCMSBuildForReplay(t *testing.T) {
 		NodeID:      dstSlot.ID,
 	}})
 	srcRows, err := db.ListCMSTransactions(srcRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list src txns: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list src txns")
 	dstRows, err := db.ListCMSTransactions(dstRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list dst txns: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list dst txns")
 	if len(srcRows) != 1 || len(dstRows) != 1 {
 		t.Fatalf("setup does not produce CMS rows for a real move (src=%d dst=%d); "+
 			"the replay assertion below would be vacuous", len(srcRows), len(dstRows))
@@ -161,13 +150,9 @@ func TestReapplyOrderCompletion_SkipsCMSBuildForReplay(t *testing.T) {
 	testutil.MustNoErr(t, eng.Recovery().ReapplyOrderCompletion(order.ID, "op-recovery"), "ReapplyOrderCompletion")
 
 	srcAfter, err := db.ListCMSTransactions(srcRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list src txns after reapply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list src txns after reapply")
 	dstAfter, err := db.ListCMSTransactions(dstRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list dst txns after reapply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list dst txns after reapply")
 	if len(srcAfter) != 1 || len(dstAfter) != 1 {
 		t.Errorf("reapply added CMS rows: src %d->%d, dst %d->%d; want both unchanged",
 			len(srcRows), len(srcAfter), len(dstRows), len(dstAfter))
@@ -390,16 +375,12 @@ func TestCancelStuckOrder_Success(t *testing.T) {
 		StationID:    "stuck-test",
 		Desc:         "stuck-test-order",
 	})
-	if err != nil {
-		t.Fatalf("seed CreateBinMove: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed CreateBinMove")
 
 	testutil.MustNoErr(t, eng.CancelStuckOrder(res.OrderID, "recovery-op"), "CancelStuckOrder")
 
 	got, err := db.GetOrder(res.OrderID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.Status != "cancelled" {
 		t.Errorf("Status = %q, want cancelled", got.Status)
 	}
@@ -465,9 +446,7 @@ func TestRecoverFaultedOrder_Success(t *testing.T) {
 		StationID:    "faulted-test",
 		Desc:         "faulted-test-order",
 	})
-	if err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed order")
 
 	// Simulate the order entering faulted state.
 	order, _ := db.GetOrder(res.OrderID)
@@ -512,9 +491,7 @@ func TestRecoverFaultedOrder_RejectsNonFaulted(t *testing.T) {
 		StationID:    "faulted-reject",
 		Desc:         "faulted-reject-order",
 	})
-	if err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed order")
 
 	err = eng.RecoverFaultedOrder(res.OrderID, "op")
 	if err == nil {
@@ -540,9 +517,7 @@ func TestReissueTerminate_Success(t *testing.T) {
 		StationID:    "reissue-test",
 		Desc:         "reissue-test-order",
 	})
-	if err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed order")
 
 	order, _ := db.GetOrder(res.OrderID)
 	sim := eng.Fleet().(*simulator.SimulatorBackend)
@@ -580,13 +555,11 @@ func TestReissueTerminate_RejectsNonFailed(t *testing.T) {
 		StationID:    "reissue-reject",
 		Desc:         "reissue-reject-order",
 	})
-	if err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed order")
 
-	// A LIVE order is refused. Since 2026-11-05 an ended order of either kind —
-	// failed or cancelled — is accepted (a cancel's terminate can be refused by
-	// the fleet as well), so the refusal names "has not ended", not "not failed".
+	// A LIVE order is refused. An ended order of either kind, failed or
+	// cancelled, is accepted (a cancel's terminate can be refused by the fleet as
+	// well), so the refusal names "has not ended", not "not failed".
 	err = eng.ReissueTerminate(res.OrderID, "op")
 	if err == nil {
 		t.Fatal("expected error for a live order")

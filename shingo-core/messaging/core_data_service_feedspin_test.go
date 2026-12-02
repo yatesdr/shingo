@@ -20,24 +20,12 @@ import (
 	"shingocore/store/payloads"
 )
 
-// core_data_service_feedspin_test.go — behaviour pins for three Core request
-// handlers: the heartbeat (HandleEdgeHeartbeat), the node-list sync
-// (HandleNodeListRequest) and the catalog sync (HandleCatalogPayloadsRequest).
-//
-// They were written before the versioned-feeds change, each case carrying the
-// value it predicted beside the value it asserted. Those changes have landed —
-// the feeds and claims keys on the ack in "feat(core,edge): one feed digest
-// rule for Core and Edge, the wire and the plumbing", the reply digests in
-// "perf(core,edge): node list, scene and catalog sent when the digest differs,
-// not every two minutes", and the ack on a registry failure and the node list
-// with no plant-wide fallback in "fix(core,edge): ack on a registry failure,
-// no plant-wide list on a read error, reconcile after an ack gap, uptime and
-// order count off the heartbeat" — so every case asserts that behaviour alone.
-//
-// The recorder and helpers below (feedsPinResponder, jsonKeys, feedsPinEnv,
+// Behaviour pins for three Core request handlers: the heartbeat
+// (HandleEdgeHeartbeat), the node-list sync (HandleNodeListRequest) and the
+// catalog sync (HandleCatalogPayloadsRequest), and every feed's golden digest
+// as the heartbeat answers and sends it (TestFeeds_GoldenDigestPerFeed). The
+// recorder and helpers here (feedsPinResponder, jsonKeys, feedsPinEnv,
 // hideTable, seedFeedsPinNodes) are shared with the package's feeds tests.
-// The last section pins every feed's golden digest as the heartbeat answers
-// and sends it (TestFeeds_GoldenDigestPerFeed).
 
 // feedsPinResponder records replyData AND sendData in one ordered trace. The
 // shared captureResponder drops sendData, and the heartbeat's register request
@@ -156,8 +144,6 @@ func TestFeedsPin_HandleEdgeHeartbeat(t *testing.T) {
 		{
 			// Core acks anyway, with only the feed keys it could read (none
 			// for an older Edge); still no register request.
-			// Before the registry-failure ack (see the file header) nothing
-			// was sent at all.
 			name: "registry write fails: ack, no register request", enroll: true, breakRegistry: true, plantTZ: "America/Chicago",
 			wantTrace:   []string{ack},
 			wantAckKeys: []string{"feeds", "owned", "server_ts", "station_id", "timezone"},
@@ -281,8 +267,6 @@ func TestFeedsPin_HandleNodeListRequest_Scope(t *testing.T) {
 			wantReplies: 1, wantHas: []string{"LN-1", "LN-9"},
 		},
 		{
-			// Before the no-fallback node list (see the file header) this was
-			// one reply with the plant-wide list.
 			name: "station-list read error is a failed read: nothing sent", station: "edge.test", breakStationRead: true,
 			wantReplies: 0,
 		},
@@ -400,10 +384,10 @@ func TestFeedsPin_HandleNodeListRequest_GeometryAndDigest(t *testing.T) {
 
 // TestFeedsPin_HandleCatalogPayloadsRequest pins the catalog reply: one reply,
 // payloads in the order the store returns them (by code), each row's fields,
-// and the body's key set — digest and payloads. The digest's value is not
-// pinned here; TestNodeFeed_ReplyDigestIsTheFeedDigest pins it equal to the
-// FeedCatalog digest the heartbeat ack quotes. A row carries its payload's manifest lines (PC-A's one line); a payload with
-// none carries no key (PC-B).
+// and the body's key set, digest and payloads. A row carries its payload's
+// manifest lines (PC-A's one line); a payload with none carries no key (PC-B).
+// The digest's value is TestNodeFeed_ReplyDigestIsTheFeedDigest's: equal to
+// the FeedCatalog digest the heartbeat ack quotes.
 func TestFeedsPin_HandleCatalogPayloadsRequest(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -477,10 +461,10 @@ type feedGolden struct {
 // fails on a feed in protocol.AllFeeds without one.
 var feedGoldens = map[string]feedGolden{
 	// {"flags":[{"payload_code":"P1","active":true,"reason":"r","activated_by":"qa",
-	//   "activated_at":"2026-10-01T12:00:00Z","deactivated_by":"","deactivated_at":null}],
+	//   "activated_at":<the seed's stamp, RFC 3339>,"deactivated_by":"","deactivated_at":null}],
 	//  "held_bins":[],"destinations":[]}
 	// The flag TestBuildContainmentSnapshot_GoldenDigest builds and the value
-	// protocol's TestContainmentDigest_Golden pins, here through the heartbeat.
+	// protocol's TestContainmentDigest_Golden asserts, here through the heartbeat.
 	protocol.FeedContainment: {
 		carrier: protocol.SubjectContainmentSnapshot,
 		golden:  "495ee5733d2adacc",
@@ -549,9 +533,7 @@ var feedGoldens = map[string]feedGolden{
 	//   p "AREA-G" "PLN_ORIGIN" "GeneralLocation" "AP1" "" "" 0 0 0 0 "{}"
 	// Row ids and synced_at are not in it. It covers columns the wire does not
 	// carry (a point's properties), so fromWire is the revision the node list
-	// carries. The golden moved once, from the hash of each row's (id,
-	// synced_at), when the revision became the content's: every Edge is sent
-	// its geometry once on that upgrade.
+	// carries.
 	protocol.FeedScene: {
 		carrier: protocol.SubjectNodeListResponse,
 		golden:  "edcc4e48f82820b49fed786cf76a449d4d3f9cf97aa27c578ff8ac8e5cc1b330",
@@ -648,8 +630,8 @@ var feedGoldens = map[string]feedGolden{
 // carrier to an Edge holding nothing, and the value sent, decoded as an Edge
 // decodes it, digests to the same string. A moved golden is a resend of that
 // feed to every Edge at every plant on upgrade, so only a change that means it
-// (the scene's revision from content) moves one, and says so in the
-// changelog. The heartbeat is the station's first: no memo stands before it.
+// should move one, and say so in the changelog. The heartbeat is the station's
+// first: no memo stands before it.
 func TestFeeds_GoldenDigestPerFeed(t *testing.T) {
 	t.Parallel()
 	for _, key := range protocol.AllFeeds() {

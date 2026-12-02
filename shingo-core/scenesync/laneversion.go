@@ -1,15 +1,9 @@
 // laneversion.go — the diff that has to happen before the overwrite.
 //
-// SyncScenePoints mirrors the fleet's scene by DELETING each area's edges and
-// re-inserting them. That is fine for a mirror and fatal for a history: by
-// the time the new rows land, the old ones are gone, so nothing can measure
-// how far anything moved and nothing records that it moved at all. Core has
-// therefore never been able to answer "I re-routed that lane Tuesday, did it
-// help?" — not because the query was missing, but because there was no before.
-//
-// The order this file imposes is: read what is stored, fingerprint both
-// states, write the version rows and one diff row, and only then let the
-// replace proceed.
+// SyncScenePoints mirrors the fleet's scene by replacing each area's edges, so
+// once the new rows land nothing can measure how far a lane moved. This file
+// reads what is stored, fingerprints both states, writes the version rows and
+// one diff row, and only then lets the replace proceed.
 
 package scenesync
 
@@ -83,17 +77,12 @@ func laneEdgesFromFleet(area fleet.SceneArea) (map[string][]scenemap.LaneEdge, i
 	return out, unnamed
 }
 
-// RejectUnnameableEdge reports whether an incoming edge must not be written.
-//
-// scene_edges declares from_name/to_name NOT NULL with an empty default, so
-// an edge with no endpoint names is storable and useless: it has no lane key,
-// so it can carry no version row, and every sample that lands on it is
-// quarantined by the roll-up. Refusing it at the source is the fix the
-// quarantine exists to make unnecessary.
-//
-// The vendor's own payload already contains such rows — the adapter skips
-// curves with two empty endpoint names before this ever runs — so this guards
-// the half-named case the adapter lets through.
+// RejectUnnameableEdge reports whether an incoming edge must not be written: one
+// with no lane key (an endpoint name is empty, scenemap.LaneKey). scene_edges
+// stores such an edge (from_name/to_name are NOT NULL with an empty default), but
+// it can carry no version row and every sample that lands on it is quarantined by
+// the roll-up. The fleet adapter already skips curves with both endpoint names
+// empty; this guards the half-named case it lets through.
 func RejectUnnameableEdge(fromName, toName string) bool {
 	return scenemap.LaneKey(fromName, toName) == ""
 }

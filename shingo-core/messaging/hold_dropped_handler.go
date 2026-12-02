@@ -7,23 +7,16 @@ import (
 	"shingo/protocol/clock"
 )
 
-// HandleHoldDropped records an Edge's dropped produce hold. Edge → Core,
-// SubjectHoldDropped.
-//
-// One hold_dropped row on bin_uop_exception per envelope, with no bin (a hold
-// has no carrier), the held part, the dropper as actor and the reason as op;
-// the seat, quantity, reason, station and named order are in detail. The
-// /inventory list reads it beside the declared-full stamps.
-//
-// AN INCOMPLETE MESSAGE IS STILL WRITTEN. The row is the only record that the
-// parts left the count, so a message missing its seat or its station is kept
-// as it came; one with no occurred_at takes Core's clock.
-//
-// A REDELIVERY WRITES NOTHING. TypeData passes no inbox dedup, and both the
-// Edge's outbox and Kafka re-send an envelope with its id unchanged, so the row
-// is keyed on the envelope id (audit.AppendHoldDropped).
-//
-// Cost per message: one statement (an INSERT guarded by the key's NOT EXISTS).
+// HandleHoldDropped records an Edge's dropped produce hold (SubjectHoldDropped)
+// as one hold_dropped row on bin_uop_exception per envelope: no bin (a hold has
+// no carrier), the held part, the dropper as actor, the reason as op, the
+// envelope's station in station_uid, and the seat, quantity, reason and named
+// order in detail; /inventory lists it beside the declared-full stamps. An
+// incomplete message is still written, as the row is the only record that the
+// parts left the count; one with no occurred_at takes Core's clock. A
+// redelivery writes nothing: TypeData passes no inbox dedup, so the row is
+// keyed on the envelope id (audit.AppendHoldDropped), in one statement.
+// PIN: TestHoldDropped_WritesOneRowWithNoBin, TestHoldDropped_IncompleteMessageIsStillWritten
 func (s *CoreDataService) HandleHoldDropped(env *protocol.Envelope, d *protocol.HoldDropped) {
 	at := d.OccurredAt
 	if at.IsZero() {

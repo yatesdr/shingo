@@ -695,12 +695,9 @@ document.addEventListener('keydown', function(e) {
 });
 
 // ─── delegated event handlers ─────────────────────────
-// All page-level data-action verbs route through delegateActions
-// on document.body. Multiple event types share the same handler
-// map — most handlers are click-only but a few (e.g. updatePreview)
-// are referenced via data-action-change / data-action-input too,
-// so binding the map across every event type keeps the page wiring
-// single-source.
+// The page's data-action verbs route through one delegateActions map on
+// document.body, bound across every event type its attributes use
+// (data-action-change, data-action-input, ...), so the wiring is one list.
 delegateActions(document.body, {
     bbAddBlock,
     bbGenerate,

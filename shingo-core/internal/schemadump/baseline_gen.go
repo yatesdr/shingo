@@ -12,12 +12,12 @@ import (
 
 // BaselinePath is the committed baseline, relative to the shingo-core module
 // root: Core's whole schema and seed rows as one SQL text, which store.migrate
-// applies to a database with no tables. It is generated, never edited.
+// applies to a new database (no schema_migrations, nothing in public). It is
+// generated, never edited by hand. PIN: TestBaselineIsCurrent
 const BaselinePath = "store/schema/baseline.sql"
 
-// BaselineRegenCommand is what the staleness test tells you to run. The
-// snapshot is regenerated after it, by a build that embeds the new baseline.
-const BaselineRegenCommand = "make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot"
+// BaselineRegenCommand is what the staleness test tells you to run.
+const BaselineRegenCommand = "make schema-baseline (go run ./cmd/schemabaseline)"
 
 // The sentinels the seed rows' times are stamped with before the dump, and
 // what each becomes in the baseline. A seed row is written when the baseline

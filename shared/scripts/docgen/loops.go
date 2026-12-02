@@ -1,32 +1,15 @@
 package main
 
-// loops.go — the loop inventory in docs/sweeps-and-monitors.md: every
+// loops.go: the loop inventory in docs/sweeps-and-monitors.md, every
 // background loop a service's Engine.Start starts, where it lives, what starts
-// it, its cadence, and the first sentence of its doc comment.
-//
-// WHAT COUNTS AS STARTED. Engine.Start is read statement by statement, and so
-// is each Engine method it calls (one level of helpers, the way the
-// startRobotPollLoops-style helpers exist only to keep Start under its
-// statement budget). In those bodies:
-//
-//   - `go x.f(...)` starts f, when f's body loops (a for, or a timer);
-//   - `go func() {...}()` that loops is the enclosing function's own loop;
-//   - a call to a method of any other type whose body has a `go` statement
-//     (x.Run(ctx), x.StartPeriodicSweep(d), x.StartPolling()) starts what that
-//     body launches: its looping closures are the method's loop, and each
-//     looping named goroutine is a loop of its own;
-//   - a call through an interface to a method named Start*, Run* or Loop* is a
-//     loop the implementation owns, listed with no cadence.
-//
-// Closures passed as callbacks (event subscriptions) are not read: a goroutine
-// an event handler spawns is per-event work, not a background loop.
-//
-// THE CADENCE is the first timer the loop takes (NewTicker, Tick, a
-// `<-x.After(d)`, NewTimer, Sleep), its duration resolved to a value where one
-// is written in the tree: a constant to its value, a parameter to the argument
-// the caller passed, a local to what it was assigned (and to its fallbacks), a
-// receiver field to the composite literal that sets it, a config field to its
-// yaml key. What cannot be resolved is printed as the expression.
+// it, its cadence and its doc's first sentence. Start and the Engine methods it
+// calls are read statement by statement: `go x.f()` where f loops, a looping
+// `go func(){}()`, a call to a method whose body launches a looping goroutine,
+// and a call through an interface to Start*, Run* or Loop* (no cadence). A
+// goroutine an event handler spawns is per-event work and not read. The
+// cadence is the loop's first timer, its duration resolved where the tree
+// writes one (a constant, an argument, an assignment, a composite literal, a
+// yaml key), else printed as the expression.
 
 import (
 	"fmt"
@@ -143,9 +126,11 @@ func (w *loopsWalker) frame(fn *gosrcFunc, args []ast.Expr, parent *loopsFrame) 
 	return fr
 }
 
-// loopsVisit walks a body in source order, calling onGo for each go statement
-// and onCall for each other call, and does not enter closures.
-func loopsVisit(body *ast.BlockStmt, onGo func(*ast.GoStmt), onCall func(*ast.CallExpr)) {
+// visit walks the body of fr's function in source order, calling onGo for
+// each go statement (and each goroutine-group spawn) and onCall for each other
+// call, and does not enter closures.
+func (w *loopsWalker) visit(fr *loopsFrame, onGo func(*ast.GoStmt), onCall func(*ast.CallExpr)) {
+	body := fr.fn.decl.Body
 	if body == nil {
 		return
 	}
@@ -157,6 +142,10 @@ func loopsVisit(body *ast.BlockStmt, onGo func(*ast.GoStmt), onCall func(*ast.Ca
 			onGo(n)
 			return false
 		case *ast.CallExpr:
+			if g := w.spawn(n, fr); g != nil {
+				onGo(g)
+				return false
+			}
 			onCall(n)
 		}
 		return true
@@ -165,7 +154,7 @@ func loopsVisit(body *ast.BlockStmt, onGo func(*ast.GoStmt), onCall func(*ast.Ca
 
 // record keeps every call Start and its helpers make.
 func (w *loopsWalker) record(fr *loopsFrame, depth int) {
-	loopsVisit(fr.fn.decl.Body, func(*ast.GoStmt) {}, func(c *ast.CallExpr) {
+	w.visit(fr, func(*ast.GoStmt) {}, func(c *ast.CallExpr) {
 		w.calls = append(w.calls, loopsCall{c, fr})
 		if depth == 0 {
 			if h := w.helper(c, fr); h != nil {
@@ -178,7 +167,7 @@ func (w *loopsWalker) record(fr *loopsFrame, depth int) {
 // walk reads Start (depth 0) or a helper (depth 1).
 func (w *loopsWalker) walk(fr *loopsFrame, depth int) {
 	var lits []*ast.FuncLit
-	loopsVisit(fr.fn.decl.Body,
+	w.visit(fr,
 		func(g *ast.GoStmt) {
 			if lit, ok := g.Call.Fun.(*ast.FuncLit); ok {
 				if loopsLoops(lit.Body) {
@@ -267,7 +256,7 @@ func (w *loopsWalker) launcher(c *ast.CallExpr, fr *loopsFrame) {
 	}
 	lf := w.frame(callee.fn, c.Args, fr)
 	var lits []*ast.FuncLit
-	loopsVisit(callee.fn.decl.Body,
+	w.visit(lf,
 		func(g *ast.GoStmt) {
 			if lit, ok := g.Call.Fun.(*ast.FuncLit); ok {
 				if loopsLoops(lit.Body) {
@@ -352,6 +341,9 @@ func loopsLoops(body *ast.BlockStmt) bool {
 	return found
 }
 
+// loopsGroupType is the tracked goroutine group's type name.
+const loopsGroupType = "goGroup"
+
 // loopsTimerFuncs are the calls that set a loop's pace.
 var loopsTimerFuncs = map[string]bool{"NewTicker": true, "Tick": true, "After": true, "NewTimer": true, "Sleep": true}
 
@@ -414,7 +406,7 @@ func (w *loopsWalker) cadence(fr *loopsFrame) string {
 		return loopsPace(w.value(c.Args[0], fr, 0), periodic)
 	}
 	out := ""
-	loopsVisit(fr.fn.decl.Body, func(g *ast.GoStmt) {
+	w.visit(fr, func(g *ast.GoStmt) {
 		if out != "" {
 			return
 		}
@@ -1041,4 +1033,29 @@ func (w *loopsWalker) firstFuncCalled(e ast.Expr, fr *loopsFrame) string {
 		return true
 	})
 	return name
+}
+
+// spawn reads `x.spawn(f)`, a tracked goroutine group's spawn
+// (shingo-core's Engine.loops, engine/window_pulls.go goGroup), as the go
+// statement it runs: spawn(x.f) is `go x.f()`, spawn(func() { x.f(a) }) is
+// `go x.f(a)`, and any other closure is `go func() {...}()`. A spawn that
+// resolves to a method of another type is not one. A receiver this resolver
+// cannot read (an alias) still counts as one, so no loop drops out of the
+// table unseen. Anything else is nil (TestLoops_ReadsEveryLaunchShape).
+func (w *loopsWalker) spawn(c *ast.CallExpr, fr *loopsFrame) *ast.GoStmt {
+	sel, ok := c.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "spawn" || len(c.Args) != 1 {
+		return nil
+	}
+	if fn := w.callee(c.Fun, fr).fn; fn != nil && fn.recv != loopsGroupType {
+		return nil
+	}
+	if lit, ok := c.Args[0].(*ast.FuncLit); ok && len(lit.Body.List) == 1 {
+		if es, ok := lit.Body.List[0].(*ast.ExprStmt); ok {
+			if call, ok := es.X.(*ast.CallExpr); ok {
+				return &ast.GoStmt{Go: c.Pos(), Call: call}
+			}
+		}
+	}
+	return &ast.GoStmt{Go: c.Pos(), Call: &ast.CallExpr{Fun: c.Args[0], Lparen: c.Lparen, Rparen: c.Rparen}}
 }

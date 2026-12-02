@@ -38,19 +38,15 @@ CREATE TABLE outbox (
 	return db
 }
 
-// TestListAnomalies_MaterialWaitGetsTheLongerBound is the Edge mirror of Core's
-// bound, and it exists because this package had NO tests at all — the bound was
-// re-homed onto queue_code with nothing to catch it going wrong.
+// TestListAnomalies_MaterialWaitGetsTheLongerBound pins the Edge's two bounds
+// (docs/sweeps-and-monitors.md, "Edge — the anomaly board's staleness bounds"):
+// a material wait gets two hours, everything else thirty minutes, keyed on the
+// queue code because the cause does not cross the wire. A lane wait (s-lane)
+// takes the short bound; every wait rests in queued, as the rows say.
 //
-// The Edge keys on the CODE because the cause never crosses the wire. That makes
-// it coarser than Core's by construction, which is stated at the query and
-// asserted here: `waiting_for_material` covers both the real shortages and the
-// fail-closed family, so an outage on an Edge order gets the long bound where
-// Core would raise it at thirty minutes. Coarse is the accepted cost; SILENT
-// would not be, and the previous rung-keyed spelling was about to become silent
-// in the other direction — complex orders rested in `sourcing` and were born
-// there, so every ordinary complex material wait would have alarmed at 30
-// minutes. (Since C1 every wait rests in `queued`; the rows below say so.)
+// Scar: the bound was keyed on the status rung, with sourcing kept short; while
+// complex orders rested in sourcing as they re-shopped, every ordinary complex
+// material wait would have alarmed at thirty minutes.
 func TestListAnomalies_MaterialWaitGetsTheLongerBound(t *testing.T) {
 	t.Parallel()
 	db := openAnomalyDB(t)
@@ -68,8 +64,7 @@ func TestListAnomalies_MaterialWaitGetsTheLongerBound(t *testing.T) {
 	mk("m-old", string(protocol.StatusQueued), string(protocol.QueueWaitingForMaterial), "-3 hours")
 	// An hour dispatched with no code: the 30-minute bound applies.
 	mk("d-old", string(protocol.StatusDispatched), "", "-1 hours")
-	// An hour waiting on a LANE — the case the rung-keyed spelling got wrong
-	// (it was a `sourcing` row then, and took the short bound unconditionally).
+	// An hour waiting on a lane: the short bound.
 	mk("s-lane", string(protocol.StatusQueued), string(protocol.QueueStorageRearranging), "-1 hours")
 
 	anomalies, err := ListAnomalies(db)

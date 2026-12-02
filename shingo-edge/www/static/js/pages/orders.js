@@ -33,26 +33,11 @@ async function submitOrder(orderID) {
 }
 
 async function releaseOrder(orderID, el) {
-    // Prompt the operator for the remaining-parts count on the bin being
-    // released. The number drives the disposition:
-    //
-    //   - empty input or 0   → DispositionCaptureLineside (manifest cleared)
-    //   - positive integer N → DispositionSendPartialBack with PartialCount=N
-    //                          (manifest synced to N, bin returns partial)
-    //
-    // Plant 2026-05-11 (SNF2 ALN_001): pre-fix this button hardcoded
-    // capture_lineside with empty captures regardless of bin state, which
-    // wiped manifests on partial bins when operators used this as an HMI
-    // workaround. A bin with 3600 parts arrived at supermarket empty.
-    // Prompting forces the operator to declare the count rather than
-    // silently assuming empty.
-    //
-    // Lineside-pull contract (unchanged from pre-fix): the orders admin
-    // view doesn't know which parts were pulled to lineside (that's
-    // captured at the operator station modal). If the operator pulled
-    // parts, they should cancel here and use the operator-station UI to
-    // record per-part quantities — this prompt only handles the bin's
-    // remaining total, not per-part captures.
+    // The operator declares the bin's remaining count rather than the page
+    // assuming it empty: empty or 0 is capture_lineside (manifest cleared), N
+    // is send_partial_back with PartialCount N. Parts pulled to lineside are
+    // the operator station's to record, per part; this takes the total only.
+    // Scar: edge-www-orders-release-assumed-empty
     const input = await prompt(
         'How many parts remain in this bin?\n\n' +
         'Enter 0 (or leave blank) to release as EMPTY (manifest cleared).\n' +
@@ -101,19 +86,32 @@ async function templateOf(code) {
     }
 }
 
-async function abortOrder(orderID) {
-    if (!await confirm('Abort this order?')) return;
+// cancelOrder: the operator's word is Cancel (the button, this dialog and its
+// toast); the dialog's own buttons name the choice, since a plain Cancel
+// beside "Cancel this order?" would read as the order's cancel. The cancel
+// asks Core (www apiCancelOrder): cancelled when Core has done it within the
+// wait; Core's sentence when it cannot (409), shown as an answer on a warning
+// with no "Error:" in front; or pending ("Cancel sent; Core has not answered
+// yet"), the row saying "Cancel sent" until Core's word ends it. Every other
+// refusal (the Edge's own, a lost answer) keeps "Error:".
+async function cancelOrder(orderID) {
+    if (!await confirm('Cancel this order?', { ok: 'Cancel order', cancel: 'Keep order' })) return;
     try {
-        await api.post('/api/orders/' + orderID + '/abort', {});
-        toast('Order aborted', 'success');
-        htmx.trigger(document.body, 'refreshOrders');
-    } catch (e) { toast('Error: ' + e.message, 'error'); }
+        const res = await api.post('/api/orders/' + orderID + '/cancel', {});
+        if (res && res.pending) toast(res.notice, 'info');
+        else toast('Order cancelled', 'success');
+    } catch (e) {
+        if (e.status === 409) toast(e.message, 'warning');
+        else toast('Error: ' + e.message, 'error');
+    }
+    // The rows redraw on every answer: Core's refusal changes the row too (its
+    // status Core's, its sentence under it).
+    htmx.trigger(document.body, 'refreshOrders');
 }
 
 // Staged-expiry and fault clocks tick from shared installLiveDurations
-// (installed in shingoedge.js). This page's own minute-resolution countdown
-// loop was a second implementation of the same thing; the staged span now
-// carries data-until + data-past="Expired".
+// (installed in shingoedge.js): the staged span carries data-until and
+// data-past="Expired".
 
 // ─── Client-side table filter (mirrors Core's orders.js) ───
 function applyOrderSearch() {
@@ -147,12 +145,8 @@ if (_searchInput) {
 // are referenced via data-action-change / data-action-input too,
 // so binding the map across every event type keeps the page wiring
 // single-source.
-// (updateCountdowns used to sit here; the staged-expiry clock moved to
-// installLiveDurations in shingoedge.js and the leftover reference
-// threw a ReferenceError at module load that killed every button
-// handler on this page.)
 delegateActions(document.body, {
-    abortOrder,
+    cancelOrder,
     confirmDelivery,
     navigateToProcessOrOrders,
     releaseOrder,

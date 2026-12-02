@@ -30,9 +30,7 @@ func TestSwitchNodeToTarget_SkipsUOPResetWhenAlreadyAtTarget(t *testing.T) {
 	testutil.MustNoErr(t, eng.SwitchNodeToTarget(processID, nodeID), "switch")
 
 	runtime, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if runtime.RemainingUOPCached != 137 {
 		t.Errorf("RemainingUOP = %d, want 137 (switch must not clobber post-release drift)",
 			runtime.RemainingUOPCached)
@@ -44,32 +42,23 @@ func TestSwitchNodeToTarget_SkipsUOPResetWhenAlreadyAtTarget(t *testing.T) {
 	// Node task state still transitions — the Phase-5 guard only skips
 	// the UOP reset, not the state bookkeeping.
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.State != domain.NodeTaskSwitched {
 		t.Errorf("task state = %q, want switched", task.State)
 	}
 }
 
-// TestSwitchNodeToTarget_SeedsNoCapacityWhenNoCarrierIsBound verifies the
-// safety-net path: when nothing has advanced runtime to the to-claim yet (an
-// operator using the admin "SWITCH TO TARGET" button, or a node whose
-// changeover delivery never completed), the switch advances the claim and
-// leaves the count at zero.
+// TestSwitchNodeToTarget_SeedsNoCapacityWhenNoCarrierIsBound: the safety-net
+// path, when nothing has advanced runtime to the to-claim (an operator's Skip
+// on the Changeover page, or a node whose changeover delivery never completed),
+// advances the claim and writes no count: the count the fixture seeded stands,
+// and capacity does not appear. A claim change writes the claim only
+// (TestPinH_ClaimAdvanceStatementWritesNoCount); an unbound slot's count is
+// zeroed by the departure that unbound it (carrierLeft).
 //
-// IT USED TO SEED THE TO-CLAIM'S CAPACITY, and this test pinned that. The seed
-// was hysteresis — a policy number written so a consume tile would not drop
-// below its reorder point during the window between the switch and its bin
-// landing — in a field Core reads as a count of parts that physically exist. A
-// pinning test is a record of what the code did, not a ruling that it should.
-//
-// CONVERTED (Lane H, DESIGN-H §9.1 / §10 D6): it then pinned a 0 seed, the
-// advance writing 0 over an unbound slot's count. A claim change writes the
-// claim only (TestPinH_ClaimAdvanceStatementWritesNoCount), so the count the
-// fixture seeded is left as it stands; capacity must still not appear. An
-// unbound slot's count is zeroed by the departure that unbound it
-// (carrierLeft), not by a claim advance.
+// Scar: the switch seeded the to-claim's capacity, a policy number to keep a
+// consume tile above its reorder point, into a field Core reads as parts that
+// physically exist.
 func TestSwitchNodeToTarget_SeedsNoCapacityWhenNoCarrierIsBound(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -86,9 +75,7 @@ func TestSwitchNodeToTarget_SeedsNoCapacityWhenNoCarrierIsBound(t *testing.T) {
 	testutil.MustNoErr(t, eng.SwitchNodeToTarget(processID, nodeID), "switch")
 
 	runtime, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	// seedChangeoverScenario's to-claim has UOPCapacity=200, and that number
 	// must not appear: no carrier is bound at this node, so there are no parts
 	// here and the count says so.
@@ -102,9 +89,7 @@ func TestSwitchNodeToTarget_SeedsNoCapacityWhenNoCarrierIsBound(t *testing.T) {
 	}
 
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.State != domain.NodeTaskSwitched {
 		t.Errorf("task state = %q, want switched", task.State)
 	}

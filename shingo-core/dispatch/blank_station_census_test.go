@@ -15,62 +15,27 @@ import (
 	"testing"
 )
 
-// blank_station_census_test.go — every place Core branches on a blank station,
-// or names one of its own actors, and what each does for an actor's order.
+// blank_station_census_test.go — every place Core branches on a blank station or
+// names one of its own actors (core-operator, core-direct, core-test write their
+// name where a station's uid goes, and no Edge's uid is one), and what each does
+// for an actor's order, which a blank station reads as "Core-born, nobody to
+// tell". TestCensus_BlankStationSites holds the list to the tree. The orders, by
+// what the branches read (station, station_unaware, edge_uuid):
 //
-// WHY. Three Core actors write their name where a station's uid goes:
-// core-operator (Core's Orders and Bins pages), core-direct (the test-orders
-// page's direct tab) and core-test (its Kafka tab, which sends as an Edge).
-// Splitting the actor out of the station column leaves an actor's order with a
-// blank station, and Core reads a blank station as "Core-born, nobody to tell"
-// at every site below. Each is a place the split can change what an actor's
-// order does, so each is listed with what it does today and what a blank
-// station would make of it, for the change to decide site by site. This list is
-// that review surface; TestCensus_BlankStationSites holds it to the tree.
+//	Edge           a station's own order, or a Core ask or window move naming an Edge's uid
+//	aware actor    station_unaware false, edge_uuid set, station an actor's name:
+//	               Handlers.apiManualOrderSubmit (HandleOrderRequest, HandleComplexOrderRequest),
+//	               Handlers.apiDirectComplexOrderSubmit, every core-test order
+//	dig leg        station_unaware, its parent's station and actor (Dispatcher.legNeed); the
+//	               retrieve projects to its parent's requester (engine materialNotice), a
+//	               blocker leg to nobody (legProjects); nothing is sent under a leg's edge_uuid
+//	unaware actor  the bin moves (Engine.CreateBinMove): station_unaware, projects_to blank;
+//	               Handlers.apiRequestBinMove, submitSpotRetrieveSpecific, apiDirectOrderSubmit
+//	no actor       Core-born, blank station, station-unaware: Engine.issueAndDispatchRecovery
+//	               and a window move naming no one Edge (Dispatcher.windowStation)
 //
-// THE ORDERS, by what the branches read (station, station_unaware, edge_uuid):
-//   - Edge: a station's own order (the wire doors) or a Core ask or window move
-//     that names an Edge's uid. Its station is that uid.
-//   - aware actor: station_unaware false and edge_uuid set, station an actor's
-//     name: core-operator's spot transports and staged orders
-//     (Handlers.apiManualOrderSubmit, through HandleOrderRequest and
-//     HandleComplexOrderRequest), core-direct's complex orders
-//     (Handlers.apiDirectComplexOrderSubmit), every core-test order (the Kafka
-//     tab, through the wire as an Edge), and a dig leg of any of them (a leg
-//     takes its parent's station, Dispatcher.issueLegsTx).
-//   - unaware actor: the bin moves, station_unaware true and projects_to blank
-//     (Engine.CreateBinMove): core-operator's (Handlers.apiRequestBinMove,
-//     Handlers.submitSpotRetrieveSpecific) and core-direct's
-//     (Handlers.apiDirectOrderSubmit).
-//   - no actor: Core-born with a blank station, all station-unaware: the
-//     carried-bin recovery and the cancel's return
-//     (Engine.issueAndDispatchRecovery), and a window move or surplus move whose
-//     window names no one Edge (Dispatcher.windowStation). projects_to is the
-//     landing's Edge or blank. No door was found that issues a station-aware
-//     order with a blank station.
-// No Edge's uid is an actor's name, so a message Core sends to core-* reaches
-// no Edge: it is an outbox row nobody consumes.
-//
-// HOW. The module's non-test source (scanCoreSources) is parsed and each
-// declaration is keyed "dir:Recv.Func" (a package-level value "dir:Name"),
-// with the count of each form found in it (bsForm): a station-named Go
-// expression against "" (either operand order, through parentheses and
-// strings.TrimSpace/ToLower/ToUpper), a local assigned from one under another
-// name (st := o.StationID; stationID, ok := materialStation(o)), len(...) == 0,
-// a switch with case "", cmp.Or; two station-named expressions compared with
-// each other; in SQL text a station column, or an alias the declaration defines
-// from one (… station_id END AS st), against '', a station matched against a
-// list (the board scope); and a Core actor's name, in Go or SQL, or a "core"
-// prefix test. "Station-named" includes ProjectsTo, the station a
-// station-unaware order's material notices go to.
-//
-// WHAT IT CANNOT SEE: a station handed to a function under a parameter whose
-// name says nothing of a station (who, s, uid), and a station passed on as an
-// attribution rather than branched on (By: Person(o.StationID),
-// CancelOrder(o, o.StationID, …)): those are value flows, not branches.
-// The shared module holds no order type and imports nothing of shingo-core,
-// and a source-shape pin reads only its own module, so it is not walked here;
-// at e06b29b0 it has no site of any form (read by hand).
+// The scan (scanCoreSources, bsForm) cannot see a station handed on under a
+// parameter named for something else, or passed as an attribution.
 
 // bsKind says whether a site is about an order's station.
 type bsKind int
@@ -113,6 +78,11 @@ var blankStationSites = map[string]bsSite{
 		actors: "core-operator sends as RoleCore and passes before the compare; core-direct and core-test send as RoleEdge under their own name and pass because the order's station is that name",
 		none:   "no envelope names a blank station: only a RoleCore sender passes",
 		split:  "DECIDED (names lane): the envelope is compared with order.Requester(), the station or the actor, so each actor still owns exactly its own orders and a blank sender gains none (TestPinDispatch_OwnershipBySender)"},
+	"dispatch:Dispatcher.requestHeld": {forms: `station == station ×1`, kind: bsOrder,
+		edge:   "a station's order or complex request under a uuid Core holds for that station is a repeat (docket B11) and is answered with nothing; an order of another station under the uuid is not this one, and the request goes on to its refusal",
+		actors: "core-operator's and core-direct's pages mint a uuid per request and meet no held one; core-test's Kafka tab sends as RoleEdge under its own name, so its repeat meets its own order, as an Edge's does",
+		none:   "no envelope names a blank station, and a Core-born order with a blank station is issued by no request",
+		split:  "DECIDED (b11crash): compared with order.Requester(), the station or the actor, as Dispatcher.checkOwnership is, so a repeat meets only its sender's own order (TestRunTwice_OrderRequest)"},
 	"dispatch:Dispatcher.ReleasePoints": {forms: `station == station ×1`, kind: bsOrder,
 		edge:   "an order is found only for the asking station (Doors.AskReleasePoints)",
 		actors: "never asked for: only an Edge's ask reaches it, and an Edge asking an actor's order reads not found",
@@ -155,10 +125,10 @@ var blankStationSites = map[string]bsSite{
 		actors: "aware: the three go to core-*, " + bsNobody + "; unaware: none of the three (station_unaware); the cleared email names the actor",
 		none:   "none of the three; the cleared email falls back to the station stored with its fault, also blank",
 		split:  "DECIDED (names lane): every emit fills the event's StationID with order.Requester() (lifecycle transitions, the dispatcher's Fail/Skip/Cancel callers, nodegroup), so the sends to core-* and the cleared email's Station line go on"},
-	"engine:Engine.notifyBinReturn": {forms: `station == "" ×1`, kind: bsOrder,
+	"engine:Engine.notifyBinReturn": {forms: `station == "" ×2`, kind: bsOrder,
 		edge:   "the cancelled order's station is told what became of its bin (data.bin_return)",
 		actors: "aware and unaware alike (it does not read station_unaware, and a bin move carries an edge_uuid): sent to core-*, " + bsNobody,
-		none:   "none",
+		none:   "a station-unaware child with a blank projects_to (a dig's blocker leg) returns before the send: a leg that only moves a blocker tells the station nothing (seventh answers A4); otherwise none",
 		split:  "DECIDED (names lane): reads and sends to Requester(); the notices to core-* go on"},
 	"engine:Engine.handleOrderDelivered": {forms: `station == "" ×1`, kind: bsOrder,
 		edge:   "order.delivered goes to the order's material station (its own, or a window move's projects_to)",
@@ -181,10 +151,10 @@ var blankStationSites = map[string]bsSite{
 		none:   "as an unaware actor's: the plant arm on an unclaimed node",
 		split:  "DECIDED (names lane): unchanged; the order's material station comes from ResolveLandingAddress, which reads the requester"},
 	"store/plantclaims:ResolveLandingAddress": {forms: `SQL station = '' ×1, SQL alias = '' ×1`, kind: bsOrder,
-		edge:   "the order row carries its material station (st); the plant arm is read only when no station claims the node and st is blank. The second alias test was the join reading st's schema version (o.st <> ''), which chose a Bound over a landing; it went with legacyBound at the v0.19.0 floor",
-		actors: "aware: st is core-* and no plant arm is read; unaware: st is projects_to, blank, so the plant arm is read on an unclaimed node",
+		edge:   "the order row carries its material station (st); the plant arm is read only when no station claims the node and st is blank. The second alias test was the join reading st's schema version (o.st <> ''), which chose a Bound over a landing; it went with legacyBound at the v0.19.0 floor. The order it names tests no station: helpers.SpeaksAsUUIDSQL, where a station-unaware child, a dig leg, names its parent, the station's order (seventh answers A4; one spelling since the eighth answers, TestSpeaksAs_OneAnswerForEveryAsker)",
+		actors: "aware: st is core-* and no plant arm is read, and the order names itself; unaware: st is projects_to, blank, so the plant arm is read on an unclaimed node, and the order names itself",
 		none:   "as an unaware actor's",
-		split:  "DECIDED (names lane): st is the requester (station_uid, else requested_by) for an aware order, so an actor's landing goes to core-* and not to the plant arm"},
+		split:  "DECIDED (names lane): st is the requester (station_uid, else requested_by) for an aware order, so an actor's landing goes to core-* and not to the plant arm; only a station-unaware child (a dig leg) names its parent, no actor's order has a parent, and a Core-born order with no parent names itself"},
 
 	// ── What a person reads ───────────────────────────────────────────────
 	"service:NodeService.StationName": {forms: `station == "" ×1`, kind: bsOrder,
@@ -294,6 +264,11 @@ var blankStationSites = map[string]bsSite{
 		actors: "confirms receipt as RoleEdge from core-test, which passes Dispatcher.checkOwnership",
 		none:   "not reached",
 		split:  "DECIDED (names lane): ownership compares with Requester(), so core-test's receipt passes as before"},
+	"www:Handlers.apiTestOrderRelease": {forms: `Core actor name ×1`, kind: bsOrder,
+		edge:   "not reached: the Kafka tab",
+		actors: "releases a station wait as RoleEdge from core-test, which passes Dispatcher.checkOwnership",
+		none:   "not reached",
+		split:  "DECIDED (names lane): ownership compares with Requester(), so core-test's release passes, as its cancel and receipt do"},
 	"www:Handlers.apiTestOrdersList": {forms: `Core actor name ×1`, kind: bsOrder,
 		edge:   "not reached",
 		actors: "lists core-test's orders by station (ListOrdersByStation)",

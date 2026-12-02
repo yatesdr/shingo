@@ -14,21 +14,14 @@ import (
 // Those are different scopes with opposite requirements, and the pair is easy to
 // "tidy" into a bug — which is what these pin.
 
-// TestMintVendorOrderID_CarriesTheOrderID pins the property the consolidation
-// makes structural: two orders cannot produce the same vendor id, and therefore
-// cannot produce the same block id, whatever their block numbering does.
+// TestMintVendorOrderID_CarriesTheOrderID pins that the vendor id carries the order
+// id, so two orders cannot produce the same vendor id, and therefore the same block
+// id, whatever their block numbering does: uniqueness by construction, which a
+// collision test cannot tell from uniqueness by luck.
 //
-// This was already true before the helper existed — the same format string was
-// written out at four call sites. Nothing here is a regression test for a bug
-// that happened; it is the property being moved out of convention and into one
-// function.
-//
-// MUTATION (verified): drop the order id from mintVendorOrderID's format string
-// (leaving prefix + uuid fragment). The "distinct orders" assertion still passes
-// — a uuid fragment is very probably distinct — but the "carries the order id"
-// assertion fires immediately. That split is the point: uniqueness-by-luck and
-// uniqueness-by-construction look identical from a collision test, so the
-// derivation is what has to be asserted.
+// MUTATION: drop the order id from mintVendorOrderID's format string: "distinct
+// orders" still passes (a uuid fragment is very probably distinct) and "carries
+// the order id" fires.
 func TestMintVendorOrderID_CarriesTheOrderID(t *testing.T) {
 	t.Parallel()
 
@@ -56,22 +49,14 @@ func TestMintVendorOrderID_CarriesTheOrderID(t *testing.T) {
 	}
 }
 
-// TestMintBlockID_IsDeterministic pins the OPPOSITE property, and it is the one
-// that reads as a bug if you meet it cold.
+// TestMintBlockID_IsDeterministic pins the opposite property: two paths can append
+// the same tail to one order concurrently (the lane-gate valve and the evaluator),
+// serialized on a per-lane key, and SEER's rejection of a duplicate blockId within
+// an order is the backstop under that guard only because two racing appends
+// compute the same id. A uuid, timestamp or counter in mintBlockID makes a noisy,
+// logged rejection a silent double dispatch.
 //
-// Two paths can append the same tail to one order concurrently — the lane-gate
-// valve and the evaluator. They are serialized on a per-lane key and both reload
-// before appending, but that guard is Core's own. SEER's rejection of a duplicate
-// blockId within an order is the backstop UNDER it, and the backstop only works
-// because two racing appends of the same tail compute the SAME id.
-//
-// Add a uuid, a timestamp or a counter to mintBlockID and both appends are
-// accepted: the robot receives the tail twice. A noisy, logged rejection becomes
-// a silent double dispatch.
-//
-// MUTATION (verified): append any entropy to mintBlockID's return. This test's
-// determinism assertion fires. Nothing else in the suite does — which is exactly
-// why it is pinned here.
+// MUTATION: append any entropy to mintBlockID's return: the determinism assertion fires.
 func TestMintBlockID_IsDeterministic(t *testing.T) {
 	t.Parallel()
 

@@ -1,15 +1,6 @@
 // A keep-staged two-robot consume cell, end to end across the two modules:
 // a call, a payload changeover and the changeover's cancel.
 //
-// Core is the real engine (fleet simulator) behind its real HTTP router, so the
-// spot reads Edge makes on each decision are Core's own answer about the spot.
-// The orders Edge decides travel the Bus to Core's real handler, and Core's
-// replies travel back. The Edge engine tests count what each decision creates;
-// this case asserts that Core takes each of them for what it is: the short
-// swap's spot pickup lifts the spare, a return is a plain order, the
-// changeover's market swap waits behind the return, the cancel reaches what has
-// not flown, and the keeper refills the spot when the flown return lands.
-//
 //go:build docker
 
 package scenarios
@@ -20,19 +11,15 @@ import (
 
 	"shingo/integration/harness"
 	"shingo/protocol"
-	"shingo/protocol/router"
 
-	"shingo/protocol/debuglog"
 	coreconfig "shingocore/config"
 	coreengine "shingocore/engine"
 	"shingocore/fleet/simulator"
-	coremessaging "shingocore/messaging"
 	corebins "shingocore/store/bins"
 	corenodes "shingocore/store/nodes"
 	coreorders "shingocore/store/orders"
 	corepayloads "shingocore/store/payloads"
 	coreharness "shingocore/testharness"
-	"shingocore/www"
 
 	"shingoedge/domain"
 	"shingoedge/store/processes"
@@ -52,11 +39,10 @@ const (
 type kscCore struct {
 	eng *coreengine.Engine
 	sim *simulator.SimulatorBackend
-	// doors is the door bodies Core's router serves and its ask server
-	// answers through (registerAsks).
-	doors *www.Doors
 }
 
+// startKeepStagedCore starts a Core engine on the fleet simulator over its own
+// database, stopped at the test's end.
 func startKeepStagedCore(t *testing.T) kscCore {
 	t.Helper()
 	db := coreharness.OpenDB(t)
@@ -68,15 +54,16 @@ func startKeepStagedCore(t *testing.T) kscCore {
 	})
 	eng.Start()
 	t.Cleanup(eng.Stop)
-	dbg, err := debuglog.New(64, nil)
-	mustNil(t, err, "debuglog")
-	doors := www.NewDoors(eng)
-	_, stop, err := www.NewRouter(eng, doors, dbg)
-	mustNil(t, err, "core router")
-	t.Cleanup(stop)
-	return kscCore{eng: eng, sim: sim, doors: doors}
+	return kscCore{eng: eng, sim: sim}
 }
 
+// TestScenario_KeepStagedCell_CallChangeoverCancel runs Core's real engine on
+// the fleet simulator, its handlers over the Bus and its bins feed giving the
+// Edge the spot it reads on each decision. The Edge engine's tests count what
+// each decision creates; this asserts Core takes each for what it is: the short
+// swap's spot pickup lifts the spare, a return is a plain order, the
+// changeover's market swap waits behind the return, the cancel reaches what
+// has not flown, and the keeper refills the spot when the flown return lands.
 func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 	t.Parallel()
 	core := startKeepStagedCore(t)
@@ -164,23 +151,20 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 	}
 	mustNil(t, edge.DB.SetProcessNodeRuntime(nodeID, &claimA, 30), "runtime claim")
 
-	coreHandler := coremessaging.NewCoreHandler(coreDB, nil, "core", "shingo.dispatch", core.eng.Dispatcher())
-	coreIngestor := protocol.NewIngestor(nil)
-	coreRouter := router.New[string]()
-	router.Register(coreRouter, protocol.TypeOrderRequest, coreHandler.HandleOrderRequest)
-	router.Register(coreRouter, protocol.TypeComplexOrderRequest, coreHandler.HandleComplexOrderRequest)
-	router.Register(coreRouter, protocol.TypeOrderCancel, coreHandler.HandleOrderCancel)
-	router.Register(coreRouter, protocol.TypeOrderReceipt, coreHandler.HandleOrderReceipt)
-	router.Register(coreRouter, protocol.TypeOrderRelease, coreHandler.HandleOrderRelease)
-	askKinds := registerAsks(dataSubjects(coreRouter), coreDB, core.doors, coreHandler)
-	coreIngestor.Dispatch = func(env *protocol.Envelope) { coreRouter.Dispatch(env, env.Type) }
+	// Core's tables as main builds them, less what this cell leaves out: every
+	// subject but the asks, the watch list and the heartbeat (its Edge also
+	// sends demand origins, never routed here), and every hook but the bins
+	// feed's (FeedHooks): the Edge's bins come on Core's own feed.
+	coreSide := coreharness.NewCore(t, core.eng,
+		coreharness.RoutesOnly(protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel,
+			protocol.TypeOrderReceipt, protocol.TypeOrderRelease, protocol.SubjectEdgeAsk,
+			protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat),
+		coreharness.HooksOnly(coreharness.FeedHooks...))
 	bus := harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edge.Ingestor},
-		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreIngestor},
+		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor},
 	)
-	push := harness.StartBinsPush(t, coreDB, edge.Engine, 20*time.Millisecond)
-	bus.SetBinsPush(push)
-	push.AnswerAsks(askKinds)
+	harness.StartBinsFeed(t, bus, coreSide.Data, edge)
 	settle := func() {
 		for i := 0; i < 20; i++ {
 			if bus.PumpAll() == 0 {
@@ -272,7 +256,7 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 		if protocol.IsTerminal(c.Status) {
 			continue // a leg's cancel takes its sibling with it
 		}
-		mustNil(t, core.eng.TerminateOrder(c.ID, "scenario"), "recall "+o.UUID)
+		mustNil(t, core.eng.CancelOrder(c.ID, "scenario"), "recall "+o.UUID)
 	}
 	settle()
 	for _, o := range callOrders {

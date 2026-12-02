@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"shingo/protocol/testutil"
 	"shingoedge/orders"
 	"testing"
 
@@ -55,8 +56,7 @@ func TestTier1_BUG1_OperatorAndDemandShareLoaderKey(t *testing.T) {
 
 // Gate 3: the replenishment mode (threshold or operator) must reach the
 // *domain.Loader snapshot through projectCoreLoader and survive a SetCoreLoaders
-// refresh. The UOP threshold itself is not carried: it is Core's alone and left
-// the wire 2026-10-28.
+// refresh. The UOP threshold itself is not carried: it is Core's alone.
 func TestTier1_SnapshotCarriesReplenishmentMode(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -86,9 +86,7 @@ func TestTier1_SnapshotCarriesReplenishmentMode(t *testing.T) {
 	// Survives a refresh: the mode is re-threaded, not stale.
 	seedCoreLoader(t, eng, sharedLoaderInfo("AUTO-LDR", "produce", "operator", "PART-A", 2, 222))
 	a2, err := eng.loaders().LoaderForPayload("PART-A", domain.RoleProduce)
-	if err != nil {
-		t.Fatalf("LoaderForPayload(PART-A) after refresh: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoaderForPayload(PART-A) after refresh")
 	if a2 == nil || !a2.UsesOperatorStaging() {
 		t.Errorf("after refresh to operator: UsesOperatorStaging = false (%v), want true", a2)
 	}

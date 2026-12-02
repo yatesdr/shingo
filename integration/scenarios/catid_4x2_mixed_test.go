@@ -5,7 +5,9 @@
 
 package scenarios
 
-import "testing"
+import (
+	"testing"
+)
 
 // TestCatid4x2_S6_MixedCell: a changeover RUN -> ALT runs through both
 // counting paths (a common and a mirror position on each), and then the

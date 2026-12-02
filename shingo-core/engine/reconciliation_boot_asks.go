@@ -8,30 +8,17 @@ import (
 	"shingocore/store/reconciliation"
 )
 
-// ── AN ASK A CRASH LEFT OPEN ───────────────────────────────────────────────
-//
-// The hand opens an order's ask (orders.asked_vendor_order_id) before it asks
-// the fleet for the job, and the fleet's answer closes it. A Core that dies
-// inside the create leaves the ask on the row: the one record of a job the
-// fleet may or may not hold. Nothing asks for it again (an open ask is not
-// acquiring), and nothing releases its holds, because Core cannot tell which it
-// is: the fleet may be running it.
-//
-// So at boot, before anything in this process can open an ask, every open ask
-// is one a previous Core left (one Core per database). TakeBootAsks names each:
-//
-//   - on a live row it is logged, and listed as an anomaly naming the job for as
-//     long as the row holds that ask. The order keeps its status and its holds,
-//     and the stuck flag ages it: it writes no history while it waits;
-//   - on an ended row (the order ended during the create, then Core died) the
-//     job goes to the terminate chase (orders.ChaseEndedAsk), which asks the
-//     fleet about it and re-sends the terminate. A terminal row carries no ask.
-//
-// A listed order a person then ends goes to the chase on the next
-// reconciliation pass, for the same reason.
-//
-// Resolving a live one from the fleet's answer is not built here: it needs what
-// the fleet answers for an id it does not hold, and it is the next brief's.
+// An ask a crash left open. The hand opens an order's ask
+// (orders.asked_vendor_order_id) before it asks the fleet for the job, and the
+// answer closes it; a Core that dies inside the create leaves the ask on the
+// row, the one record of a job the fleet may hold, and nothing re-asks or
+// releases it. So at boot every open ask is a previous Core's, and
+// TakeBootAsks names each: on a live row it is logged and listed as an anomaly
+// for as long as the row holds it (status and holds kept); on an ended row the
+// job goes to the terminate chase (orders.ChaseEndedAsk). A listed order a
+// person then ends goes to the chase on the next pass. Resolving a live one
+// from the fleet's answer is not built.
+// PIN: TestBootAsk_AnEndedRowsAskGoesToTheTerminateChase
 
 // TakeBootAsks names every ask open at boot. Engine.Start calls it first,
 // before anything in this process can open one.

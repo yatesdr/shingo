@@ -1,22 +1,13 @@
-// Package loadervectors holds the checked-in cases that pin Core's loader
-// replenishment decisions: which windows an inbound carrier may go to, how many
-// carriers a loop needs, and where an unloader's full goes when a release
-// offers it a part (Consume).
-//
-// They began as the equivalence between Core and the Edge, which answered the
-// same questions from separate code; each side's tests read this file. The
-// Edge's implementation went when every carrier a loader asks for became
-// Core's to count and place (the loader retrieve ask), so the vectors pin the
-// one implementation left, against the behaviour the plant actually ran.
-//
-// It lives in shared/ for the reason it began there: the one module both
-// shingo-core and shingo-edge import (integration's sizing check reads it
-// too). Embedding rather than reading a path keeps the tests independent of
-// where they are run from, and makes a missing file a compile error instead of
-// a skipped test.
+// Package loadervectors holds the checked-in cases for Core's loader
+// replenishment decisions: which windows an inbound carrier may go to, how
+// many carriers a loop needs, and where an unloader's full goes when a release
+// offers it a part (Consume). Core's tests read them, and integration's sizing
+// check; the file is embedded, so a missing one is a compile error.
 //
 // ADDING A CASE: add it here and Core must satisfy it. CHANGING an expected
 // result is a behaviour change to the plant.
+//
+// PIN: TestDeliveryTargets_GoldenVectors, TestBinsToReachThreshold_GoldenVectors, TestConsumeVectors_Core
 package loadervectors
 
 import (
@@ -29,7 +20,7 @@ import (
 var raw []byte
 
 // Home is one member of a loader: a window of a shared loader, or a dedicated
-// position. Mirrors what both sides store.
+// position.
 type Home struct {
 	Node      string `json:"node"`
 	Payload   string `json:"payload,omitempty"`
@@ -51,7 +42,7 @@ type LoaderShape struct {
 	PayloadSet    []SharedPayload `json:"payload_set,omitempty"`
 }
 
-// TargetCase pins one delivery-target answer.
+// TargetCase is one delivery-target answer.
 type TargetCase struct {
 	Name string `json:"name"`
 	// Why this case exists. Read it before changing an expectation.
@@ -68,7 +59,7 @@ type TargetCase struct {
 	WantBudget int `json:"want_budget"`
 }
 
-// SizingCase pins one "how many carriers" answer.
+// SizingCase is one "how many carriers" answer.
 type SizingCase struct {
 	Name           string `json:"name"`
 	Why            string `json:"why"`
@@ -93,7 +84,7 @@ type ConsumeWindow struct {
 	InboundFull string `json:"inbound_full,omitempty"`
 }
 
-// ConsumeCase pins where an unloader's fulls go when releases offer it parts:
+// ConsumeCase is where an unloader's fulls go when releases offer it parts:
 // the side cycle's full-in (U1), on a shared_window consume loader.
 type ConsumeCase struct {
 	Name string `json:"name"`

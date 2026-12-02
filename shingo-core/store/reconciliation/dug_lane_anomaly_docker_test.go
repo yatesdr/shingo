@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -14,23 +15,20 @@ import (
 
 // TestClaimInsideForeignDugLane_NamesTheNodeInItsDetailNotAsAStation: the
 // lane-coordination anomaly (an order's claim inside a lane another order's dig
-// holds) names the claimed node in its detail sentence and leaves the station
-// blank. It used to put the node's name in the station field, which the
-// Diagnostics page renders under "Station"; a node is not a station, and the
-// field is station_uid. The rows are written directly: reservations.Acquire
-// refuses to create this pair, which is why the anomaly exists only as a count.
-// Red if the anomaly fills StationUID again, or stops naming the node.
+// holds) is reported, names the claimed node in its detail sentence and leaves
+// the station blank: a node is not a station, and the field is station_uid. The
+// rows are written directly, since reservations.Acquire refuses to create this
+// pair. Red if the anomaly fills StationUID again, or stops naming the node.
+//
+// Scar: the row once put the node's name in the station field, which the
+// Diagnostics page renders under "Station".
 func TestClaimInsideForeignDugLane_NamesTheNodeInItsDetailNotAsAStation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	lane := &nodes.Node{Name: "DUG-LANE", Enabled: true}
-	if err := nodes.Create(db.DB, lane); err != nil {
-		t.Fatalf("create lane: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, lane), "create lane")
 	slot := &nodes.Node{Name: "DUG-LANE-S1", Enabled: true}
-	if err := nodes.Create(db.DB, slot); err != nil {
-		t.Fatalf("create slot: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, slot), "create slot")
 	if _, err := db.DB.Exec(`UPDATE nodes SET parent_id = $1 WHERE id = $2`, lane.ID, slot.ID); err != nil {
 		t.Fatalf("put the slot in the lane: %v", err)
 	}
@@ -51,9 +49,7 @@ func TestClaimInsideForeignDugLane_NamesTheNodeInItsDetailNotAsAStation(t *testi
 	}
 
 	anomalies, err := reconciliation.ListAnomalies(db.DB)
-	if err != nil {
-		t.Fatalf("list anomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list anomalies")
 	var found *reconciliation.Anomaly
 	for _, a := range anomalies {
 		if a.Issue == "claim_inside_foreign_dug_lane" && a.OrderID != nil && *a.OrderID == holder.ID {

@@ -1,11 +1,9 @@
 // scene-rows.js — Core's GET /api/map/edges rows as the shared scene shape,
 // for the two Core pages that draw the scene: the robot map (dashboard-map.js)
-// and the localization board (components/localization-board.js). ONE adapter,
-// so the two pages read one network from one list of rows (lead decision D15:
-// the board's rows become a scene the way the robot map's do).
-//
-// Stays in Core: the rows are Core's own wire, and the Edge reads its scene in
-// the shared shape already (docs/shared-layer-promotion.md, clause 2).
+// and the localization board (components/localization-board.js). One adapter,
+// so the two pages read one network from one list of rows. It stays in Core:
+// the rows are Core's own wire, and the Edge reads its scene in the shared
+// shape already (docs/shared-layer-promotion.md, "The criterion").
 
 import { isCoord } from '/static/shared/scene-geom.js';
 
@@ -14,12 +12,12 @@ import { isCoord } from '/static/shared/scene-geom.js';
 // edges [{from, to, h?}], one edge per stored row with its handles, all four
 // or none. Built once per load by each page.
 //
-// A point is a row's END: its place is where the first row naming it puts it
-// (a scene point by the same name is not consulted, as the graph never has),
-// and two spellings of one name are one point, spelled as first seen,
-// because the robot map has always matched names without case. A row end with
-// no name is a point named by its place, '@x,y', and marked anon. A row with a
-// coordinate that is no number is left out whole.
+// A point is a row's end, placed where the first row naming it puts it (a
+// scene point by the same name is not consulted); two spellings of one name
+// are one point, spelled as first seen, as the robot map matches names without
+// case. A row end with no name is a point named by its place, '@x,y', marked
+// anon. A row with a coordinate isFinite refuses is left out whole (null passes
+// as 0; the wire's coordinates are numbers). PIN: TestMedianRowLength_IsTheMapsScale
 export function sceneOfRows(rows) {
   var points = {}, edges = [], byKey = {};
   function end(name, x, y) {

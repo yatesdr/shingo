@@ -225,7 +225,7 @@ func (db *DB) ClaimedTypesNotLevelled(kanbanNodeID int64) ([]string, error) {
 		  FROM style_part sp
 		  JOIN bin_types bt ON bt.id = sp.bin_type_id
 		  JOIN style_claims sc ON sc.process_id = sp.process_id AND sc.style_id = sp.style_id AND sc.payload_code = sp.payload_code
-		  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+		  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node)
 		 WHERE NOT EXISTS (SELECT 1 FROM kanban_levels l WHERE l.kanban_node_id = $1 AND l.bin_type_id = bt.id)
 		 ORDER BY bt.code`, kanbanNodeID)
 	if err != nil {
@@ -243,17 +243,36 @@ func (db *DB) ClaimedTypesNotLevelled(kanbanNodeID int64) ([]string, error) {
 	return out, rows.Err()
 }
 
-// ReferencesToNodeName says what joins a node by its name: loaders' outbound and inbound, and
-// claims' positions, each in words a person can look up. One statement.
+// ReferencesToNodeName says what joins a node by its name: live loaders' outbound and inbound,
+// and claims' positions, paired positions and legs (inbound source, outbound, containment and
+// partial destinations), each in words a person can look up. One statement. Two readers: the
+// rename warning (NodeService.RenameWarnings) and the group delete's refusal
+// (NodeService.RefuseNamedGroup). The containment and partial destinations are read too, so a
+// node named only there is warned of.
 func (db *DB) ReferencesToNodeName(name string) ([]string, error) {
+	return db.ReferencesToNodeNameExcept(name, nil)
+}
+
+// ReferencesToNodeNameExcept is ReferencesToNodeName with the loaders whose ids are in except
+// left out, as if they were archived: the loader door's delete asks it of the groups it is
+// about to drop with the loaders it is about to archive, whose own legs (a pair's stage 1 sends
+// to its stage 2's group) name nothing anyone will run (LoaderService.Delete). The same
+// statement.
+func (db *DB) ReferencesToNodeNameExcept(name string, except []int64) ([]string, error) {
+	if except == nil {
+		except = []int64{}
+	}
 	rows, err := db.DB.Query(`
-		SELECT 'loader ' || l.name || ' (outbound)' FROM bin_loaders l WHERE l.archived_at IS NULL AND l.outbound_dest = $1
+		SELECT 'loader ' || l.name || ' (outbound)' FROM bin_loaders l
+		 WHERE l.archived_at IS NULL AND l.outbound_dest = $1 AND l.id <> ALL($2::bigint[])
 		UNION ALL
-		SELECT 'loader ' || l.name || ' (inbound)' FROM bin_loaders l WHERE l.archived_at IS NULL AND l.inbound_source = $1
+		SELECT 'loader ' || l.name || ' (inbound)' FROM bin_loaders l
+		 WHERE l.archived_at IS NULL AND l.inbound_source = $1 AND l.id <> ALL($2::bigint[])
 		UNION ALL
 		SELECT DISTINCT 'claim of ' || sc.process_id || ' / ' || sc.style_id FROM style_claims sc
-		 WHERE $1 IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node, sc.inbound_source, sc.outbound_destination)
-		 ORDER BY 1`, name)
+		 WHERE $1 IN (sc.core_node_name, sc.paired_core_node, sc.inbound_source, sc.outbound_destination,
+		              sc.containment_destination, sc.partial_destination)
+		 ORDER BY 1`, name, except)
 	if err != nil {
 		return nil, fmt.Errorf("references to %s: %w", name, err)
 	}

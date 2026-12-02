@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: payload_manifest CRUD lives in store/payloads/.
+// Delegate file: payload_manifest CRUD lives in store/payloads/.
 
 import "shingocore/store/payloads"
 

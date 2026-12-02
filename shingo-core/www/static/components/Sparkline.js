@@ -1,5 +1,5 @@
 // Sparkline — tiny inline-SVG trend line for KPI tile bottom edges and
-// per-row mini-trends (plan §3.A, §3.E.1). Pure render function; returns an
+// per-row mini-trends. Pure render function; returns an
 // <svg> element. No Chart.js dependency — SVG is cheaper for a 12-24 point
 // strip and avoids a canvas-per-tile.
 //

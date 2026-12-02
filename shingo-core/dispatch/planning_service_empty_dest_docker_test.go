@@ -35,8 +35,8 @@ func ngrpWithFreeSlot(t *testing.T, db *store.DB, group, child string) (*nodes.N
 	return grp, slot
 }
 
-// THE MG2-9 FIX. Before it, this branch asked isMove, so an empty carried its
-// group name all the way to the fleet.
+// TestPlanTransport_EmptyToAGroupLeavesWithAConcreteSlot: an empty retrieve to
+// a group leaves planning with a concrete child, persisted, as a move does.
 func TestPlanTransport_EmptyToAGroupLeavesWithAConcreteSlot(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -65,7 +65,7 @@ func TestPlanTransport_EmptyToAGroupLeavesWithAConcreteSlot(t *testing.T) {
 	if perr != nil {
 		t.Fatalf("planTransport: %s", perr.Detail)
 	}
-	// (C1: a found pick is not a wait; the door hands it to its one acquire.)
+	// A found pick is not a wait; the door hands it to its one acquire.
 	if result.Queued {
 		t.Fatal("the claim-move contract: planning does not park a found pick, and the scanner claims")
 	}
@@ -79,7 +79,7 @@ func TestPlanTransport_EmptyToAGroupLeavesWithAConcreteSlot(t *testing.T) {
 		t.Errorf("delivery node = %q, want the group's one free child %q", order.DeliveryNode, slot.Name)
 	}
 
-	// AND IT IS PERSISTED. The in-memory field is not what the scanner reads.
+	// And it is persisted: the in-memory field is not what the scanner reads.
 	stored, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "reload order")
 	if stored.DeliveryNode != slot.Name {
@@ -89,11 +89,10 @@ func TestPlanTransport_EmptyToAGroupLeavesWithAConcreteSlot(t *testing.T) {
 	}
 }
 
-// THE REFUSAL WAS DELIBERATELY NOT WIDENED with the resolution. A move names its
-// own source, so a same-node move is the operator asking for something
-// impossible and failing it is right. An empty's source is chosen by the finder,
-// so the same condition would be Core refusing an order over its own selection —
-// a new behaviour, with no evidence behind it, riding along inside a fix.
+// TestPlanTransport_SameNodeRefusalStaysMoveOnly: a move names its own source,
+// so a same-node move asks for the impossible and failing it is right; an
+// empty's source is chosen by the finder, so the same condition is not refused
+// (that would be Core refusing an order over its own selection).
 func TestPlanTransport_SameNodeRefusalStaysMoveOnly(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

@@ -4,7 +4,7 @@
 // client joins state to geometry with, the shape of the distribution the panel
 // draws, and (at the end, through createBoard) the lanes as drawn on a
 // synthetic scene. The rest of the DOM half (viewport gestures, rail, panel) is
-// exercised by hand against the real page.
+// exercised by hand against the real page. Run by TestJSUnits (jsunits_test.go).
 
 const fs = require('fs');
 const path = require('path');
@@ -195,9 +195,8 @@ console.log('range seeds and guards');
 (function () {
     // The seeds take the PLANT's date as a bare YYYY-MM-DD, pinned here with a
     // FIXED date so the assertion cannot drift with the clock. The main range
-    // ends on today (the brief: the opening range includes the current plant
-    // day; today's rows arrive with the nightly roll-up and the window note
-    // says so). It used to end yesterday.
+    // ends on today: the opening range includes the current plant day, whose
+    // rows arrive with the nightly roll-up, and the window note says so.
     const TODAY = '2026-08-19';
 
     const main = m.seedMainRange(TODAY);
@@ -215,10 +214,10 @@ console.log('range seeds and guards');
         'adjacent weekdays');
 
     // An evening at a plant west of UTC: 22:00 CDT on Aug 19 is 03:00 UTC on
-    // Aug 20. The seed used to take the browser's instant and do UTC date
-    // math, so here its range already ended on the plant's today while at noon
-    // it ended yesterday. Today comes from plantDate in the plant zone, so the
-    // evening and noon seeds are the same range.
+    // Aug 20. Today comes from plantDate in the plant zone, so the evening and
+    // noon seeds are the same range.
+    // Scar: the seed took the browser's instant and did UTC date math, so in a
+    // plant evening west of UTC the opening range already ended on tomorrow.
     const eveningDay = pc.plantDate('2026-08-20T03:00:00Z');
     const noonDay = pc.plantDate('2026-08-19T17:00:00Z');
     check('the plant date of a late evening is still the plant’s today',
@@ -423,12 +422,10 @@ console.log('verdict marks');
 // --- the lanes, as drawn ---------------------------------------------------
 //
 // The board's floor plan on the synthetic route scene (route-scene.js, the
-// scene the robot map's pins draw). Pinned by U1 as the board drew it, then
-// moved onto the robot map's lanes and lane shape with the same look (lead
-// decision D15, 2026-11-14; every check that changed says so). Driven through
-// createBoard, the page's own entry, with its edge and board fetches handed in
-// (opts.fetchEdges and opts.fetchBoard) and no board loaded, so every lane
-// reads "no data".
+// scene the robot map's pins draw), in the robot map's lanes and lane shape,
+// driven through createBoard, the page's own entry, with its edge and board
+// fetches handed in (opts.fetchEdges and opts.fetchBoard) and no board loaded,
+// so every lane reads "no data".
 
 // A recording SVG element: tag, attributes (data-* mirrored into dataset, as
 // a browser does), children, and the two lookups the board makes of its map.
@@ -494,11 +491,9 @@ async function lanePins() {
     const RS = require('./route-scene.js');
     const b = await boardOn(RS.edgeRows());
     const rows = b.board._laneRows();
-    // DECLARED CHANGE (lead decision D15, 2026-11-14): the lanes are the robot
-    // map's, sceneNet(scene).lanes, in Core's aisle order (by vertex, in the
-    // order the rows first name them). It was the first ROW per lane in row
-    // order: LM911_SMN_05, LM911_LM912, LM912_PLN_02, LM932_PLN_02,
-    // LM931_LM932, LM931_SMN_05, LM921_SMN_05, LM921_PLN_02, LM941_LM942.
+    // The lanes are the robot map's, sceneNet(scene).lanes, in Core's aisle
+    // order (by vertex, in the order the rows first name them), not the first
+    // row per lane in row order.
     check('15 stored rows are 9 lanes, the one-way ones included, keyed by scene-geom\'s laneKey, in the robot map\'s aisle order (D15)',
         JSON.stringify(rows.map(function (r) { return r.key; })) === JSON.stringify([
             'LM911_SMN_05', 'LM931_SMN_05', 'LM921_SMN_05', 'LM911_LM912', 'LM912_PLN_02', 'LM932_PLN_02',
@@ -518,10 +513,8 @@ async function lanePins() {
         b.map.children.length === 1 && world.attrs.id === 'lb-world' && world.children.length === 2 &&
         zones.attrs['class'] === 'lb-zones' && zones.children.length === 0 && lanes.attrs['class'] === 'lb-lanes',
         world.children.map(function (c) { return c.attrs['class']; }).join(','));
-    // DECLARED CHANGE (D15): a lane is drawn in the robot map's lane shape
-    // (scene-geom.js laneSpec): a cubic <path> through all four handles, a
-    // <line> for a straight lane. A straight lane was a <path d="M..L..">,
-    // which paints the same.
+    // A lane is drawn in the robot map's lane shape (scene-geom.js laneSpec):
+    // a cubic <path> through all four handles, a <line> for a straight lane.
     const shapeOf = function (p) {
         return p.tag === 'line' ? 'line ' + [p.attrs.x1, p.attrs.y1, p.attrs.x2, p.attrs.y2].join(',') : 'path ' + p.attrs.d;
     };
@@ -561,12 +554,11 @@ async function lanePins() {
     check('a curved lane whose first stored row runs from its later vertex is drawn as that row, handles in its order',
         shapeOf(cm[3]) === 'path M8 0C7 4 1 4 0 0', cm.map(shapeOf).join(' | '));
 
-    // DECLARED CHANGE (D15): handles are all four or none, as the robot map
-    // reads them (scene-rows.js sceneOfRows, isCoord). The board's own curve
-    // test read ctrl1_x and ctrl2_x only, so a row carrying those two and no y
-    // drew a cubic with NaN handles (M0 0C1 NaN 7 NaN 8 0). /api/map/edges
-    // never sends one (Core writes the four handles together); such a row is
-    // now a straight lane, as on the robot map.
+    // Handles are all four or none, as the robot map reads them (scene-rows.js
+    // sceneOfRows, isCoord): a row carrying ctrl1_x and ctrl2_x and no y is a
+    // straight lane, not a cubic with NaN handles (M0 0C1 NaN 7 NaN 8 0).
+    // /api/map/edges should not send one (Core writes the four handles
+    // together).
     const half = Object.assign({}, RS.edgeRows()[9]);
     delete half.ctrl1_y; delete half.ctrl2_y;
     const hb = await boardOn([half]);

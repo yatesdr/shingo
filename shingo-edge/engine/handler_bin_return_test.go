@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/orders"
 )
 
@@ -16,12 +17,8 @@ func TestHandleBinReturn_NoticeOnly(t *testing.T) {
 
 	orderID, err := db.CreateOrder("uuid-br-1", orders.TypeRetrieve,
 		nil, false, 1, "ALN_001", "", "", protocol.Height{}, false, "PART-A", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
-	if err := db.UpdateOrderStatus(orderID, string(protocol.StatusCancelled)); err != nil {
-		t.Fatalf("cancel order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(protocol.StatusCancelled)), "cancel order")
 
 	eng.HandleBinReturn(protocol.BinReturn{OrderUUID: "uuid-br-1", BinLabel: "BIN-9",
 		State: protocol.BinReturnReturned, Destination: "SMN_003"})
@@ -32,9 +29,7 @@ func TestHandleBinReturn_NoticeOnly(t *testing.T) {
 		State: protocol.BinReturnHeld, Reason: "no slot"})
 
 	got, err := db.BinReturnsForOrders([]string{"uuid-br-1", "uuid-elsewhere"})
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read")
 	if r := got["uuid-br-1"]; r.State != protocol.BinReturnReturned || r.Destination != "SMN_003" {
 		t.Errorf("stored = %+v, want returned to SMN_003", r)
 	}
@@ -43,9 +38,7 @@ func TestHandleBinReturn_NoticeOnly(t *testing.T) {
 	}
 
 	o, err := db.GetOrder(orderID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if o.Status != protocol.StatusCancelled {
 		t.Errorf("order status moved to %s; the notice must not touch it", o.Status)
 	}

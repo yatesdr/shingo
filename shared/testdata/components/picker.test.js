@@ -1,6 +1,7 @@
 // picker.test.js — the spec of shared/picker.js, the picker's shell. Run by
 // shared/components_test.go (TestSharedComponentSpecs). The rows are
-// synthetic: the shell knows no node or part, and the adapters that do are S3.
+// synthetic: the shell knows no node or part (node-picker.js and part-picker.js
+// do).
 
 'use strict';
 
@@ -251,7 +252,7 @@ test('set() moves the selection without calling onChange; {clean} makes it the s
     eq(f.k.el.hasAttribute('data-dirty'), false);
 });
 
-// ── write-through (the wave C ruling) ───────────────────────────────────────
+// ── write-through ───────────────────────────────────────────────────────────
 
 // A write the test answers by hand: onPick's promise, and what it was asked.
 function writeThrough(extra) {

@@ -26,7 +26,7 @@ func routeText(stops []RouteStop) string {
 	return strings.Join(parts, " → ")
 }
 
-// The press-index R1 of Springfield Press 6 (2026-10-21), as the Edge builds it
+// The press-index R1 of Springfield Press 6, as the Edge builds it
 // (material_orders.go BuildTwoRobotPressIndexSwapSteps, unflipped).
 const routeR1Steps = `[{"action":"wait","node":"PLN_012","wait_kind":"station"},{"action":"pickup","node":"PLN_012"},` +
 	`{"action":"dropoff","node":"ULN_002"},{"action":"pickup","node":"SMN_BUF_100","empty":true},{"action":"dropoff","node":"PLN_008"}]`
@@ -246,9 +246,9 @@ func stripText(v RouteView) string {
 	return strings.Join(parts, " ")
 }
 
-// TestRouteViewOf is the strip's four beats (owner, 2026-10-26): the origin,
+// TestRouteViewOf is the strip's four beats: the origin,
 // the stop the robot is at, the next, the final, and one +n for the stops
-// between the next and the final. Passed stops are never drawn, the origin
+// between the next and the final. Passed stops are not drawn, the origin
 // stands for them; in transit the stop just left is not drawn either, and the
 // arrow before the stop the robot heads to says it is between.
 func TestRouteViewOf(t *testing.T) {

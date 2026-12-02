@@ -7,7 +7,7 @@ import (
 	"shingocore/domain"
 )
 
-// BreakdownRow is one grouped slice of missions for the §3.F breakdown panels
+// BreakdownRow is one grouped slice of missions for the breakdown panels
 // (by robot, by route).
 type BreakdownRow = domain.TelemetryBreakdownRow
 
@@ -22,7 +22,7 @@ type RouteIndex = domain.TelemetryRouteIndex
 const routeExpr = `COALESCE(NULLIF(source_node,''),'?') || ' → ' || COALESCE(NULLIF(delivery_node,''),'?')`
 
 // GetBreakdown returns the top-10 mission groups by count for the given
-// dimension over the filter window (plan §3.F). by is "robot" (group by
+// dimension over the filter window. by is "robot" (group by
 // robot_id) or "route" (group by source→delivery). The group expression is
 // chosen from a fixed switch — never interpolated from user input.
 func GetBreakdown(db *sql.DB, f Filter, by string) ([]BreakdownRow, error) {
@@ -42,13 +42,10 @@ func GetBreakdown(db *sql.DB, f Filter, by string) ([]BreakdownRow, error) {
 			where += " AND robot_id <> ''"
 		}
 	}
-	// FILTER (WHERE duration_ms > 0) matches every other duration query in
-	// this package (see GetStats / GetStatsV2). Without it this was the one
-	// consumer averaging non-positive durations straight into the bar list:
-	// a clock skew that writes a negative duration_ms — which the sim does
-	// on nearly every row — dragged the average to nonsense like -3.6e9 ms
-	// while the same data read 46 s through the guarded queries. Count stays
-	// unfiltered so the bar still reflects real volume.
+	// duration_ms > 0 in the average, as in every duration query here: a clock
+	// skew writes negative durations (the sim does on nearly every row), which
+	// would drag the average to nonsense. Count stays unfiltered, so the bar
+	// still shows real volume.
 	q := fmt.Sprintf(`SELECT %s AS label, COUNT(*),
 		COALESCE(AVG(duration_ms) FILTER (WHERE duration_ms > 0), 0)::BIGINT
 		FROM mission_telemetry%s
@@ -69,37 +66,16 @@ func GetBreakdown(db *sql.DB, f Filter, by string) ([]BreakdownRow, error) {
 	return out, rows.Err()
 }
 
-// GetRobotRouteIndex computes the U3 route index per robot, plus how many routes
-// qualified to be a denominator at all.
-//
-// THE FIGURE, and why it is not the average it replaces. The panel used to show
-// each robot's mean mission duration. Five reviewers wanted that retired outright
-// and they were right about the reason: RDS assigns the routes, so the mean
-// measures which routes a robot happened to draw. A robot parked on supermarket
-// hauls reads slow and is not, and the panel then reliably concludes "AMR-04 is
-// slow" about the one thing it cannot see. Indexing each mission against ITS OWN
-// route's median removes the route mix from the comparison, so the number becomes
-// a sentence about the robot: "this robot runs its routes 1.3x longer than they
-// normally take."
-//
-// MEDIAN OF RATIOS, not ratio of means. Mission durations here are heavy-tailed
-// (the guide says so and cycle time 5.10 measured it), and a mean of ratios lets
-// one blocked trip decide a robot's number. The median of ratios asks the honest
-// question — on a typical trip, is this robot slower than the route is.
-//
-// minRouteSamples EXCLUDES rather than greys. A route's median is the
-// denominator, so a route with three missions supplies a "median" that is one of
-// those three durations and the ratio against it is partly self-referential.
-// Greying that would still print it. Excluding those missions means a robot's
-// index is computed only where a real median existed — and the returned
-// qualifyingRoutes is how the caller learns whether ANY route cleared the floor,
-// which is when the column should be dropped from the table entirely rather than
-// shown empty.
-//
-// duration_ms > 0 throughout, matching every other duration query in this
-// package. The sim writes negative durations on nearly every row (clock skew),
-// and a negative numerator would produce a negative index — a robot that reads
-// as faster than instantaneous.
+// GetRobotRouteIndex computes the route index per robot, and how many routes
+// qualified as a denominator. RDS assigns the routes, so a robot's mean mission
+// duration measures which routes it drew; each mission is indexed against its
+// own route's median instead, so the number says "this robot runs its routes
+// 1.3x longer than they normally take" (PIN: TestRouteIndex_ImmuneToRouteMix).
+// The median of ratios, since durations are heavy-tailed and a mean lets one
+// blocked trip decide. A route under minRouteSamples is excluded, not greyed: its
+// "median" is partly the mission itself. qualifyingRoutes tells the caller
+// whether any route cleared the floor (drop the column) or none of its robots
+// ran one (an empty column). duration_ms > 0 throughout, as elsewhere here.
 func GetRobotRouteIndex(db *sql.DB, f Filter, minRouteSamples int) (map[string]RouteIndex, int, error) {
 	if minRouteSamples < 1 {
 		// A floor below 1 is not a lenient setting, it is a broken one: n=1 makes
@@ -159,12 +135,9 @@ FROM idx GROUP BY robot_id`, routeExpr, where, minArg)
 		return nil, 0, fmt.Errorf("robot route index rows: %w", err)
 	}
 
-	// Zero rows means no robot had a mission on a qualifying route — which does
-	// NOT tell us whether any route qualified, because the correlated subquery
-	// only rode along on rows that existed. Ask separately rather than reporting
-	// "no routes qualified" from an absence of robots: the two states get
-	// different UI (drop the column vs. an empty column), and inferring one from
-	// the other is the reachability defect this repo already shipped once.
+	// Zero rows says no robot ran a qualifying route, not whether any route
+	// qualified: ask separately, since the two states get different UI (drop
+	// the column, or show it empty). PIN: TestRouteIndex_NoRouteQualifies
 	if len(out) == 0 {
 		if err := db.QueryRow(fmt.Sprintf(`
 WITH m AS (SELECT %s AS route, duration_ms FROM mission_telemetry%s)

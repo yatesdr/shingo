@@ -69,11 +69,10 @@ func TestRestore_BoundCarrierKeepsItsCount(t *testing.T) {
 // TestRestore_SeedsZeroWhenNoCarrierIsBound is the other half: with no carrier
 // on the node, the restore's claim advance writes no count either.
 //
-// CONVERTED (Lane H, DESIGN-H §9.1 / §10 D6): this pinned the old door, where
-// the advance wrote 0 over an unbound slot's count. A claim change writes the
-// claim only (TestPinH_ClaimAdvanceStatementWritesNoCount); an unbound slot's
-// count is zeroed by the departure that unbound it (carrierLeft), not by a
-// claim advance. The name is kept so the history reads.
+// A claim change writes the claim only
+// (TestPinH_ClaimAdvanceStatementWritesNoCount); an unbound slot's count is
+// zeroed by the departure that unbound it (carrierLeft), not by a claim
+// advance. The name is the old door's, where the advance wrote 0.
 func TestRestore_SeedsZeroWhenNoCarrierIsBound(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -99,5 +98,48 @@ func TestRestore_SeedsZeroWhenNoCarrierIsBound(t *testing.T) {
 	if rt.RemainingUOPCached != rtBefore.RemainingUOPCached {
 		t.Errorf("remaining = %d, want %d unchanged — the claim advance writes the claim, not the count",
 			rt.RemainingUOPCached, rtBefore.RemainingUOPCached)
+	}
+}
+
+// TestRestore_AnEndedStartLegReadsAsStartMeansIt — the Edge was down when the
+// new cart's leg START made for a 2-Robot Swap node ended. The restart reads
+// the ending as START means it: confirmed, the node is released; failed or
+// cancelled, it is in error, for Retry or Skip. It used to read
+// every ending as "staged", a state only the hand-walked Evacuate button moved
+// on from.
+func TestRestore_AnEndedStartLegReadsAsStartMeansIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path []protocol.Status
+		want domain.NodeTaskState
+	}{
+		{[]protocol.Status{orders.StatusSubmitted, orders.StatusAcknowledged, orders.StatusInTransit,
+			orders.StatusDelivered, orders.StatusConfirmed}, domain.NodeTaskReleased},
+		{[]protocol.Status{orders.StatusSubmitted, orders.StatusFailed}, domain.NodeTaskError},
+		{[]protocol.Status{orders.StatusSubmitted, orders.StatusCancelled}, domain.NodeTaskError},
+	} {
+		ended := tc.path[len(tc.path)-1]
+		t.Run(string(ended), func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			processID, nodeID, _, toStyleID := seedPhase3SwapScenarioMode(t, db, protocol.SwapModeTwoRobot)
+			eng := testEngine(t, db)
+			co, _ := startChangeover(t, eng, db, processID, toStyleID)
+			task, err := db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
+			testutil.MustNoErr(t, err, "the node's task")
+			if task.State != domain.NodeTaskStagingRequested || task.NextMaterialOrderID == nil {
+				t.Fatalf("START left %s with leg %v, want staging_requested and the new cart's leg", task.State, task.NextMaterialOrderID)
+			}
+			// The leg ends while nothing handles it: the Edge is down.
+			for _, s := range tc.path {
+				testutil.MustNoErr(t, db.UpdateOrderStatus(*task.NextMaterialOrderID, string(s)), "leg "+string(s))
+			}
+			eng.restoreChangeoverState()
+			task, err = db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
+			testutil.MustNoErr(t, err, "the node's task")
+			if task.State != tc.want {
+				t.Errorf("after a restart the node with its new cart's leg %s is %s, want %s", ended, task.State, tc.want)
+			}
+		})
 	}
 }

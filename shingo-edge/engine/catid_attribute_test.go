@@ -40,10 +40,10 @@ func onPart(cm *catidMonitor, pid int64, v string, confirmedAt time.Time, observ
 
 // TestTick_RunOutAfterAnEarlyCutoverIsTheOutgoingPart: A → B is completed by
 // "Mark as running" while the PLC still reports A's part. A run-out stroke is
-// today's under A on both sides of the landing (decision 55): B's cart, of
+// today's under A on both sides of the landing: B's cart, of
 // another part, takes none of it and lands at its full count, and the strokes
 // are logged at the position; the process stays on B. Before, the stroke
-// after the landing was today's under B and prepaid B's cart (decision 24).
+// after the landing was today's under B and prepaid B's cart.
 func TestTick_RunOutAfterAnEarlyCutoverIsTheOutgoingPart(t *testing.T) {
 	t.Parallel()
 	eng, db, pid, nodeID, from, to := runOutRig(t)
@@ -83,6 +83,48 @@ func TestTick_RunOutAfterAnEarlyCutoverIsTheOutgoingPart(t *testing.T) {
 	}
 	if p := mustProcess(t, db, pid); p.ActiveStyleID == nil || *p.ActiveStyleID != to {
 		t.Errorf("active style = %v, want B (%d)", p.ActiveStyleID, to)
+	}
+}
+
+// TestTick_FirstStrokeAfterAnOutageIsThePartReadNow: the identity tag goes
+// unreadable while the PLC is on A's part, the process is marked running on B
+// during the outage, and the tag comes back on B's part. The first stroke after
+// it is B's: the tracker forgot A's part once the outage passed
+// tickIdentityFresh, so the read that ends it is a fresh baseline, not a change
+// debounced against A (TestApplyCatidEdge_OutageForgetsAndRebaselines). Scar:
+// HOP P400, that stroke carried the PLC counter's whole reset delta and was
+// booked as today's under A, the style running out.
+func TestTick_FirstStrokeAfterAnOutageIsThePartReadNow(t *testing.T) {
+	t.Parallel()
+	eng, db, pid, _, from, to := runOutRig(t)
+	testutil.MustNoErr(t, db.SetStyleExpectedCATID(from, "1001"), "pin A")
+	testutil.MustNoErr(t, db.SetStyleExpectedCATID(to, "1002"), "pin B")
+	cm := &catidMonitor{eng: eng, states: map[int64]*catidState{
+		pid: {processName: "CO-PROC", plcName: "plc", tagName: "MES_Cell.CATID_01"},
+	}}
+	eng.catidMon = cm
+	eng.tickMonitor.Store(cm)
+	st := onPart(cm, pid, "1001", time.Now().Add(-21*time.Hour), "1001", "1002")
+	// read runs one monitor read as the tick does (evaluateProcess): the edge,
+	// then the snapshot on a good read.
+	read := func(v string, ok bool, at time.Time) {
+		cm.mu.Lock()
+		defer cm.mu.Unlock()
+		confirmed, _ := applyCatidEdge(st, v, ok, at)
+		if ok {
+			cm.publishRead(pid, st, at, confirmed)
+		}
+	}
+	now := time.Now()
+	cm.mu.Lock()
+	st.lastOKAt = now.Add(-20 * time.Hour) // the last good read, before the outage
+	cm.mu.Unlock()
+	read("", false, now.Add(-time.Second))
+	testutil.MustNoErr(t, eng.SetProcessActiveStyle(pid, &to), "mark B as running during the outage")
+	read("1002", true, now)
+
+	if id := strokeAt(eng, pid, to, 2583); id.StyleID != to {
+		t.Errorf("first stroke after the outage: attribution %+v, want style B (%d), the part read now", id, to)
 	}
 }
 
@@ -199,13 +241,13 @@ func TestTick_TargetCATIDChargesAnIncomingOnlyNode(t *testing.T) {
 // TestRegression_ChangeoverDoesNotCarryUOPAcrossStyles: at a node both styles
 // claim, a stroke attributed to the target before the outgoing cart's lift
 // draws the target's part, which that cart is not: it is logged at the
-// position (decision 55), and the outgoing cart and Core's record of it are
+// position, and the outgoing cart and Core's record of it are
 // untouched. Before, it was charged to the outgoing cart, stamped with its
 // resident part, and Core accepted it.
 func TestWalk_TargetTickBeforeTheLiftIsLogged(t *testing.T) {
 	t.Parallel()
 	eng, _, pid, nodeID, _, to := runOutRig(t)
-	sink := eng.inventoryDelta.(*fakeDeltaSink)
+	sink := eng.deltaSink().(*fakeDeltaSink)
 	mark := len(sink.binCalls)
 	tickConsume(eng, pid, to, 1)
 	if s := readSeat55(t, eng, pid, nodeID); s.cart != 17 || s.hold != 0 || s.logged != 1 {

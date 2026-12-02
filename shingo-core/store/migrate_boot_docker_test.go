@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"shingo/protocol/migrate"
+	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -21,10 +22,8 @@ import (
 func publicTables(t *testing.T, db *sql.DB) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`).Scan(&n); err != nil {
-		t.Fatalf("count public tables: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`).Scan(&n), "count public tables")
 	return n
 }
 
@@ -32,9 +31,7 @@ func publicTables(t *testing.T, db *sql.DB) int {
 func openRaw(t *testing.T, cfg *config.DatabaseConfig) *store.DB {
 	t.Helper()
 	db, err := store.OpenWithoutMigrate(cfg)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	t.Cleanup(func() { db.Close() })
 	return db
 }
@@ -59,14 +56,10 @@ func TestBaseline_AFailureLateInItLeavesNoTable(t *testing.T) {
 		t.Fatalf("a baseline that failed at its last statement left %d tables in public: it is not one transaction", n)
 	}
 	reborn, err := store.Open(cfg)
-	if err != nil {
-		t.Fatalf("the boot after the failed baseline: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the boot after the failed baseline")
 	defer reborn.Close()
 	var head int
-	if err := reborn.QueryRow(`SELECT max(version) FROM schema_migrations`).Scan(&head); err != nil {
-		t.Fatalf("read schema_migrations: %v", err)
-	}
+	testutil.MustNoErr(t, reborn.QueryRow(`SELECT max(version) FROM schema_migrations`).Scan(&head), "read schema_migrations")
 	if head != store.LatestMigrationVersion() {
 		t.Fatalf("the reborn database records v%d, want v%d", head, store.LatestMigrationVersion())
 	}
@@ -81,9 +74,7 @@ func TestBaseline_PoolKeepsCoresSessionCaps(t *testing.T) {
 	t.Parallel()
 	cfg := testdb.OpenEmpty(t)
 	db, err := store.Open(cfg)
-	if err != nil {
-		t.Fatalf("open an empty database: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open an empty database")
 	defer db.Close()
 	ctx := context.Background()
 	open := db.Stats().OpenConnections
@@ -93,9 +84,7 @@ func TestBaseline_PoolKeepsCoresSessionCaps(t *testing.T) {
 	var conns []*sql.Conn
 	for range open {
 		c, err := db.Conn(ctx)
-		if err != nil {
-			t.Fatalf("take a pool connection: %v", err)
-		}
+		testutil.MustNoErr(t, err, "take a pool connection")
 		conns = append(conns, c)
 	}
 	defer func() {
@@ -184,9 +173,7 @@ func TestMigrate_RefusesAHoleNamingItsVersions(t *testing.T) {
 	db, cfg := testdb.OpenWithConfig(t)
 	count := func() int {
 		var n int
-		if err := db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil {
-			t.Fatalf("count schema_migrations: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n), "count schema_migrations")
 		return n
 	}
 	for _, c := range []struct{ drop, want string }{
@@ -295,9 +282,7 @@ func TestV185_TheJSONGuardNeedsNoTempPrivilege(t *testing.T) {
 	su := openRaw(t, cfg)
 
 	tx, err := su.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if _, err := tx.Exec(store.V185JSONGuardOnForTest); err != nil {
 		tx.Rollback()
 		t.Fatalf("make the JSON guard: %v", err)
@@ -331,22 +316,14 @@ func TestV185_TheJSONGuardNeedsNoTempPrivilege(t *testing.T) {
 	asRole.Postgres.User, asRole.Postgres.Password = role, "notemp"
 
 	born, err := store.Open(&asRole)
-	if err != nil {
-		t.Fatalf("birth on the baseline as a role without TEMP: %v", err)
-	}
+	testutil.MustNoErr(t, err, "birth on the baseline as a role without TEMP")
 	born.Close()
-	if err := testdb.MigrateDownThrough(&asRole, 185); err != nil {
-		t.Fatalf("migrate down 185 as a role without TEMP: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(&asRole, 185), "migrate down 185 as a role without TEMP")
 	up, err := store.Open(&asRole)
-	if err != nil {
-		t.Fatalf("v185 up as a role without TEMP: %v", err)
-	}
+	testutil.MustNoErr(t, err, "v185 up as a role without TEMP")
 	up.Close()
 	var head, guards int
-	if err := su.QueryRow(`SELECT (SELECT max(version) FROM schema_migrations), (SELECT count(*) FROM pg_proc WHERE proname = 'v185_jsonb')`).Scan(&head, &guards); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, su.QueryRow(`SELECT (SELECT max(version) FROM schema_migrations), (SELECT count(*) FROM pg_proc WHERE proname = 'v185_jsonb')`).Scan(&head, &guards), "")
 	if want := store.LatestMigrationVersion(); head != want || guards != 0 {
 		t.Errorf("after down and up as a role without TEMP: head v%d, %d v185_jsonb functions left; want v%d and none", head, guards, want)
 	}
@@ -376,17 +353,13 @@ func TestV185_PartitionIndexRenameTakesAnyChild(t *testing.T) {
 		t.Helper()
 		rows, err := raw.Query(`SELECT tablename, indexname FROM pg_indexes
 			WHERE schemaname = 'public' AND tablename IN ('cell_part_events_2031_06', 'cell_part_events_Q3') ORDER BY indexname`)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		defer rows.Close()
 		named := map[string]int{}
 		expr := false
 		for rows.Next() {
 			var table, index string
-			if err := rows.Scan(&table, &index); err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, rows.Scan(&table, &index), "")
 			switch {
 			case index == "zz_cpe_expr_idx":
 				expr = true
@@ -404,14 +377,10 @@ func TestV185_PartitionIndexRenameTakesAnyChild(t *testing.T) {
 		}
 	}
 	check("at v185", "station_uid", "cell_id")
-	if err := testdb.MigrateDownThrough(cfg, 185); err != nil {
-		t.Fatalf("migrate down 185 with these partitions: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 185), "migrate down 185 with these partitions")
 	check("after down", "cell_id", "station_uid")
 	db, err := store.Open(cfg)
-	if err != nil {
-		t.Fatalf("v185 up with these partitions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "v185 up with these partitions")
 	db.Close()
 	check("after up", "station_uid", "cell_id")
 }
@@ -428,9 +397,7 @@ func TestV185_AHeldReaderStopsUpAndDown(t *testing.T) {
 	held := func() func() {
 		t.Helper()
 		tx, err := raw.Begin()
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		if _, err := tx.Exec(`LOCK TABLE audit_log IN ACCESS SHARE MODE`); err != nil {
 			tx.Rollback()
 			t.Fatal(err)
@@ -447,9 +414,7 @@ func TestV185_AHeldReaderStopsUpAndDown(t *testing.T) {
 	if !schema.ColumnExists(raw, "orders", "station_uid") {
 		t.Fatal("the down stopped by the lock changed the schema: orders.station_uid is gone")
 	}
-	if err := testdb.MigrateDownThrough(cfg, 185); err != nil {
-		t.Fatalf("down 185 with the reader gone: %v", err)
-	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 185), "down 185 with the reader gone")
 
 	release = held()
 	_, err = store.Open(cfg)
@@ -461,9 +426,7 @@ func TestV185_AHeldReaderStopsUpAndDown(t *testing.T) {
 		t.Fatal("the up stopped by the lock changed the schema: orders.station_id is gone")
 	}
 	db, err := store.Open(cfg)
-	if err != nil {
-		t.Fatalf("v185 up with the reader gone: %v", err)
-	}
+	testutil.MustNoErr(t, err, "v185 up with the reader gone")
 	db.Close()
 }
 
@@ -497,15 +460,11 @@ func TestMigrate_AFailedReRunKeepsTheVersionRecorded(t *testing.T) {
 	recorded := func() bool {
 		t.Helper()
 		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = $1`, version).Scan(&n); err != nil {
-			t.Fatalf("read schema_migrations: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = $1`, version).Scan(&n), "read schema_migrations")
 		return n == 1
 	}
 
-	if err := migrate.Run(db.DB, migrate.Postgres, 0, list); err != nil {
-		t.Fatalf("first run: %v", err)
-	}
+	testutil.MustNoErr(t, migrate.Run(db.DB, migrate.Postgres, 0, list), "first run")
 	if !recorded() {
 		t.Fatalf("v%d is not recorded after it applied", version)
 	}

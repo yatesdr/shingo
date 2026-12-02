@@ -14,7 +14,7 @@ import (
 
 // nodesPageDataAdapter composes NodeService + BinService so getNodesPageData
 // can stay independent of *engine.Engine while we phase out the engine's
-// store passthroughs (PR 3a.5.1). robots is the engine's in-memory fleet
+// store passthroughs. robots is the engine's in-memory fleet
 // snapshot (GetAllCachedRobots): no query.
 type nodesPageDataAdapter struct {
 	ns     *service.NodeService
@@ -46,7 +46,7 @@ func (a *nodesPageDataAdapter) CachedRobots() []fleet.RobotStatus {
 
 // nodesPageDataStore is the narrow read surface getNodesPageData needs.
 // nodesPageDataAdapter satisfies this; *engine.Engine no longer does
-// (PR 3a.5.1 absorbed the 5 underlying queries into NodeService /
+// (the underlying queries are NodeService /
 // BinService and dropped the corresponding passthroughs).
 type nodesPageDataStore interface {
 	ListNodes() ([]*domain.Node, error)
@@ -157,13 +157,22 @@ func getNodesPageData(db nodesPageDataStore) (*nodesPageData, error) {
 		}
 	}
 
+	// An empty list, never nil: the page marshals both into data- attributes,
+	// and nil reads as null where the page means "none" (a fresh Core with no
+	// Edge enrolled; TestGetNodesPageData_NoEdgeAndNoBinTypeAreEmptyLists).
 	binTypes, err := db.ListBinTypes()
 	if err != nil {
 		log.Printf("nodes page: list bin types: %v", err)
 	}
+	if binTypes == nil {
+		binTypes = []*domain.BinType{}
+	}
 	edges, err := db.ListEdges()
 	if err != nil {
 		log.Printf("nodes page: list edges: %v", err)
+	}
+	if edges == nil {
+		edges = []domain.RegistryEdge{}
 	}
 
 	// Depth comes off the node row ListNodes already read. It was one
@@ -201,21 +210,15 @@ func getNodesPageData(db nodesPageDataStore) (*nodesPageData, error) {
 }
 
 // robotsAtNodes places each connected robot on the node its CurrentStation
-// names, from data the page has already read: the node list and the scene
-// points. No query.
-//
-// THE SAME ORDER AS service.resolvePoint, read from memory: the node's own
-// name first (the simulator reports node names), then the scene alias — a
-// GeneralLocation whose point_name is what the robot reports and whose
-// instance_name is the node (a plant reports map furniture: AP102). An alias
-// naming more than one node is skipped, as resolvePoint fails it closed.
-// Synthetic nodes are skipped (a group or _TRANSIT is not where a robot
-// stands). Unlike resolvePoint, a DISABLED node still shows its robot: this
-// says where the robot is, not where a bin may be put.
-//
-// CurrentStation only: it is empty while a robot is between points, so a
-// robot that has moved on is not left on the node it last passed
-// (LastStation). A disconnected robot's position is stale and is not drawn.
+// names, from the node list and scene points the page already read: no query.
+// It resolves as service.resolvePoint does: the node's own name first (the
+// simulator reports node names), then the scene alias (a GeneralLocation whose
+// point_name is what the robot reports and whose instance_name is the node);
+// an alias naming more than one node is skipped, and so are synthetic nodes. A
+// DISABLED node still shows its robot: this says where the robot is, not where
+// a bin may be put. CurrentStation is empty while a robot is between points, so
+// a robot that moved on is not left on the node it last passed; a disconnected
+// robot's position is stale and is not drawn.
 func robotsAtNodes(robots []fleet.RobotStatus, nodes []*domain.Node, points []*domain.ScenePoint) map[int64]nodeRobots {
 	out := map[int64]nodeRobots{}
 	if len(robots) == 0 {

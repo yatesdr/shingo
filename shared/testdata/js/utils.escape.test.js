@@ -1,13 +1,11 @@
 // Pins what escapeHtml and h return, on one input table. Run under plain Node
-// via TestUtilsEscapeJS. Exit 0 on pass, 1 on any assertion failure.
+// by TestJSUnits. Exit 0 on pass, 1 on any assertion failure.
 //
-// History: until 2026-10-05 there were two copies of escapeHtml (this file's
-// and Core app.js's) plus five page-local escapers in Core, all DOM-based
-// (text node in, innerHTML out), so `"` and `'` came through unescaped and
-// h`` let an attribute built from a name or note be broken out of. The pin
-// commit before the fix held the old outputs for every copy; the table below
-// is the one helper that is left. That only one is left is
-// shingo-core/www/clock_globals_drift_test.go TestEscapeHtmlDefinedOnce.
+// Scar: Core carried a copy of escapeHtml in app.js and five page-local
+// escapers, all DOM-based (text node in, innerHTML out), so `"` and `'` came
+// through unescaped and h`` let an attribute built from a name or note be
+// broken out of. The table's "was" is what those copies returned;
+// TestEscapeHtmlDefinedOnce (Core's www) holds that one copy is left.
 
 'use strict';
 

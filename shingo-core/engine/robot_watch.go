@@ -12,21 +12,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// robot_watch.go — Core's half of the live robot feed (protocol/ephemeral.go).
-//
-// An Edge that is showing robots sends robot.watch, naming the Core orders it
-// is showing, every protocol.RobotWatchInterval. Core keeps each station's
-// latest watch for protocol.RobotWatchLease (robotWatches) and, on every robot
-// poll while at least one is live, sends each watching station one
-// robot.positions built from that poll (publishRobotPositions). A watch that
-// is new, or names other orders than the station's last, is answered at once
-// from the latest poll instead of on the next (answerAskedRobotWatches): a
-// robot panel just opened shows its robots without waiting out a poll.
-//
-// NO LEASE, NO WORK. With no live watch the poll reads no database row, builds
-// no message and publishes nothing: one map length under a leaf lock is the
-// whole cost. Pinned by TestRobotPositions_NoLeaseNoWork (docker, statements
-// counted at pgx's tracer).
+// robot_watch.go: Core's half of the live robot feed (protocol/ephemeral.go).
+// An Edge showing robots sends robot.watch, naming the Core orders it shows,
+// every protocol.RobotWatchInterval. Core keeps each station's latest watch
+// for protocol.RobotWatchLease (robotWatches) and, on every robot poll while
+// one is live, sends each watching station one robot.positions
+// (publishRobotPositions). A new or changed watch is answered at once from the
+// latest poll (answerAskedRobotWatches). With no live watch the poll reads no
+// row, builds no message and publishes nothing.
+// PIN: TestRobotPositions_NoLeaseNoWork
 
 // robotWatches is every live watch, by the Edge station that sent it.
 type robotWatches struct {

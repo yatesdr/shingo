@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -28,9 +29,7 @@ func freshEdgeConfig(t *testing.T) string {
 	path := filepath.Join(t.TempDir(), "shingoedge.yaml")
 	body := "database_path: " + filepath.ToSlash(filepath.Join(t.TempDir(), "shingoedge.db")) + "\n" +
 		"messaging:\n  kafka:\n    brokers: [\"broker.test:9092\"]\n"
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte(body), 0o644), "write config")
 	return path
 }
 
@@ -39,9 +38,7 @@ func freshEdgeConfig(t *testing.T) string {
 func bootIdentity(t *testing.T, path string) (*config.Config, string) {
 	t.Helper()
 	cfg, err := config.Load(path)
-	if err != nil {
-		t.Fatalf("load config: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load config")
 	ensureIdentity(cfg, path)
 	return cfg, cfg.StationID()
 }
@@ -62,34 +59,24 @@ func TestEnsureIdentity_AFreshEdgeMintsOnceAndKeepsIt(t *testing.T) {
 		t.Fatalf("first boot runs as %q, want a minted stn- and 16 hex", uid)
 	}
 	saved, err := config.Load(path)
-	if err != nil {
-		t.Fatalf("reload config: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload config")
 	if saved.StationUID != uid {
 		t.Fatalf("the file carries station_uid %q after the first boot, want the minted %q: an Edge that does not "+
 			"write its mint is a new station on every restart", saved.StationUID, uid)
 	}
 
 	written, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read config: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read config")
 	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat config: %v", err)
-	}
+	testutil.MustNoErr(t, err, "stat config")
 	_, again := bootIdentity(t, path)
 	if again != uid {
 		t.Errorf("the restart runs as %q, want %q", again, uid)
 	}
 	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read config: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read config")
 	info2, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat config: %v", err)
-	}
+	testutil.MustNoErr(t, err, "stat config")
 	if string(after) != string(written) || !info2.ModTime().Equal(info.ModTime()) {
 		t.Error("the restart rewrote the config: a boot with a uid writes nothing")
 	}
@@ -130,9 +117,7 @@ func TestInbound_ARegisterRequestRegistersAndReconcilesAsTheMintedUID(t *testing
 		protocol.Address{Role: protocol.RoleCore, Station: "core"},
 		protocol.Address{Role: protocol.RoleEdge, Station: uid},
 		&protocol.EdgeRegisterRequest{Reason: "station not enrolled"})
-	if err != nil {
-		t.Fatalf("build register request: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build register request")
 	inbound.Dispatch(env, env.Type)
 
 	if hb.registers != 1 {

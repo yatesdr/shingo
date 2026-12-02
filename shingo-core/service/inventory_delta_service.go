@@ -1,9 +1,6 @@
-// Phase 4 delegate: InventoryDeltaService moved to shingocore/uop.
-// This file preserves the service package's existing surface via
-// type aliases + a thin constructor wrapper so all existing callers
-// (engine, messaging, www) continue to build unchanged.
-//
-// The canonical implementation is now at shingocore/uop/applier.go.
+// InventoryDeltaService lives in shingocore/uop (uop/applier.go); this file
+// keeps the service package's surface through type aliases and a thin
+// constructor, so its callers (engine, messaging, www) import one package.
 
 package service
 

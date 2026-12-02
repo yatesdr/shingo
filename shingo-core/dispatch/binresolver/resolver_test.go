@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -25,9 +26,7 @@ func TestDefaultResolver_Retrieve_PicksFirstChildWithAvailableBin(t *testing.T) 
 
 	r := &DefaultResolver{DB: f}
 	got, err := r.Resolve(parent, "retrieve", "P1", NoBinType, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != childB {
 		t.Fatalf("expected child-B, got %s", got.Node.Name)
 	}
@@ -170,9 +169,7 @@ func TestDefaultResolver_Store_PicksConsolidationCandidate(t *testing.T) {
 
 	r := &DefaultResolver{DB: f}
 	got, err := r.Resolve(parent, "store", "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != b {
 		t.Fatalf("expected consolidate-B, got %s", got.Node.Name)
 	}
@@ -191,9 +188,7 @@ func TestDefaultResolver_Store_SkipsOccupiedAndSynthetic(t *testing.T) {
 
 	r := &DefaultResolver{DB: f}
 	got, err := r.Resolve(parent, "store", "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != empty {
 		t.Fatalf("expected empty, got %s", got.Node.Name)
 	}
@@ -225,9 +220,7 @@ func TestDefaultResolver_UnknownOrderType_FirstEnabled(t *testing.T) {
 
 	r := &DefaultResolver{DB: f}
 	got, err := r.Resolve(parent, "weird", "", NoBinType, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != on {
 		t.Fatal("unknown order type should return the first enabled child")
 	}
@@ -260,9 +253,7 @@ func TestDefaultResolver_Retrieve_NGRPDelegatesToGroupResolver(t *testing.T) {
 
 	r := &DefaultResolver{DB: f}
 	got, err := r.Resolve(ngrp, "retrieve", "P1", NoBinType, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Bin != bin || got.Node != slot {
 		t.Fatalf("expected bin from lane-1 / slot-1, got %+v", got)
 	}

@@ -4,7 +4,6 @@
 ## B4 · another screen's positions are never move or paired targets
 ok   position offers no position bound to another screen
 ok   col:partner:paired offers no position bound to another screen
-ok   col:partner:secondPaired offers no position bound to another screen
 
 ## B5 · Tool change is drawn exactly where flowspec lets the mode carry changeover_evac_nodes
 ok   every row
@@ -22,9 +21,11 @@ ok   POS_A3 via:1 (LM_3 of LM_2 › LM_3)
 
 ## F26 · a swap-mode change keeps what the new mode uses and says what it dropped
 ok   inbound staging STG_1 is kept (2-Robot Swap uses it)
-ok   outbound staging STG_2 is dropped (2-Robot Swap forbids it)
-ok   the page says outbound staging STG_2 was dropped
-ok   the words: "2‑Robot Swap does not use Outbound staging STG_2: dropped from POS_A5."
+ok   outbound staging STG_2 is kept (2-Robot Swap's carry-over Out and back reads it)
+ok   nothing is said dropped from POS_A5
+ok   paired core node POS_B1 is dropped from POS_A1 (2-Robot Swap forbids it)
+ok   the page says paired core node POS_B1 was dropped
+ok   the words: "2‑Robot Swap does not use Paired core node POS_B1: dropped from POS_A1."
 
 ## U3 · Auto reorder on the row: off on a new position of either role; Set turns it on at the point; Off turns it off
 ok   a new consume position reads off
@@ -62,7 +63,41 @@ ok   the old back is named by no position, and the new back is no row
 
 ## Partner cleared · no partner, or a swap with none, unpairs both rows of a Sequential A/B pair
 ok   POS_A7 set to no partner: POS_A7 names none · POS_A8 names none
+ok   POS_A7's partner cell reads "No partner (one node)"
+ok   the mode menu's Sequential A/B glyph: POS_A7 1 slot(s), POS_A9 2
 ok   POS_A9 given a swap with no partner: POS_A9 names none · POS_A10 names none
+
+## No staging · a 2-Robot Swap may leave its staging blank and wait at its source
+ok   POS_A4, staging at STG_2: its staging pick offers "No staging" storing blank, not picked
+ok   and offers it first
+ok   under the note line "Staging STG_2: the new bin is carried to STG_2 and waits there."
+ok   POS_A3 from SRC_1, picked: it stores inbound staging ""
+ok   the pick reads back as the choice
+ok   the note line reads "No staging: the robot waits under the new bin at SRC_1. At RELEASE one robot takes the old bin away and the other brings the new one."
+ok   the row reads "No staging", the sentence in its title
+ok   the picture's POS_A3 card reads "Robot 1 waits at SRC_1"
+ok   and no Inbound staging card is drawn for SRC_1
+ok   POS_A4's card, staging at STG_2, still reads "Robot 1 stages at STG_2"
+ok   the Inbound band reads "Inbound source · Robot 1 → POS_B1, POS_B2, POS_A3, STG_2, POS_A5, POS_A6 · Robot 2 → POS_A7, POS_A8, POS_A9, POS_A10": POS_A3 is where Robot 1 takes its cart
+ok   the source moved to SRC_2: the staging stays blank, "", the row reads "No staging", the card reads "Robot 1 waits at SRC_2"
+ok   POS_A4's staging, picked as STG_2, stays when its source moves to SRC_1: "STG_2", the row reads "InboundSTG_2"
+ok   from the group GRP_A, still blank, the note line is the No staging line: "No staging: the robot waits under the new bin at GRP_A. At RELEASE one robot takes the old bin away and the other brings the new one."
+
+## No staging · a 1-Robot Swap may leave both stagings blank: one robot takes the old bin out, then brings the new one
+ok   POS_A5, both set, its staging pick offers "No staging" first, not picked, blanking both
+ok   POS_A5, both set, its parkOld pick offers "No staging" first, not picked, blanking both
+ok   No staging picked from the outbound pick: POS_A5 stores ["",""]
+ok   the pick reads back as the choice, on both
+ok   the note line reads "No staging: one robot takes the old bin out first, then brings the new one from GRP_A, so the line stands empty longer."
+ok   the row reads "No staging", the trip in its title
+ok   the picture's POS_A5 card reads "Robot 1 pulls old · then brings new"
+ok   nothing to fix, Save on: "running — saved changes take effect on the next trip not pre"
+ok   STG_3 picked as its inbound staging: ["STG_3",""], the row reads "InboundSTG_3Outbound —"
+ok   the blank outbound chip is red, the save's refusal its title
+ok   the bar says it first and Save is off: "1 to fix 1‑Robot Swap requires outbound staging, or neither staging (No staging) · note: S"
+ok   No staging from the blank chip blanks both again: ["",""]
+ok   drawn open, the row reads "No staging", the open chip alone
+ok   with no inbound source, No staging is refused by name: "1 to fix 1‑Robot Swap requires an inbound source with No staging: one robot takes the old "
 
 ## F24 · R3 · the desktop's bar never says "Tap the position" or "use a preset"
 ok   a position with no swap mode: "1 to fix POS_A11 · how does it swap? — Pick its swap mode on its row. · note: STG_1 is staged at by 2 positions (POS_A3, POS_A5); STG_2 is staged at by 3 positions (POS_A4, POS_A5, POS_A6) No unsaved changes"

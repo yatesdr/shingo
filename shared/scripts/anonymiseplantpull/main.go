@@ -1,86 +1,28 @@
-// Command anonymiseplantpull derives a committable fixture from a real plant
-// pull.
+// Command anonymiseplantpull derives a committable shared/scenefixtures fixture
+// from a real plant pull held outside the repo: synthetic, keeping every
+// property the tests rely on and none of the plant's facts. The transform is in
+// here, not on the command line (each tag's rigid motion is in transforms, each
+// rename a pure function of the value and the tag, no RNG), so a regenerated
+// fixture is a no-op diff; the output is byte-stable (internal/fixturejson).
+// Run from the root, `go run ./shared/scripts/anonymiseplantpull --in
+// <pull.json> --out <fixture.json> --tag A`; exit 0 = written, 1 = refused or
+// failed, 2 = bad arguments.
 //
-// The fixtures under shared/scenefixtures/ used to be the pulls themselves,
-// which put customer part numbers, PLC tag names, pull timestamps and the
-// plant's floor map into the repository. Owner ruling 2026-09-13: no plant
-// data or information in the repo. The reviewers were also right that a
-// hand-typed fixture "gets the join right by accident" — a scene small enough
-// to type is one in which both the `instance_name` join and the `label` join
-// work, and a test on it cannot tell them apart. So this derives a SYNTHETIC
-// fixture from a real pull, keeping every property the tests rely on and none
-// of the plant's facts.
-//
-// THIS PROGRAM CARRIES NO DATA. Its input lives outside the repo — the design
-// folder in the GitHub root, whose README records the hosts and the method.
-// Its output is what gets committed. From the repo root:
-//
-//	go run ./shared/scripts/anonymiseplantpull \
-//	    --in  ../hmi-flow-composer-design-2026-09-02/data/hk-press-setups-2026-09-03.json \
-//	    --out shared/scenefixtures/a-press-setups.json --tag A
-//
-// DETERMINISTIC, AND THE TRANSFORM IS IN HERE, NOT ON THE COMMAND LINE. Every
-// rename is a pure function of the source value and the plant tag, and each
-// tag's rigid motion is a constant in transforms below, so the invocation
-// above is the whole invocation and a regenerated fixture is a no-op diff. The
-// first cut took --rotate/--mirror/--tx/--ty as flags, which meant the bytes
-// in the repo could only be reproduced by someone who remembered four numbers
-// nothing recorded. There is no RNG.
-//
-// WHAT IS PRESERVED, and why each one matters:
-//
-//   - Row counts, ids, and every structural relation — style_id, process_id,
-//     operator_station_id, parent_name, the edge from/to join on
-//     instance_name.
-//   - WHICH scene points carry a `label`. Hopkinsville populates 60 of 383
-//     and Springfield 12 of 350, which is the trap the fixtures exist for: a
-//     node->map join on `label` looks right at one plant and renders the
-//     other empty. Renaming a label must never create or destroy one.
-//   - The vendor's class strings verbatim (ActionPoint, LocationMark,
-//     DegenerateBezier, StraightPath, BezierPath) and the bezier handles. 494
-//     of Springfield's 588 segments say DegenerateBezier and only the handles
-//     say which of them bow.
-//   - The dirty rows: claims whose style is gone, claims on soft-deleted
-//     styles, the claim whose process row is gone. A naive join drops them and
-//     a join that assumes success throws; the backfill must do neither.
-//   - Relative timestamp ORDER, shifted to a fixed epoch.
-//   - Node names (PLN_01, SMN_BUF_100, Supermarket Area), the plant tags, and
-//     every mode/role/state enum. These are shingo's own vocabulary, not the
-//     plant's — owner ruling, same day.
-//
-// WHAT IS REPLACED:
-//
-//   - Part numbers and payload codes, and the style names shaped like them.
-//   - Process, station and group names and descriptions.
-//   - PLC names and tag names, and expected CATIDs.
-//   - Every timestamp, and the plant's own `pulled_at`.
-//   - THE FLOOR PLAN, by one rigid motion per plant.
-//
-// WHAT IS DROPPED, rather than rewritten:
-//
-//   - `scene_points.properties_json`. It is the vendor's per-point blob and it
-//     carries the plant three ways at once: `bindRobotMap` names the site's own
-//     .smap file on all 733 points, a `binTask` names its carrier recfile, and
-//     a LocationMark's `points` key holds the corner polygon in RAW,
-//     UNTRANSFORMED coordinates — which would have handed back the floor plan
-//     the transform exists to take away. Nothing in the tree reads the column,
-//     so it goes rather than being rewritten key by key. The self-check looks
-//     inside it, so re-adding the column fails the run instead of shipping.
-//
-// THE TRANSFORM IS A RIGID MOTION — mirror, then rotate, then translate; scale
-// 1. An affine with a scale would satisfy "straight stays straight and a
-// DegenerateBezier keeps bowing the same way" just as well, but it would change
-// every DISTANCE, and distances are load-bearing: operator-flow.test.js pins
-// PLN_01 to PLN_02 at 1.772 m, the picture draws positions at true spacing,
-// and the key-route walk sums real edge lengths. A rigid motion keeps all of
-// that exactly while making the map not the map. Headings (`dir`) rotate with
-// it, and mirroring negates them, so a point still faces the way its geometry
-// says.
-//
-// THE OUTPUT FORMAT IS BYTE-STABLE: shared/scripts/internal/fixturejson keeps
-// column order, integers apart from floats, and the float spelling the
-// committed fixtures carry. Exit 0 = written; 1 = refused or failed; 2 = bad
-// arguments.
+//   - kept: row counts, ids and every structural relation; which scene points
+//     carry a `label` (a join on `label` looks right at one plant and renders
+//     the other empty); the vendor's class strings and bezier handles (only the
+//     handles say which DegenerateBezier segments bow); the dirty rows (claims
+//     whose style or process row is gone, claims on soft-deleted styles);
+//     timestamp order, shifted to a fixed epoch; node names, plant tags and
+//     every mode, role and state enum, which are shingo's vocabulary;
+//   - replaced: part numbers, payload codes and the style names shaped like
+//     them; process, station and group names; PLC and tag names; CATIDs; every
+//     timestamp; the floor plan, by one rigid motion per plant, which keeps
+//     every distance (the tests measure them) and turns headings with the map;
+//   - dropped: `scene_points.properties_json`, the vendor's per-point blob,
+//     which names the site's map file and holds polygons in untransformed
+//     coordinates; nothing reads it, and the self-check fails a run that
+//     carries it back.
 package main
 
 import (
@@ -111,28 +53,13 @@ type transform struct {
 }
 
 // transforms are the numbers the committed fixtures were derived with;
-// changing one rewrites that plant's whole map, which is a fixture re-pin, not
-// a tweak.
-//
-// THE MOTION MAY NOT TOUCH y, and that is not an aesthetic choice. The station
-// picture places cards from the plant's own coordinates and then clusters them
-// into a FRONT row and a BACK row on screen y (operator-flow.js rowsOf, through
-// an unrotated projector), so the map's ORIENTATION is load-bearing where its
-// position is not. Both alternatives were tried and both broke a rule the
-// fixture exists to hold:
-//
-//   - 37 degrees: a press's two rows come out diagonal, no legible scale keeps
-//     the cards apart, and the picture drops to "positions not to scale" — the
-//     fixture silently no longer exercising the placed path.
-//   - 180 degrees (or any y flip): the rows survive and SWAP. PLN_01 is Kind
-//     `front` and is DRAWN in the BACK row at this plant, which is F2's whole
-//     point; upside down it draws in the front row and the shot harness fails
-//     on the caption.
-//   - 90 degrees turns the rows into columns.
-//
-// So: mirror in x, translate. A rigid motion cannot change the shape anyway —
-// that is what preserving distances MEANS — so what the transform can take
-// away is the absolute position and the handedness, and it takes both.
+// changing one rewrites that plant's whole map, a fixture re-pin. The motion
+// may not touch y: the station picture clusters cards into a front and a back
+// row on screen y (operator-flow.js rowsOf), so the map's orientation is
+// load-bearing. A rotation of 37 degrees makes the rows diagonal and drops the
+// picture to "positions not to scale"; 180 degrees, or any y flip, swaps the
+// rows (a `front` position drawn in the back row); 90 turns rows into columns.
+// So: mirror in x, translate, which takes away position and handedness.
 var transforms = map[string]transform{
 	"A": {0.0, true, 120.0, -45.0},
 	"B": {0.0, true, -60.0, 210.0},
@@ -164,24 +91,11 @@ func h(tag, kind, v string, mod uint64) uint64 {
 	return binary.BigEndian.Uint64(d[:8]) % mod
 }
 
-// partCode is an invented part number: SYN-<tag>-<kind><n>, e.g. SYN-A-P007.
-//
-// NOT SHAPED LIKE A REAL PART NUMBER, and it used to be. It returned the
-// plants' own format, on the reasoning that a fixture should exercise the
-// shapes the plants use. Nothing downstream cares — the only code that
-// inspects a part string is composer-model's shortPart, which strips a
-// `PIA<n>`/`Payload` suffix and is a no-op on every other shape — and it
-// defeated the point of the exercise: a committed fixture, a test literal and
-// a handoff shot all then read like a customer's part number. A synthetic
-// value that is indistinguishable from the real thing is not anonymised, it is
-// unlabelled.
-//
-// SEQUENTIAL, NOT HASHED. Distinctness is guaranteed rather than probable — the
-// B fixture has 242 part codes, and 242 draws from a four-digit hash collide
-// better than half the time — and the numbers are readable in a diff and in a
-// shot. Stability is per RUN, which is all anything needs: the anonymiser
-// holds one invented code per real one for the whole document, and a new pull
-// replaces the fixture wholesale.
+// partCode is an invented part number: SYN-<tag>-<kind><n>, e.g. SYN-A-P007,
+// never shaped like a real one (a synthetic value indistinguishable from the
+// real thing is unlabelled, not anonymised). Sequential, not hashed, so codes
+// are distinct for certain and readable in a diff; stable per run, which is
+// all a fixture replaced wholesale by a new pull needs.
 func partCode(tag, kind string, n int) string {
 	return fmt.Sprintf("SYN-%s-%s%03d", tag, kind, n)
 }
@@ -250,14 +164,9 @@ func (a *anonymiser) style(v *value) *value {
 	return fixturejson.Str(a.styles[k])
 }
 
-// label is a process / station / group name.
-//
-// THE PLANT TAG IS IN THE NAME so the scheme cannot collide with a real one. It
-// used to be "Press 1", "Press 2" — and Springfield really does run presses
-// called "Press 4" and "Press 6", so two of the invented names came out
-// identical to the ones they were replacing. The self-check caught it, which
-// is the reason that check compares whole values rather than trusting the
-// rename.
+// label is a process / station / group name, with the plant tag in it so an
+// invented name cannot equal a real one (as "Press 4" could); the self-check
+// compares whole values, not the rename.
 func (a *anonymiser) label(kind string, v *value) *value {
 	if v.IsEmptyOrNull() {
 		return v
@@ -581,11 +490,10 @@ func (a *anonymiser) claims(edge *fixturejson.Obj) ([]*fixturejson.Obj, error) {
 	return out, nil
 }
 
-// catalog rewrites the payload catalog. A CATALOG ROW HAS THREE PLACES TO PUT A
-// PART NUMBER, and the trimmed copy that used to be committed carried only two
-// of them. `description` is the part's ENGINEERING NAME at Springfield, which
-// is customer data of a different shape and slipped straight through a
-// code-shaped rename. Everything that is not the code becomes the code.
+// catalog rewrites the payload catalog. A catalog row has three places to put
+// a part number: `description` may hold a part's engineering name, customer
+// data no code-shaped rename sees. Everything that is not the code becomes the
+// code.
 func (a *anonymiser) catalog(edge *fixturejson.Obj) ([]*fixturejson.Obj, error) {
 	src, err := table(edge, "edge", "payload_catalog")
 	if err != nil {
@@ -654,12 +562,9 @@ func (a *anonymiser) points(core *fixturejson.Obj) ([]*fixturejson.Obj, error) {
 			return nil, err
 		}
 		p.Set("dir", d)
-		// THE LABEL IS A NODE NAME WHERE IT IS POPULATED, and node names stay.
-		// Whether it is populated is the fixture's whole point, so the empty
-		// string stays the empty string.
-		//
-		// properties_json GOES ENTIRELY — the vendor blob, three leaks deep.
-		// Nothing reads it. See the package comment.
+		// The label, where populated, is a node name and stays; an empty one
+		// stays empty, since which points carry one is the fixture's point.
+		// properties_json goes whole (the package doc says why).
 		p.Delete("properties_json")
 	}
 	return out, nil
@@ -757,10 +662,10 @@ func anonymise(src *value, tag string) ([]field, error) {
 	return out, nil
 }
 
-// vocabularyKeys are fields that keep the plant's word by owner ruling: node
-// names are shingo's vocabulary (PLN_01, SMN_BUF_100, Supermarket Area, and the
-// line designators that are node names too), and the vendor's class and point
-// identifiers are the vendor's. A sensitive string may appear in one of these.
+// vocabularyKeys are fields that keep their word: node names are shingo's
+// vocabulary (PLN_01, SMN_BUF_100, Supermarket Area, and line designators that
+// are node names too), and the vendor's class and point identifiers are the
+// vendor's. A sensitive string may appear in one of these.
 var vocabularyKeys = map[string]bool{
 	"core_node_name": true, "paired_core_node": true, "second_paired_core_node": true,
 	"inbound_source": true, "inbound_staging": true, "outbound_staging": true, "outbound_source": true,
@@ -778,17 +683,11 @@ var vocabularyTables = map[string]bool{
 }
 
 // sensitiveStrings is every string in the pull that must not survive into the
-// fixture.
-//
-// AN OUTPUT CHECK, NOT AN INPUT LIST. The rename works column by column, and
-// the pull has more columns than anyone holds in their head: the first run left
-// payload_catalog.description untouched, which at Springfield is the part's
-// engineering name — customer data of a shape no part-number regex matches. So
-// the program checks its own output against its own input, and a column nobody
-// thought of fails the run instead of shipping.
-//
-// Node names, vendor class strings, enums and ids are deliberately NOT here:
-// they are shingo's vocabulary and the vendor's, and they stay by owner ruling.
+// fixture: an output check, not an input list, since the rename works column
+// by column and the pull has more columns than anyone holds in their head, so
+// a column nobody thought of fails the run instead of shipping. Node names,
+// vendor class strings, enums and ids are not here: they are shingo's
+// vocabulary and the vendor's, and stay.
 func sensitiveStrings(src *value) map[string]bool {
 	out := map[string]bool{}
 	edge, core, _ := sides(src)
@@ -818,12 +717,9 @@ func sensitiveStrings(src *value) map[string]bool {
 	add(edge, "operator_stations", "name", "note")
 	add(edge, "style_node_claims", "payload_code", "auto_request_payload")
 	addStr(src.O.GetOrNull("pulled_at"))
-	// THE VENDOR BLOB, flattened into the same set. properties_json is dropped,
-	// so nothing here can survive — which is the point: if someone puts the
-	// column back, the .smap name and the untransformed corner polygons fail the
-	// run instead of shipping. Its `label` key is skipped: that one holds the
-	// node name, which stays by owner ruling and is a value the fixture is
-	// REQUIRED to keep.
+	// The vendor blob, flattened in: properties_json is dropped, so if it
+	// comes back its map name and untransformed polygons fail the run. Its
+	// `label` key is skipped: it holds the node name, which the fixture keeps.
 	if t, ok := core.Get("scene_points"); ok && t.Kind == fixturejson.Array {
 		for _, p := range t.A {
 			if p.Kind != fixturejson.Object {
@@ -906,12 +802,9 @@ func (f field) value() *value {
 	return fixturejson.Arr(vs...)
 }
 
-// render writes ONE ROW PER LINE — the encoding the pulls this replaces already
-// used. A row is the unit: a diff between two pulls is rows added, removed and
-// changed, and a reviewer reads it that way. A field-per-line encoding turned
-// 1,238 lines of one plant into 24,322 for no information at all. Top-level
-// keys get a line each so the tables are findable; scalars and the row objects
-// are compact.
+// render writes one row per line, as the pulls did: a row is the unit a diff
+// between two pulls is read in. Top-level keys get a line each so the tables
+// are findable; scalars and the row objects are compact.
 func render(fields []field) string {
 	var sb strings.Builder
 	sb.WriteString("{\n")

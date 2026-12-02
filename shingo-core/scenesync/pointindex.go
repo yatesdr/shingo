@@ -9,23 +9,15 @@ import (
 )
 
 // PointIndex turns the fleet's route point ids into the synced scene's point
-// names (shared-map lead decision D5, 2026-11-14).
+// names. RDS names a point on a planned route by its bare number ("12"), while
+// the scene, and so every row the Core map draws, names it with a class prefix
+// ("LM12", "AP12"): the number is the name's numeric suffix.
 //
-// RDS names a point on a planned route by its bare number ("12"), while the
-// scene, and so every row the Core map draws, names it with a class prefix
-// ("LM12", "AP12"): the number is the name's numeric suffix. The shared-map
-// study matched the ids of three live routes to the 394 vertex names of one
-// plant's scene this way with no two names sharing a number.
-//
-// Built from what scene sync STORED (not from what the fleet sent), so a name
-// it hands out is a name the map has a row for. It is built once per sync and
-// read on every robot poll, where a resolve is one map lookup per id.
-//
-// Vertex names are the endpoints of the stored edges plus the stored points
-// that are not bin locations. A bin location (a row with a point_name) is a
-// station placed on a point, not a point a route runs through: no route ever
-// names one, so indexing one could only invent a clash with the point it
-// sits on.
+// It is built from what scene sync stored (not from what the fleet sent), so a
+// name it hands out is a name the map has a row for; a resolve is one map lookup
+// per id. Vertex names are the endpoints of the stored edges and the stored
+// points that are not bin locations: a bin location (a row with a point_name) is
+// a station placed on a point, which no route names.
 type PointIndex struct {
 	// byID holds each number exactly one name ends in.
 	byID map[string]string

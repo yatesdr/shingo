@@ -7,37 +7,24 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
 )
 
-// lane_gate_candidate_rekey_docker_test.go — the evaluator finds its work by the
-// WAIT, not by an endpoint column.
-//
-// Two queries used to do candidate discovery: delivery_node against the lane's
-// slot names for stores, source_node for retrieves. Both asked "is one END of
-// this order in my lane". The question is "is this order parked at a wait that
-// belongs to me", and only the second one survives a plan whose lane entry is in
-// the middle.
+// The evaluator finds its work by the wait, not by an endpoint column: the
+// question is whether the order is parked at a wait that belongs to this lane
+// (gateStagedForLane), which survives a plan whose lane entry is in its middle.
 
-// TestRekey_MidPlanLaneIsFound is the case the endpoint queries structurally
-// missed, and the reason this task exists.
+// TestRekey_MidPlanLaneIsFound: the plan enters the lane in its middle (picks
+// at one line, drops into the lane, picks back out, delivers to another line),
+// so extractEndpoints puts two line nodes on source_node and delivery_node and
+// no endpoint query could match a slot of this lane; the order would dwell at
+// its gate unseen forever. The splice produces this shape routinely.
 //
-// The plan enters the lane in its MIDDLE: it picks at one line, drops into the
-// lane, picks back out, and delivers to another line. extractEndpoints therefore
-// puts two LINE nodes on the order's source_node/delivery_node columns, and
-// neither endpoint query could ever match a slot of this lane. The order would
-// dwell at its gate with no evaluator able to see it, until the abandon sweep
-// cancelled a committed robot.
-//
-// Nothing the plain valve authored had this shape — its plans are three steps
-// with the lane at one end — which is why it never bit. The splice produces it
-// routinely, which is why this lands before the splice.
-//
-// MUTATION (verified): key gateStagedForLane on delivery_node/source_node
-// against the lane's slot names, as before. This test's candidate set comes back
-// empty.
+// MUTATION: key gateStagedForLane on delivery_node/source_node against the
+// lane's slot names; the candidate set comes back empty.
 func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -57,26 +44,20 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: to.Name},
 	}
 	planJSON, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "rekey-mid"
 		o.StationUID = "line-1"
 		o.Coordinated = true
-		// What extractEndpoints would write: FIRST and LAST actionable node.
-		// Both are lines. Neither is in the lane. That is the whole point.
+		// What extractEndpoints writes: the first and last actionable nodes, both
+		// lines, neither in the lane.
 		o.SourceNode = from.Name
 		o.DeliveryNode = to.Name
 		o.Status = protocol.StatusStaged
 	})
-	if err := db.UpdateOrderStepsJSON(order.ID, string(planJSON)); err != nil {
-		t.Fatalf("persist plan: %v", err)
-	}
-	if err := db.UpdateOrderVendor(order.ID, "REKEY-MID-V1", "CREATED", ""); err != nil {
-		t.Fatalf("set vendor: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(planJSON)), "persist plan")
+	testutil.MustNoErr(t, db.UpdateOrderVendor(order.ID, "REKEY-MID-V1", "CREATED", ""), "set vendor")
 
 	// The endpoint queries' own answer, asserted so the premise is not assumed:
 	// this order is invisible to a delivery_node match against the lane's slots.
@@ -86,9 +67,7 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 		slotNames = append(slotNames, s.Name, lanePrefix+s.Name)
 	}
 	byEndpoint, err := db.ActiveLaneStores(slotNames)
-	if err != nil {
-		t.Fatalf("ActiveLaneStores: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ActiveLaneStores")
 	for _, o := range byEndpoint {
 		if o.ID == order.ID {
 			t.Fatal("fixture: the endpoint query CAN see this order, so it does not exercise the " +
@@ -98,9 +77,7 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	cands, err := d.gateStagedForLane(lane)
-	if err != nil {
-		t.Fatalf("gateStagedForLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gateStagedForLane")
 	if !containsOrder(cands, order.ID) {
 		t.Fatal("an order parked at this lane's gate is not in its evaluator's candidate set. Its " +
 			"lane entry is in the MIDDLE of its plan, so neither endpoint column names the lane — " +
@@ -121,18 +98,14 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 	}
 }
 
-// TestRekey_RefusedCandidateStaysInTheSet is the property the unification made
-// load-bearing.
+// TestRekey_RefusedCandidateStaysInTheSet: the evaluator refuses a gate-staged
+// retrieve while somebody else occupies the lane, and the refusal does not
+// remove the order from consideration: the candidate set is derived from the
+// order's durable state, never from a verdict, so the next firing re-derives
+// the same set and re-asks, and the order goes when the lane clears.
 //
-// The evaluator now refuses a gate-staged retrieve while somebody else occupies
-// the lane (skipsForGateStagedRetrieve died). A refusal must not remove the order
-// from consideration: the candidate set is derived from the order's own durable
-// state and never from a verdict, so the next firing re-derives the same set and
-// re-asks. If a refusal could evict a candidate, the order would dwell forever
-// with the lane free.
-//
-// MUTATION (verified): filter the candidate set by the classifier's verdict
-// inside gateStagedForLane. The post-refusal assertion fires.
+// MUTATION: filter the candidate set by the classifier's verdict inside
+// gateStagedForLane; the post-refusal assertion fires.
 func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -158,40 +131,31 @@ func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 	}
 	d.laneLock.Unlock(laneID, digger.ID)
 
-	// Now a PLAIN STORE is inside the lane. Since the unification this refuses
-	// the staged retrieve, and it is the refusal that used to be impossible.
+	// Now a plain store is inside the lane, which refuses the staged retrieve.
 	inside := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "rekey-ref-inside" })
 	if _, err := reservations.AcquireOccupancy(db.DB, inside.ID, laneID); err != nil {
 		t.Fatalf("acquire occupancy: %v", err)
 	}
 
 	cands, err := d.gateStagedForLane(lane)
-	if err != nil {
-		t.Fatalf("gateStagedForLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gateStagedForLane")
 	if !containsOrder(cands, order.ID) {
 		t.Fatal("fixture: the staged retrieve is not a candidate at all")
 	}
 
-	// The classifier refuses it — the occupancy read that skipsForGateStagedRetrieve
-	// used to skip.
+	// The classifier refuses it on the occupancy read.
 	v, err := d.laneGateRetrieveCause(s1, order)
-	if err != nil {
-		t.Fatalf("laneGateRetrieveCause: %v", err)
-	}
+	testutil.MustNoErr(t, err, "laneGateRetrieveCause")
 	if v.Admitted() || v.Cause() != CauseLaneOccupied {
 		t.Fatalf("fixture: expected a lane-occupied refusal, got admitted=%v cause=%q",
 			v.Admitted(), v.Cause())
 	}
 
-	// A full pass makes the refusal really happen, then the order must STILL be a
-	// candidate.
+	// A full pass makes the refusal happen; the order is still a candidate.
 	d.EvaluateLaneReleases(laneID)
 
 	cands, err = d.gateStagedForLane(lane)
-	if err != nil {
-		t.Fatalf("gateStagedForLane after the refused pass: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gateStagedForLane after the refused pass")
 	if !containsOrder(cands, order.ID) {
 		t.Fatal("a refused order dropped out of the candidate set. Refused this pass is not the " +
 			"same as gone: the condition clears on an event this evaluator is subscribed to, and " +
@@ -199,13 +163,9 @@ func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 	}
 
 	// And when the lane clears it goes.
-	if err := reservations.ReleaseAllOccupancy(db.DB, inside.ID); err != nil {
-		t.Fatalf("release occupancy: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.ReleaseAllOccupancy(db.DB, inside.ID), "release occupancy")
 	v, err = d.laneGateRetrieveCause(s1, order)
-	if err != nil {
-		t.Fatalf("laneGateRetrieveCause after clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "laneGateRetrieveCause after clear")
 	if !v.Admitted() {
 		t.Errorf("the retrieve is still refused (%q) with the lane empty", v.Cause())
 	}

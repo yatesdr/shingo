@@ -1,6 +1,6 @@
 # Terminology Reference
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 The canonical glossary: one statement per term, in Shingo's vendor-neutral words, mapped to the equivalent in common
 fleet management systems where one exists. Other docs link here for a definition; where a term has a mechanism,
@@ -265,6 +265,16 @@ on a claim: `manual_swap`, which marks a forklift-worked loader or unloader node
 [order-lifecycle.md](order-lifecycle.md)'s. UI text names the modes by their chip words (see
 [Words on the setup screens](#words-on-the-setup-screens)).
 
+### Swap
+
+The work at one line position that takes the old bin away and brings the new one. A normal swap is a claim swapped
+with itself while the line runs; a changeover swaps the leaving style's claim for the entering style's at a position
+both styles use ([changeover-rules.md](changeover-rules.md), rules 7 and 14). The Edge builds both from one shape,
+`swap` in `shingo-edge/engine/material_orders.go`. "Trade" is not a word for it. The one trade in the repo is a loader
+home's clear with no pull and no open spot (`protocol.ClearArmTrade`, `engine.HomeClearTrade` in
+`shingo-edge/engine/operator_home_clear.go`, Core's `dispatch/clear_home.go`): two robots exchange the empty and the
+partial at the home. That is a different thing and keeps its name.
+
 ### Process Node
 
 An Edge-side record that says "process X uses Core node Y" (`domain.Node`, table `process_nodes`): its own ID, the
@@ -450,7 +460,7 @@ unverified.
 
 ### Vacant
 
-A position with nothing standing on it (`planVacantLine`). A press's on-deck (its outside or second paired
+A position with nothing standing on it (`planVacantLine`). A press's on-deck (its outside, the back
 position) that is vacant when a steady pair reserves has its carrier fetched from the claim's inbound source,
 unless another live order is already bringing one there, when the pair waits ("Waiting for outside material"). A
 changeover's legs are never fetched for (the changeover brings a vacant position its own carrier), nor is a leg
@@ -555,7 +565,7 @@ cannot recognise one by structure — every station carries the one `STATION` no
 advisory and never persisted, and the designation lives in the Edge's cell config — so a staging node is never a
 storage dropoff to Core's role test (`storageDropoffOf`). The Edge therefore declares every staging dropoff it
 builds exclusive (`stagingDropoff`, `ComplexOrderStep.ExclusiveSlot`), and Core reserves a declared dropoff like a
-storage slot (`slotNeeds`), so two orders cannot both take one. `TestEveryStagingDropoffIsDeclared` and
+storage slot (`slotNeedsOver`), so two orders cannot both take one. `TestEveryStagingDropoffIsDeclared` and
 `TestDeclaredStagingDropoffIsReserved` hold the two halves. Do not trust a node's name for this: `SLN` (Staging Lane
 Node) is a naming convention, and a node can be named `SLN` without being a declared staging node, and vice versa.
 
@@ -564,7 +574,8 @@ Node) is a naming convention, and a node can be named `SLN` without being a decl
 The node named by a claim's `inbound_staging`: where a single-robot or two-robot swap parks the incoming bin on its
 way to the line, and where a press's tooling changeover holds the incoming style's bins until tooling is done. Its
 mirror, `outbound_staging`, is where a single-robot swap parks the departing bin. It means only that. A spare kept
-for the line is the **keep-staged node**, a field of its own.
+for the line is the **keep-staged node**, a field of its own. A two-robot swap may leave it blank, **No staging**: the
+robot waits under the incoming bin at the inbound source, which must then be one node.
 
 ### Keep-Staged Node (the spot)
 
@@ -587,7 +598,10 @@ three states — `active`, `completed`, `cancelled` — and moves once, to one o
 The node named by a claim's `paired_core_node`. The field means two different things depending on the swap mode: at
 a **sequential** (A/B) cell it is the partner position the line draws from while this one is swapped; at a
 **press-index** cell it is the back press position in a queue. One field, two meanings — read the mode before
-reading the field.
+reading the field. On a sequential claim it may be blank: the position is a **one-node line**, its two orders at
+its own node, and the setup screens offer and show that choice as **No partner (one node)**. The stored value is the
+blank, never a mode of its own (no `simple`), and the save warns in one line ("PLN_01 has no partner: one node,
+empty from each lift until the next bin is set down") without refusing it.
 
 ### Departed
 
@@ -643,6 +657,18 @@ against it.
 ### Found
 The loop's carts of a family by place: slot, line, window, flight. Below the pool a cart has left the loop; above it
 a stranger is in it.
+
+### Coming
+The empty carts of one type on their way into a kanban that its keeper did not ask for: an unloader's drained
+empty, a changeover's evac, a person's move (`orders.ListTypedInboundToGroup`, counted by `orders.LevelComing`). A
+cart is coming when a live order's row sets it down in the group or a child of it (the row's drop step), or, with no
+row, it is the cart the order names and the order delivers to the group or a child of it; a cart an order lifts out
+is not coming, and a relayed cart counts once. An order with no cart chosen is not counted: crediting it could
+subtract a cart that never arrives, and an over-ask is bounded by the family's deficit. An order still naming the
+group counts, since one admitted while the group was full keeps the group's name until the scanner's settle resolves
+it to a child before dispatch (dispatch's `resolveSyntheticDropoff`). An order of an open kanban episode is an ask,
+counted as asked (`orders.CountLiveRootsByOrigin`), not here. Tops & bottoms are counted apart, and a parked push
+counts only the carts coming ahead of it (`orders.KanbanComingOfTypeSQL`).
 
 ### Room
 The kanban's slots whose bin types admit the family. Below the pool a return cannot always land.
@@ -716,7 +742,7 @@ calls it"); these are the nouns around the fields.
 | **recipe** | preset (in UI text) | a named **shape** of flow, listed under the Processes page's *Settings › Operator setup* and drawn from the Styles tab's rail; there is no Recipes tab. The code calls it a preset (`flow_presets`). A recipe is never a part and never names one; parts are applied to it |
 | **recipe group** | — | one side of a recipe (Left Hand, Right Hand on a two-off): its spots, and its own list on its card, **Set for this group**, which every style the floor makes from the recipe takes there. A group carries no carry-over: it marks nothing for a Tool change |
 | **screen** | station, for an HMI | see [Operator Station](#operator-station) |
-| **1‑Robot Swap**, **2‑Robot Swap**, **Index Swap**, **Sequential A/B** | Single-robot swap, Two-robot swap, 2-Robot Press Index, 2‑Robot Index | the chip's word, everywhere, server refusals included. Go's `SwapModeWord` and `composer-model.js`'s `MODES` are the one table (pinned, see [Drift detection](ui-style-guide/24-drift-detection.md)) and keep its non-breaking hyphen |
+| **1‑Robot Swap**, **2‑Robot Swap**, **Index Swap**, **Sequential A/B** | Single-robot swap, Two-robot swap, 2-Robot Press Index, 2‑Robot Index | the chip's word, everywhere, server refusals included. `shared/swapwords` is the one table (the Edge's `SwapModeWord` and Core's Test Orders page read it) and `composer-model.js`'s `MODES` its JavaScript copy (pinned, see [Drift detection](ui-style-guide/24-drift-detection.md)) and keep its non-breaking hyphen |
 | **Add a position** | — | one phrase on every door that turns a position on in a flow (the table's *+ Add a position*, the free-position menu, the empty bar's *Add a position below*), and on an exception list's add |
 | **Setup** | — | the tab a new process opens on: three steps, *Nodes and part* (the *Add process* sheet, parts first; *Change…* opens it again), *First style* (one position at a time: a checklist of the positions, and the open one's part, consume or produce, swap and its picks — paired core node (Index Swap, Sequential A/B), comes from, inbound staging, outbound staging, goes to; *Done · next position* or *Not in this style*; saved by the Styles tab's save once every position is one or the other) and *Run it* (the operator screen, opened). It is finished when the line can run and its screen has been opened (the screen's `last_seen_at`), not at a first changeover. *Skip setup, use Settings* hides it in this browser; *Show setup* brings it back while the process cannot run. A loader's or unloader's process has no Setup |
 | **set pick** | buckets | the one list in four boxes — **Positions**, **Inbound**, **Staging**, **Outbound** — each marked by its role's dot (the `--role-*` tokens) with its picks as chips, over one node list, a row a line, with **All · Groups only · Free only** and the name prefixes beside its filter (`shared/set-pick.js`). On *Add process*, its *Change…*, and *Settings › Positions and routing*. Ticking a node into Positions takes it out of the roles |
@@ -733,6 +759,23 @@ The changeover picker's red pill says what Core answered — **No bin at Core** 
 bin), with Core's own note (`missing PANEL-A`) on the row and as the pill's title — and never "No parts". A style
 Core has not checked reads **Not checked at Core**. A pill that says more than its source said is a pill that sends
 someone looking for the wrong problem.
+
+### Cancel (an order)
+
+The operator's one word for ending an order before it is done, for Abort and Terminate alike (the owner,
+2026-11-25: "abort = cancel too", "one word cancel replaces terminate and abort"), in rendered text: the Edge
+Orders page's **Cancel**, its dialog (**Cancel order** / **Keep order**) and its toast; Core's order pop-up's
+**Cancel Order** and the list row's **Cancel**, with the same dialog; and the reason a person's cancel carries,
+`cancelled by operator`. A cancel button takes the casing of the confirm beside it: **CANCEL** beside
+**CONFIRM** on a station screen, **Cancel** beside **Confirm**. Never *Abort* or *Terminate*, except where the
+word is the fleet's own command: the RDS explorer, the Test Orders page's terminate command, and Core's **Re-send
+Terminate** with its note **Terminate re-sent**, which re-send the fleet's terminate for an order Core has
+already ended. A delivered order is not cancelled, its cart being set down: it is confirmed, and the Edge refuses
+a cancel of it (`orders.ErrDelivered`). The code says cancel too: Core's (`Engine.CancelOrder`, the route
+`/api/orders/cancel`, the data-action `cancelOrder`) and the Edge's (`CancelOrder*`, the route
+`/api/orders/{id}/cancel`, the data-action `cancelOrder`); the Edge's old route `/api/orders/{id}/abort` answers
+for one release. An older Edge sends `aborted by operator`, which Core classifies as a person's cancel, as it
+does the new text.
 
 ### State words
 

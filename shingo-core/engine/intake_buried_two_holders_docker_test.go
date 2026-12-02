@@ -15,46 +15,19 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestTwoHoldersThroughIntakeBuriedArm pins the dropoff gate against the one
-// claimer that does not run under the fulfillment scanner's scanMu: intake's
-// buried arm.
+// TestTwoHoldersThroughIntakeBuriedArm pins that at most one order holds a bin
+// bound for one node when a second arrives through intake while the scanner
+// holds scanMu. Forced with the scanner's PostFindHook: plain retrieve A to
+// line N passes the gate and finds its bin, and inside that window order B (to
+// the same N, its only source buried) is submitted through HandleOrderRequest.
+// B's intake names the burial and queues, and its scan waits on scanMu, so A
+// claims first and B then meets A's claim at the dropoff gate and parks. The
+// same holds for every door that calls HandleOrderRequest off the scanner's
+// goroutine (www TestManualOrderDoor_TwoHoldersOnOneNode).
 //
-// The scanner is the single claim point for a plain order, and scanMu
-// serializes its gate → find → claim, so two plain orders to one node cannot
-// both pass the gate before either claims. But intake still plans a BURIED
-// source itself: planTransport gates capacity (CheckDropoffCapacity), resolves
-// the source, and on OutcomeReshuffle calls planBuriedReshuffle → createCompound
-// → writeCompoundChildren, which issues the retrieve leg, its bin stamped, in its own
-// transaction, and that child takes the parent's delivery node. All of it on the
-// caller's goroutine, outside scanMu. Compound children are never re-gated on
-// capacity (AdvanceCompoundOrder), so the intake gate is the only one B meets.
-//
-// The interleaving, forced with the scanner's PostFindHook:
-//
-//  1. Order A (plain retrieve, accessible source) is submitted to line N. Its
-//     queue emit runs a scan; the scan's gate passes (N empty, no holders), A's
-//     bin is found, A moves to sourcing — and the hook fires, before A claims.
-//  2. Inside that window, order B (plain retrieve to the SAME N, its only source
-//     buried behind a blocker in a lane with a free shuffle slot) is submitted
-//     through HandleOrderRequest. B's intake gate sees no holder (A has only
-//     found), the source resolves buried, and the reshuffle compound is created,
-//     claiming the target bin for a child delivering to N.
-//  3. The hook returns; A soft-reserves and confirms its claim.
-//
-// B is submitted from a goroutine and awaited inside the hook for a short while.
-// At ec11ecbd it finished inside that window: B's intake gate passed, its buried
-// arm planned the compound and claimed, and A then claimed too — two holders.
-// Since intake stopped planning digs, B's intake only names the burial and
-// queues; its queued event runs a scan, which waits on scanMu (held by A's scan)
-// and so cannot finish inside the window. A claims, the hook returns, and B's
-// scan then meets A's claim at the dropoff gate and parks. Either way, at most
-// one order may hold a bin bound for N.
-//
-// The same holds for every door that calls HandleOrderRequest off the scanner's
-// goroutine: the Kafka read loop and the HTTP manual-order door
-// (www TestManualOrderDoor_TwoHoldersOnOneNode).
-//
-// RED at ec11ecbd: A and B's retrieve child both held.
+// Scar: while intake planned digs itself, outside scanMu, B's buried arm passed
+// its gate and claimed for a child delivering to N, and A claimed too: two
+// holders for one node.
 func TestTwoHoldersThroughIntakeBuriedArm(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

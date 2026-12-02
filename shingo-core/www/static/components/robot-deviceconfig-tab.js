@@ -1,28 +1,14 @@
 // The Robots page's Device Config tab: every robot's device configuration
-// side by side — the fleet matrix over stored #1500 pulls.
-//
-// ALL COMPUTATION IS SERVER-SIDE. GET /api/robots/device-config returns
-// rows with per-robot cell STATES (ok/differs/calibration/missing/absent/
-// absent_differs) plus the plurality and counts; this file renders states,
-// never recomputes them — the plurality/absence/tie rules are the hardest
-// logic in the feature and belong where the Go suite can pin them.
-//
-// The scan/dig model: all sections collapsed on open; a collapsed cell is
-// "-" plain when the fleet agrees under it, a red cell box when some
-// subfield differs for that robot (the tooltip names the subfields);
-// clicking a section expands subsections (their own collapsed rows),
-// clicking a subsection expands leaves. The filter box auto-expands
-// matches. Credential rows render •••••••• — compared, never stored or
-// shown (the fingerprint is computed server-side and never ships).
-//
-// Pull: the browser loops robots 200 ms apart, one POST each (the
-// server also enforces the gap — it is a server property, not client
-// goodwill), then reloads the matrix once: the round-1 cut, no streaming.
-//
-// The tab's styles live in robots.html's page-local <style> block (the
-// Phase 6 convention) — NOT injected here: a JS-built stylesheet is the
-// one shape css_collision_drift_test.go cannot see, and the state colours
-// are --dc-* tokens in shared/tokens.css so dark theme comes free.
+// side by side, the fleet matrix over stored #1500 pulls. GET
+// /api/robots/device-config sends each cell's state (ok, differs, calibration,
+// missing, absent, absent_differs), the plurality and the counts; this file
+// renders the states and recomputes none. A collapsed cell is "-" where the
+// fleet agrees and a red box where a subfield differs. A credential shows as
+// •••••••• and its fingerprint does not ship. Pull fleet posts one robot at a
+// time 200 ms apart (the server keeps the gap too), then reloads once. Styles
+// are robots.html's <style> and shared/tokens.css's --dc-* tokens, since
+// css_collision_drift_test.go cannot read a JS-built sheet.
+// PIN: TestDeviceConfigPull_SanitizesBeforeStore, TestDeviceConfigPull_ServerGap
 import { escapeHtml } from '/static/shared/dom.js';
 import { send } from '/static/shared/http.js';
 import { plantDate } from '/static/components/plantclock.js';
@@ -66,7 +52,7 @@ export function filterDeviceConfig(el) {
 
 export function toggleAllDeviceConfig(expand) {
   // The colon arg arrives as the STRING "false" (delegateActions dispatch),
-  // and !expand would read it as true — Collapse all expanded everything.
+  // which !expand would read as true.
   const on = expand === true || expand === 'true';
   if (!on) { expandedSections.clear(); expandedSubs.clear(); render(); return; }
   group().sections.forEach(s => {
@@ -88,7 +74,7 @@ export async function pullFleetDeviceConfig() {
         { timeout: 60000, notice: false });
       line(out.ok ? (r.vehicle + ': ' + (out.body && out.body.params || '?') + ' params')
                   : (r.vehicle + ': ' + out.error));
-      await new Promise(res => setTimeout(res, 200)); // the brief's pacing; the server enforces it too
+      await new Promise(res => setTimeout(res, 200)); // the server keeps this gap too
     }
     line('Reloading matrix…');
     await loadDeviceConfig();
@@ -111,7 +97,7 @@ function group() {
 }
 
 // rollup(rows, vehicle): 'red' | 'blue' | 'plain' — red beats blue beats
-// plain (the UI spec's collapsed order), and the differing subfields ride
+// plain in a collapsed cell, and the differing subfields ride
 // along for the tooltip.
 function rollup(rows, vehicle) {
   let red = [], blue = false;
@@ -133,15 +119,12 @@ function render() {
   const robots = matrix.robots || [];
   const canEdit = el.dataset.canEdit === '1';
 
-  // The toolbar is built ONCE and never rebuilt: rebuilding it on every
-  // render dropped the filter box's focus mid-word, and replacing the
-  // .dc-scroll box reset its scroll to 0/0 on every expand. Only the
-  // table inside the persistent box is replaced now — the input keeps its
-  // focus and caret, and the scroller keeps its position.
+  // The toolbar and the .dc-scroll box are built once; a render replaces
+  // only the table inside, so the filter box keeps its focus and caret and
+  // the scroller its position (a rebuild would lose both mid-word).
   if (!document.getElementById('dc-scroll')) {
-    // Toolbar order (Eric, 2026-11-20): buttons, legend, pull status, Pull
-    // fleet — the legend and the status live IN the bar, between the
-    // Collapse-all and Pull-fleet buttons, not above the table.
+    // Toolbar order: buttons, legend, pull status, Pull fleet; the legend
+    // and the status sit in the bar, not above the table.
     el.innerHTML = '<div class="dc-toolbar flex flex-between mb-1 flex-wrap gap-1">'
       + '<div class="flex gap-1 flex-wrap">'
       + '<input class="set-inp" id="dc-filter" placeholder="Filter params…" value="' + escapeHtml(filterText) + '" data-action-input="filterDeviceConfig" data-action="filterDeviceConfig">'
@@ -226,7 +209,7 @@ function leafCell(row, vehicle) {
   }
   // Mask only VALUED credential cells: yellow stays yellow (no pull) and an
   // absent credential stays a dash — masking those would hide the state the
-  // colours exist to show (round-2, argent-condor).
+  // colours exist to show.
   if (row.credential && (c.state === 'ok' || c.state === 'differs' || c.state === 'calibration')) {
     text = '••••••••';
   }
@@ -246,9 +229,9 @@ function fleetLine(row) {
   return 'fleet: ' + (row.plurality || '(none)') + ' [' + parts.join(', ') + ']';
 }
 
-// mm/dd/yy, date only, PLANT-LOCAL (the brief's rule). plantDate gives the
-// plant's calendar date as a bare string; the rest is string arithmetic, so
-// no browser-calendar read ever happens (clock drift test's rule).
+// mmddyy is m/d/yy, date only, on the plant's calendar: plantDate gives the
+// bare date and the rest is string arithmetic, with no browser-calendar read.
+// PIN: TestNoPageModuleReadsTheBrowserCalendar
 function mmddyy(ts) {
   const [y, m, d] = plantDate(ts).split('-');
   if (!y) return '';

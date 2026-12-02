@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // TestDevYAMLParses verifies shingocore.dev.yaml parses with the expected sim
@@ -11,9 +13,7 @@ import (
 // are present — that catches a mistyped key (it would leave the default/zero).
 func TestDevYAMLParses(t *testing.T) {
 	cfg, err := Load(filepath.Join("..", "shingocore.dev.yaml"))
-	if err != nil {
-		t.Fatalf("load dev config: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load dev config")
 	if !cfg.Sim.Enabled {
 		t.Error("sim.enabled should be true in dev config")
 	}

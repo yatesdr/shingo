@@ -32,10 +32,10 @@ const (
 	EventOrderFaulted
 	EventOrderFaultedRecovered
 	EventGraceExpired
-	// EventCellTick — emitted after CoreDataService projects a production.tick
-	// into cell_part_events (Phase E). SetupEngineListeners rebroadcasts it as
-	// the SSE `cell-heartbeat` so the /missions Cells D section and the
-	// /heartbeat kiosk pulse live without polling.
+	// EventCellTick: emitted after CoreDataService projects a production.tick
+	// into cell_part_events. SetupEngineListeners rebroadcasts it as the SSE
+	// `cell-heartbeat`, so the /missions Cells section and the /heartbeat kiosk
+	// pulse without polling.
 	EventCellTick
 	// EventSourcingUpdated — emitted by the sourceability monitor when a
 	// verdict actually CHANGED, not on every recompute. SetupEngineListeners
@@ -50,10 +50,9 @@ const (
 	// (ResumeCompound) or was dissolved (Restart). Its handler (wiring.go) runs
 	// the parent's one acquire and tells the Edge where it landed.
 	//
-	// IT EXISTS TO TELL THE EDGE as well as to acquire. The Edge's mirror sits
-	// at `reshuffling`; never told the parent left it, every later push was an
-	// illegal jump it rejected — three robots per run, held from the first minute
-	// of the soak to the end. See §12.49.
+	// It tells the Edge as well as acquiring: the Edge's mirror sits at
+	// `reshuffling`, and never told the parent left it, it rejects every later
+	// push as an illegal jump.
 	EventOrderResumed
 	// EventOrderRobotChanged — the fleet moved an order to another robot
 	// without changing its state (rds.Poller reportRobotSwap). Its handler
@@ -67,10 +66,10 @@ const (
 	// booking). SetupEngineListeners rebroadcasts it as the SSE `bin-row`, which
 	// the Bins page repaints that bin's row on.
 	//
-	// FOR SCREENS ONLY: nothing in the engine subscribes to it. A count tick
-	// comes every few seconds per running line (SPR 2026-11-19: ~0.2 a second
-	// across nine bins), and EventBinUpdated's subscribers — the fulfillment
-	// scanner, the bins feed, the threshold monitor — would wake on each one.
+	// For screens only: nothing in the engine subscribes to it. A count tick
+	// comes every few seconds per running line, and EventBinUpdated's
+	// subscribers (the fulfillment scanner, the bins feed, the threshold
+	// monitor) would wake on each one.
 	EventBinRowChanged
 )
 
@@ -191,37 +190,24 @@ type OrderCancelledEvent struct {
 	RecoversOrderID *int64
 }
 
-// BinAction is the closed vocabulary of BinUpdatedEvent.Action. String-valued
-// so the SSE `bin-update` frame and every log line stay byte-identical to the
-// untyped era; the type exists so an emitter cannot spell a value nobody
-// produces and a subscriber cannot switch on one. Pinned by
-// TestBinAction_FieldContract in events_test.go.
+// BinAction is the closed vocabulary of BinUpdatedEvent.Action. String-valued so
+// the SSE `bin-update` frame and every log line stay byte-identical; the type
+// keeps an emitter from spelling a value nobody produces. Every action states
+// which placement fields (FromNodeID, ToNodeID, NodeID) and attribution fields
+// (RobotID, OrderID) an emitter must and must not fill: a field filled where it
+// is meaningless teaches the next subscriber it sometimes means something.
 //
-// ── Per-value field contract ─────────────────────────────────────────────
-//
-// Every action states which of the placement fields (FromNodeID / ToNodeID /
-// NodeID) and attribution fields (RobotID / OrderID) an emitter MUST and MUST
-// NOT fill. An emitter filling a "must not" field is not richer — it teaches
-// the next subscriber that the field is sometimes meaningful for that action,
-// and this event has seven readers who cannot check.
-//
-//	moved: From, To, Node all real; Robot/Order when a delivery
-//	  drove the move, blank for an operator drag (a real answer, not a
-//	  missing one — see RobotID/OrderID below).
-//	evicted: To/Node = _TRANSIT; From MUST NOT be filled (the stale record's
-//	  prior node is already wrong — it was overwritten precisely because
-//	  nobody could vouch for it).
-//	created: Node where the batch landed, when known; no endpoints (nothing
-//	  moved), no attribution. BinID stays 0 — CreateBatch does not return
-//	  per-bin ids and no subscriber needs them.
+//	moved: From, To, Node all real; Robot/Order when a delivery drove the
+//	  move, blank for an operator drag (a real answer, not a missing one).
+//	evicted: To/Node = _TRANSIT; From not filled (the stale record's prior
+//	  node is the one nobody could vouch for).
+//	created: Node where the batch landed, when known; no endpoints, no
+//	  attribution; BinID 0 (CreateBatch returns no per-bin ids).
 //	status_changed / locked / unlocked / loaded / cleared / counted: Node
-//	  where the bin stands; no endpoints (nothing moved) and no Robot/Order.
-//	  loaded also carries the payload in Detail; locked carries the actor
-//	  who locked it.
+//	  where the bin stands; no endpoints and no Robot/Order. loaded carries
+//	  the payload in Detail; locked carries the actor who locked it.
 //
-// The four values the old comment listed with no producer — added, removed,
-// claimed, unclaimed — were deleted in 2026-09, not renamed: no emitter ever
-// produced them and no subscriber ever read them.
+// PIN: TestBinAction_FieldContract
 type BinAction string
 
 const (
@@ -256,58 +242,22 @@ type BinUpdatedEvent struct {
 	// order. That is a real answer, not a missing one.
 	RobotID string
 	OrderID int64
-	// Replay marks an event re-emitted for a move that already happened —
-	// today only RecoveryService.ReapplyOrderCompletion, which re-runs the
-	// side effects of a completion whose bin is already at the destination.
-	// Subscribers that re-evaluate state (audit, threshold, sourceability,
-	// lane gate, SSE) are idempotent and ignore it. Subscribers that record
-	// a physical event must not: the CMS ledger booked this move the first
-	// time, and a second pair of rows is a phantom transfer at the plant's
-	// inventory boundary. The flag travels with the event rather than being
-	// re-derived downstream because only the emitter knows it is a replay —
-	// "the bin is already at the destination" is also true of a normal
-	// arrival by the time the event fires.
+	// Replay marks an event re-emitted for a move that already happened
+	// (RecoveryService.ReapplyOrderCompletion). Subscribers that re-read state
+	// ignore it; one that records a physical event must not, or the CMS ledger
+	// books a phantom transfer. Only the emitter knows it is a replay: "the bin
+	// is at the destination" is true of a normal arrival too by the time the
+	// event fires.
 	Replay bool
 }
 
-// ── The reader contract: NUDGE vs RECORD ─────────────────────────────────
-//
-// BinUpdatedEvent's subscribers split by what being wrong costs them, not by
-// what they read. A new subscriber must know which class it is joining,
-// because the two classes may assume opposite things about this event.
-//
-// NUDGE subscribers — the fulfillment scanner trigger, the lane gate, the
-// sourceability monitor, SSE, the threshold monitor. A duplicate event is
-// harmless (they re-read authoritative state), a miss costs only latency, and
-// each has a floor: the scanner's 60s sweep, the lane gate's 60s waiter
-// sweep, sourceability's 2-minute full recompute. That contract is also
-// stated where four of them live (wiring_lane_gate.go). ONE EXCEPTION: the
-// threshold monitor has NO periodic sweep — "There is no ongoing reconcile
-// sweep" (threshold_monitor.go); it re-reads the authoritative sum on every
-// evaluation, so a missed event waits for the next bin event on that payload
-// rather than being rescued by a timer.
-//
-// RECORD subscribers — the audit journal and the CMS ledger. A duplicate is
-// not harmless: it is a false journal row, or a phantom transfer at the
-// plant's inventory boundary (what order 2039 did at Hopkinsville before the
-// v112 unique index). A miss is not latency: it is a permanent hole, because
-// nothing re-derives a physical move afterwards. There is no floor. Both
-// recorders have been hurt under this event (the intermediate-dropoff
-// silence, the noteEvictedGhosts audit hole) while no nudge reader ever has —
-// the generosity that makes this event cheap for the five is exactly what
-// makes it dangerous for the two.
-//
-// What follows for an emitter: the event may fire more than once for one
-// physical move (two emitters can report the same arrival), so a record
-// subscriber MUST have its own dedup — the v112 unique index is that, for
-// CMS; nothing else is. What follows for a future subscriber: if what you are
-// building records a fact rather than re-reading state, do not lean on this
-// event alone, and say so where you subscribe.
+// BinUpdatedEvent's readers split into nudge and record classes:
+// docs/sweeps-and-monitors.md, "Core — BinUpdatedEvent's two reader classes".
 
-// CellTickEvent carries one projected production tick to the SSE layer
-// (Phase E). Station is cell_part_events.station_uid; the frontend matches it plus
+// CellTickEvent carries one projected production tick to the SSE layer.
+// Station is cell_part_events.station_uid; the frontend matches it and
 // ProcessID against the cells it read (/api/cells or a board's) to know which
-// cell/dot to pulse.
+// cell to pulse.
 type CellTickEvent struct {
 	eventbus.PayloadBase
 	Station    string
@@ -346,18 +296,14 @@ type CMSTransactionEvent struct {
 	Transactions []*cms.Transaction
 }
 
-// BlockCompletedEvent fires when a single block within a vendor order
-// transitions to FINISHED while the order is still mid-flight. Its subscriber
-// (handleBlockCompleted) reads what the block was from the order's record of
-// the blocks Core sent (orders.block_actions), by BlockID: a pickup drives the
-// bin onto the synthetic _TRANSIT node so the source slot is freed immediately,
-// an intermediate dropoff records the bin at its slot.
-//
-// Location is the vendor's physical location string (e.g., the dot-name
-// of the pickup node). BinTask is the key the vendor reports the block ran
-// (JackLoad, JackUnload, Wait, a load sequence's names, or empty for a
-// navigation-only block); it is written to the block's leg row and read for
-// meaning only on an order sent before the record (legacyBlockAction).
+// BlockCompletedEvent fires when one block of a vendor order transitions to
+// FINISHED while the order is still mid-flight. Its subscriber
+// (handleBlockCompleted) reads what the block was from orders.block_actions by
+// BlockID. Location is the vendor's physical location string (the node's
+// dot-name); BinTask is the key the vendor reports the block ran (JackLoad,
+// JackUnload, Wait, a load sequence's names, or empty for a navigation-only
+// block), written to the leg row and read for meaning only on an order sent
+// before the record (legacyBlockAction).
 type BlockCompletedEvent struct {
 	eventbus.PayloadBase
 	OrderID       int64

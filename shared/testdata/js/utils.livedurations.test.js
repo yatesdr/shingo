@@ -1,5 +1,5 @@
 // Unit tests for installLiveDurations / renderLiveDurations in clock.js.
-// Run via the Go wrapper live_durations_test.go. Exit 0 on pass, 1 on failure.
+// Run by TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on failure.
 //
 // Self-contained: brings a DOM stub with just enough querySelectorAll and
 // parent/child structure for the notice-word swap, and a fake clock so the
@@ -107,8 +107,7 @@ const T0 = Date.parse('2026-08-22T14:00:00Z');
     const span = root.append(node({ 'data-since': '2026-08-22T14:00:00Z' }));
 
     ctx.renderLiveDurations(root);
-    // '14 s', with the space: the Go ladder's sub-minute form, which this one
-    // now matches. It read '14s' while the two ladders disagreed.
+    // '14 s', with the space: the Go ladder's sub-minute form.
     assert(span.textContent === '14 s', 'data-since renders elapsed, got ' + span.textContent);
 
     now.value = T0 + 192000; // 3m 12s
@@ -123,8 +122,8 @@ const T0 = Date.parse('2026-08-22T14:00:00Z');
     const until = root.append(node({ 'data-until': '2026-08-22T14:41:00Z' }));
 
     ctx.renderLiveDurations(root);
-    // '41m': past ten minutes the Go ladder drops seconds, because they stop
-    // carrying anything a reader acts on. It read '41m 0s' before unification.
+    // '41m': past ten minutes the Go ladder drops seconds, which stop carrying
+    // anything a reader acts on.
     assert(until.textContent === '41m', 'data-until renders remaining, got ' + until.textContent);
 
     now.value = Date.parse('2026-08-22T14:41:01Z');
@@ -272,10 +271,11 @@ const T0 = Date.parse('2026-08-22T14:00:00Z');
 
 // ─── the first live render must not change the server's text ──────────────
 //
-// THE WHOLE POINT OF THE SHARED LADDER. The server renders the elapsed into the
-// span; one second later this module overwrites it. If the two ladders disagree
-// the row visibly rewrites itself, which is what a faulted order did on every
-// board before the ladders were unified.
+// The point of the shared ladder: the server renders the elapsed into the
+// span, and one second later this module overwrites it.
+//
+// Scar: while the two ladders disagreed, a faulted order's row on every board
+// rewrote itself a second after it painted ("4m 07s" became "4m 7s").
 {
     const now = { value: Date.parse('2026-08-22T14:04:07Z') };
     const { ctx, root } = loadUtils(now);
@@ -293,17 +293,18 @@ const T0 = Date.parse('2026-08-22T14:00:00Z');
 
 // ─── the server owns now ──────────────────────────────────────────────────
 //
-// THE "0 s" REGRESSION, pinned. The sim clock runs ahead of the wall by
-// (speed-1) x elapsed, so a row stamped in SIMULATED time is in the browser's
-// FUTURE. Differenced against Date.now() every elapsed came out negative,
-// formatDuration clamped it to zero, and every live duration on the rig read
-// "0 s" — for months, silently, because each half was individually correct.
+// The sim clock runs ahead of the wall by (speed-1) x elapsed, so a row
+// stamped in simulated time is in the browser's future.
+//
+// Scar: differenced against Date.now(), every elapsed came out negative,
+// formatDuration clamped it to zero, and every live duration on the sim rig
+// read "0 s" for months, each half individually correct.
 {
     const browserNow = Date.parse('2026-09-06T12:00:00Z');
     const now = { value: browserNow };
     const { ctx, root } = loadUtils(now);
 
-    // The server is eight weeks ahead and running at 2x — the rig on 2026-09-06.
+    // The server is eight weeks ahead and running at 2x.
     const simNow = Date.parse('2026-11-01T12:00:00Z');
     ctx.syncServerClock({ now: '2026-11-01T12:00:00Z', speed: 2, sim: true });
 

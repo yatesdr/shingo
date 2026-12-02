@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: scene-point CRUD lives in store/scene/. This
+// Delegate file: scene-point CRUD lives in store/scene/. This
 // file preserves the *store.DB method surface so external callers don't
 // need to change.
 
@@ -50,20 +50,12 @@ func (db *DB) ListScenePointsByArea(areaName string) ([]*scene.Point, error) {
 	return scene.ListByArea(db.DB, areaName)
 }
 
-func (db *DB) DeleteScenePointsByArea(areaName string) error {
-	return scene.DeleteByArea(db.DB, areaName)
-}
-
 func (db *DB) UpsertSceneEdge(se *scene.Edge) error {
 	return scene.UpsertEdge(db.DB, se)
 }
 
 func (db *DB) ListSceneEdges() ([]*scene.Edge, error) {
 	return scene.ListEdges(db.DB)
-}
-
-func (db *DB) DeleteSceneEdgesByArea(areaName string) error {
-	return scene.DeleteEdgesByArea(db.DB, areaName)
 }
 
 // ReplaceAreaScene swaps one area's points and edges atomically. See

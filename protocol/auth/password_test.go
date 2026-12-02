@@ -1,13 +1,15 @@
 package auth
 
-import "testing"
+import (
+	"testing"
+
+	"shingo/protocol/testutil"
+)
 
 func TestCheckPassword(t *testing.T) {
 	t.Parallel()
 	hash, err := HashPassword("correct-password")
-	if err != nil {
-		t.Fatalf("HashPassword: %v", err)
-	}
+	testutil.MustNoErr(t, err, "HashPassword")
 
 	tests := []struct {
 		name     string
@@ -34,9 +36,7 @@ func TestCheckPassword(t *testing.T) {
 func TestHashPassword(t *testing.T) {
 	t.Parallel()
 	hash, err := HashPassword("test-password")
-	if err != nil {
-		t.Fatalf("HashPassword: %v", err)
-	}
+	testutil.MustNoErr(t, err, "HashPassword")
 	if len(hash) == 0 {
 		t.Fatal("HashPassword returned empty hash")
 	}

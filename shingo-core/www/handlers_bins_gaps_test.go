@@ -129,9 +129,7 @@ func TestApiBulkBinAction_LockedSkipsNonUnlockActions(t *testing.T) {
 
 	// Locked bin's status must remain untouched (flag did NOT apply).
 	got, err := db.GetBin(locked.ID)
-	if err != nil {
-		t.Fatalf("get locked bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get locked bin")
 	if got.Status == "flagged" {
 		t.Errorf("locked bin should not have been flagged; status=%q", got.Status)
 	}
@@ -160,9 +158,7 @@ func TestApiBulkBinAction_UnlockActionProceedsOnLockedBin(t *testing.T) {
 	}
 
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 	if got.Locked {
 		t.Errorf("bin should be unlocked after action; Locked=%v", got.Locked)
 	}
@@ -193,7 +189,7 @@ func TestApiBulkBinAction_BinNotFoundAppearsInResults(t *testing.T) {
 // un-claimed bin with a known source + destination node returns 200 naming the
 // order filed and where it goes.
 //
-// CONVERTED (D1 certification §4 item 1): it pinned {bin_id, from, to, message
+// CONVERTED: it pinned {bin_id, from, to, message
 // "Transport requested: SRC → DST"} from a handler that filed no order. The
 // handler now files the move through the manual-move door, whose answer is the
 // order (order_id, status, to); the order row itself is pinned by
@@ -247,7 +243,7 @@ func TestApiRequestBinTransport_ClaimedBinReturns409(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-TRANSPORT-CLAIMED")
 
-	// Seed a claim via an existing order (C1.5: dispatched, since a hard claim
+	// Seed a claim via an existing order (dispatched, since a hard claim
 	// is a committed robot's; the row names the fleet's job).
 	priorOrder := testdb.CreateOrder(t, db, testdb.FleetHas("sg-xport-prior-1"), func(o *orders.Order) {
 		o.EdgeUUID, o.StationUID, o.OrderType = "xport-prior-1", "line-1", "move"
@@ -301,7 +297,7 @@ func TestApiRequestBinTransport_SameLocationReturns400(t *testing.T) {
 // TestApiRequestBinTransport_UnknownDestinationReturns400 pins the
 // destination-not-found branch.
 //
-// CONVERTED (D1 certification §4 item 1): 404 → 400. The move now goes through
+// CONVERTED: 404 → 400. The move now goes through
 // the manual-move door, which calls naming a node that does not exist the
 // caller's mistake (BinMoveBadRequest), as the Orders page answers it
 // (TestBinMove_BothDoorsCallAMistypedNodeABadRequest).

@@ -21,9 +21,7 @@ func seedProduceNode(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (pr
 	t.Helper()
 
 	processID, err := db.CreateProcess("PRODUCE-PROC", "produce test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "PRODUCE-NODE",
@@ -32,14 +30,10 @@ func seedProduceNode(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (pr
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 
 	styleID, err = db.CreateStyle("PROD-STYLE", "produce style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &styleID), "set active style")
 
 	// A blank swap mode is the legacy simple-produce default (blank historically
@@ -61,9 +55,7 @@ func seedProduceNode(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (pr
 		OutboundStaging:     "PRODUCE-OUT-STAGING",
 		OutboundDestination: "FILLED-STORAGE",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 
 	// Initialize runtime with some UOP (50 parts produced)
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
@@ -74,12 +66,6 @@ func seedProduceNode(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (pr
 
 	return processID, nodeID, styleID, claimID
 }
-
-// testCoreURL is a stub Core that is never there: a bridged ask to it
-// (bridgeCore) is out and never answered, as against a Core that does not
-// answer. A literal IP that refuses at once on every OS, not a name a
-// resolver walks.
-const testCoreURL = "http://127.0.0.1:1"
 
 // testEngine creates a minimal Engine with a real order manager backed by the
 // given SQLite DB. The engine is suitable for testing RequestProduceSwap and
@@ -118,24 +104,21 @@ func testEngine(t *testing.T, db *store.DB) *Engine {
 	// tells the engine, which sends the spare back.
 	eng.styleService = service.NewStyleService(db)
 	eng.styleService.OnKeepStagedSpotsCleared(eng.spotsCleared)
-	// Phase 3a: default sink that does real DB writes so tests
-	// exercising state-mutation verbs (BindActiveBin, ClearActiveBin,
-	// OnDelivered, etc.) see post-state correctly without each test
-	// injecting its own sink. Tests that need to assert on recorded
-	// calls (binCalls, bucketCalls, boundaryCalls, etc.) override this
-	// by calling eng.SetInventoryDeltaSink(...) themselves.
+	// A default sink that does real DB writes, so tests of state-mutation
+	// verbs see post-state without each injecting its own; tests asserting on
+	// recorded calls override it with eng.SetInventoryDeltaSink.
 	eng.SetInventoryDeltaSink(&fakeDeltaSink{db: db})
 	eng.loaderStore = newLoaderStore(eng)
 	return eng
 }
 
-// TestDelivered_ComplexOrderBindsActiveBin pins the Fix 5 binding fix: a bin
-// delivered to a producing node by a COMPLEX order (DeliveryNode blank,
-// destination only in steps_json) must bind active_bin_id. Previously the
-// delivery handler bailed on the empty DeliveryNode and the bin never bound, so
-// PLC ticks parked in pending_uop_delta forever (HK PLN_04, 2026-06-17). The
-// second half pins the removal-shaped filter: a complex order whose final
-// dropoff is elsewhere (a supermarket) must NOT rebind this node.
+// TestDelivered_ComplexOrderBindsActiveBin: a bin delivered to a producing
+// node by a complex order (DeliveryNode blank, the destination only in
+// steps_json) binds active_bin_id, and a complex order whose final dropoff is
+// elsewhere (a supermarket) does not rebind this node.
+//
+// Scar: the delivery handler bailed on the empty DeliveryNode, the bin never
+// bound, and PLC ticks parked in pending_uop_delta for ever (HK PLN_04).
 func TestDelivered_ComplexOrderBindsActiveBin(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -160,10 +143,9 @@ func TestDelivered_ComplexOrderBindsActiveBin(t *testing.T) {
 	bid := binID
 	testutil.MustNoErr(t, db.UpdateOrderBinID(orderID, &bid), "set bin id")
 
-	// CONVERTED with Lane H (H.5): Core lands the bin at the order's final
-	// dropoff (the landing binds), and the delivered that follows only checks.
-	// The steps' final dropoff still decides whether the delivered is about
-	// this node.
+	// Core lands the bin at the order's final dropoff (the landing binds), and
+	// the delivered that follows only checks; the steps' final dropoff still
+	// decides whether the delivered is about this node.
 	eng.HandleBinLanded(protocol.BinLanded{BinID: bid, CoreNodeName: node.CoreNodeName, PlacedSeq: 1})
 	eng.Events.Emit(Event{Type: EventOrderDelivered, Payload: OrderDeliveredEvent{
 		OrderID: orderID, OrderType: orders.TypeComplex, ProcessNodeID: &nodeID, BinID: &bid, FromNotice: true,
@@ -199,11 +181,10 @@ func TestDelivered_ComplexOrderBindsActiveBin(t *testing.T) {
 	}
 }
 
-// TestProduceSwap_FinalizeSendsIngestNoLocalOrder verifies that a
-// swap-mode produce finalize must NOT mint a local ingest order (the phantom
-// the operator-abort fan-out used to cancel into a "not_found"), yet Core must
-// still receive the manifest-only ingest stamp via the fire-and-forget outbox —
-// at the RELEASE, not at the call for parts (the count splits at RELEASE).
+// TestProduceSwap_FinalizeSendsIngestNoLocalOrder: a swap-mode produce
+// finalize mints no local ingest order, and Core still receives the
+// manifest-only ingest stamp through the fire-and-forget outbox, at the
+// RELEASE, not at the call for parts (the count splits at RELEASE).
 func TestProduceSwap_FinalizeSendsIngestNoLocalOrder(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -211,9 +192,7 @@ func TestProduceSwap_FinalizeSendsIngestNoLocalOrder(t *testing.T) {
 	eng := testEngine(t, db)
 
 	res, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	if n := countIngestStamps(t, db); n != 0 {
 		t.Fatalf("the call for parts queued %d ingest stamp(s), want 0 — the bin keeps filling until RELEASE", n)
 	}
@@ -223,9 +202,7 @@ func TestProduceSwap_FinalizeSendsIngestNoLocalOrder(t *testing.T) {
 	// No local ingest order should exist — the swap's complex order carries
 	// the bin; the ingest is now only a fire-and-forget manifest stamp.
 	all, err := db.ListOrders()
-	if err != nil {
-		t.Fatalf("list orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orders")
 	for _, o := range all {
 		// Literal, not a constant: "ingest" is no longer a declared order type.
 		// The guard still matters — a regression would write this string.
@@ -236,9 +213,7 @@ func TestProduceSwap_FinalizeSendsIngestNoLocalOrder(t *testing.T) {
 
 	// Core still receives the manifest-only ingest stamp via the outbox.
 	msgs, err := db.ListPendingOutbox(100)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	stamped := false
 	for _, m := range msgs {
 		if m.MsgType != protocol.TypeOrderIngest {
@@ -265,9 +240,7 @@ func TestProduceSequential_RemovalThenBackfill(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	if result.Order == nil {
 		t.Fatal("expected a complex removal order")
 	}
@@ -290,14 +263,11 @@ func TestProduceSequential_RemovalThenBackfill(t *testing.T) {
 		t.Error("ActiveOrderID should match the removal order")
 	}
 
-	// Swap modes no longer create a local ingest order — the swap's complex
-	// order carries the bin and the manifest is sent fire-and-forget. (The
-	// outbox stamp is covered by
-	// TestProduceSwap_FinalizeSendsIngestNoLocalOrder.)
+	// Swap modes create no local ingest order: the swap's complex order
+	// carries the bin and the manifest goes fire-and-forget (the outbox stamp
+	// is TestProduceSwap_FinalizeSendsIngestNoLocalOrder's).
 	allOrders, err := db.ListOrders()
-	if err != nil {
-		t.Fatalf("list orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orders")
 	for _, o := range allOrders {
 		// Literal, not a constant: "ingest" is no longer a declared order type.
 		// The guard still matters — a regression would write this string.
@@ -314,9 +284,7 @@ func TestProduceSingleRobot_TenStepSwap(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	if result.Order == nil {
 		t.Fatal("expected a complex swap order")
 	}
@@ -343,9 +311,7 @@ func TestProduceTwoRobot_BothOrdersCreated(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	if result.OrderA == nil {
 		t.Fatal("expected OrderA (fetch-and-stage)")
 	}
@@ -408,9 +374,7 @@ func TestProduceFinalize_RejectsConsumeNode(t *testing.T) {
 		PayloadCode:  "WIDGET-A",
 		UOPCapacity:  100,
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	_ = processID
 
 	_, err = eng.RequestProduceSwap(nodeID, 0)
@@ -436,22 +400,16 @@ func TestReleaseStagedOrders_BothStaged(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	markStaged(t, db, result.OrderA.ID)
 	markStaged(t, db, result.OrderB.ID)
 
 	testutil.MustNoErr(t, eng.ReleaseStagedOrders(nodeID, ReleaseDisposition{}), "ReleaseStagedOrders")
 
 	a, err := db.GetOrder(result.OrderA.ID)
-	if err != nil {
-		t.Fatalf("get OrderA: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get OrderA")
 	b, err := db.GetOrder(result.OrderB.ID)
-	if err != nil {
-		t.Fatalf("get OrderB: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get OrderB")
 	if a.Status != orders.StatusInTransit {
 		t.Errorf("OrderA status = %q, want in_transit", a.Status)
 	}
@@ -460,23 +418,16 @@ func TestReleaseStagedOrders_BothStaged(t *testing.T) {
 	}
 }
 
-// TestReleaseStagedOrders_OnlyOneStaged covers the hop A4-i contract
-// (2026-07-23): when Robot B (the lineside robot, StagedOrderID slot) is at
-// staged and Robot A is still in a pre-staged status Core would refuse
-// (acknowledged), a single click releases ONLY the staged leg. Order A is
-// SKIPPED — not force-flipped to in_transit — because release.Releasable is
-// false for acknowledged.
+// TestReleaseStagedOrders_OnlyOneStaged: with Robot B (the lineside robot,
+// StagedOrderID slot) staged and Robot A still in a status Core would refuse
+// (acknowledged), one click releases only the staged leg. Order A is skipped,
+// not flipped to in_transit (release.Releasable is false for acknowledged):
+// it holds a release intent and goes when it reaches staged (Core's
+// OrderStaged wakes its node's intents).
 //
-// The pre-hop contract (2026-04-27 → 2026-07-23) fanned out unconditionally on
-// IsTerminal alone: Order A's release envelope was queued regardless and the
-// Edge row moved to in_transit. But Core refuses a release for anything that is
-// not staged or in_transit ("invalid_state"), so that optimistic flip left Edge
-// and Core diverged with no heal path — the divergence that hid the RELEASE
-// button on the Hopkinsville press-index hang. hop A4-i reverses it: a leg Core
-// would refuse is deferred, not desynced.
-//
-// The deferred Order A holds a release intent and goes when it reaches staged
-// (Core's OrderStaged wakes its node's intents; S5).
+// Scar: the release fanned out on IsTerminal alone and moved Order A to
+// in_transit; Core refused it ("invalid_state"), Edge and Core diverged with no
+// heal path, and the RELEASE button hid on the Hopkinsville press-index hang.
 func TestReleaseStagedOrders_OnlyOneStaged(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -484,9 +435,7 @@ func TestReleaseStagedOrders_OnlyOneStaged(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	// B at staged (lineside robot parked at the wait point). A at
 	// acknowledged — post-dispatch but pre-staged, the state Core refuses with
 	// invalid_state and the pre-hop path force-flipped to in_transit.
@@ -521,9 +470,7 @@ func TestReleaseStagedOrders_RejectsNonTwoRobot(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	markStaged(t, db, result.OrderA.ID)
 	markStaged(t, db, result.OrderB.ID)
 
@@ -569,9 +516,7 @@ func TestReleaseStagedOrders_Idempotent(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	markStaged(t, db, result.OrderA.ID)
 	// B already advanced past staged.
 	testutil.MustNoErr(t, db.UpdateOrderStatus(result.OrderB.ID, string(orders.StatusInTransit)), "force B in_transit")

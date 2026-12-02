@@ -12,18 +12,13 @@ import (
 )
 
 // PreflightResult is the result of a multi-payload preflight call, each list
-// in request order.
-//
-// ── MISSING AND ABSENT ARE TWO QUESTIONS ─────────────────────────────────────
-//
-// Missing is "no bin FREE right now": every bin of the payload may be reserved,
-// claimed, locked or staged for somebody else. That is the changeover preflight's
-// advisory question, and it is congestion — the bins exist and will come free.
-//
-// Absent is "no bin of the payload AT ALL": nothing free, reserved or claimed,
-// wherever it stands, including on a robot. That is the only answer the Edge's
-// dry-source guard may refuse a REQUEST on, because it is the only one with
-// nothing to wait for. A payload in Absent is always in Missing.
+// in request order. Missing is "no bin free right now": the bins may all be
+// reserved, claimed, locked or staged for somebody else, the changeover
+// preflight's advisory question, congestion that comes free. Absent is "no
+// bin of the payload at all", free, reserved or claimed, wherever it stands,
+// a robot included: the one answer the Edge's dry-source guard may refuse a
+// request on, since there is nothing to wait for. A payload in Absent is
+// always in Missing.
 type PreflightResult struct {
 	Missing []string `json:"missing"`
 	Absent  []string `json:"absent"`
@@ -108,20 +103,12 @@ func (s *InventoryService) payloadsWhere(ctx context.Context, placeholders strin
 }
 
 // presentPayloads is the set of the requested payloads with a bin that exists
-// as stock at all — free, reserved, claimed, locked or staged, and wherever it
-// stands, a robot included. Only bins out of service and bins on disabled
-// nodes are left out. Not in it is Absent.
-//
-// NOT a sourcing reader, and it must not become one: it deliberately keeps the
-// claimed, locked, reserved and staged bins the sourcing predicate refuses,
-// because stock that exists is stock a REQUEST can wait for. It shares only the
-// status rule — bins.SourceableStatusSQL, in place of the fourth hand-spelled
-// reject-list, which admitted any off-spec status by default.
-//
-// It drops every "free right now" filter the query above applies, and the
-// synthetic-node one with them: a claimed bin riding to its destination stands
-// on a synthetic carrier node, and that bin is exactly the stock a REQUEST should
-// wait for rather than be refused over.
+// as stock at all (free, reserved, claimed, locked or staged, wherever it
+// stands, a robot's carrier node included); only bins out of service and bins
+// on disabled nodes are left out, and a payload not in it is Absent. It is not
+// a sourcing reader and should not become one: stock that exists is stock a
+// request can wait for. It shares only the status rule
+// (bins.SourceableStatusSQL).
 func (s *InventoryService) presentPayloads(ctx context.Context, placeholders string, args []any) (map[string]bool, error) {
 	present, err := s.payloadsWhere(ctx, placeholders, args, bins.BinPresentSQL)
 	if err != nil {

@@ -17,16 +17,16 @@ import (
 
 // seedChangeoverScenario creates two styles (from/to) with claims on the same
 // core node, sets the from-style as active, and returns all IDs needed for
-// changeover tests. The from-claim intentionally lacks OutboundStaging so that
-// Phase 3 falls back to simple staging (no auto Order B). This lets the manual
-// path tests (Empty → Release) continue working.
+// changeover tests. Both are 2-Robot Swap claims with inbound staging, so START
+// makes the mode's two legs: the new cart's (the task's next material, waiting
+// at IN-STAGING and set down on the line) and the old cart's (its old
+// material). The retired "simple" claim is gone from this seed with the
+// hand-walked ladder that walked it.
 func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, fromStyleID, toStyleID, fromClaimID, toClaimID int64) {
 	t.Helper()
 
 	processID, err := db.CreateProcess("CO-PROC", "changeover test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "CO-NODE",
@@ -35,52 +35,41 @@ func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, from
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 
 	fromStyleID, err = db.CreateStyle("Style-FROM", "from style", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err = db.CreateStyle("Style-TO", "to style", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 
 	// Set from-style as active
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
-	// From-claim: consume node WITHOUT OutboundStaging — prevents Phase 3 auto Order B.
-	// OutboundDestination is kept so the manual EvacuateNode path still works.
 	fromClaimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID:             fromStyleID,
 		CoreNodeName:        "CO-NODE",
 		Role:                "consume",
-		SwapMode:            "simple",
+		SwapMode:            protocol.SwapModeTwoRobot,
 		PayloadCode:         "PART-OLD",
 		UOPCapacity:         100,
 		InboundSource:       "SOURCE-OLD",
+		InboundStaging:      "IN-STAGING",
 		OutboundDestination: "DEST-OLD",
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 
-	// To-claim: consume node with inbound staging (triggers staged delivery path)
 	toClaimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID:        toStyleID,
-		CoreNodeName:   "CO-NODE",
-		Role:           "consume",
-		SwapMode:       "simple",
-		PayloadCode:    "PART-NEW",
-		UOPCapacity:    200,
-		InboundSource:  "SOURCE-NEW",
-		InboundStaging: "IN-STAGING",
+		StyleID:             toStyleID,
+		CoreNodeName:        "CO-NODE",
+		Role:                "consume",
+		SwapMode:            protocol.SwapModeTwoRobot,
+		PayloadCode:         "PART-NEW",
+		UOPCapacity:         200,
+		InboundSource:       "SOURCE-NEW",
+		InboundStaging:      "IN-STAGING",
+		OutboundDestination: "DEST-NEW",
 	})
-	if err != nil {
-		t.Fatalf("upsert to claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert to claim")
 
 	// Ensure runtime exists with from-claim active
 	db.EnsureProcessNodeRuntime(nodeID)
@@ -91,25 +80,23 @@ func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, from
 
 // seedPhase3SwapScenario creates a swap changeover scenario with full staging
 // config on both claims (InboundStaging + OutboundStaging + OutboundDestination).
-// This triggers Phase 3 orders-up-front: the single-robot changeover's one order
+// The claims are 1-Robot Swaps: the single-robot changeover's one order
 // (fetch and park on staging, then the swap with its embedded wait) is created
 // at changeover start.
 func seedPhase3SwapScenario(t *testing.T, db *store.DB) (processID, nodeID, fromStyleID, toStyleID int64) {
 	t.Helper()
-	return seedPhase3SwapScenarioMode(t, db, "simple")
+	return seedPhase3SwapScenarioMode(t, db, protocol.SwapModeSingleRobot)
 }
 
 // seedPhase3SwapScenarioMode is seedPhase3SwapScenario with the claims' swap mode
-// chosen. "simple" falls through to buildSingleRobotChangeoverSwap (one order
-// that parks the new carrier on staging and collects it by relay); two_robot
-// builds the clear-then-fill pair.
+// chosen. single_robot builds one order that parks the new carrier on staging
+// and collects it by relay (swap.singleRobot); two_robot builds
+// the clear-then-fill pair.
 func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMode) (processID, nodeID, fromStyleID, toStyleID int64) {
 	t.Helper()
 
 	processID, err := db.CreateProcess("P3-PROC", "phase3 swap test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "P3-NODE",
@@ -118,25 +105,19 @@ func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMo
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 
 	fromStyleID, err = db.CreateStyle("Style-P3-FROM", "from style with full staging", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err = db.CreateStyle("Style-P3-TO", "to style with full staging", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
-	// From-claim: full staging config — enables Phase 3 swap Order B. A two_robot
-	// claim must also name its own inbound staging.
+	// From-claim: full staging config — enables Phase 3 swap Order B. A 1-Robot
+	// or 2-Robot Swap claim names its own inbound staging.
 	fromInboundStaging := ""
-	if mode == protocol.SwapModeTwoRobot {
+	if mode == protocol.SwapModeTwoRobot || mode == protocol.SwapModeSingleRobot {
 		fromInboundStaging = "IN-STAGING"
 	}
 	fromClaimID, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -151,9 +132,7 @@ func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMo
 		OutboundStaging:     "OUT-STAGING",
 		OutboundDestination: "DEST-OLD",
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 
 	// To-claim: full staging config. OutboundDestination is Required at save
 	// for single_robot and two_robot since flowspec D1/D2 — where the outgoing
@@ -170,9 +149,7 @@ func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMo
 		OutboundStaging:     "OUT-STAGING",
 		OutboundDestination: "DEST-NEW",
 	})
-	if err != nil {
-		t.Fatalf("upsert to claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert to claim")
 
 	db.EnsureProcessNodeRuntime(nodeID)
 	db.SetProcessNodeRuntime(nodeID, &fromClaimID, 50)
@@ -186,14 +163,10 @@ func startChangeover(t *testing.T, eng *Engine, db *store.DB, processID, toStyle
 	t.Helper()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "test changeover")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	tasks, err := db.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list node tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list node tasks")
 	if len(tasks) == 0 {
 		t.Fatal("expected at least one node task")
 	}
@@ -212,11 +185,10 @@ func startChangeover(t *testing.T, eng *Engine, db *store.DB, processID, toStyle
 // landing carries 0). A test whose subject IS the count wants
 // emitOrderCompletedWithBinUOP.
 //
-// CONVERTED with Lane H (H.5): order.delivered binds nothing, so these helpers
-// used to drive the delivered bind and now drive the new door — Core's landing
-// at the node the order's bin came to rest at (transit.bin_landed, written in
-// the arrival's own transaction, so it reaches the Edge first), then the
-// delivered with LandingSent, which only checks.
+// order.delivered binds nothing, so these helpers drive Core's landing at the
+// node the order's bin came to rest at (transit.bin_landed, written in the
+// arrival's own transaction, so it reaches the Edge first), then the delivered
+// with LandingSent, which only checks.
 func emitOrderCompleted(eng *Engine, orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID *int64) {
 	zero := 0
 	emitOrderCompletedWithEnvelopeUOP(eng, orderID, orderUUID, orderType, processNodeID, &zero)
@@ -314,15 +286,11 @@ func TestChangeover_AutoStaging(t *testing.T) {
 
 	// Start changeover — auto-staging should fire
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "auto-stage test")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	// The node task should already be at staging_requested (not swap_required)
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 
 	if task.Situation == "unchanged" {
 		t.Skip("node situation is unchanged, nothing to auto-stage")
@@ -338,14 +306,12 @@ func TestChangeover_AutoStaging(t *testing.T) {
 	}
 }
 
-// getAutoStagedOrder retrieves the staging order that was auto-created by
-// StartProcessChangeover (Phase 2). Returns the order and node task.
+// getAutoStagedOrder retrieves the new cart's order START made (the task's
+// next material). Returns the order and node task.
 func getAutoStagedOrder(t *testing.T, db *store.DB, changeoverID, nodeID int64) (*storeorders.Order, *processes.NodeTask) {
 	t.Helper()
 	task, err := db.GetChangeoverNodeTaskByNode(changeoverID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.State != domain.NodeTaskStagingRequested {
 		t.Fatalf("expected staging_requested from auto-stage, got %s", task.State)
 	}
@@ -353,200 +319,13 @@ func getAutoStagedOrder(t *testing.T, db *store.DB, changeoverID, nodeID int64) 
 		t.Fatal("expected staging order from auto-stage")
 	}
 	order, err := db.GetOrder(*task.NextMaterialOrderID)
-	if err != nil {
-		t.Fatalf("get auto-staged order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get auto-staged order")
 	return order, task
 }
 
-// TestChangeover_StagingCompletion verifies that when a staging order completes,
-// the node task state advances from staging_requested to staged.
-func TestChangeover_StagingCompletion(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-
-	// Auto-staging already created the order (Phase 2)
-	order, _ := getAutoStagedOrder(t, db, changeover.ID, nodeID)
-
-	// Simulate the staging order completing (delivered to InboundStaging)
-	markOrderTerminal(db, order.ID)
-	emitOrderCompleted(eng, order.ID, order.UUID, order.OrderType, &nodeID)
-
-	// Verify state advanced to staged
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskStaged {
-		t.Errorf("expected staged, got %s", task.State)
-	}
-}
-
-// TestChangeover_EmptyCompletion verifies that when an empty/clear order
-// completes, the node task state advances from empty_requested to line_cleared.
-func TestChangeover_EmptyCompletion(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-
-	// Complete the auto-staged order
-	stageOrder, _ := getAutoStagedOrder(t, db, changeover.ID, nodeID)
-	markOrderTerminal(db, stageOrder.ID)
-	emitOrderCompleted(eng, stageOrder.ID, stageOrder.UUID, stageOrder.OrderType, &nodeID)
-
-	// Verify staged
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskStaged {
-		t.Fatalf("expected staged, got %s", task.State)
-	}
-
-	// Empty the node — creates move order for old material
-	emptyOrder, err := eng.EvacuateNode(processID, nodeID, 0)
-	if err != nil {
-		t.Fatalf("empty: %v", err)
-	}
-
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskEmptyRequested {
-		t.Fatalf("expected empty_requested, got %s", task.State)
-	}
-
-	// Complete the empty order
-	markOrderTerminal(db, emptyOrder.ID)
-	emitOrderCompleted(eng, emptyOrder.ID, emptyOrder.UUID, emptyOrder.OrderType, &nodeID)
-
-	// Verify line_cleared
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskLineCleared {
-		t.Errorf("expected line_cleared, got %s", task.State)
-	}
-}
-
-// TestChangeover_ReleaseCompletion verifies that when a release order completes,
-// the node task state advances to released and the CATID monitor is poked.
-func TestChangeover_ReleaseCompletion(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-
-	// Complete auto-staged order
-	stageOrder, _ := getAutoStagedOrder(t, db, changeover.ID, nodeID)
-	markOrderTerminal(db, stageOrder.ID)
-	emitOrderCompleted(eng, stageOrder.ID, stageOrder.UUID, stageOrder.OrderType, &nodeID)
-
-	// Empty
-	emptyOrder, err := eng.EvacuateNode(processID, nodeID, 0)
-	if err != nil {
-		t.Fatalf("empty: %v", err)
-	}
-	markOrderTerminal(db, emptyOrder.ID)
-	emitOrderCompleted(eng, emptyOrder.ID, emptyOrder.UUID, emptyOrder.OrderType, &nodeID)
-
-	// Release
-	releaseOrder, err := eng.DeliverNewMaterialForChangeover(processID, nodeID)
-	if err != nil {
-		t.Fatalf("release: %v", err)
-	}
-
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskReleaseRequested {
-		t.Fatalf("expected release_requested, got %s", task.State)
-	}
-
-	// Complete the release order
-	markOrderTerminal(db, releaseOrder.ID)
-	emitOrderCompleted(eng, releaseOrder.ID, releaseOrder.UUID, releaseOrder.OrderType, &nodeID)
-
-	// Verify released
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskReleased {
-		t.Errorf("expected released, got %s", task.State)
-	}
-}
-
-// TestChangeover_FullLifecycle tests the complete changeover flow with auto-staging:
-// start (auto-stages) → empty → release → switch → cutover → complete.
-func TestChangeover_FullLifecycle(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	// Start changeover — auto-staging fires automatically (Phase 2)
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-
-	process, _ := db.GetProcess(processID)
-	if process.TargetStyleID == nil {
-		t.Fatal("target style pointer should be set while a changeover is active")
-	}
-
-	// Auto-staging already created the order — find it from the node task
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskStagingRequested {
-		t.Fatalf("expected staging_requested from auto-stage, got %s", task.State)
-	}
-	if task.NextMaterialOrderID == nil {
-		t.Fatal("expected staging order from auto-stage")
-	}
-	stageOrder, _ := db.GetOrder(*task.NextMaterialOrderID)
-	markOrderTerminal(db, stageOrder.ID)
-	emitOrderCompleted(eng, stageOrder.ID, stageOrder.UUID, stageOrder.OrderType, &nodeID)
-
-	// Empty
-	emptyOrder, err := eng.EvacuateNode(processID, nodeID, 0)
-	if err != nil {
-		t.Fatalf("empty: %v", err)
-	}
-	markOrderTerminal(db, emptyOrder.ID)
-	emitOrderCompleted(eng, emptyOrder.ID, emptyOrder.UUID, emptyOrder.OrderType, &nodeID)
-
-	// Release
-	releaseOrder, err := eng.DeliverNewMaterialForChangeover(processID, nodeID)
-	if err != nil {
-		t.Fatalf("release: %v", err)
-	}
-	markOrderTerminal(db, releaseOrder.ID)
-	emitOrderCompleted(eng, releaseOrder.ID, releaseOrder.UUID, releaseOrder.OrderType, &nodeID)
-
-	// Switch
-	testutil.MustNoErr(t, eng.SwitchNodeToTarget(processID, nodeID), "switch")
-
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskSwitched {
-		t.Fatalf("expected switched, got %s", task.State)
-	}
-
-	// Complete the cutover through the door (sets active_style_id)
-	testutil.MustNoErr(t, eng.CompleteProcessProductionCutover(processID), "cutover")
-
-	// Verify changeover completed
-	co, err := db.GetActiveProcessChangeover(processID)
-	if err == nil && co != nil && co.State != domain.ChangeoverCompleted {
-		t.Errorf("expected changeover completed, got state=%s", co.State)
-	}
-
-	process, _ = db.GetProcess(processID)
-	if process.TargetStyleID != nil {
-		t.Errorf("target style should be cleared after cutover, got %v", *process.TargetStyleID)
-	}
-	if process.ActiveStyleID == nil || *process.ActiveStyleID != toStyleID {
-		t.Errorf("expected active style to be %d (to-style)", toStyleID)
-	}
-}
-
 // TestChangeover_OrderFailure verifies that an order failure marks the node
-// task as error, and a retry after failure succeeds.
+// task as error, for Retry or Skip (TestChangeoverFlow_RetryPlansTheNodeAsStartDoes
+// is the Retry).
 func TestChangeover_OrderFailure(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -568,22 +347,6 @@ func TestChangeover_OrderFailure(t *testing.T) {
 	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	if task.State != domain.NodeTaskError {
 		t.Fatalf("expected error, got %s", task.State)
-	}
-
-	// Retry staging — should succeed because the failed order is terminal
-	retryOrder, err := eng.StageNodeChangeoverMaterial(processID, nodeID)
-	if err != nil {
-		t.Fatalf("retry stage: %v", err)
-	}
-
-	// Complete the retry order
-	markOrderTerminal(db, retryOrder.ID)
-	emitOrderCompleted(eng, retryOrder.ID, retryOrder.UUID, retryOrder.OrderType, &nodeID)
-
-	// Verify recovered to staged
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskStaged {
-		t.Errorf("expected staged after retry, got %s", task.State)
 	}
 }
 
@@ -642,9 +405,7 @@ func seedAddNodeScenario(t *testing.T, db *store.DB) (processID, addNodeID, from
 	t.Helper()
 
 	processID, err := db.CreateProcess("ADD-PROC", "add node test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	addNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "ADD-NODE",
@@ -653,18 +414,12 @@ func seedAddNodeScenario(t *testing.T, db *store.DB) (processID, addNodeID, from
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 
 	fromStyleID, err = db.CreateStyle("Style-Empty", "no claims", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err = db.CreateStyle("Style-WithNode", "uses ADD-NODE", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
@@ -680,9 +435,7 @@ func seedAddNodeScenario(t *testing.T, db *store.DB) (processID, addNodeID, from
 		InboundSource:  "SOURCE-ADD",
 		InboundStaging: "STAGING-ADD",
 	})
-	if err != nil {
-		t.Fatalf("upsert to claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert to claim")
 
 	db.EnsureProcessNodeRuntime(addNodeID)
 
@@ -693,9 +446,8 @@ func seedAddNodeScenario(t *testing.T, db *store.DB) (processID, addNodeID, from
 // flow for a single robot: StartProcessChangeover creates ONE order, which
 // fetches the new carrier, parks it on inbound staging, waits, swaps, and
 // collects the parked carrier by relay. Its completion → "released" (skips the
-// manual empty → line_cleared → release path entirely). Until 2026-10-16 this
-// was two orders, a stage order and a swap order collecting by a part-naming
-// pickup that Core could satisfy with a stray bin on staging.
+// manual empty → line_cleared → release path entirely), so no part-naming
+// pickup can be satisfied by a stray bin on staging.
 func TestChangeover_Phase3SwapLifecycle(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -704,14 +456,10 @@ func TestChangeover_Phase3SwapLifecycle(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "phase3 swap")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.Situation != "swap" {
 		t.Fatalf("expected situation=swap, got %s", task.Situation)
 	}
@@ -756,9 +504,7 @@ func TestChangeover_Phase3SwapLifecycle(t *testing.T) {
 		t.Fatalf("after the order: expected released, got %s", task.State)
 	}
 	runtime, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if runtime.ActiveClaimID == nil {
 		t.Fatal("expected active claim to be set after release")
 	}
@@ -780,9 +526,7 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 	// swap scenario but override the situation to "evacuate" by having the same
 	// payload code (same material, different capacity triggers evacuate).
 	processID, err := db.CreateProcess("P3E-PROC", "phase3 evacuate test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "P3E-NODE",
@@ -791,18 +535,12 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 
 	fromStyleID, err := db.CreateStyle("Style-P3E-FROM", "evacuate from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := db.CreateStyle("Style-P3E-TO", "evacuate to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
@@ -811,35 +549,34 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 		StyleID:             fromStyleID,
 		CoreNodeName:        "P3E-NODE",
 		Role:                "consume",
-		SwapMode:            "simple",
+		SwapMode:            protocol.SwapModeSingleRobot,
 		PayloadCode:         "PART-SAME",
 		UOPCapacity:         100,
 		InboundSource:       "SOURCE-OLD",
+		InboundStaging:      "IN-STAGING",
 		OutboundStaging:     "OUT-STAGING",
 		OutboundDestination: "DEST-OLD",
 		// The OUTGOING claim carries the marks: the bins in the way of the tool
 		// change are the ones this setup put on the node.
 		ChangeoverEvacNodes: toolChangeMarks(true, "P3E-NODE"),
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 
 	// To-claim: same payload code, and the outgoing evacuate flag above is
 	// what resolves this to SituationEvacuate.
 	_, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID:        toStyleID,
-		CoreNodeName:   "P3E-NODE",
-		Role:           "consume",
-		SwapMode:       "simple",
-		PayloadCode:    "PART-SAME",
-		UOPCapacity:    200,
-		InboundSource:  "SOURCE-NEW",
-		InboundStaging: "IN-STAGING",
+		StyleID:             toStyleID,
+		CoreNodeName:        "P3E-NODE",
+		Role:                "consume",
+		SwapMode:            protocol.SwapModeSingleRobot,
+		PayloadCode:         "PART-SAME",
+		UOPCapacity:         200,
+		InboundSource:       "SOURCE-NEW",
+		InboundStaging:      "IN-STAGING",
+		OutboundStaging:     "OUT-STAGING",
+		OutboundDestination: "DEST-NEW",
 	})
-	if err != nil {
-		t.Fatalf("upsert to claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert to claim")
 
 	db.EnsureProcessNodeRuntime(nodeID)
 	db.SetProcessNodeRuntime(nodeID, &fromClaimID, 50)
@@ -849,14 +586,10 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 
 	// Start changeover
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "phase3 evacuate")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.Situation != "evacuate" {
 		t.Fatalf("expected situation=evacuate, got %s", task.Situation)
 	}
@@ -891,36 +624,10 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 	}
 }
 
-// TestChangeover_Phase3FallbackToManual verifies that when a swap node is
-// missing outbound staging config, Phase 3 falls back to simple staging
-// (no Order B created), preserving the manual empty → release path.
-func TestChangeover_Phase3FallbackToManual(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.Situation != "swap" {
-		t.Fatalf("expected situation=swap, got %s", task.Situation)
-	}
-
-	// Should have Order A (staging) but NOT Order B (no outbound staging config)
-	if task.NextMaterialOrderID == nil {
-		t.Fatal("expected staging order (fallback)")
-	}
-	if task.OldMaterialReleaseOrderID != nil {
-		t.Error("expected NO Order B when outbound staging is missing (manual fallback)")
-	}
-}
-
 // TestChangeover_SituationAdd verifies that auto-staging works for SituationAdd
 // nodes — where the to-style uses a node that the from-style doesn't. The node
-// has no active claim from the old style, but StageNodeChangeoverMaterial should
-// still succeed by looking up the to-claim from the changeover's target style.
+// has no active claim from the old style; START plans its delivery from the
+// to-claim of the changeover's target style.
 func TestChangeover_SituationAdd(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -929,15 +636,11 @@ func TestChangeover_SituationAdd(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "add node test")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	// Find the node task for ADD-NODE
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, addNodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 
 	if task.Situation != "add" {
 		t.Fatalf("expected situation=add, got %s", task.Situation)
@@ -966,9 +669,7 @@ func TestChangeover_OrderBBeforeOrderA(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "order-b-first")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	orderB, _ := db.GetOrder(*task.OldMaterialReleaseOrderID)
@@ -991,9 +692,8 @@ func TestChangeover_OrderBBeforeOrderA(t *testing.T) {
 		t.Logf("Order B before Order A: state=%s (expected released — swap order IS the delivery)", task.State)
 	}
 
-	// Runtime active_claim_id and cache no longer flip at Order B
-	// confirm under the new contract. The state-machine assertion
-	// above (task.State == "released") is the surviving check.
+	// Runtime active_claim_id and cache do not flip at Order B confirm; the
+	// state-machine assertion above (task.State == "released") is the check.
 	_ = toStyleID
 }
 
@@ -1008,32 +708,22 @@ func TestChangeover_PressIndex_CoreUnavailable_RefusesStart(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, err := db.CreateProcess("PI-NOCORE", "press-index core down", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "PI-NODE", Code: "PI", Name: "Press Front", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 	pairedNodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "PI-NODE-B", Code: "PIB", Name: "Press Back", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create paired process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create paired process node")
 	_ = nodeID
 	_ = pairedNodeID
 
 	fromStyleID, err := db.CreateStyle("PI-FROM", "from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := db.CreateStyle("PI-TO", "to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	if _, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -1065,6 +755,10 @@ func TestChangeover_PressIndex_CoreUnavailable_RefusesStart(t *testing.T) {
 	if !strings.Contains(err.Error(), "PI-NODE") {
 		t.Errorf("err = %q, want substring naming the node %q", err.Error(), "PI-NODE")
 	}
+	// The swap type in the chip's word, not the line's machine.
+	if want := "cannot determine bin types for an Index Swap changeover at PI-NODE"; !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %q, want substring %q", err.Error(), want)
+	}
 }
 
 // Sequential EVAC OrderB delivers to PairedCoreNode (each robot handles
@@ -1077,47 +771,33 @@ func TestSequentialEvacuate_OrderBCompletion_ResetsPairedRuntime(t *testing.T) {
 	db := testEngineDB(t)
 
 	processID, err := db.CreateProcess("SEQ-EV-PROC", "sequential evac", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	primaryID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "SEQ-A", Code: "SQA", Name: "Seq Position A", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create primary node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create primary node")
 	pairedID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "SEQ-B", Code: "SQB", Name: "Seq Position B", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create paired node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create paired node")
 
 	fromStyleID, err := db.CreateStyle("SEQ-FROM", "from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := db.CreateStyle("SEQ-TO", "to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	// Same payload and a tool-change mark so the diff resolves to
 	// SituationEvacuate (not Swap), exercising the tool change's one leg on a
-	// sequential position.
-	// Sequential is direct-trip; staging fields intentionally omitted
-	// so this test also pins that the planner doesn't divert sequential
-	// claims into the staging-fallback path.
+	// sequential position. Staging fields are omitted, so this also pins that
+	// the planner does not divert sequential claims into the staging fallback.
 	fcID, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: fromStyleID, CoreNodeName: "SEQ-A", Role: "consume", SwapMode: "sequential",
 		PayloadCode: "PART-SAME", UOPCapacity: 100, InboundSource: "MARKET", OutboundDestination: "DEST",
 		// The outgoing claim marks its line for a tool change.
 		PairedCoreNode: "SEQ-B", ChangeoverEvacNodes: toolChangeMarks(true, "SEQ-A"),
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 	if _, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "SEQ-A", Role: "consume", SwapMode: "sequential",
 		PayloadCode: "PART-SAME", UOPCapacity: 250, InboundSource: "MARKET", OutboundDestination: "DEST",
@@ -1138,21 +818,14 @@ func TestSequentialEvacuate_OrderBCompletion_ResetsPairedRuntime(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "seq evac paired runtime")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, primaryID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.Situation != "evacuate" {
 		t.Fatalf("expected evacuate, got %s", task.Situation)
 	}
-	// PER-NODE (2026-08-28): this asserted BOTH order slots, because sequential
-	// evacuate used to return both positions' step lists from one diff — SEQ-A's
-	// task carried SEQ-B's order too. Each position now owns its own task and
-	// its own order, and only SEQ-A's claim is seeded here, so this task has
-	// exactly one. SEQ-B's order lives on SEQ-B's task when SEQ-B is claimed.
+	// Each position owns its own task and order, and only SEQ-A's claim is
+	// seeded here, so this task has exactly one.
 	if task.NextMaterialOrderID == nil {
 		t.Fatal("sequential evacuate must populate this position's order slot")
 	}
@@ -1162,37 +835,31 @@ func TestSequentialEvacuate_OrderBCompletion_ResetsPairedRuntime(t *testing.T) {
 			"then raced for the same bins.", *task.OldMaterialReleaseOrderID)
 	}
 
-	// Complete this position's order. Under the new contract, runtime cache no
-	// longer flips at confirm — only at delivered (active_bin_id /
-	// active_bin_epoch / remaining_uop_cached) and at release-click.
+	// Complete this position's order. The runtime cache flips at delivered
+	// (active_bin_id / active_bin_epoch / remaining_uop_cached) and at the
+	// release click, not at confirm.
 	orderA, _ := db.GetOrder(*task.NextMaterialOrderID)
 	markOrderTerminal(db, orderA.ID)
 	emitOrderCompleted(eng, orderA.ID, orderA.UUID, orderA.OrderType, &primaryID)
 
-	// State-machine assertion: paired-position behavior previously asserted
-	// here came from resetSequentialEvacOrderBRuntime which is gone. The
-	// surviving check is that the changeover task transitioned correctly.
+	// The check here is that the changeover task transitioned.
 	_ = toStyleID
 	_ = pairedID
 }
 
-// TestStartChangeover_RefusesWhileNodeHasOrderInFlight pins the replacement for
-// the old AbortNodeOrders sweep. A changeover must NOT start while LIVE
-// CHOREOGRAPHY is running at a participating node, and the refusal must name the
-// node and the order so the operator knows what to wait for.
-//
-// The sweep this replaced cancelled those orders instead. On a press-index swap
-// they are frequently carrying the empty carriers the changeover's own index
-// legs need to pick up, so cancelling them mid-delivery deadlocks the changeover
-// (HK 2026-07-28: the sweep MISSED orders 1249/1251 and that near-miss is the
-// only reason the swap recovered).
-//
-// The order is driven to in_transit deliberately. This test used to leave it at
-// the CreateOrder default of `pending` and still expect a refusal, because the
-// gate keyed on !IsTerminal — which is eleven statuses, nine of them not a
-// carrier doing anything. The gate now keys on protocol.BlocksChangeoverStart,
-// so the blocking case has to be a genuinely blocking status; the pending case
+// TestStartChangeover_RefusesWhileNodeHasOrderInFlight: a changeover does not
+// start while live choreography is running at a participating node, and the
+// refusal names the node and the order so the operator knows what to wait for.
+// The order is cancelled by nobody: on a press-index swap such orders often
+// carry the empty carriers the changeover's own index legs pick up. The order is
+// driven to in_transit, a status protocol.BlocksChangeoverStart blocks; pending
 // is asserted below as the opposite.
+//
+// Scar: START once cancelled every live order at the changing nodes. At
+// Hopkinsville two steady-state swaps were carrying the carriers the
+// changeover's index legs lifted a second after they landed; the sweep missed
+// them only because they delivered to the press's positions, and cancelling
+// them would have left the index legs waiting for good. START refuses instead.
 func TestStartChangeover_RefusesWhileNodeHasOrderInFlight(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -1216,8 +883,8 @@ func TestStartChangeover_RefusesWhileNodeHasOrderInFlight(t *testing.T) {
 		t.Errorf("refusal = %q, want it to name order %d", err, orderID)
 	}
 
-	// The in-flight order must still be alive — the whole point is that we no
-	// longer cancel the operator's work to clear the way.
+	// The in-flight order is still alive: nothing cancels the operator's work
+	// to clear the way.
 	order, gerr := db.GetOrder(orderID)
 	testutil.MustNoErr(t, gerr, "reload in-flight order")
 	if orders.IsTerminal(order.Status) {
@@ -1242,17 +909,15 @@ func TestStartChangeover_RefusesWhileNodeHasOrderInFlight(t *testing.T) {
 	}
 }
 
-// TestStartChangeover_PassesNonBlockingStatuses is the other half of the gate's
-// decision, and it is the half the floor was hitting. None of these is a carrier
-// in motion: pending and queued have no bin assigned, delivered has already
-// landed and is waiting on a clerical confirm, and acknowledged/submitted are
-// Edge-lifecycle words the fleet never emits.
+// TestStartChangeover_PassesNonBlockingStatuses: none of these is a carrier in
+// motion: pending and queued have no bin assigned, delivered has landed and waits
+// on a clerical confirm, and acknowledged/submitted are Edge-lifecycle words the
+// fleet never emits. Each status is named rather than looped anonymously because
+// acknowledged has no reaper: Core cancels no order on a timer, no reconciler or
+// ticker moves it, and this HMI has no operator order cancel.
 //
-// acknowledged carries the sharpest consequence and is why this test names each
-// status rather than looping anonymously: NOTHING reaps it — Core cancels no
-// order on a timer, no Core reconciler or Edge ticker moves it,
-// and this HMI has no operator order cancel. Blocking on it locked the operator
-// out of changeover until somebody restarted Edge.
+// Scar: blocking on acknowledged locked the operator out of changeover until
+// somebody restarted Edge.
 func TestStartChangeover_PassesNonBlockingStatuses(t *testing.T) {
 	t.Parallel()
 	for _, status := range []protocol.Status{
@@ -1279,13 +944,11 @@ func TestStartChangeover_PassesNonBlockingStatuses(t *testing.T) {
 					"nothing is moving, so this must not block", status, err)
 			}
 
-			// Not blocking and not cancelled are different properties, and the
-			// split is protocol.ChangeoverStartActionFor — NOT IsPreDispatch,
-			// which is what this test used to assert and what let SNF2 happen.
-			// Everything with no carrier is cancelled, and that now includes
-			// submitted and acknowledged. Only `delivered` survives: the bin is
-			// physically there and all that is outstanding is the operator's
-			// count, which the changeover has no business discarding.
+			// Not blocking and not cancelled are different properties, split by
+			// protocol.ChangeoverStartActionFor, not IsPreDispatch. Everything with no
+			// carrier is cancelled, submitted and acknowledged included; `delivered`
+			// survives, because the bin is there and the operator's count is all that
+			// is outstanding.
 			order, gerr := db.GetOrder(orderID)
 			testutil.MustNoErr(t, gerr, "reload order")
 			if protocol.ChangeoverStartActionFor(status) == protocol.ChangeoverStartCancel {
@@ -1305,12 +968,12 @@ func TestStartChangeover_PassesNonBlockingStatuses(t *testing.T) {
 	}
 }
 
-// TestStart_AStagedSwapOfTheReplacedPartSaysCancel — decision 49. START at a
-// position whose part changes, with a swap staged there: a swap of the part
-// the changeover replaces (the sweep's, before the new part was confirmed) is
-// refused with "Cancel it, then start the changeover" — released, it would
-// land the outgoing part for the changeover's own leg to take away again; one
-// of the incoming part keeps "Release the wait".
+// TestStart_AStagedSwapOfTheReplacedPartSaysCancel: START at a position whose
+// part changes, with a swap staged there: a swap of the part the changeover
+// replaces (the sweep's, before the new part was confirmed) is refused with
+// "Cancel it, then start the changeover" — released, it would land the outgoing
+// part for the changeover's own leg to take away again; one of the incoming
+// part keeps "Release the wait".
 func TestStart_AStagedSwapOfTheReplacedPartSaysCancel(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
@@ -1336,11 +999,9 @@ func TestStart_AStagedSwapOfTheReplacedPartSaysCancel(t *testing.T) {
 	}
 }
 
-// TestChangeoverBlockerNeverSaysInFlightAboutAQueuedOrder is the §6 hygiene
-// assertion. The old string was "%s has order %d in flight (%s)", so a queued
-// order rendered as "has order 4471 in flight (queued)" — a sentence
-// contradicting its own parenthesis. Only statuses that genuinely block reach
-// the formatter now, and each names its own remedy.
+// TestChangeoverBlockerNeverSaysInFlightAboutAQueuedOrder: only statuses that
+// block reach the formatter, and each names its own remedy, so no blocker reads
+// "has order N in flight (queued)", a sentence contradicting its parenthesis.
 func TestChangeoverBlockerNeverSaysInFlightAboutAQueuedOrder(t *testing.T) {
 	t.Parallel()
 	for _, s := range protocol.AllStatuses() {
@@ -1390,21 +1051,15 @@ func seedSequentialScenarioRaw(t *testing.T, db *store.DB, evacuate bool) (
 	t.Helper()
 
 	processID, err := db.CreateProcess("SEQ-CUT-PROC", "sequential cutover", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	activeNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "SEQ-A", Code: "SCA", Name: "Seq A", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create active node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create active node")
 	parkedNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "SEQ-B", Code: "SCB", Name: "Seq B", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create parked node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create parked node")
 	// The line is pulling from SEQ-A, so SEQ-B is the parked side and SEQ-A is
 	// the one whose order holds for the cutover click.
 	db.EnsureProcessNodeRuntime(activeNodeID)
@@ -1413,13 +1068,9 @@ func seedSequentialScenarioRaw(t *testing.T, db *store.DB, evacuate bool) (
 	testutil.MustNoErr(t, db.SetActivePull(parkedNodeID, false), "no active pull on SEQ-B")
 
 	fromStyleID, err := db.CreateStyle("SEQ-CUT-FROM", "from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := db.CreateStyle("SEQ-CUT-TO", "to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	// Both positions claimed in BOTH styles — the A/B steady state, and what
@@ -1457,9 +1108,7 @@ func seedSequentialScenarioRaw(t *testing.T, db *store.DB, evacuate bool) (
 	eng = testEngine(t, db)
 	eng.wireEventHandlers()
 	co, err = eng.StartProcessChangeover(processID, toStyleID, "test", "seq cutover")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	return eng, processID, activeNodeID, parkedNodeID, co
 }
 
@@ -1491,11 +1140,11 @@ func createHeldLeg(t *testing.T, eng *Engine, co *processes.Changeover, nodeID i
 // ── THE RELEASE GUARD: ONE PRESS MOVES THE LINE TO THE PARTNER ─────────────
 //
 // A RELEASE aimed at the feeding position moves the line to the partner and
-// releases this side (owner, 2026-09-30). A partner with no bin yet takes the
-// line anyway, and its count is held until its bin binds. The one refusal
-// left is a partner that is not ready and still has a carrier bound: the held
-// count would land on that outgoing carrier. A sweep declines and names the
-// node. The release matrix pins the same rule (release_pins_test.go, L3).
+// releases this side. A partner with no bin yet takes the line anyway, and its
+// count is held until its bin binds. The one refusal left is a partner that is
+// not ready and still has a carrier bound: the held count would land on that
+// outgoing carrier. A sweep declines and names the node. The release matrix
+// pins the same rule (release_pins_test.go, L3).
 
 // TestReleaseGuard_OnePressMovesTheLineOntoAPartnerWithNoBin is the per-node
 // door with a partner whose new carrier has not arrived and no bin bound: the
@@ -1550,20 +1199,17 @@ func TestReleaseGuard_APartnerStillHoldingItsOutgoingCarrierRefuses(t *testing.T
 	}
 }
 
-// TestReleaseGuard_TheTrunkDeclinesOnAnUnreadPullState is the two doors giving
-// the same answer to the same physical question.
+// TestReleaseGuard_TheTrunkDeclinesOnAnUnreadPullState: the scoped door and the
+// trunk (/orders/{id}/release, the door the sim's auto-operator and a real
+// operator both drive) give the same answer to the same physical question: an
+// unreadable pull state declines, and says why. Failing closed costs one extra
+// click on a flaky read; failing open would make "may a robot strip this
+// position" depend on which button was pressed. The unread state is the runtime
+// row missing under a sequential paired claim, which is how a partly applied
+// config or a hand-edited row looks from here.
 //
-// The scoped door declines on an unreadable pull state and says why. The trunk
-// — /orders/{id}/release, the door the sim's auto-operator and a real operator
-// both drive — asked `pErr == nil && pulling`, so a runtime row that could not
-// be read sent the robot. Failing closed costs one extra click on a flaky read;
-// failing open means the answer to "may a robot strip this position" depends on
-// which button was pressed, in a file whose own banner says "policy there,
-// physics here".
-//
-// The unread state is manufactured the way the plant produces it — the runtime
-// row missing under a sequential paired claim — because that is what a partially
-// applied config or a hand-edited row looks like from here.
+// Scar: the trunk asked `pErr == nil && pulling`, so a row that could not be read
+// sent the robot.
 func TestReleaseGuard_TheTrunkDeclinesOnAnUnreadPullState(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -1604,9 +1250,7 @@ func TestReleaseGuard_SweepDeclinesAndNamesTheNode(t *testing.T) {
 	}
 
 	res, err := eng.ReleaseChangeoverWait(processID, ReleaseDisposition{CalledBy: "supervisor"})
-	if err != nil {
-		t.Fatalf("the sweep errored; declining one node must not fail it for the others: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the sweep errored; declining one node must not fail it for the others")
 	if got := orderStatusOf(t, db, activeOrder); got != string(orders.StatusStaged) {
 		t.Errorf("the sweep released the position the line is pulling from (status %q)", got)
 	}
@@ -1681,13 +1325,11 @@ func activePullOf(t *testing.T, db *store.DB, nodeID int64) bool {
 
 // ── THE READINESS GUARD: DO NOT PUT THE LINE ONTO A POSITION THAT CANNOT FEED IT ──
 //
-// The release of a sequential position is what moves the line onto its
-// partner (owner ruling 2026-09-27, fact-owners Lane G), so the release trunk
-// asks flipTargetReady of the PARTNER before it lets the click through. Every
-// arm is answered from state this Edge already owns — it holds no bin table,
-// and needs none, because the same steady-state invariant the reuse-skip leans
-// on carries the knowledge: a produce press's parked side holds an empty of
-// the running style's carrier.
+// The release of a sequential position moves the line onto its partner, so the
+// release trunk asks flipTargetReady of the partner before it lets the click
+// through. Every arm is answered from state this Edge owns: a produce press's
+// parked side holds an empty of the running style's carrier, the steady-state
+// invariant the reuse-skip leans on.
 //
 //	SKIPPED       the reuse shortcut turned this side Unchanged, which happens
 //	              only when the catalog says both styles ride the same carrier.
@@ -1695,9 +1337,7 @@ func activePullOf(t *testing.T, db *store.DB, nodeID int64) bool {
 //	              its robot deliver.
 //	STEADY STATE  no changeover; a bin is present.
 //
-// These drove Engine.FlipABNode until it was deleted (no production caller
-// after Lane G). They now ask flipTargetReady directly for each arm's answer,
-// and drive the release trunk where the test is about the line moving.
+// The tests ask flipTargetReady for each arm's answer.
 
 // readinessOf is flipTargetReady for one node id.
 func readinessOf(t *testing.T, eng *Engine, db *store.DB, nodeID int64) string {
@@ -1739,9 +1379,7 @@ func TestFlipGuard_SkippedSideIsReadyImmediately(t *testing.T) {
 			"same carrier, so the empty already standing there IS the one the new style wants — "+
 			"there is nothing to deliver and nothing to wait for.", why)
 	}
-	if err := releaseActiveSide(t, eng, db, activeOrder); err != nil {
-		t.Fatalf("release of the active side was refused with a ready partner: %v", err)
-	}
+	testutil.MustNoErr(t, releaseActiveSide(t, eng, db, activeOrder), "release of the active side was refused with a ready partner")
 	if !activePullOf(t, db, parkedNodeID) || activePullOf(t, db, activeNodeID) {
 		t.Error("the release went through but did not move the line onto the skipped side")
 	}
@@ -1767,9 +1405,9 @@ func TestFlipGuard_NamesTheOrderUntilTheTargetDelivers(t *testing.T) {
 				"order that fixes it", why, want)
 		}
 	}
-	// The reason is what the line waits on, not a refusal (owner,
-	// 2026-09-30): SEQ-B has no bin bound, so the release moves the line onto
-	// it and its count is held until its new carrier binds.
+	// The reason is what the line waits on, not a refusal: SEQ-B has no bin
+	// bound, so the release moves the line onto it and its count is held until
+	// its new carrier binds.
 	if err := releaseActiveSide(t, eng, db, activeOrder); err != nil {
 		t.Fatalf("release with a partner whose carrier has not arrived = %v, want the line moved and "+
 			"the count held", err)
@@ -1788,23 +1426,16 @@ func TestFlipGuard_NamesTheOrderUntilTheTargetDelivers(t *testing.T) {
 	}
 }
 
-// TestFlipGuard_AFailedOrCancelledOrderIsNotADelivery is arm (b)'s honest
-// predicate, and PRODUCE is where it matters because produce has nothing else.
+// TestFlipGuard_AFailedOrCancelledOrderIsNotADelivery: arm (b) reads a
+// delivery, not terminal. failed, cancelled and skipped are terminal too and
+// mean no carrier arrived, so the line is not let onto a position still holding
+// the old one, and the sentence says to order another carrier, not to wait.
+// Produce is where it matters: consume's extra conjuncts (material present, of
+// the incoming style) catch it anyway, and produce has no second question.
 //
-// The arm read `!IsTerminal(order.Status)` — "the order is still running, so
-// wait". Terminal is not delivered: `failed`, `cancelled` and `skipped` are
-// terminal too, and each of them means the OPPOSITE of what the guard concluded.
-// The changeover order for this side ended without a carrier arriving, and the
-// line was permitted onto a position still holding the old one — the exact
-// failure the guard exists to prevent, with the warning switched off.
-//
-// Consume's extra conjuncts (material present, and of the incoming style) catch
-// it by accident. Produce has no second question, so on a produce press this was
-// silent.
-//
-// The sentence has to differ too. "has not delivered (failed)" reads as "wait a
-// bit longer" and there is nothing to wait for: the order is over, and what the
-// operator must do is order another carrier, not stand and watch.
+// Scar: the arm read `!IsTerminal(order.Status)`, so a failed changeover order
+// let the line onto the old carrier with the warning off, silently on a
+// produce press.
 func TestFlipGuard_AFailedOrCancelledOrderIsNotADelivery(t *testing.T) {
 	t.Parallel()
 
@@ -1947,6 +1578,28 @@ func TestSequentialReuseSkip_DifferentCarrierSwapsBothSides(t *testing.T) {
 		if d.Situation != SituationSwap {
 			t.Errorf("position %s was skipped on a CARRIER CHANGE (%q) — the resident empty is the "+
 				"wrong shape for the incoming style", d.CoreNodeName, d.Situation)
+		}
+	}
+}
+
+// TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide: the empty standing on
+// a produce pair's parked side is the one the entering style wants only when
+// the entering style also produces there. Entering to consume, it wants a full
+// of its part: the side is swapped, or the line moves onto an empty at the
+// release. The predicate reads both sides' roles, as every other "the bin
+// stays" rule does.
+func TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide(t *testing.T) {
+	t.Parallel()
+	sameCarrier := map[string]string{"PART-FROM": "STANDARD-SM", "PART-TO": "STANDARD-SM"}
+	diffs := seqReuseDiffs(protocol.ClaimRoleProduce)
+	for i := range diffs {
+		diffs[i].ToClaim.Role = protocol.ClaimRoleConsume
+	}
+	for _, d := range ApplySequentialReuseShortcut(diffs, sameCarrier, nil) {
+		if d.Situation != SituationSwap {
+			t.Errorf("position %s is %q, want swap: the leaving style produced into empties there, the entering "+
+				"one consumes a full of its part, and the empty standing on the parked side is not that",
+				d.CoreNodeName, d.Situation)
 		}
 	}
 }

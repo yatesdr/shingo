@@ -1,19 +1,9 @@
-// Package inventory holds the cross-aggregate inventory listing query
-// for shingo-core.
-//
-// Phase 5 of the architecture plan moved this query out of the flat
-// store/ package and into this sub-package. The outer store/ keeps
-// one-line delegate methods on *store.DB; callers name inventory.Row
-// directly.
-//
-// It also held the corrections CRUD until the correction path was
-// removed wholesale — see the commit that deleted engine/corrections.go.
-//
-// The inventory listing query reads bins + nodes + bin_types + orders
-// in one CTE; it is grouped here (rather than at the outer store/ level)
-// because the result is conceptually one denormalized inventory view —
-// it is the "inventory" aggregate from the user's perspective even
-// though it joins three persistence aggregates.
+// Package inventory holds Core's cross-aggregate inventory reads: the bin
+// listing (bins, payloads, nodes and orders in one statement, one
+// denormalized row per bin and manifest item), the lineside piles beside it,
+// the payload guards' holders, the count cursors a fence reads, and the
+// /inventory page's loop. The store package keeps one-line delegates on
+// *store.DB; callers name inventory.Row directly.
 package inventory
 
 import (
@@ -160,15 +150,12 @@ func List(db *sql.DB) ([]Row, error) {
 	return result, rows.Err()
 }
 
-// BucketRow is the denormalized lineside_buckets listing row used by
-// the Core Bins page's lineside section. Mirrors the field naming on Row so the JS
-// renderer can reuse the existing cell/lane/node columns alongside
-// the bucket-specific fields (Station, PayloadCode, State, Qty).
-//
-// State is the pile's stored state, the one the Edge's level carries:
-// "active" (on-hand, counted) or "stranded" (what was left at the node's
-// cutover, a count anomaly that never counts). Mirrors the Edge's
-// production page.
+// BucketRow is the denormalized lineside_buckets listing row behind the Bins
+// page's lineside section (bins-lineside.js) and the export's second sheet. It
+// mirrors Row's naming, so the renderer reuses the cell/lane/node columns
+// beside the bucket's own fields. State is the pile's stored state, the one
+// the Edge's level carries: "active" (on hand, counted) or "stranded" (what
+// was left at the node's cutover, a count anomaly that never counts).
 type BucketRow struct {
 	ID        int64  `json:"id"`
 	GroupName string `json:"group_name"`
@@ -187,17 +174,12 @@ type BucketRow struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// linesideBucketsSQL mirrors the bin-side inventory join (cell → lane →
-// node) so the rendered listing groups consistently. Storage nodes
-// without a lane/group parent surface with empty group_name / lane_name
-// — same as the bin listing.
-// Round-3 Obs 8: join lineside_buckets on core_node_name → nodes.name
-// instead of node_id → nodes.id. The pre-fix LEFT JOIN treated Edge's
-// int64 namespace as if it were Core's, so cross-plant or post-rename
-// rows joined to the wrong node and rendered under the wrong group.
-// COALESCE(n.name, b.core_node_name) preserves the bucket's
-// self-attribution even when Core hasn't seen the node yet (e.g. a
-// rename in progress) so the admin page can show what Edge sent.
+// linesideBucketsSQL mirrors the bin listing's join (cell → lane → node), so
+// both group alike; a node with no lane or group parent shows empty
+// group_name and lane_name. It joins on core_node_name = nodes.name, the name
+// both sides share (an Edge's node ids are its own, and a join on one rendered
+// piles under the wrong node). COALESCE(n.name, b.core_node_name) keeps the
+// name the Edge sent when Core has no such node (a rename in progress).
 const linesideBucketsSQL = `
 SELECT
     b.id,
@@ -219,10 +201,9 @@ LEFT JOIN node_types grp_type ON grp_type.id = grp.node_type_id AND grp_type.cod
 ORDER BY group_name, b.station_uid, COALESCE(n.depth, 0), node_name, b.payload_code, b.state
 `
 
-// ListLinesideBuckets returns every lineside_buckets row joined to the
-// node hierarchy so the Core Bins page can render them alongside
-// its bins table. Rows are ordered by cell → station → node
-// → part → state for stable on-screen grouping. Empty table returns nil.
+// ListLinesideBuckets returns every lineside_buckets row joined to the node
+// hierarchy, ordered by cell, station, node, part and state for stable
+// grouping on screen. An empty table returns nil.
 func ListLinesideBuckets(db *sql.DB) ([]BucketRow, error) {
 	rows, err := db.Query(linesideBucketsSQL)
 	if err != nil {

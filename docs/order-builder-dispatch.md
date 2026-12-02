@@ -1,6 +1,6 @@
 # Order-Building & Source Dispatch
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 **Source of truth:** `shingo-core/dispatch/builder.go`, `shingo-core/dispatch/source_finder.go`,
 `shingo-core/dispatch/allocator.go`, `protocol/status.go`. This document is the
@@ -45,6 +45,20 @@ A drift in any of those edges sends an order to the wrong source, silently (a
 wrong source is not an error), so they are kept exact and the finder is shared
 rather than copied. The `forbidigo` rules on the plant-wide finders
 (`.golangci.yml`) keep every other caller out of tier 5.
+
+### What a group holds
+
+"What is in this group" has two answers, split by what is sourced. The retrieve
+resolver (`binresolver.GroupResolver.scanForBestBin`) walks one level: a LANE
+child through its mouth, a flat child directly, and a nested group (a synthetic
+child that is not a LANE) is skipped, so a loaded carrier in a group inside the
+group is not seen. The group-scoped empty finders (`bins.FindEmptyOfTypeInGroup`,
+`bins.FindEmptyCompatibleInGroup`) compose `nodetree.DescendantsOf` and recurse
+the whole subtree, so an empty in a nested group is a candidate. A kanban
+sidesteps the question: its group is refused a level while it holds lanes or
+nested groups (`shingo-core/service/node_service_kanban_validate.go`). Which reading sourcing
+should follow for every other group is not decided; a change that needs one
+answer settles that first rather than changing one side.
 
 ## Branch on data, not on order type
 
@@ -107,6 +121,22 @@ and it is dispatched the moment the missing source appears.
 
 `sourcing` is not in the set: no edge enters it, and it survives only on old
 history rows ([order-lifecycle.md](order-lifecycle.md)).
+
+## The scanner's plain path
+
+A plain order's acquire (`Scanner.fulfill` in `shingo-core/fulfillment`) runs the capacity gate, then asks the
+SourceFinder. When the source resolves buried, the scanner plans the dig there
+(`Dispatcher.PlanBuriedReshuffle`): it is where a plain order's dig is planned, whether a door's acquire finds the
+burial or a later store buries a waiting order's lane.
+
+- **The gate is the precondition.** The reshuffle compound's retrieve child is the delivery, so the dig is planned
+  only against a destination the gate cleared on the same pass, under the scan lock. The parent holds no claim; the
+  child takes the parent's delivery node and counts as inbound there (`orders.InFlightForDropoffSQL`) from its
+  creation, as a dig leg awaiting the fleet until its handover and by its hand's claim after.
+- **Planned once.** Planning dispatches the first child and moves the parent to `reshuffling`, out of the acquiring
+  set, so no later pass plans it again and the scanner advances nothing.
+- **Two orders buried in one lane** in one pass meet the planner's lane lock: the second gets
+  `dispatch.ErrReshuffleWait` and waits under `storage_rearranging`, as does an order with no free shuffle slot.
 
 ## The one issue
 
@@ -236,3 +266,43 @@ change, and that no finished block does anything else.
 must recognize on the lift side and must not on the set-down side
 (`turnWaitKeysRefusal`). Saving a family's wait key re-runs that check at every
 turn node and writes nothing if one fails (`turnsAdmitWaitKey`).
+
+## A coordinated pair is one job
+
+Both legs of a coordinated pair are admitted in the same scanner pass, or neither is
+(`shingo-core/dispatch/complex_pair.go`, `dispatchPairInOnePass`; `TestPairRule_BothLegsSourceDispatchInOnePass`).
+The first refusal (no source, no destination slot, no lane, no partner row yet) parks the whole pair under one
+cause, holding nothing (`parkPair`; `TestPairRule_BlockedEvacParksThePairHoldingNothing`): an incomplete pair's
+partials are what another pair needs to complete, so keeping them can wedge the market it queues behind. The rule
+reads the pair structure (the order names a sibling), never `SwapMode`.
+
+- **The exception is not a refusal.** A leg whose bin is buried can take its own excavation inside its phases: it
+  takes the lane in its own name, goes `reshuffling`, and the dig's first robot is sent. That leg keeps what it took
+  (parking it would drop the dig's lane row under a working robot) and only its partner parks, on the partner wait,
+  until the dig is done (`TestPairRule_ASupplyDiggingForItsBinHoldsItsEvac`).
+- **What counts as the pair** is the legs still acquiring (`coordinatedPairLegs`). A partner committed to the fleet
+  or terminal leaves a one-leg slice (the completion path, or the death rule's). A partner that is neither, digging
+  its own bin out or not through intake yet, is an incomplete pair and nothing goes. A partner Core refused at intake
+  is impossible: its row will never exist, so the leg that names it fails with the partner's refusal
+  (`failForRefusedPartner`).
+- **Why at dispatch.** Dispatch sends a two_robot evac one instruction, `wait(LINE)`; its pickup is appended at
+  release, so no bin moves at dispatch. What dispatch decides is whether the pair is committed: a supply slightly
+  behind its evac is the intended flow, and committing both in one pass makes a supply that was never coming
+  unconstructible. Release is unchanged by the rule.
+- **Which leg is created first is not a role.** two_robot and a press-index changeover create the supply first; a
+  steady-state press-index swap creates R1, the evac, first (`TestPairRule_PressIndexBothOrNeitherInEitherCreationOrder`).
+  The pair asks only whether both rows exist.
+- **The leader.** The scanner visits both legs in one pass; the leg with the lowest id among those still acquiring
+  drives and the other returns the pass's verdict having touched nothing. It is derived every pass, so if the leader
+  dispatches and its partner's create is refused, the partner leads next.
+- **One job at the fleet.** `commitPairToFleet` takes both legs' hands and asks in one transaction (`acquireHands`),
+  then sends the creates lifter first; each leg's `dispatched` is written by its own yes. A hand refused on either
+  leg holds nothing for either; a lifter's create refused demotes both; a lifter accepted and the return refused
+  leaves the lifter with the fleet and demotes the return alone, to re-acquire through its own hand
+  (`TestVacatedSlot_P12_LifterCreateFailsDropperNotCreated`).
+- **What it costs at full capacity.** When the supply's own pickup frees the slot the evac needs, the evac's drop may
+  be the slot the supply vacates (`vacated_slot.go`), and a partner's lift behind its own wait at that node goes too
+  (`TestLoaderPark_AGroupedHomeTradeLeaves`). Still queued at full capacity: a drop into a lane slot (two orders on
+  one mouth deadlock), a lift that comes after the drop, a partner lift behind the partner's own wait at another node,
+  two legs each standing on a storage node the other sets down on, and a partner not in this pass (a one-leg slice,
+  sequential's B, a relay).

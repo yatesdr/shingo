@@ -4,23 +4,19 @@ import (
 	"slices"
 
 	"shingo/protocol"
+	"shingo/shared/claimrules"
 	"shingoedge/domain/flowspec"
 )
 
 // ClaimHas reports whether a stored claim carries a value for the named
-// field — the one accessor every reader of flowspec's tables uses to ask "is
-// this field blank" (a Required check) or "is this field populated" (a
-// Forbidden check), so the two questions cannot drift apart per reader.
-//
-// "Has a value" is the value-level rule the editor's drop note already uses:
-// a non-empty string, a true flag, a non-zero number, a non-empty list. The
-// carry-over disposition is the one exception — blank reads as replace, so
-// replace is the absence of an opinion and does not count as a value.
-//
-// TOTAL OVER flowspec.Fields(), and TestClaimAccessorsAreTotal says so: a
-// field added to the table without a case here reads as "never set", which
-// would make a Required check refuse every claim and a Forbidden check refuse
-// none. An unknown field is false for the same reason it is a test failure.
+// field: the one accessor every reader of flowspec's tables asks "is this
+// blank" (a Required check) or "is this populated" (a Forbidden check). A value
+// is what the editor's drop note counts: a non-empty string, a true flag, a
+// non-zero number, a non-empty list; the carry-over disposition's replace is
+// no value, since blank reads as replace. It is total over flowspec.Fields():
+// a field without a case would read as never set, so a Required check would
+// refuse every claim and a Forbidden check none; an unknown field is false.
+// PIN: TestClaimAccessorsAreTotal.
 func ClaimHas(c *NodeClaim, f flowspec.Field) bool {
 	if c == nil {
 		return false
@@ -39,8 +35,6 @@ func ClaimHas(c *NodeClaim, f flowspec.Field) bool {
 		return c.OutboundDestination != ""
 	case flowspec.InboundSource:
 		return c.InboundSource != ""
-	case flowspec.SecondPairedCoreNode:
-		return c.SecondPairedCoreNode != ""
 	case flowspec.PayloadCode:
 		return c.PayloadCode != ""
 	case flowspec.AllowedPayloadCodes:
@@ -63,6 +57,8 @@ func ClaimHas(c *NodeClaim, f flowspec.Field) bool {
 		return c.PartialDestination != ""
 	case flowspec.ChangeoverCarryoverDisposition:
 		return c.ChangeoverCarryoverDisposition != "" && c.ChangeoverCarryoverDisposition != CarryoverReplace
+	case flowspec.ChangeoverPairedStaging:
+		return c.ChangeoverPairedStaging != ""
 	case flowspec.ReuseCompatibleBins:
 		return c.ReuseCompatibleBins
 	case flowspec.RefillBy:
@@ -96,8 +92,6 @@ func ClaimInputHas(in NodeClaimInput, f flowspec.Field) bool {
 		return in.OutboundDestination != ""
 	case flowspec.InboundSource:
 		return in.InboundSource != ""
-	case flowspec.SecondPairedCoreNode:
-		return in.SecondPairedCoreNode != ""
 	case flowspec.PayloadCode:
 		return in.PayloadCode != ""
 	case flowspec.AllowedPayloadCodes:
@@ -121,6 +115,8 @@ func ClaimInputHas(in NodeClaimInput, f flowspec.Field) bool {
 	case flowspec.ChangeoverCarryoverDisposition:
 		d := OptValue(in.ChangeoverCarryoverDisposition)
 		return d != "" && d != CarryoverReplace
+	case flowspec.ChangeoverPairedStaging:
+		return OptValue(in.ChangeoverPairedStaging) != ""
 	case flowspec.ReuseCompatibleBins:
 		return in.ReuseCompatibleBins
 	case flowspec.RefillBy:
@@ -158,30 +154,10 @@ func strictPackHas(f flowspec.Field, strict bool, pct, holdLimit int) (has, ok b
 // both write paths — every Required entry refused blank and every Forbidden
 // entry refused populated — by ValidateNodeClaim at the API and by
 // UpsertClaim at the store, both through SteadyViolations, so the two cannot
-// disagree.
-//
-// single_robot (D4). NOT sequential, which D4 also named, and the reason is
-// measured rather than argued: the engine's runtime test corpus seeds
-// sequential claims as its default shape at 141 sites in ~35 files — no A/B
-// partner (87), outbound staging populated (36), inbound staging populated
-// (11), no destination (7) — because a sequential claim runs steady-state
-// replenishment by direct trips and needs none of those until a changeover.
-// Enforcing the row at the store refuses every one of those seeds. The API
-// already refuses the same claims (validateSwapModeRouting's sequential arm),
-// no live sequential claim exists at either plant, and re-shaping 141
-// fixtures is a change of its own; the store-side half stays pinned
-// (store.TestStoreStillAcceptsWhatFlowspecRefuses) until the owner rules.
-//
-// Not the others either: two_robot, two_robot_press_index and manual_swap
-// carry Forbidden entries that only the editor enforces today (D7, pinned in
-// TestFlowspecMatchesValidateNodeClaim; the two paired positions excepted,
-// which the store's save drops on a mode that names none rather than refusing,
-// NodeClaimInput.SavedPairs), and widening this list is a behaviour change
-// with its own commit and its own plant query — a populated field the store
-// starts refusing is a claim that refuses to re-save.
-func StrictSteadyModes() []protocol.SwapMode {
-	return []protocol.SwapMode{protocol.SwapModeSingleRobot}
-}
+// disagree. The list is the shared table's (claimrules.StrictModes, which
+// says why it is single_robot only), so Core's plant-spec checker enforces the
+// same rows in full.
+func StrictSteadyModes() []protocol.SwapMode { return claimrules.StrictModes() }
 
 // SteadyViolation is one field a claim lacks or carries against its mode's
 // row: Need is Required for a blank Required field, Forbidden for a populated

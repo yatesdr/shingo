@@ -13,15 +13,13 @@ var allRDSStates = []rds.OrderState{
 	rds.StateFailed, rds.StateStopped, rds.StateWaiting,
 }
 
-// TestSimulatorVendorStateMatchesSEER pins the simulator's vendor vocabulary to
-// the real adapter's (CW#25). The simulator stands in for SEER RDS in every sim
-// run and in the dispatch tests, so a mapping or terminal set that drifts from
-// seerrds is a sim that certifies behaviour the plant does not have.
-//
-// The one deliberate difference is the UNKNOWN-state default: seerrds logs and
-// answers "dispatched" (a real fleet may grow a state); the simulator answers
-// "unknown" (it only ever emits states it defines, so anything else is a sim
-// bug worth seeing). Known states must agree exactly.
+// TestSimulatorVendorStateMatchesSEER holds the simulator's vendor vocabulary
+// to the real adapter's (seerrds MapState and IsTerminalState): the simulator
+// stands in for SEER RDS in every sim run and the dispatch tests, so a drift is
+// a sim that certifies behaviour the plant does not have. Known states agree
+// exactly. The one difference is an unknown state: seerrds logs and answers
+// "dispatched" (a real fleet may grow a state), the simulator "unknown" (it
+// emits only states it defines, so another is a sim bug).
 func TestSimulatorVendorStateMatchesSEER(t *testing.T) {
 	t.Parallel()
 	sim := New()

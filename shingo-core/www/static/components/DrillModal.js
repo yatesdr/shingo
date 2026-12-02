@@ -1,19 +1,13 @@
-// DrillModal — shared cross-section detail modal (plan §15 "Shared drill
-// modal"). One component opened from every section's KPI / "View detail →"
-// via data-action="openDrill:<metric>". Renders the metric over a longer
-// range (4w/12w/52w) with wheel-zoom (chartjs-plugin-zoom), an auto-generated
-// narrative line, ✕/Escape/backdrop close, and a 60s idle auto-dismiss. Cancels
-// in-flight fetches on re-open/range-change (AbortController) and calls
-// chart.destroy() on dismiss to avoid the Chart.js leak vector (§13).
-//
-// The drill is an entry of the one overlay stack (shared/layer.js, style guide
-// §10), as CellDrill is: Escape and the backdrop close it innermost first (a
-// confirm over it goes before it does), the page behind is locked while it is
-// open (counted with any other entry), focus goes into it and back to what
-// opened it, and a press that began in the card never closes it. It holds no
-// typed work (the range buttons are not fields), so it never asks. Every close
-// (✕, Escape, the backdrop, the idle timer) runs drillClosed as the entry's
-// onClose.
+// DrillModal — the Overview's one detail modal, opened from a KPI tile or a
+// "View detail →" by data-action="openDrill:<metric>". It draws the metric over
+// a longer range (4w, 12w, 52w) with wheel zoom (chartjs-plugin-zoom) and a
+// one-sentence trend. A re-open or a range change aborts the read in flight,
+// and a close destroys the chart, so no Chart.js instance outlives it. It is
+// an entry of the one overlay stack (shared/layer.js,
+// docs/ui-style-guide/10-modals.md), as CellDrill is: ✕, Escape, the backdrop
+// and a 60 s idle timer close it, each through drillClosed as the entry's
+// onClose, and it holds no typed work, so a close does not ask.
+// PIN: TestJSUnits/drills.layer.test.js
 
 import { el, h } from '/static/shared/dom.js';
 import { formatDuration } from '/static/shared/clock.js';
@@ -21,18 +15,17 @@ import { hideModal, showModal } from '/static/shared/layer.js';
 import { makeChart, registerZoom, chartColors, progressBarColors, progressSegment } from '/static/components/charts.js';
 import { windowFor, bucketLabel, inProgress } from '/static/components/plantclock.js';
 
-// Metric registry: most metrics are mission timeseries fields; duration is a
-// two-series P50/P95 in minutes. A metric with no history (the live active
-// count, fleet load before Q-008) has no entry and no drill affordance: a
-// modal that opens on a placeholder sentence is a button that does nothing.
-// Rates other than success scale to their data (a sub-1% rate on a 0-100 axis
-// is a line on the floor); counts take integer ticks.
 // RUN_TIME_TITLE says what "run time" is wherever it is shown: the Overview's
 // average tile, the P50/P95 trend and this drill. It measures the work, so
 // fault time is out; it is not the Missions list's Duration (created to the
 // fleet's terminal report), which is why it is not called duration.
 export const RUN_TIME_TITLE = 'Robot assigned to load down; fault time excluded';
 
+// METRICS is the drill registry: most entries are mission timeseries fields;
+// duration is P50 and P95 in minutes. A metric with no history (the live
+// active count, fleet load) has no entry and no drill, so no button opens on a
+// placeholder sentence. Rates other than success scale to their data (a sub-1%
+// rate on a 0-100 axis is a line on the floor); counts take integer ticks.
 const METRICS = {
     success_rate: { title: 'Success rate', kind: 'mission', field: 'success_rate', type: 'line', unit: '%', max: 100 },
     completed: { title: 'Missions completed', kind: 'mission', field: 'confirmed', type: 'bar', count: true },
@@ -142,9 +135,9 @@ function render(state, data) {
     let live = [];
     let hasRows = false;
 
-    // Same palette as the page charts (guide: The palette): loaded teal /
-    // unloaded indigo as on the footprint card, P50 sky / P95 violet as on the
-    // trends card, a single metric in indigo (series-1).
+    // The page charts' palette (docs/ui-style-guide/06-data-visualization.md,
+    // "The palette"): loaded teal and unloaded indigo as on the footprint
+    // card, P50 sky and P95 violet as on the trends card, one metric indigo.
     if (cfg.kind === 'footprint') {
         const series = (data && data.load_series) || [];
         labels = series.map((b) => bucketLabel(b.day, 'day'));
@@ -241,8 +234,8 @@ function fieldValue(p, field) {
 
 function toMin(ms) { return Math.round(ms / 600) / 100; }
 
-// narrate computes a one-sentence trend summary from first→last (§15 auto
-// narrative).
+// narrate is the drill's one-sentence trend, from the first nonzero value to
+// the last: grew (15% or more up), fell (13% or more down) or held steady.
 function narrate(title, values, range) {
     const v = (values || []).filter((x) => typeof x === 'number' && isFinite(x));
     if (v.length < 2) return '';

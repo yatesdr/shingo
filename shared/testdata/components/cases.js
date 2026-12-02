@@ -4,10 +4,9 @@
 // shared/components_test.go (TestSharedComponentPins); prints one JSON object
 // {golden file name: text} on stdout, compared with golden/.
 //
-// THE SAME CASES, so the goldens diff line for line with the hubs'
-// (testdata/helper-pins/<x>.<surface>.txt): when wave C swaps a hub's names
-// onto the components, that hub's golden moves to read as these do, header
-// line aside.
+// The same cases, so the goldens diff line for line with the hubs'
+// (testdata/helper-pins/<x>.<surface>.txt): a hub whose names are the
+// components' reads as these do, header line aside.
 
 'use strict';
 

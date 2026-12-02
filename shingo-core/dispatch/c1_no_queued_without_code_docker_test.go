@@ -16,20 +16,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// c1_no_queued_without_code_docker_test.go — `queued` always carries a cause
-// (BRIEF C1.1.5; RULINGS-C1-P0 F5: "no `queued` write without a code, anywhere").
-//
-// `queued` is the one place an order rests short of the fleet, and the row says
-// why. A queued row with no code is a wait nobody can explain, which is the
-// shape the ladder cutover exists to end. Three layers hold it: the transition
-// refuses it here; testdb's teardown sweep checks every docker test's history for
-// a row into `queued` with no code; and the census below keeps the transition the
-// only writer.
+// c1_no_queued_without_code_docker_test.go — `queued` always carries a cause. It is
+// the one place an order rests short of the fleet, and the row says why; a queued
+// row with no code is a wait nobody can explain. Three layers hold it: the
+// transition refuses it here; testdb's teardown sweep checks every docker test's
+// history for a row into `queued` with no code; and the census below keeps the
+// transition the only writer.
 
-// TestLadder_NoQueuedWriteWithoutACode: the two doors that wrote one.
-//
-// RED at 647b65af: the transition writes `queued` for a row with no code, and
-// the fleet-refusal undo leaves `sourcing` with none.
+// TestLadder_NoQueuedWriteWithoutACode pins the two doors that could write one: the
+// transition refuses `queued` for a row with no code, and the fleet-refusal undo
+// leaves none.
 func TestLadder_NoQueuedWriteWithoutACode(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

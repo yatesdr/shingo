@@ -9,15 +9,10 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// TestCompoundChild_CarriesTheLocalSourceIntent pins that a reshuffle child says
-// how it sources its bin: locally, by name.
-//
-// source_intent classifies how an order finds a bin — a payload-matched full one
-// through the finder, an empty carrier, or a specific bin at a known node.
-// Children were written with "", which is the DEFAULT-FULL value, not an unset
-// one. That reads as "find me any full bin of this payload, plant-wide", which
-// is the opposite of what a reshuffle child does: it names its exact bin, and
-// there is nothing to find.
+// TestCompoundChild_CarriesTheLocalSourceIntent: a reshuffle child says how it
+// sources its bin: locally, by name (SourceIntentForType). source_intent ""
+// is the default-full value, "find any full bin of this payload plant-wide",
+// the opposite of a child that names its exact bin.
 func TestCompoundChild_CarriesTheLocalSourceIntent(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -31,10 +26,8 @@ func TestCompoundChild_CarriesTheLocalSourceIntent(t *testing.T) {
 	d.planBuriedReshuffleAtIntake(parent, bp.Code, "line-1",
 		&BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
 
-	// THE LEGS MOVED HOUSE, THE ASSERTION DID NOT. They used to hang off the
-	// demand, which was its own dig's parent; a complex demand is now a customer
-	// of a lane-clear dig and the legs hang off THAT. What this test is about —
-	// what a reshuffle leg carries — is unchanged, so it follows the legs.
+	// The legs hang off the lane-clear dig the complex demand is a customer
+	// of, not off the demand.
 	children := laneClearChildren(t, db, parent)
 
 	for _, c := range children {
@@ -51,17 +44,11 @@ func TestCompoundChild_CarriesTheLocalSourceIntent(t *testing.T) {
 	}
 }
 
-// TestCompoundChild_StaysOutOfTheSourceFinder is the guard that makes the stamp
-// above safe to have made.
-//
-// The finder's scanner skips any order with a parent (scanner.go). That skip is
-// what keeps a reshuffle child out of plant-wide FIFO source selection, and it
-// is INTENDED behavior rather than an accident of the current predicate — same
-// spirit as the compound capacity-exemption pin.
-//
-// Without this, a later "helpful" change to the intent stamp could quietly route
-// children into the finder, where they would be handed a different bin than the
-// one they were planned to move.
+// TestCompoundChild_StaysOutOfTheSourceFinder: the scanner skips any order with
+// a parent (fulfillment/scanner.go), which keeps a reshuffle child out of
+// plant-wide FIFO source selection, so a change to the intent stamp cannot
+// route children into the finder, where they would be handed a different bin
+// than the one they were planned to move.
 func TestCompoundChild_StaysOutOfTheSourceFinder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -75,10 +62,8 @@ func TestCompoundChild_StaysOutOfTheSourceFinder(t *testing.T) {
 	d.planBuriedReshuffleAtIntake(parent, bp.Code, "line-1",
 		&BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
 
-	// THE LEGS MOVED HOUSE, THE ASSERTION DID NOT. They used to hang off the
-	// demand, which was its own dig's parent; a complex demand is now a customer
-	// of a lane-clear dig and the legs hang off THAT. What this test is about —
-	// what a reshuffle leg carries — is unchanged, so it follows the legs.
+	// The legs hang off the lane-clear dig the complex demand is a customer
+	// of, not off the demand.
 	children := laneClearChildren(t, db, parent)
 
 	acquiring, err := db.ListAcquiringOrders()

@@ -1,8 +1,8 @@
-// Overview Section C — Robot fleet, three-layer utilization framing
-// (plan §15.C). Top KPI strip (fleet size / online / missions / utilization),
+// Overview Section C — Robot fleet, three-layer utilization framing.
+// Top KPI strip (fleet size / online / missions / utilization),
 // the Fleet Load chart (hourly concurrency vs the fleet ceiling), and
 // per-robot rows with mission-derived utilization bars. Data:
-// /api/robots/fleet. The typical-day overlay is deferred (Q-008).
+// /api/robots/fleet. The typical-day overlay draws once the server sends one.
 
 import { h } from '/static/shared/dom.js';
 import { apiGet, setText } from '/static/app.js';
@@ -18,7 +18,7 @@ export function createFleetSection(store) {
         installChartThemeHook();
         const body = document.getElementById('ops-fleet-body');
         if (!body) return;
-        // P8b: dual hero (utilization + peak), supporting stats demoted, chart kept.
+        // A dual hero (utilization and peak), the supporting stats demoted, the chart kept.
         // The rows carry three bare numbers, so a header row in the rows' own grid
         // names them.
         body.innerHTML = h`
@@ -68,7 +68,7 @@ export function createFleetSection(store) {
         // Dual hero.
         setText('fl-util', (f.util_pct || 0).toFixed(0) + '%');
         setText('fl-peak', (f.peak_concurrency != null ? f.peak_concurrency : '—') + ' / ' + f.size);
-        // "at ceiling" is the one amber (semantic limit) — P18; otherwise a muted peak-hour note.
+        // "at ceiling" is the one amber (a semantic limit); otherwise a muted peak-hour note.
         var peakSub = document.getElementById('fl-peak-sub');
         if (peakSub) {
             if (f.ceiling_reached) { peakSub.textContent = 'at ceiling'; peakSub.classList.add('is-ceiling'); }
@@ -114,11 +114,11 @@ export function createFleetSection(store) {
             // fill sits behind the peak line.
             datasets = [{
                 label: 'Avg robots used', data: load.map((d) => Math.round((d.avg || 0) * 10) / 10),
-                borderColor: c.vizTeal, backgroundColor: withAlpha(c.vizTeal, 0.13), // P19: avg = teal + soft fill
+                borderColor: c.vizTeal, backgroundColor: withAlpha(c.vizTeal, 0.13), // avg = teal and a soft fill
                 fill: true, segment: progressSegment(live),
             }, {
                 label: 'Peak robots used', data: load.map((d) => d.peak),
-                borderColor: c.vizIndigo, borderWidth: 1.4, fill: false, segment: progressSegment(live), // P19: peak = indigo line
+                borderColor: c.vizIndigo, borderWidth: 1.4, fill: false, segment: progressSegment(live), // peak = an indigo line
             }, {
                 label: 'Fleet ceiling', data: labels.map(() => ceiling),
                 borderColor: c.vizAmber, borderDash: [6, 4], borderWidth: 1, pointRadius: 0, fill: false,
@@ -132,17 +132,17 @@ export function createFleetSection(store) {
             }
             datasets = [{
                 label: 'Robots used', data: load.map((h2) => h2.concurrency),
-                borderColor: c.vizTeal, backgroundColor: withAlpha(c.vizTeal, 0.13), // P19: teal line + soft fill
+                borderColor: c.vizTeal, backgroundColor: withAlpha(c.vizTeal, 0.13), // a teal line and a soft fill
                 fill: true, segment: progressSegment(live),
             }, {
                 label: 'Fleet ceiling', data: labels.map(() => ceiling),
                 borderColor: c.vizAmber, borderDash: [6, 4], borderWidth: 1, pointRadius: 0, fill: false,
             }];
-            // Typical-day overlay (deferred — empty until materialized, Q-008).
+            // Typical-day overlay, drawn when the server sends one.
             if (typical && typical.length === load.length) {
                 datasets.push({
                     label: 'Typical', data: typical.map((t) => t.concurrency != null ? t.concurrency : t),
-                    borderColor: c.vizSecondary, borderDash: [3, 3], borderWidth: 1, pointRadius: 0, fill: false, // P18: context = gray
+                    borderColor: c.vizSecondary, borderDash: [3, 3], borderWidth: 1, pointRadius: 0, fill: false, // context = grey
                 });
             }
         }

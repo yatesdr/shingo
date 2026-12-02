@@ -13,32 +13,23 @@ import (
 	"shingocore/store/reservations"
 )
 
-// group_slot_state.go — a node group's slot state, read ONCE per gate event
-// (RULINGS-C2c-run-through §3.3: "the group's slot state is read once per
-// event: the per-pass cache serves every waiter after the first at 0 reads").
-//
-// The store selector's questions — which slot of a lane may this order put a
-// bin on (findStoreSlot), which slots are free but for a stranger's paper
-// (PaperSlotsInGroup), which of the group's children does no dig keep this
-// order out of (ListChildNodesUnlocked) — each name the ASKER, so a pass that
-// asked them per waiter read the group once per waiter. What the asker changes
-// is only who is exempt: its own claim, its own row, its own delivery, its own
-// dig, and whether it is a robot the fleet has (the burial guard's committed
-// arm). So the group is read once with every party named, and the questions
-// are answered per asker in Go, by the same predicates spelled over the rows:
+// A group's slot state is read once per gate pass (store.GroupPassReads), so
+// each waiter after the first asks its store questions at no statement. The
+// selector questions (findStoreSlot, PaperSlotsInGroup, ListChildNodesUnlocked)
+// name the asker to exempt its own claim, row, delivery and dig, and to ask
+// whether the fleet has it, so one read names every party and Go answers per
+// asker by the same predicates over the rows:
 //
 //	SlotTakeableSQL      no bin; no hard claim but the owner's; no active slot
-//	                     row but the owner's; no live dispatched order but the
-//	                     owner naming it as its delivery
+//	                     row but the owner's; no live order past pre-dispatch
+//	                     but the owner naming it as its delivery
 //	ReachableSQL         nothing occupied in front of it
 //	storeBurialSQL       no live party but the owner coming for a bin behind it
 //	                     (only parties already moving, for a committed owner)
 //	DigExclusionSQL      no dig the asker does not own holding the child
 //
-// A release inside the pass takes a slot; it moves no bin. NoteReleased writes
-// that take into the rows, so the next waiter in the pass sees it without a
-// read. The equality with the SQL selectors is pinned by
-// TestGroupSlotState_AnswersAsTheSelectorsDo (store, docker).
+// NoteReleased writes a pass's take of a slot (no bin moves) into the rows.
+// PIN: TestGroupSlotState_AnswersAsTheSelectorsDo
 
 // GroupSlotState is one read of a group: every child of it and every slot of
 // its lanes, with every party that holds, names, digs or is coming for one.
@@ -65,7 +56,8 @@ type slotStateRow struct {
 	resPriority  int
 	resCreatedAt time.Time
 	resDemand    int64
-	// namers are the live dispatched orders naming the node as delivery_node.
+	// namers are the live orders past pre-dispatch (helpers.PastPreDispatchSQL:
+	// Core is asking for it or the fleet has it) naming the node as delivery_node.
 	namers []int64
 	// live are the live orders naming it in any status, pre-dispatch included
 	// (orders.CountActiveByDeliveryNode's set).
@@ -96,7 +88,7 @@ func ReadGroupSlotState(db *sql.DB, groupID int64) (*GroupSlotState, error) {
 	}
 	// The leading comment names the read for a statement counter
 	// (TestBudget_C2cGateEventLikeForLike counts it once per event).
-	q := fmt.Sprintf(`/* group-slot-state */ SELECT %s,
+	q := fmt.Sprintf(`/* group-slot-state */ SELECT %s, %s,
 		%s,
 		(SELECT COUNT(*) FROM bins sb WHERE sb.node_id = n.id),
 		COALESCE(r.order_id, 0), COALESCE(r.state = '%s', false), COALESCE(r.reserved_by, ''),
@@ -107,12 +99,12 @@ func ReadGroupSlotState(db *sql.DB, groupID int64) (*GroupSlotState, error) {
 		%s,
 		%s,
 		ROW_NUMBER() OVER (ORDER BY n.name)
-		%s
+		%s%s
 		LEFT JOIN reservations r ON r.node_id = n.id AND r.resource_kind = '%s' AND %s
 		LEFT JOIN orders ho ON ho.id = r.order_id
 		LEFT JOIN orders hp ON hp.id = ho.parent_order_id
 		WHERE n.parent_id = $1 OR pn.parent_id = $1`,
-		SelectCols,
+		SelectCols, LoaderPinCols,
 		agg("dh.order_id", `FROM reservations dh WHERE dh.resource_kind = 'mouth' AND dh.node_id = n.id
 			AND `+reservations.ActiveStateSQL("dh.")+` AND dh.mode = $2`),
 		string(reservations.StatePending),
@@ -125,7 +117,7 @@ func ReadGroupSlotState(db *sql.DB, groupID int64) (*GroupSlotState, error) {
 		helpers.ReachableSQL("n"),
 		coming(helpers.ComingForBinSQL("holder", "held_bin", "held")),
 		coming(helpers.ComingForBinCommittedSQL("holder", "held_bin", "held")),
-		FromClause,
+		FromClause, LoaderPinJoin,
 		string(reservations.KindSlot), reservations.ActiveStateSQL("r."))
 	rows, err := db.Query(q, groupID, string(reservations.ModeDig))
 	if err != nil {
@@ -136,8 +128,8 @@ func ReadGroupSlotState(db *sql.DB, groupID int64) (*GroupSlotState, error) {
 	for rows.Next() {
 		var r slotStateRow
 		var dig, namers, live, coming, moving string
-		n, err := ScanNode(withTrailingCols{rows, []any{&dig, &r.bins, &r.resOrder, &r.resPending, &r.resTag,
-			&r.resSent, &r.resPriority, &r.resCreatedAt, &r.resDemand, &namers, &live, &r.reachable, &coming, &moving, &r.nameOrder}})
+		n, err := ScanChildNode(rows, &dig, &r.bins, &r.resOrder, &r.resPending, &r.resTag,
+			&r.resSent, &r.resPriority, &r.resCreatedAt, &r.resDemand, &namers, &live, &r.reachable, &coming, &moving, &r.nameOrder)
 		if err != nil {
 			return nil, fmt.Errorf("scan group slot state %d: %w", groupID, err)
 		}

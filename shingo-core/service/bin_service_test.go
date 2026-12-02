@@ -63,9 +63,7 @@ func TestBinService_Create_AtPhysicalNode(t *testing.T) {
 	}
 
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get created bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get created bin")
 	if got.Label != "BS-CREATE-1" {
 		t.Errorf("Label = %q, want %q", got.Label, "BS-CREATE-1")
 	}
@@ -87,9 +85,7 @@ func TestBinService_Create_NoNode(t *testing.T) {
 	}
 	testutil.MustNoErr(t, svc.Create(bin), "Create with nil NodeID")
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 	if got.NodeID != nil {
 		t.Errorf("NodeID = %v, want nil", got.NodeID)
 	}
@@ -157,9 +153,7 @@ func TestBinService_CreateBatch_AtSyntheticNode(t *testing.T) {
 	testutil.MustNoErr(t, svc.CreateBatch(template, "BATCH-", 3), "CreateBatch")
 
 	bins, err := db.ListBinsByNode(syn.ID)
-	if err != nil {
-		t.Fatalf("list bins: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list bins")
 	if len(bins) != 3 {
 		t.Fatalf("len(bins) = %d, want 3", len(bins))
 	}
@@ -217,9 +211,7 @@ func TestBinService_CreateBatch_SingleAtPhysicalNode(t *testing.T) {
 	testutil.MustNoErr(t, svc.CreateBatch(template, "OK-1", 1), "CreateBatch(1)")
 
 	bins, err := db.ListBinsByNode(sd.StorageNode.ID)
-	if err != nil {
-		t.Fatalf("list bins: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list bins")
 	if len(bins) != 1 || bins[0].Label != "OK-1" {
 		t.Errorf("bins = %+v, want one bin with verbatim label OK-1", bins)
 	}
@@ -259,9 +251,7 @@ func TestBinService_CreateBatch_WidthPreservingIncrement(t *testing.T) {
 	testutil.MustNoErr(t, svc.CreateBatch(template, "CART-08", 3), "CreateBatch")
 
 	got, err := db.ListBinsByNode(syn.ID)
-	if err != nil {
-		t.Fatalf("list bins: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list bins")
 	want := map[string]bool{"CART-08": false, "CART-09": false, "CART-10": false}
 	if len(got) != len(want) {
 		t.Fatalf("len(bins) = %d, want %d (%+v)", len(got), len(want), got)
@@ -479,9 +469,7 @@ func TestBinService_LoadPayload_AppliesTemplate(t *testing.T) {
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-LP-OK", "", 0)
 	twentyFive := 25
-	if err := svc.LoadPayload(bin.ID, sd.Payload.Code, &twentyFive, protocol.DeclaredByLifecycle); err != nil {
-		t.Fatalf("LoadPayload: %v", err)
-	}
+	testutil.MustNoErr(t, svc.LoadPayload(bin.ID, sd.Payload.Code, &twentyFive, protocol.DeclaredByLifecycle), "LoadPayload")
 
 	got, _ := db.GetBin(bin.ID)
 	if got.PayloadCode != sd.Payload.Code {
@@ -506,14 +494,9 @@ func TestBinService_LoadPayload_RejectsIncompatibleBinType(t *testing.T) {
 	testutil.MustNoErr(t, db.SetPayloadBinTypes(sd.Payload.ID, []int64{otherBT.ID}), "SetPayloadBinTypes")
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-LP-INCOMPAT", "", 0)
-	// DeclaredByPerson, which is what the one production caller passes
-	// (www/bin_actions.go) and what makes this a refusal rather than a finding.
-	// The carrier rule reads the declarer now: a person declaring ahead of
-	// anything physical is refused, Core's own bookkeeping recording what a cell
-	// already did is accepted and the carrier flagged. This line said Lifecycle
-	// while the declarer only steered the announcement, and the rule refused
-	// either way; it names the door's real declarer now. See
-	// service.judgeBinTypeCarriesPayload.
+	// DeclaredByPerson, the one production caller's declarer
+	// (www/bin_actions.go), makes this a refusal rather than a finding
+	// (judgeBinTypeCarriesPayload).
 	err := svc.LoadPayload(bin.ID, sd.Payload.Code, nil, protocol.DeclaredByPerson)
 	if err == nil {
 		t.Fatal("expected LoadPayload to reject payload not compatible with bin type")
@@ -531,9 +514,7 @@ func TestBinService_LoadPayload_AllowsWhenAllowlistEmpty(t *testing.T) {
 
 	// No SetPayloadBinTypes → empty allow-list → unrestricted (advisory semantics).
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-LP-EMPTYCOMPAT", "", 0)
-	if err := svc.LoadPayload(bin.ID, sd.Payload.Code, nil, protocol.DeclaredByLifecycle); err != nil {
-		t.Fatalf("LoadPayload with empty compat list should succeed: %v", err)
-	}
+	testutil.MustNoErr(t, svc.LoadPayload(bin.ID, sd.Payload.Code, nil, protocol.DeclaredByLifecycle), "LoadPayload with empty compat list should succeed")
 }
 
 func TestBinService_Move_HappyPath(t *testing.T) {
@@ -551,9 +532,7 @@ func TestBinService_Move_HappyPath(t *testing.T) {
 
 	svc := newBinSvc(db)
 	res, err := svc.Move(bin, to.ID)
-	if err != nil {
-		t.Fatalf("Move: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Move")
 	if res == nil || res.DestNode == nil || res.DestNode.ID != to.ID {
 		t.Errorf("DestNode = %+v, want node id %d", res, to.ID)
 	}
@@ -564,9 +543,12 @@ func TestBinService_Move_HappyPath(t *testing.T) {
 	}
 }
 
-// A HAND MOVE CANNOT PUT A BIN AT _TRANSIT. SPR bin 146 (2026-09-23) was
-// moved there to free its slot, and the stranded inference then blamed the
-// robot of its last order. A normal destination still moves.
+// TestBinService_MoveByHand_RefusesTransit pins that a hand move cannot put a
+// bin at _TRANSIT; a normal destination still moves.
+//
+// Scar: a Springfield bin was moved to _TRANSIT by hand to free its slot, and
+// the stranded inference then blamed the robot of its last order for losing
+// it.
 func TestBinService_MoveByHand_RefusesTransit(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -648,9 +630,7 @@ func TestBinService_Move_ClearsStagingOnMoveToStorage(t *testing.T) {
 	bt := ensureDefaultBinType(t, db)
 
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP node type")
 	grp := &nodes.Node{Name: "MV-STG-NGRP", Enabled: true, IsSynthetic: true, NodeTypeID: &grpType.ID}
 	testutil.MustNoErr(t, db.CreateNode(grp), "create NGRP")
 	slot := &nodes.Node{Name: "MV-STG-NGRP-S1", Enabled: true, ParentID: &grp.ID}
@@ -748,9 +728,7 @@ func TestBinService_RecordCount_NoDiscrepancy(t *testing.T) {
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-CNT-1", "PART-A", 100)
 	res, err := svc.RecordCount(bin, 100, "counter")
-	if err != nil {
-		t.Fatalf("RecordCount: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RecordCount")
 	if res.Expected != 100 {
 		t.Errorf("Expected = %d, want 100", res.Expected)
 	}
@@ -781,9 +759,7 @@ func TestBinService_RecordCount_WithDiscrepancy(t *testing.T) {
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-CNT-2", "PART-A", 100)
 	res, err := svc.RecordCount(bin, 88, "counter")
-	if err != nil {
-		t.Fatalf("RecordCount: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RecordCount")
 	if !res.Discrepancy {
 		t.Error("Discrepancy = false, want true (88 vs 100)")
 	}
@@ -797,11 +773,9 @@ func TestBinService_RecordCount_WithDiscrepancy(t *testing.T) {
 	}
 }
 
-// TestBinService_RecordCount_WritesAuditRow pins the Item 19 audit-
-// completeness contract: every cycle count writes a bin_uop_ledger row
-// (op=cycle_count) capturing the operator-vs-system divergence.
-// Pre-Item-19 cycle counts were silent in bin_uop_ledger and therefore
-// invisible in Item 10's audit timeline UI.
+// TestBinService_RecordCount_WritesAuditRow pins that every cycle count writes
+// a bin_uop_ledger row (op=cycle_count) with the operator-versus-system
+// divergence.
 func TestBinService_RecordCount_WritesAuditRow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -820,18 +794,14 @@ func TestBinService_RecordCount_WritesAuditRow(t *testing.T) {
 		actor      string
 		auditCount int
 	)
-	if err := db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
-		WHERE bin_id=$1 AND op='cycle_count'`, bin.ID).Scan(&auditCount); err != nil {
-		t.Fatalf("count audit rows: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
+		WHERE bin_id=$1 AND op='cycle_count'`, bin.ID).Scan(&auditCount), "count audit rows")
 	if auditCount != 1 {
 		t.Fatalf("cycle_count audit rows = %d, want 1", auditCount)
 	}
-	if err := db.QueryRow(`SELECT op, before_uop, after_uop, actor
+	testutil.MustNoErr(t, db.QueryRow(`SELECT op, before_uop, after_uop, actor
 		FROM bin_uop_ledger WHERE bin_id=$1 AND op='cycle_count'`,
-		bin.ID).Scan(&op, &beforeUOP, &afterUOP, &actor); err != nil {
-		t.Fatalf("read audit row: %v", err)
-	}
+		bin.ID).Scan(&op, &beforeUOP, &afterUOP, &actor), "read audit row")
 	if beforeUOP != 100 {
 		t.Errorf("before_uop = %d, want 100 (system's expected count)", beforeUOP)
 	}
@@ -865,9 +835,7 @@ func TestBinService_AddNote_DefaultsType(t *testing.T) {
 	testutil.MustNoErr(t, svc.AddNote(bin.ID, "", "hello world", "actor"), "AddNote")
 
 	entries, err := db.ListEntityAudit("bin", bin.ID)
-	if err != nil {
-		t.Fatalf("ListEntityAudit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListEntityAudit")
 	if len(entries) == 0 {
 		t.Fatal("expected at least one audit entry")
 	}
@@ -934,10 +902,11 @@ func TestBinService_Update_AppliesPartialChanges(t *testing.T) {
 }
 
 // TestBinService_Update_WritesOnlyWhatItEdits: the edit door writes label,
-// description and bin type, and never node_id or status. The *Bin the caller
-// passes was read earlier; a door-write between that read and the save (a flag,
-// a move) must survive the edit. Before, the save wrote the stale node_id and
-// status straight back over it.
+// description and bin type, and not node_id or status. The *Bin the caller
+// passes was read earlier; a door-write between that read and the save (a
+// flag, a move) must survive the edit.
+//
+// Scar: the save wrote the stale node_id and status straight back over it.
 func TestBinService_Update_WritesOnlyWhatItEdits(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -987,7 +956,7 @@ func TestBinService_Update_NilPointersLeaveFieldsAlone(t *testing.T) {
 	}
 }
 
-// --- PR 3a.2 absorbed methods --------------------------------------------
+// --- Queries --------------------------------------------------------------
 
 func TestBinService_GetBin_ReturnsCreated(t *testing.T) {
 	t.Parallel()
@@ -997,9 +966,7 @@ func TestBinService_GetBin_ReturnsCreated(t *testing.T) {
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-GET-1", "", 0)
 	got, err := svc.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("GetBin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetBin")
 	if got == nil || got.ID != bin.ID {
 		t.Fatalf("GetBin returned %+v, want id %d", got, bin.ID)
 	}
@@ -1025,9 +992,7 @@ func TestBinService_ListBins_IncludesCreated(t *testing.T) {
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-LIST-1", "", 0)
 	bins, err := svc.ListBins()
-	if err != nil {
-		t.Fatalf("ListBins: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListBins")
 	found := false
 	for _, b := range bins {
 		if b.ID == bin.ID {
@@ -1053,10 +1018,9 @@ func TestBinService_Delete_RemovesBin(t *testing.T) {
 	}
 }
 
-// TestBinService_Retire_MarksRetiredAndClearsNode pins Item B's NULL
-// approach: Retire flips the status and vacates node_id atomically so
-// the carrier disappears from operational readers (CountByAllNodes,
-// ListByNode) without losing history.
+// TestBinService_Retire_MarksRetiredAndClearsNode pins that Retire flips the
+// status and vacates node_id in one write, so the carrier leaves operational
+// readers (CountByAllNodes, ListByNode) without losing history.
 func TestBinService_Retire_MarksRetiredAndClearsNode(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1081,9 +1045,7 @@ func TestBinService_Retire_MarksRetiredAndClearsNode(t *testing.T) {
 	}
 
 	count, err := db.CountBinsByNode(sd.StorageNode.ID)
-	if err != nil {
-		t.Fatalf("CountBinsByNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CountBinsByNode")
 	if count != 0 {
 		t.Errorf("retired bin must not count against the old node; CountBinsByNode = %d, want 0", count)
 	}
@@ -1092,11 +1054,10 @@ func TestBinService_Retire_MarksRetiredAndClearsNode(t *testing.T) {
 	testutil.MustNoErr(t, svc.Retire(bin.ID), "Retire (idempotent)")
 }
 
-// TestBinService_Retire_ClaimedBin pins Retire's behavior on a bin
-// claimed by an active order. The carrier still retires — claim state
-// is informational on the bin row; the order is the source of truth
-// for in-flight semantics. Pre-Round-3 the admin Delete path FK-failed
-// here because the order row referenced the bin.
+// TestBinService_Retire_ClaimedBin pins Retire's behavior on a bin claimed by
+// an active order with no order_bins row for it: the carrier still retires,
+// since the claim on the bin row is informational and the order is the source
+// of truth for in-flight semantics.
 func TestBinService_Retire_ClaimedBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1104,15 +1065,13 @@ func TestBinService_Retire_ClaimedBin(t *testing.T) {
 	svc := newBinSvc(db)
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-RET-CLAIMED", "", 0)
-	claimer := dispatchedHolder(t, db) // (C1.5: the claimer is a committed robot)
+	claimer := dispatchedHolder(t, db) // the claimer is a committed robot
 	testdb.ClaimBinForTest(t, db, bin.ID, claimer.ID)
 
 	testutil.MustNoErr(t, svc.Retire(bin.ID), "Retire claimed bin")
 
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("GetBin after Retire: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetBin after Retire")
 	if got.Status != domain.BinStatusRetired {
 		t.Errorf("status = %q, want %q", got.Status, domain.BinStatusRetired)
 	}
@@ -1136,22 +1095,20 @@ func TestBinService_Retire_LockedBin(t *testing.T) {
 	testutil.MustNoErr(t, svc.Retire(bin.ID), "Retire locked bin")
 
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("GetBin after Retire: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetBin after Retire")
 	if got.Status != domain.BinStatusRetired {
 		t.Errorf("status = %q, want %q", got.Status, domain.BinStatusRetired)
 	}
 }
 
 // TestBinService_Retire_RefusesWhenBinBoundToLiveOrder pins the orphan-order
-// guard: a bin still referenced by a non-terminal order (via orders.bin_id)
-// cannot be retired out from under it. This is the SMN_029 zombie — a delivered
-// retrieve_empty whose carrier was retired kept its HMI card and slot budget.
-// The guard keys on bin_id, NOT claimed_by (which ApplyArrival clears on
-// landing), so it catches exactly the post-delivery case the claim column can't
-// — contrast TestBinService_Retire_ClaimedBin, where claimed_by is set but
-// bin_id is not, and retire still proceeds.
+// guard: a bin a non-terminal order still has an order_bins row for cannot be
+// retired out from under it. It keys on that row, not claimed_by, which
+// ApplyArrival clears on landing (contrast TestBinService_Retire_ClaimedBin).
+//
+// Scar: at SMN_029 a delivered retrieve_empty whose carrier was retired and
+// moved kept its HMI delivery card and its loader's in-flight budget for 15
+// hours, blocking the replacement empty that would have cleared it.
 func TestBinService_Retire_RefusesWhenBinBoundToLiveOrder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1175,9 +1132,7 @@ func TestBinService_Retire_RefusesWhenBinBoundToLiveOrder(t *testing.T) {
 	}
 
 	got, gerr := db.GetBin(bin.ID)
-	if gerr != nil {
-		t.Fatalf("GetBin: %v", gerr)
-	}
+	testutil.MustNoErr(t, gerr, "GetBin")
 	if got.Status == domain.BinStatusRetired {
 		t.Error("bin was retired despite the guard — the mutation must not have run")
 	}
@@ -1234,9 +1189,7 @@ func TestBinService_Retire_AllowedWhenOnlyTerminalOrders(t *testing.T) {
 	testutil.MustNoErr(t, svc.Retire(bin.ID), "Retire with only terminal referencing orders")
 
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("GetBin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetBin")
 	if got.Status != domain.BinStatusRetired {
 		t.Errorf("status = %q, want %q", got.Status, domain.BinStatusRetired)
 	}
@@ -1253,9 +1206,7 @@ func TestBinService_HasNotes_ReportsBoth(t *testing.T) {
 	testutil.MustNoErr(t, db.AddBinNote(withNote.ID, "general", "hello", "tester"), "seed note")
 
 	got, err := svc.HasNotes([]int64{withNote.ID, withoutNote.ID})
-	if err != nil {
-		t.Fatalf("HasNotes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "HasNotes")
 	if !got[withNote.ID] {
 		t.Errorf("HasNotes[%d] = false, want true", withNote.ID)
 	}
@@ -1275,9 +1226,7 @@ func TestBinService_CreateBinType_Persists(t *testing.T) {
 		t.Fatal("expected bin type ID assignment")
 	}
 	got, err := db.GetBinType(bt.ID)
-	if err != nil {
-		t.Fatalf("GetBinType: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetBinType")
 	if got.Code != "BS-BT-CR" || got.Description != "create test" {
 		t.Errorf("readback = %+v, want code=BS-BT-CR description=create test", got)
 	}
@@ -1291,9 +1240,7 @@ func TestBinService_GetBinType_RoundTrip(t *testing.T) {
 	bt := &bins.BinType{Code: "BS-BT-GET", Description: "get test"}
 	testutil.MustNoErr(t, db.CreateBinType(bt), "seed bin type")
 	got, err := svc.GetBinType(bt.ID)
-	if err != nil {
-		t.Fatalf("GetBinType: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetBinType")
 	if got.Code != "BS-BT-GET" {
 		t.Errorf("Code = %q, want %q", got.Code, "BS-BT-GET")
 	}
@@ -1335,9 +1282,7 @@ func TestBinService_ListBinTypes_IncludesCreated(t *testing.T) {
 	bt := &bins.BinType{Code: "BS-BT-LIST", Description: "list test"}
 	testutil.MustNoErr(t, db.CreateBinType(bt), "seed bin type")
 	types, err := svc.ListBinTypes()
-	if err != nil {
-		t.Fatalf("ListBinTypes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListBinTypes")
 	found := false
 	for _, b := range types {
 		if b.ID == bt.ID {
@@ -1350,7 +1295,7 @@ func TestBinService_ListBinTypes_IncludesCreated(t *testing.T) {
 	}
 }
 
-// ── PR 3a.5.1 additions: tests for methods absorbed from engine_db_methods.go ──
+// ── CountBinsByAllNodes ──
 
 func TestBinService_CountBinsByAllNodes_GroupsByNode(t *testing.T) {
 	t.Parallel()
@@ -1381,9 +1326,7 @@ func TestBinService_CountBinsByAllNodes_GroupsByNode(t *testing.T) {
 	mk("CBBAN-3", sd.LineNode.ID)
 
 	counts, err := svc.CountBinsByAllNodes()
-	if err != nil {
-		t.Fatalf("CountBinsByAllNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CountBinsByAllNodes")
 	if counts[grp.ID] != 2 {
 		t.Errorf("counts[%d] = %d, want 2", grp.ID, counts[grp.ID])
 	}

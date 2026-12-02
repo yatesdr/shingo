@@ -11,17 +11,10 @@ import (
 	"testing"
 )
 
-// feed_doors_census_test.go — every write of what the node list, the scene and
-// the catalog are built from reaches a change door, or is named here as one
-// that does not.
-//
-// WHY. The doors (service.FeedDoors: FeedsChangedPlantWide, FeedsChangedAt,
-// wired to CoreDataService.FeedsChanged) forget the memos a write made stale
-// and push each Edge its new copies a moment later. A write that reaches no
-// door is caught by the heartbeat compare once the memo ages out (two minutes
-// for a station's node list): that is the backstop, not the promise.
-//
-// HOW, on the walker TestBumpEpoch_EverySiteReachesABinsPushOrIsNamed uses
+// Every write of what the node list, the scene and the catalog are built from
+// reaches a change door (service.FeedDoors, wired to FeedsChanged), or is named
+// here as one that does not, healed only by the heartbeat compare once the
+// memo ages out. The walk is TestBumpEpoch_EverySiteReachesABinsPushOrIsNamed's
 // (parseCoreCallGraph):
 //   - a SITE is a function whose string literals insert into, update or delete
 //     from a table a feed build reads (feedWriteSQL). Each is named in
@@ -36,10 +29,10 @@ import (
 //     helper whose production callers are listed (each its own entry), or one
 //     with no production caller.
 //
-// What it cannot see: a store reached through a receiver of another name; the
-// columns an UPDATE sets (a site that writes only columns no feed reads is
-// named so, by reading); SQL keywords not in upper case; and whether the door
-// is called after the write in the body.
+// It cannot see a store reached through a receiver of another name, the
+// columns an UPDATE sets (a site writing only columns no feed reads is named
+// so, by reading), SQL keywords not in upper case, or whether the door is
+// called after the write in the body.
 
 // feedWriteSQL is a statement writing a table one of the three builds reads
 // (buildNodeList, buildScene, buildCatalog and the reads they make).
@@ -111,7 +104,6 @@ var feedSites = map[string]string{
 	"store/nodes:RetireEmptyCarrierNodes":  "",
 	"store/nodes:SetParent":                "",
 	"store/nodes:SetStations":              "",
-	"store/nodes:UnassignStation":          "",
 	"store/nodes:Update":                   "",
 	"store/nodes:UpsertLevel":              "",
 	// Payloads, their carrier types, manifest lines and parts' cat ids: the
@@ -138,11 +130,9 @@ var feedSites = map[string]string{
 	"store/registry:SetDisplayName": "",
 	"store/registry:RemoveStale":    "",
 	// The scene.
-	"store/scene:DeleteByArea":      "",
-	"store/scene:DeleteEdgesByArea": "",
-	"store/scene:ReplaceArea":       "",
-	"store/scene:Upsert":            "",
-	"store/scene:UpsertEdge":        "",
+	"store/scene:ReplaceArea": "",
+	"store/scene:Upsert":      "",
+	"store/scene:UpsertEdge":  "",
 
 	// A slot's claim (nodes.claimed_by): no feed reads it.
 	"store/internal/helpers:PlaceBinTx":                 "a slot's claim (nodes.claimed_by), which no feed reads",
@@ -166,6 +156,8 @@ var feedSites = map[string]string{
 	"store/bins:SetFamilyKeys":      "a family's lift and wait keys, which the node list does not carry",
 	// A loader's config generation and stamp.
 	"store/loaders:bumpGen": "a loader's config_gen and updated_at, which the node list does not carry",
+	"store/loaders:SetGroup": "a loader's group_node_id (v193), config_gen and updated_at, which the node list does not carry: " +
+		"the group itself is a node, written through the node writers its callers reach a door by",
 	// The Edge registry's own columns: only station_uid and display_name are read, by a loader naming an Edge
 	// and a node one claims.
 	"store/registry:AddTickRejected": "an Edge's rejected-tick count, which no feed reads",
@@ -232,18 +224,18 @@ var feedWriters = map[string]censusNode{
 	"service:LoaderService.SetPayload":     {push: pushDoor, via: "service:LoaderService.rederive"},
 	"service:LoaderService.Update":         {push: pushDoor, via: "service:LoaderService.rederive"},
 	"service:LoaderService.SyncPairs":      {push: pushDoor},
-	// A two-stage pair's groups and its stage 1's outbound.
-	"service:LoaderService.syncPair":   {callers: []string{"service:LoaderService.RemoveHome", "service:LoaderService.syncPairOf"}},
-	"service:LoaderService.syncPairOf": {callers: []string{"service:LoaderService.SetHome", "service:LoaderService.SyncPairs", "service:LoaderService.Update"}},
-	"service:LoaderService.deletePair": {callers: []string{"service:LoaderService.Delete"}},
-	"service:LoaderService.dropGroup": {callers: []string{"service:LoaderService.deletePair", "service:LoaderService.dropPairGroup",
-		"service:LoaderService.syncStage1Group"}},
-	"service:LoaderService.dropPairGroup": {callers: []string{"service:LoaderService.deletePair", "service:LoaderService.syncPair",
-		"service:LoaderService.syncPulledDirectlyGroup"}},
-	"service:LoaderService.groupWindows":            {callers: []string{"service:LoaderService.groupStage2Windows", "service:LoaderService.syncStage1Group"}},
-	"service:LoaderService.groupStage2Windows":      {callers: []string{"service:LoaderService.syncPair", "service:LoaderService.syncPulledDirectlyGroup"}},
-	"service:LoaderService.syncStage1Group":         {callers: []string{"service:LoaderService.syncPair"}},
-	"service:LoaderService.syncPulledDirectlyGroup": {callers: []string{"service:LoaderService.syncPair"}},
+	// Every loader's group (loader_group.go), a two-stage pair's two with its
+	// stage 1's outbound.
+	"service:LoaderService.keepLoaderGroups": {callers: []string{"service:LoaderService.CreateTwoStage", "service:LoaderService.RemoveHome",
+		"service:LoaderService.SetHome", "service:LoaderService.SyncPairs"}},
+	"service:LoaderService.keepGroups": {callers: []string{"service:LoaderService.Update", "service:LoaderService.keepLoaderGroups"}},
+	"service:LoaderService.syncPair":   {callers: []string{"service:LoaderService.keepGroups"}},
+	"service:LoaderService.keepGroup": {callers: []string{"service:LoaderService.CreateLoader", "service:LoaderService.keepGroups",
+		"service:LoaderService.syncPair"}},
+	"service:LoaderService.makeGroup":        {callers: []string{"service:LoaderService.keepGroup"}},
+	"service:LoaderService.renameGroup":      {callers: []string{"service:LoaderService.Update"}},
+	"service:LoaderService.renamePairGroups": {callers: []string{"service:LoaderService.renameGroup"}},
+	"service:LoaderService.leaveGroup":       {callers: []string{"service:LoaderService.RemoveHome"}},
 
 	// Bin types and their families.
 	"service:BinService.CreateBinType":          {push: pushDoor, via: "service:BinService.typesWritten"},
@@ -271,7 +263,6 @@ var feedWriters = map[string]censusNode{
 	"cmd/seeddev:ensureNode":             {entry: seedDev},
 	"cmd/seeddev:ensurePayload":          {entry: seedDev},
 	"cmd/seeddev:ensurePayloadTemplate":  {entry: seedDev},
-	"cmd/seeddev:seedBinLoaders":         {entry: seedDev},
 	"cmd/seeddev:seedCore":               {entry: seedDev},
 	"cmd/seeddev:seedKanbans":            {entry: seedDev},
 	"internal/testdb:KanbanKeeper":       {entry: testFixture},

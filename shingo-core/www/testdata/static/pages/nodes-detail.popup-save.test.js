@@ -1,15 +1,15 @@
 // Unit tests for the node pop-up's load and Save (nodes-detail.js
-// openNodeModal, loadNodeDetail, handleNodeSave). Run under plain Node via the
-// Go wrapper nodes_detail_popup_save_wrapper_test.go. Exit 0 on pass, 1 on any
+// openNodeModal, loadNodeDetail, handleNodeSave). Run under plain Node by
+// TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any
 // assertion failure.
 //
-// The bug these exist to prevent: the pop-up opens on defaults and fills in the
-// node's stored settings after. From 2026-10-08 the fill died on a
-// ReferenceError, and Save wrote the defaults over a group's retrieve and store
-// algorithms, its ASRS switch and resolve-around, unawaited, on every save. The
-// rule now, as on the payloads page: the pop-up writes nothing until the detail
-// for the node it shows has loaded, and then writes only what the person
-// changed.
+// The pop-up opens on defaults and fills in the node's stored settings after,
+// so, as on the payloads page, it writes nothing until the detail for the node
+// it shows has loaded, and then writes what the person changed.
+//
+// Scar: the fill died on a ReferenceError, and every Save on a group wrote the
+// defaults over its retrieve and store algorithms, its ASRS switch and
+// resolve-around, unawaited.
 
 'use strict';
 

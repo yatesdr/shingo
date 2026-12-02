@@ -6,45 +6,21 @@ import (
 	"testing"
 )
 
-// THE GUARD UNDER THE SWAP-MODE LAW.
-//
-// The law on protocol.SwapMode says a gate reads the steps or a declared
-// property, never the mode name, and that node kind is not a swap mode. The
-// loader question is the standing case: "is this a forklift-managed window?"
-// used to be answered by comparing SwapMode to manual_swap at forty-odd sites
-// across twenty-six files, which is how the concept ended up with no name.
-//
-// It now has two derivations — domain.NodeClaim.IsLoaderNode on the Edge,
-// plantspec.Claim.IsLoader on Core — and this test is what stops a third from
-// appearing. Without it the cluster grows back one honest little comparison at
-// a time, each of which looks fine in its own diff.
-//
-// WHAT THE ALLOWLIST IS FOR. Every remaining reference is here with the reason
-// it is allowed to stay, so the residue is a written record rather than a
-// leftover. A site that cannot be described by one of the kinds below does not
-// belong on the list; it belongs behind IsLoaderNode.
-//
-// THE COUNT IS PART OF THE EXEMPTION. The allowlist used to be file-granular:
-// it computed how many times each file read the constant, printed that number
-// in the failure message, and never asserted on it. domain/process.go is ~1000
-// lines and was exempted wholesale, so a third reference anywhere in it passed
-// in silence — the guard against the cluster growing back could not see it grow
-// inside a file it had already forgiven. Each entry now states how many reads
-// it is exempting, and gaining or losing one fails.
-//
-// n = -1 means the count cannot be bounded and why says what governs it
-// instead. No entry uses it today; it exists so that a genuinely unbounded
-// site has somewhere to go other than deleting the assertion for everyone.
-//
-// MUTATION: write `claim.SwapMode == protocol.SwapModeManualSwap` in any file
-// not listed below — this names the file and says what to call instead. Add a
-// tenth read to domain/process.go — this now names that too.
+// modeReader is one file's exemption: n is the exact number of reads of
+// SwapModeManualSwap it covers, because an exemption by file cannot see a new
+// read inside a file it already forgives; kind is the kind of read; why is the
+// argument for keeping it. n = -1 marks a count that cannot be bounded, with
+// why naming what governs it instead.
 type modeReader struct {
 	n    int    // reads of SwapModeManualSwap in this file; -1 = unbounded
 	kind string // declaration | derivation | write | shape | label
 	why  string
 }
 
+// loaderModeReaders lists the production files allowed to read
+// SwapModeManualSwap, keyed by repo-relative path, each with the reason it
+// stays. A read none of the kinds describes belongs behind IsLoaderNode, not
+// on this list.
 var loaderModeReaders = map[string]modeReader{
 	"protocol/swap_mode.go": {2, "declaration", "the constant, plus its membership in AllSwapModes. " +
 		"It was three until the loader ownership move took it OUT of ConfigurableSwapModes: a loader " +
@@ -84,13 +60,13 @@ var loaderModeReaders = map[string]modeReader{
 		"(\"Loader/unloader claims\"), one arm of a table that names all five. Same case as " +
 		"completion_table.go below — the string IS the subject, and there is no node to ask"},
 
-	"shingo-edge/domain/flowspec/flowspec.go": {3, "shape", "THE per-mode registry itself: the table " +
+	"shared/claimrules/claimrules.go": {2, "shape", "THE per-mode registry itself: the table " +
 		"that says, for every (role, mode), which claim fields a reader Requires, Uses, leaves Unused " +
-		"or Forbids. Naming every mode is what the file IS — it is swap_mode.go's downstream half, and " +
-		"asking IsLoaderNode here would be asking a derived question to build the table the derivation " +
-		"is answered from. The three reads are the manual_swap steady row's key, the produce override " +
-		"that forbids auto-push on one, and the changeover registry's arm saying a loader has no " +
-		"changeover at all"},
+		"or Forbids, shared since brief M (Core's plant-spec checker and the Edge's save read it; " +
+		"shingo-edge domain/flowspec aliases it). Naming every mode is what the file IS — it is " +
+		"swap_mode.go's downstream half, and asking IsLoaderNode here would be asking a derived " +
+		"question to build the table the derivation is answered from. The two reads are the " +
+		"manual_swap steady row's key and the produce override that forbids auto-push on one"},
 
 	"shingo-edge/engine/completion_table.go": {1, "label", "the mode's STRING as a completion-case row " +
 		"name, for the log. The predicate behind the row is matchManualSwap, which asks IsLoaderNode"},
@@ -98,9 +74,19 @@ var loaderModeReaders = map[string]modeReader{
 		"label in a log line"},
 }
 
-// TestLoaderQuestionHasOneDerivationPoint walks every production file in every
-// module and fails on any reference to the manual_swap constant that is not
-// accounted for above.
+// TestLoaderQuestionHasOneDerivationPoint fails on a read of SwapModeManualSwap
+// in any module's production code that loaderModeReaders does not allow, on a
+// count that differs from its entry, and on an entry whose file no longer reads
+// it. Node kind is not a swap mode (protocol.SwapMode): the loader question has
+// two derivations, domain.NodeClaim.IsLoaderNode and plantspec.Claim.IsLoader,
+// and this test stops a third from growing back one comparison at a time.
+//
+// Scar: the allowlist was once file-granular: it printed each file's read
+// count and never asserted it, so a third read anywhere in an exempted
+// shingo-edge/domain/process.go passed in silence.
+//
+// MUTATION: add `claim.SwapMode == protocol.SwapModeManualSwap` to an unlisted
+// file, or a third read to shingo-edge/domain/process.go.
 func TestLoaderQuestionHasOneDerivationPoint(t *testing.T) {
 	t.Parallel()
 

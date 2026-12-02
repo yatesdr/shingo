@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestBuildView_CarriesLeavesBare: a window of the stage-1 half of a
@@ -32,9 +33,7 @@ func TestBuildView_CarriesLeavesBare(t *testing.T) {
 			eng.SetCoreLoaders([]protocol.LoaderInfo{info})
 
 			view, err := eng.stationService.BuildView(context.Background(), sid)
-			if err != nil {
-				t.Fatalf("BuildView: %v", err)
-			}
+			testutil.MustNoErr(t, err, "BuildView")
 			if len(view.Nodes) != 1 {
 				t.Fatalf("nodes = %d, want 1", len(view.Nodes))
 			}

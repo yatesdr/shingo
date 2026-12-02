@@ -10,20 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/robotconfidence"
 )
 
-// store_docker_test.go — the Postgres-side guards on migration v77.
-//
-// WHAT THESE COVER THAT THE PURE TESTS CANNOT. The write rule and the residual
-// math hold entirely without a database, which is why they are tag-free. What
-// they cannot reach is whether the partition a row needs exists when the row
-// arrives, whether a drop takes only the day it was aimed at, whether a NULL
-// measure scans back as NULL rather than as 0.0, and — the one that motivated
-// this file's ordering — whether the roll-up can emit a row for a segment that
-// produced no valid sample at all.
+// The Postgres-side guards on the confidence tables, what the tag-free tests
+// cannot reach: whether a row's partition exists when it arrives, whether a
+// drop takes only its day, whether a NULL measure scans back as NULL rather
+// than 0.0, and whether the roll-up emits a row for a segment that produced no
+// valid sample.
 
 var testDay = time.Date(2026, 8, 5, 0, 0, 0, 0, time.UTC)
 
@@ -43,11 +40,20 @@ func rollUpCfg() robotconfidence.RollUpConfig {
 func openWithWindow(t *testing.T) *store.DB {
 	t.Helper()
 	db := testdb.Open(t)
-	if err := robotconfidence.EnsurePartitionsRange(db.DB,
-		testDay.AddDate(0, 0, -20), testDay.AddDate(0, 0, 1)); err != nil {
-		t.Fatalf("ensure partitions: %v", err)
-	}
+	partitionDays(t, db, testDay.AddDate(0, 0, -20), testDay.AddDate(0, 0, 1))
 	return db
+}
+
+// partitionDays makes the day partitions of [start, end], start before end, on
+// both tables the way the product makes them: EnsurePartitions (that day and
+// the next), one day at a time.
+func partitionDays(t *testing.T, db *store.DB, start, end time.Time) {
+	t.Helper()
+	for d := start; d.Before(end); d = d.AddDate(0, 0, 1) {
+		if err := robotconfidence.EnsurePartitions(db.DB, d); err != nil {
+			t.Fatalf("ensure partitions for %s: %v", d.Format("2006-01-02"), err)
+		}
+	}
 }
 
 // addSegment inserts a properly named scene edge, deriving both endpoint
@@ -115,20 +121,16 @@ func laneKeyOf(from, to string) string {
 func ensureLaneVersion(t *testing.T, db *store.DB, area, lane string) {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT count(*) FROM scene_lane_versions WHERE area_name=$1 AND lane=$2`,
-		area, lane).Scan(&n); err != nil {
-		t.Fatalf("count lane versions: %v", err)
-	}
+		area, lane).Scan(&n), "count lane versions")
 	if n > 0 {
 		return
 	}
 	var diffID int64
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`INSERT INTO scene_diffs (source, gate_hash, observed_at)
-		 VALUES ('rds_scene','fixture',$1) RETURNING id`, testDay).Scan(&diffID); err != nil {
-		t.Fatalf("insert diff: %v", err)
-	}
+		 VALUES ('rds_scene','fixture',$1) RETURNING id`, testDay).Scan(&diffID), "insert diff")
 	if _, err := db.Exec(
 		`INSERT INTO scene_lane_versions
 		   (area_name, lane, shape_hash, def_hash, shape, directed_rows, diff_id, valid_from)
@@ -147,9 +149,7 @@ func sample(robot string, at time.Time, conf, x, y float64, reloc int) robotconf
 
 func insert(t *testing.T, db *store.DB, samples ...robotconfidence.Sample) {
 	t.Helper()
-	if err := robotconfidence.InsertBatch(db.DB, samples, 0.50); err != nil {
-		t.Fatalf("insert batch: %v", err)
-	}
+	testutil.MustNoErr(t, robotconfidence.InsertBatch(db.DB, samples, 0.50), "insert batch")
 }
 
 // ── The case the natural query silently drops ──────────────────────────────
@@ -196,9 +196,7 @@ func TestRollUp_FailureOnlySegmentStillGetsARow(t *testing.T) {
 		t.Fatal("no row for a segment whose every sample was a localization failure — " +
 			"the roll-up is aggregating over valid samples instead of unioning with failures")
 	}
-	if err != nil {
-		t.Fatalf("read segment row: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read segment row")
 
 	// NULL, not 0.0. There is no valid reading to average, and a zero here
 	// would read as a catastrophic measurement rather than an absent one.
@@ -237,14 +235,12 @@ func TestRollUp_ValidSegmentKeepsItsMeasures(t *testing.T) {
 
 	var meanGood, minConf, p50 sql.NullFloat64
 	var samples, samplesGood, robots, failed, sentinel int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT mean_good, min_conf, p50, samples, samples_good, robots,
 		        reloc_failed_samples, sentinel_samples
 		   FROM lane_confidence_daily
 		  WHERE day=$1 AND lane=$2`, testDay, laneOf("GOOD")).
-		Scan(&meanGood, &minConf, &p50, &samples, &samplesGood, &robots, &failed, &sentinel); err != nil {
-		t.Fatalf("read lane row: %v", err)
-	}
+		Scan(&meanGood, &minConf, &p50, &samples, &samplesGood, &robots, &failed, &sentinel), "read lane row")
 	if !meanGood.Valid || meanGood.Float64 < 0.849 || meanGood.Float64 > 0.851 {
 		t.Errorf("mean_good = %v, want ~0.85", meanGood)
 	}
@@ -252,12 +248,9 @@ func TestRollUp_ValidSegmentKeepsItsMeasures(t *testing.T) {
 		t.Errorf("min_conf = %v, want 0.80", minConf)
 	}
 	// With no misses the two populations coincide, so p50 is a reading some
-	// robot actually reported. NEAREST RANK, not interpolation: over
-	// {0.80, 0.90} that is 0.80, the lower of the two, and NOT the 0.85 the
-	// Median helper would return. The two are different functions on purpose
-	// — a floor-quality figure is worth more as an observed value than as a
-	// smoothed one — and anything reading p50 as "the median" needs to know
-	// that on an even count they disagree.
+	// robot reported: nearest rank over {0.80, 0.90} is 0.80, not the 0.85
+	// Median returns. On an even count p50 and Median disagree on purpose
+	// (Percentile's doc).
 	if !p50.Valid || p50.Float64 != 0.80 {
 		t.Errorf("p50 = %v, want 0.80 (nearest rank over two values, not their mean)", p50)
 	}
@@ -267,20 +260,15 @@ func TestRollUp_ValidSegmentKeepsItsMeasures(t *testing.T) {
 	}
 }
 
-// The two populations must come apart, and this is the case where getting it
-// wrong inverts the answer.
+// TestRollUp_NoEstimateCountsAsZeroInTheBandedStatistic: a lane that returns a
+// strong reading half the time and nothing the rest keeps a high mean_good
+// (the truth about the readings that happened) and a collapsed p50 over the
+// full population (the truth about the lane), both in one row.
 //
-// A lane that returns a strong reading half the time and NOTHING the rest is
-// the shape of every reflector-less zone at Springfield. Measured there,
-// lanes running through such a zone average 0.897 against 0.740 elsewhere —
-// they read BETTER than the plant, because the failures leave as no-estimates
-// and what survives is truncated rather than degraded. Banding that
-// conditioned mean scored AUC 0.081, i.e. almost perfectly backwards.
-//
-// So: mean_good must stay high (it is the truth about the readings that
-// happened) and p50 over the full population must collapse (it is the truth
-// about the lane). Both, in the same row, is the only way the map can be
-// honest and the panel can still explain it.
+// Scar: at Springfield lanes through a reflector-less zone averaged 0.897
+// against 0.740 elsewhere, the misses leaving as no-estimates; banding that
+// conditioned mean against reflector-area membership scored AUC 0.081, the
+// dead zones ranked almost perfectly backwards.
 func TestRollUp_NoEstimateCountsAsZeroInTheBandedStatistic(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -307,12 +295,10 @@ func TestRollUp_NoEstimateCountsAsZeroInTheBandedStatistic(t *testing.T) {
 
 	var meanGood, p50, p95 sql.NullFloat64
 	var samples, samplesGood, sentinel, sentinelRobots int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT mean_good, p50, p95, samples, samples_good, sentinel_samples, sentinel_robots
 		   FROM lane_confidence_daily WHERE day=$1 AND lane=$2`, testDay, laneOf("HALFBLIND")).
-		Scan(&meanGood, &p50, &p95, &samples, &samplesGood, &sentinel, &sentinelRobots); err != nil {
-		t.Fatalf("read lane row: %v", err)
-	}
+		Scan(&meanGood, &p50, &p95, &samples, &samplesGood, &sentinel, &sentinelRobots), "read lane row")
 
 	if samples != 8 || samplesGood != 4 || sentinel != 4 || sentinelRobots != 1 {
 		t.Errorf("samples=%d good=%d sentinel=%d sentinelRobots=%d, want 8/4/4/1",
@@ -341,13 +327,12 @@ func TestRollUp_NoEstimateCountsAsZeroInTheBandedStatistic(t *testing.T) {
 	}
 }
 
-// A robot on a different map than the fleet is quarantined, counted, and
-// never averaged in.
+// TestRollUp_SamplesFromAnotherMapAreQuarantined: a robot on a different map
+// than the fleet is quarantined, counted and not averaged in.
 //
-// Hopkinsville 2026-08-06: eleven robots on Hop_20 and one connected robot on
-// Hop_21, which RDS was simultaneously reporting as current_map_invalid. Its
-// readings were real readings of real places — snapped against a scene built
-// from a different map.
+// Scar: at Hopkinsville eleven robots ran Hop_20 and one connected robot ran
+// Hop_21, which RDS reported as current_map_invalid; its readings of real
+// places were snapped against a scene built from the other map.
 func TestRollUp_SamplesFromAnotherMapAreQuarantined(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -372,21 +357,17 @@ func TestRollUp_SamplesFromAnotherMapAreQuarantined(t *testing.T) {
 	insert(t, db, rows...)
 
 	res, err := db.RollUpRobotConfidence(testDay, rollUpCfg())
-	if err != nil {
-		t.Fatalf("roll-up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "roll-up")
 	if res.MapMismatch != 2 {
 		t.Errorf("result.MapMismatch = %d, want 2 — the count has to reach the log line", res.MapMismatch)
 	}
 
 	var meanGood sql.NullFloat64
 	var samples, mismatch, robots int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT mean_good, samples, map_mismatch_samples, robots
 		   FROM lane_confidence_daily WHERE day=$1 AND lane=$2`, testDay, laneOf("SHARED")).
-		Scan(&meanGood, &samples, &mismatch, &robots); err != nil {
-		t.Fatalf("read lane row: %v", err)
-	}
+		Scan(&meanGood, &samples, &mismatch, &robots), "read lane row")
 	if samples != 6 || mismatch != 2 {
 		t.Errorf("samples=%d mismatch=%d, want 6/2", samples, mismatch)
 	}
@@ -401,21 +382,18 @@ func TestRollUp_SamplesFromAnotherMapAreQuarantined(t *testing.T) {
 	// And the robot row names who was out of step, because that is a
 	// maintenance signal rather than a data-quality footnote.
 	var robotMismatch int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT map_mismatch_samples FROM robot_confidence_daily
-		  WHERE day=$1 AND vehicle_id='AMR-99'`, testDay).Scan(&robotMismatch); err != nil {
-		t.Fatalf("read robot row: %v", err)
-	}
+		  WHERE day=$1 AND vehicle_id='AMR-99'`, testDay).Scan(&robotMismatch), "read robot row")
 	if robotMismatch != 2 {
 		t.Errorf("AMR-99 map_mismatch_samples = %d, want 2", robotMismatch)
 	}
 }
 
-// Rows with no map hash predate v79 and must never be quarantined.
-//
-// "Not collected" is not "wrong map". Treating it as one would quarantine
-// every historical row the first time the job ran after the migration —
-// silently, and in the direction that looks like the plant went quiet.
+// TestRollUp_MissingMapHashIsNotAMismatch: rows with no map hash predate the
+// column and are not quarantined: "not collected" is not "wrong map", and
+// treating it as one would quarantine every older row, the plant reading as
+// gone quiet.
 func TestRollUp_MissingMapHashIsNotAMismatch(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -427,30 +405,22 @@ func TestRollUp_MissingMapHashIsNotAMismatch(t *testing.T) {
 		sample("AMR-02", at.Add(time.Minute), 0.92, 2, 0, 1), // no MapMD5 set
 	)
 	res, err := db.RollUpRobotConfidence(testDay, rollUpCfg())
-	if err != nil {
-		t.Fatalf("roll-up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "roll-up")
 	if res.MapMismatch != 0 {
 		t.Errorf("MapMismatch = %d, want 0 — an empty hash is unknown, not wrong", res.MapMismatch)
 	}
 	var samples int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT samples FROM lane_confidence_daily WHERE day=$1 AND lane=$2`,
-		testDay, laneOf("LEGACY")).Scan(&samples); err != nil {
-		t.Fatalf("read lane row: %v", err)
-	}
+		testDay, laneOf("LEGACY")).Scan(&samples), "read lane row")
 	if samples != 2 {
 		t.Errorf("samples = %d, want 2", samples)
 	}
 }
 
-// Reciprocal twins aggregate as ONE lane.
-//
-// This is the correctness bug the lane key exists for: scene_edges stores
-// every two-way lane twice with identical geometry, so a sample sits exactly
-// as close to one row as to the other and the winner was float noise.
-// LM73-LM14 showed 48 readings and LM14-LM73 showed 116 — one piece of floor,
-// reported as two, each with half the evidence.
+// TestRollUp_ReciprocalTwinsAggregateAsOneLane: the two directed rows of a
+// two-way lane share one geometry, and their readings aggregate as one lane
+// (Segment.Lane).
 func TestRollUp_ReciprocalTwinsAggregateAsOneLane(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -469,11 +439,9 @@ func TestRollUp_ReciprocalTwinsAggregateAsOneLane(t *testing.T) {
 	}
 
 	var n, samples int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT count(*), coalesce(sum(samples),0) FROM lane_confidence_daily WHERE day=$1`,
-		testDay).Scan(&n, &samples); err != nil {
-		t.Fatalf("count lanes: %v", err)
-	}
+		testDay).Scan(&n, &samples), "count lanes")
 	if n != 1 {
 		t.Errorf("two directed rows for one lane produced %d aggregate rows, want 1 — "+
 			"the samples are being split between twins", n)
@@ -488,8 +456,9 @@ func TestRollUp_ReciprocalTwinsAggregateAsOneLane(t *testing.T) {
 	}
 }
 
-// A segment nobody drove must not get a row, or the job writes one row per
-// scene segment per day forever.
+// TestRollUp_UntouchedSegmentGetsNoRow: a segment nobody drove gets no row. It
+// holds by construction (writeLaneRows' keys all come from readings), so it
+// does not reach the guard in writeLaneRows.
 func TestRollUp_UntouchedSegmentGetsNoRow(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -502,11 +471,9 @@ func TestRollUp_UntouchedSegmentGetsNoRow(t *testing.T) {
 	}
 
 	var n int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT count(*) FROM lane_confidence_daily WHERE lane=$1`, laneOf("UNTOUCHED")).
-		Scan(&n); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+		Scan(&n), "count")
 	if n != 0 {
 		t.Errorf("a segment with no samples got %d row(s)", n)
 	}
@@ -537,12 +504,10 @@ func TestRollUp_FailedSamplesDoNotEnterTheMean(t *testing.T) {
 
 	var mean sql.NullFloat64
 	var samples, failed int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT mean_good, samples_good, reloc_failed_samples FROM lane_confidence_daily
 		  WHERE day=$1 AND lane=$2`, testDay, laneOf("MIXED")).
-		Scan(&mean, &samples, &failed); err != nil {
-		t.Fatalf("read: %v", err)
-	}
+		Scan(&mean, &samples, &failed), "read")
 	if !mean.Valid || mean.Float64 != 0.90 {
 		t.Errorf("mean = %v, want exactly 0.90 (only SUCCESS samples)", mean)
 	}
@@ -577,14 +542,10 @@ func TestRollUp_IsIdempotent(t *testing.T) {
 	}
 
 	var segRows, robotRows int
-	if err := db.QueryRow(
-		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, testDay).Scan(&segRows); err != nil {
-		t.Fatalf("count segments: %v", err)
-	}
-	if err := db.QueryRow(
-		`SELECT count(*) FROM robot_confidence_daily WHERE day=$1`, testDay).Scan(&robotRows); err != nil {
-		t.Fatalf("count robots: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(
+		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, testDay).Scan(&segRows), "count segments")
+	testutil.MustNoErr(t, db.QueryRow(
+		`SELECT count(*) FROM robot_confidence_daily WHERE day=$1`, testDay).Scan(&robotRows), "count robots")
 	if segRows != 1 {
 		t.Errorf("segment rows after two runs = %d, want 1", segRows)
 	}
@@ -607,12 +568,10 @@ func TestRollUp_ThinCoverageStoresNullResidual(t *testing.T) {
 
 	var residual sql.NullFloat64
 	var cells, samples int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT residual, cells, samples FROM robot_confidence_daily
 		  WHERE day=$1 AND vehicle_id='AMR-01'`, testDay).
-		Scan(&residual, &cells, &samples); err != nil {
-		t.Fatalf("read robot row: %v", err)
-	}
+		Scan(&residual, &cells, &samples), "read robot row")
 	if residual.Valid {
 		t.Errorf("residual = %v, want NULL — one cell is far below MinCells", residual)
 	}
@@ -638,9 +597,7 @@ func TestPartitions_CreateInsertAndDrop(t *testing.T) {
 	db := testdb.Open(t)
 
 	// EnsurePartitions creates today and tomorrow on BOTH sample tables.
-	if err := db.EnsureRobotConfidencePartitions(testDay); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
+	testutil.MustNoErr(t, db.EnsureRobotConfidencePartitions(testDay), "ensure")
 	for _, name := range []string{
 		"robot_confidence_samples_2026_08_05",
 		"robot_confidence_samples_2026_08_06",
@@ -676,18 +633,13 @@ func TestPartitions_CreateInsertAndDrop(t *testing.T) {
 func TestPartitions_DropTakesOnlyAgedDays(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	if err := robotconfidence.EnsurePartitionsRange(db.DB,
-		testDay.AddDate(0, 0, -5), testDay); err != nil {
-		t.Fatalf("ensure range: %v", err)
-	}
+	partitionDays(t, db, testDay.AddDate(0, 0, -5), testDay)
 
 	// Keep 3 days as of testDay: the cutoff falls at 08-02, so 07-31 and
 	// 08-01 go and 08-02 onward stay.
 	n, err := robotconfidence.DropOldPartitions(db.DB,
 		robotconfidence.TableSamples, 3, testDay)
-	if err != nil {
-		t.Fatalf("drop: %v", err)
-	}
+	testutil.MustNoErr(t, err, "drop")
 	if n != 2 {
 		t.Errorf("dropped %d partitions, want 2", n)
 	}
@@ -713,9 +665,7 @@ func TestPartitions_DropTakesOnlyAgedDays(t *testing.T) {
 func TestSamples_RelocStatusHasNoDefault(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	if err := robotconfidence.EnsurePartitions(db.DB, testDay); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
+	testutil.MustNoErr(t, robotconfidence.EnsurePartitions(db.DB, testDay), "ensure")
 	_, err := db.Exec(
 		`INSERT INTO robot_confidence_samples (vehicle_id, sampled_at, confidence, x, y, angle)
 		 VALUES ('AMR-01', $1, 0.95, 0, 0, 0)`, testDay.Add(time.Hour))
@@ -724,24 +674,17 @@ func TestSamples_RelocStatusHasNoDefault(t *testing.T) {
 	}
 }
 
-// ── v78: the area membership that explains a -0.0 reading ──────────────────
+// ── The area membership that explains a -0.0 reading ───────────────────────
 
-// area_ids round-trips as a real TEXT[], including the multi-element case.
-//
-// THIS TEST IS THE VERIFICATION, NOT A FORMALITY. shingo-core talks to
-// Postgres through pgx's database/sql shim and has no lib/pq, so there is no
-// pq.Array to lean on — two other call sites in this repo worked around its
-// absence with explicit placeholders rather than binding a slice. Whether a
-// bare []string binds to TEXT[] through that path is a property of the
-// driver, not something the type checker can answer, so it is asserted here
-// against a real server. If this fails, the column type is the thing to
-// change, not the assertion.
+// TestSamples_AreaIDsRoundTrip: area_ids round-trips as a real TEXT[],
+// multi-element included. shingo-core reaches Postgres through pgx's
+// database/sql shim with no lib/pq, so whether a bare []string binds to TEXT[]
+// is a driver property this asserts against a real server; if it fails, the
+// column type is the thing to change, not the assertion.
 func TestSamples_AreaIDsRoundTrip(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	if err := robotconfidence.EnsurePartitions(db.DB, testDay); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
+	testutil.MustNoErr(t, robotconfidence.EnsurePartitions(db.DB, testDay), "ensure")
 
 	withAreas := func(s robotconfidence.Sample, areas []string) robotconfidence.Sample {
 		s.AreaIDs = areas
@@ -777,38 +720,29 @@ func TestSamples_AreaIDsRoundTrip(t *testing.T) {
 	// The double-write must carry it too, or the forensic trail loses the one
 	// field that says whether a low reading was a zone or a lost robot.
 	var lowAreas string
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT area_ids::text FROM robot_confidence_low WHERE vehicle_id = 'AMR-02'`).
-		Scan(&lowAreas); err != nil {
-		t.Fatalf("low trail scan: %v", err)
-	}
+		Scan(&lowAreas), "low trail scan")
 	if lowAreas != "{8}" {
 		t.Errorf("low trail area_ids = %s, want {8}", lowAreas)
 	}
 }
 
-// A nil slice must store as '{}' ("in no area"), never as NULL.
-//
-// After v78 there is exactly one writer and it always knows the answer, so
-// NULL in this column can only ever mean "this row predates the migration".
-// Letting a nil Go slice through as NULL would blur those two together and
-// destroy the only marker of the pre-v78 window.
+// TestSamples_NilAreaIDsStoresEmptyNotNull: a nil slice stores as '{}' ("in
+// no area"), not NULL: the one writer always knows the answer, so NULL marks
+// only a row that predates the column.
 func TestSamples_NilAreaIDsStoresEmptyNotNull(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	if err := robotconfidence.EnsurePartitions(db.DB, testDay); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
+	testutil.MustNoErr(t, robotconfidence.EnsurePartitions(db.DB, testDay), "ensure")
 	insert(t, db, sample("AMR-01", testDay.Add(time.Hour), 0.95, 1, 1, 1)) // AreaIDs left nil
 
 	var isNull bool
 	var areas string
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT area_ids IS NULL, coalesce(area_ids::text, '<null>')
 		   FROM robot_confidence_samples WHERE vehicle_id = 'AMR-01'`).
-		Scan(&isNull, &areas); err != nil {
-		t.Fatalf("scan: %v", err)
-	}
+		Scan(&isNull, &areas), "scan")
 	if isNull {
 		t.Error("a nil AreaIDs must store as '{}', not NULL — NULL is reserved for pre-v78 rows")
 	}
@@ -817,28 +751,18 @@ func TestSamples_NilAreaIDsStoresEmptyNotNull(t *testing.T) {
 	}
 }
 
-// ── v79: the map the reading was taken on, and the alarms standing at the time ──
+// ── The map a reading was taken on, and the alarms standing at the time ────
 
-// map_md5 and alarm_codes round-trip, and alarm_codes binds as a real
-// INTEGER[].
-//
-// SAME REASONING AS THE AREA_IDS TEST, DIFFERENT GO TYPE. Whether a Go slice
-// binds to a Postgres array through pgx's database/sql shim is a driver
-// property; []string was verified for TEXT[] at v78 and that result says
-// nothing about []int32 → INTEGER[]. `int` is deliberately not used: it is
-// platform-width and has no fixed Postgres partner.
-//
-// The alarm codes here are the real ones. 54018 is "reflectors in map not
-// enough" and has been standing on every Springfield robot since the week of
-// 2026-06-08; 54020 is "reflectors match failed". A row that carries a
-// no-estimate reading AND the alarm explaining it is the join that did not
-// exist, and it is the whole reason for the column.
+// TestSamples_MapMD5AndAlarmCodesRoundTrip: map_md5 and alarm_codes
+// round-trip, and alarm_codes binds as a real INTEGER[]: that []string binds
+// to TEXT[] says nothing about []int32, and int (platform-width) is not used.
+// The codes are real ones, 54018 ("reflectors in map not enough") and 54020
+// ("reflectors match failed"): a row carrying a no-estimate reading and the
+// alarm explaining it is the join the column exists for.
 func TestSamples_MapMD5AndAlarmCodesRoundTrip(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	if err := robotconfidence.EnsurePartitions(db.DB, testDay); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
+	testutil.MustNoErr(t, robotconfidence.EnsurePartitions(db.DB, testDay), "ensure")
 
 	with := func(s robotconfidence.Sample, md5 string, codes []int32) robotconfidence.Sample {
 		s.MapMD5 = md5
@@ -878,38 +802,29 @@ func TestSamples_MapMD5AndAlarmCodesRoundTrip(t *testing.T) {
 	// it was taken on cannot be quarantined later, and the trail outlives
 	// the raw samples by 76 days.
 	var lowMD5, lowCodes string
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT map_md5, alarm_codes::text FROM robot_confidence_low WHERE vehicle_id = 'AMR-02'`).
-		Scan(&lowMD5, &lowCodes); err != nil {
-		t.Fatalf("low trail scan: %v", err)
-	}
+		Scan(&lowMD5, &lowCodes), "low trail scan")
 	if lowMD5 != "a54877f0" || lowCodes != "{54018}" {
 		t.Errorf("low trail = (%q, %s), want (\"a54877f0\", {54018})", lowMD5, lowCodes)
 	}
 }
 
-// A nil AlarmCodes stores as '{}' ("looked, none active"), never NULL.
-//
-// Same rule as area_ids, and it matters more here because "no alarms" is the
-// normal case: if nil leaked through as NULL, the overwhelming majority of
-// rows would claim the alarms were never collected and the pre-v79 marker
-// would be worthless.
+// TestSamples_NilAlarmCodesStoresEmptyNotNull: a nil AlarmCodes stores as '{}'
+// ("looked, none active"), not NULL. No alarms is the normal case, so a nil
+// leaking through as NULL would make most rows read as not collected.
 func TestSamples_NilAlarmCodesStoresEmptyNotNull(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	if err := robotconfidence.EnsurePartitions(db.DB, testDay); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
+	testutil.MustNoErr(t, robotconfidence.EnsurePartitions(db.DB, testDay), "ensure")
 	insert(t, db, sample("AMR-01", testDay.Add(time.Hour), 0.95, 1, 1, 1)) // AlarmCodes left nil
 
 	var isNull bool
 	var codes string
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT alarm_codes IS NULL, coalesce(alarm_codes::text, '<null>')
 		   FROM robot_confidence_samples WHERE vehicle_id = 'AMR-01'`).
-		Scan(&isNull, &codes); err != nil {
-		t.Fatalf("scan: %v", err)
-	}
+		Scan(&isNull, &codes), "scan")
 	if isNull {
 		t.Error("a nil AlarmCodes must store as '{}', not NULL — NULL is reserved for pre-v79 rows")
 	}
@@ -918,14 +833,10 @@ func TestSamples_NilAlarmCodesStoresEmptyNotNull(t *testing.T) {
 	}
 }
 
-// A reading on an edge with no endpoint names is counted, not guessed at.
-//
-// The edge stays in the index deliberately: dropping it would send its
-// samples onto whichever neighbour is within tolerance, and at Springfield
-// 23.6% of samples have a rival lane within 5 cm, so that is a near-certain
-// silent misattribution. Instead the reading lands here, is excluded from
-// every statistic, and both counts reach the job's log line — the same
-// treatment a foreign-map sample gets, for the same reason.
+// TestRollUp_UnkeyableEdgeIsQuarantinedNotGuessed: a reading on an edge with
+// no endpoint names is counted and held out of the lane statistics, not
+// guessed at; the edge stays in the index, so the reading does not snap to a
+// neighbour within tolerance instead.
 func TestRollUp_UnkeyableEdgeIsQuarantinedNotGuessed(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -942,9 +853,7 @@ func TestRollUp_UnkeyableEdgeIsQuarantinedNotGuessed(t *testing.T) {
 	)
 
 	res, err := db.RollUpRobotConfidence(testDay, rollUpCfg())
-	if err != nil {
-		t.Fatalf("roll-up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "roll-up")
 	if res.UnkeyableEdges != 1 {
 		t.Errorf("UnkeyableEdges = %d, want 1", res.UnkeyableEdges)
 	}
@@ -962,20 +871,16 @@ func TestRollUp_UnkeyableEdgeIsQuarantinedNotGuessed(t *testing.T) {
 	// Exactly one lane row, and it is the named one at its own value. The
 	// 0.20 readings must not have leaked into it.
 	var n int
-	if err := db.QueryRow(
-		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, testDay).Scan(&n); err != nil {
-		t.Fatalf("count lanes: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(
+		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, testDay).Scan(&n), "count lanes")
 	if n != 1 {
 		t.Errorf("got %d lane rows, want 1 — an unkeyable edge must not produce one", n)
 	}
 	var lane string
 	var meanGood sql.NullFloat64
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT lane, mean_good FROM lane_confidence_daily WHERE day=$1`, testDay).
-		Scan(&lane, &meanGood); err != nil {
-		t.Fatalf("read lane row: %v", err)
-	}
+		Scan(&lane, &meanGood), "read lane row")
 	if lane != "LM1-LM2" {
 		t.Errorf("lane = %q, want LM1-LM2", lane)
 	}

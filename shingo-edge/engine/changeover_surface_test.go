@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -57,21 +58,14 @@ func seedOrderTo(t *testing.T, db *store.DB, uuid, deliveryNode string, complex 
 	return id
 }
 
-// TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes is the node-set half of the
-// Hopkinsville fix, tested directly, and it now also pins the boundary that fix
-// overshot.
+// TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes: blockNodeSet holds the
+// press positions and not the unchanged nodes. A unit test, not an end-to-end
+// changeover, because a press-index changeover cannot be planned in this
+// harness ("Core unavailable; cannot determine bin types") and would refuse
+// before the gate ran.
 //
-// It is a UNIT test on blockNodeSet rather than an end-to-end changeover,
-// deliberately: a press-index changeover cannot even be planned in this harness
-// ("Core unavailable; cannot determine bin types"), so an end-to-end version
-// refuses before the gate ever runs — which is exactly how the first draft of
-// this test passed for the wrong reason. The node set is the thing the fix
-// changed; test that, not a refusal that happens to arrive from elsewhere.
-//
-// The positions are the Hopkinsville blind spot: the removed AbortNodeOrders sweep
-// missed orders 1249/1251 "only because it walks plan.diffs (the task nodes)"
-// while they were delivering to PLN_02/PLN_05, and the gate that replaced it
-// inherited the same walk.
+// Scar: at Hopkinsville the gate walked the task nodes only, and missed two
+// orders delivering to the press positions.
 func TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes(t *testing.T) {
 	t.Parallel()
 	plan := &changeoverPlan{
@@ -96,15 +90,10 @@ func TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes(t *testing.T) {
 				"changeover; %s is the Hopkinsville shape", want, want)
 		}
 	}
-	// The UNCHANGED node does NOT block, and this assertion is a reversal.
-	// It used to be asserted the other way, on the claim that any carrier bound
-	// for a node of this process collides with the changeover. At an unchanged
-	// node the changeover does nothing at all — no evacuation, no supply leg, no
-	// claim change — so there is nothing to collide with, and blocking there
-	// makes one cell's ordinary production traffic a reason a changeover
-	// elsewhere in the process cannot start.
-	// TestScenario_ReleaseIsChangeoverIndependent is the end-to-end statement of
-	// the same requirement; this is the unit-level guard for it.
+	// The unchanged node does not block: the changeover does nothing there (no
+	// evacuation, no supply, no claim change), so blocking would make one cell's
+	// ordinary traffic a reason a changeover elsewhere cannot start
+	// (TestScenario_ReleaseIsChangeoverIndependent, end to end).
 	if containsStr(block, "PLN_04") {
 		t.Error("blockNodeSet contains a SituationUnchanged node — an unrelated order in " +
 			"flight to it must not block a changeover that does not touch it")
@@ -134,24 +123,12 @@ func containsStr(hay []string, needle string) bool {
 	return false
 }
 
-// TestChangeoverStart_CarrierToAnUnchangedNodeDoesNotBlock is a REVERSAL of what
-// this test used to assert, and the reversal is the point.
-//
-// It was written as "the second blind spot": the gate skipped SituationUnchanged
-// diffs, so a carrier moving there was invisible, and that was called a bug. It
-// was not. At an unchanged node the changeover performs no action — the claim is
-// identical either side, nothing is evacuated, nothing is supplied — so a carrier
-// landing there cannot collide with it.
-//
-// Blocking there had a cost the original framing never weighed: it makes every
-// cell's ordinary production traffic a reason a changeover ELSEWHERE in the
-// process cannot start. The integration scenario
-// TestScenario_ReleaseIsChangeoverIndependent states that requirement directly
-// and is what caught this.
-//
-// Kept rather than deleted, inverted, so the argument is on the record where the
-// next person to think "surely a carrier to a participating node should block"
-// will find it.
+// TestChangeoverStart_CarrierToAnUnchangedNodeDoesNotBlock: a carrier moving to
+// an unchanged node does not block the start. The changeover performs no action
+// there (the claim is identical either side, nothing evacuated, nothing
+// supplied), so the carrier cannot collide with it, and blocking would make
+// every cell's ordinary traffic a reason a changeover elsewhere in the process
+// cannot start (TestScenario_ReleaseIsChangeoverIndependent).
 func TestChangeoverStart_CarrierToAnUnchangedNodeDoesNotBlock(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -179,6 +156,79 @@ func TestChangeoverStart_CarrierToAnUnchangedNodeDoesNotBlock(t *testing.T) {
 		t.Fatalf("changeover refused because a carrier was in transit to a SituationUnchanged "+
 			"node: %v — the changeover does nothing at that node, so unrelated production "+
 			"traffic there must not gate it", err)
+	}
+}
+
+// TestChangeoverRule12_AnUnchangedPositionsOwnSwapMidFlightIsNotLeftBare is c3
+// of the sixth answers. SAME-NODE is unchanged between the styles, so no
+// changeover leg handles it, and its own swap is mid-flight: the old bin
+// lifted, the new one on its way, so the one answer reads no bin there. Rule 12
+// read the position "left bare": the preview put it in error, and START refused
+// on a position it never touches. A live order that will set down a bin the
+// entering claim takes counts as standing, through the preview and START alike.
+// An order bringing another part leaves it bare, as before.
+func TestChangeoverRule12_AnUnchangedPositionsOwnSwapMidFlightIsNotLeftBare(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, part string
+		bare       bool
+	}{
+		{"its own swap brings the part", "PART-SAME", false},
+		{"a delivery of another part", "PART-OTHER", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			processID, _, fromStyleID, toStyleID, _, _ := seedChangeoverScenario(t, db)
+			sameID, err := db.CreateProcessNode(processes.NodeInput{
+				ProcessID: processID, CoreNodeName: "SAME-NODE", Code: "SAME",
+				Name: "Unchanged Node", Sequence: 3, Enabled: true,
+			})
+			testutil.MustNoErr(t, err, "create unchanged node")
+			for _, sid := range []int64{fromStyleID, toStyleID} {
+				_, cerr := upsertClaimRetiredMode(db, processes.NodeClaimInput{
+					StyleID: sid, CoreNodeName: "SAME-NODE", Role: "consume", SwapMode: protocol.SwapModeTwoRobot,
+					PayloadCode: "PART-SAME", UOPCapacity: 100, InboundSource: "SOURCE-SAME",
+					InboundStaging: "IN-STAGING-SAME", OutboundDestination: "DEST-SAME",
+				})
+				testutil.MustNoErr(t, cerr, "upsert unchanged claim")
+			}
+			eng := testEngine(t, db)
+			// Core's record: a bin on CO-NODE, none on SAME-NODE, whose bin its
+			// own swap has lifted. The one answer reads it so.
+			eng.SetCoreNodes([]protocol.NodeInfo{{Name: "CO-NODE"}, {Name: "SAME-NODE"}}, false)
+			eng.binWatchSource = eng.stationService.WatchedBinNodes
+			eng.stationService.InvalidateBinNodes()
+			holdActableBins(t, eng, protocol.NodeBinsRow{Node: "CO-NODE", Occupied: true},
+				protocol.NodeBinsRow{Node: "SAME-NODE"})
+			if st := eng.nodeStateAt(processID)("SAME-NODE"); !st.Empty {
+				t.Fatalf("fixture: SAME-NODE reads %+v, want no bin by the one answer", st)
+			}
+			// Its own swap, mid-flight: the new bin with a robot, on its way.
+			id, err := db.CreateOrder("uuid-own-swap", orders.TypeComplex, &sameID, false, 1, "SAME-NODE", "",
+				"SOURCE-SAME", protocol.Height{}, false, c.part, "", "")
+			testutil.MustNoErr(t, err, "create the swap's order")
+			testutil.MustNoErr(t, db.UpdateOrderStepsJSON(id,
+				`[{"action":"pickup","node":"SOURCE-SAME"},{"action":"dropoff","node":"SAME-NODE"}]`), "its steps")
+			testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(orders.StatusInTransit)), "in transit")
+
+			plan, err := eng.PreviewChangeoverPlan(processID, toStyleID)
+			testutil.MustNoErr(t, err, "the preview")
+			previewBare := false
+			for _, a := range plan.Actions {
+				if a.CoreNodeName == "SAME-NODE" && a.Err != nil && strings.Contains(a.Err.Error(), "left bare") {
+					previewBare = true
+				}
+			}
+			if previewBare != c.bare {
+				t.Errorf("the preview reads SAME-NODE left bare: %v, want %v (%s)", previewBare, c.bare, c.part)
+			}
+			_, serr := eng.StartProcessChangeover(processID, toStyleID, "test", "")
+			startBare := serr != nil && strings.Contains(serr.Error(), "SAME-NODE") && strings.Contains(serr.Error(), "left bare")
+			if startBare != c.bare || (!c.bare && serr != nil) {
+				t.Errorf("START: %v; want refused on SAME-NODE left bare: %v", serr, c.bare)
+			}
+		})
 	}
 }
 

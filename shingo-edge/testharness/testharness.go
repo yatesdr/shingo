@@ -1,9 +1,7 @@
-// Package testharness exposes Edge test fixtures across module
-// boundaries. Same rationale as shingocore/testharness — used by the
-// integration module to construct a real Edge engine + DB without
-// duplicating setup boilerplate.
-//
-// Production code MUST NOT import this package.
+// Package testharness carries the Edge's test fixtures across the module
+// boundary, as shingo-core/testharness carries Core's: the integration module
+// builds a real Edge engine and database with it. Production code should not
+// import it.
 package testharness
 
 import (
@@ -22,55 +20,39 @@ import (
 )
 
 // OpenDB is testdb.Open across the module boundary: a fresh copy of the
-// migrated template in t.TempDir(), closed via t.Cleanup. Mirrors core's
-// testharness.OpenDB, which delegates to its internal/testdb the same way.
+// migrated template in t.TempDir(), closed via t.Cleanup.
 func OpenDB(t *testing.T) *store.DB {
 	t.Helper()
 	return testdb.Open(t)
 }
 
-// Edge bundles a running Edge engine with the message-handler and
-// ingestor layers wired the same way cmd/shingoedge/main.go wires them
-// in production — minus Kafka, the outbox drainer, the heartbeater,
-// and other subsystems integration scenarios don't exercise.
-//
-// Use the Ingestor as harness.EdgeSide.EdgeIngestor when constructing a
-// bus. Call methods on Engine directly to drive the scenario
-// (StartProcessChangeover, ReleaseChangeoverWait, etc). DB is the same
-// store the engine reads/writes, exposed for direct seeding/assertion.
+// Edge bundles a running Edge engine with the message-handler and ingestor
+// layers wired as cmd/shingoedge/main.go wires them, minus the subsystems
+// scenarios do not exercise (NewEdge). Use Ingestor as
+// harness.EdgeSide.EdgeIngestor when building a bus, call Engine's methods to
+// drive a scenario, and seed or read DB, the store the engine uses.
 type Edge struct {
 	Engine   *engine.Engine
 	Ingestor *protocol.Ingestor
 	DB       *store.DB
+	station  string
 }
 
-// NewEdge constructs a real Edge engine + EdgeHandler + Ingestor with
-// the message handlers needed for release-path scenarios wired (notably
-// the SubjectBinPickedUp subject-router entry — load-bearing for F'
-// Phase 2's deferred-supply chain). Engine.Start() is called;
-// engine.Stop() is registered with t.Cleanup.
-//
-// stationID becomes the ingestor's destination filter — envelopes with
-// Dst.Station == stationID (or StationBroadcast) get delivered. Use the
-// same value when constructing OrderRelease envelopes from the Core side
-// to round-trip cleanly.
-//
-// Subsystems intentionally NOT wired (and the rationale):
-//   - Kafka client, outbox drainer: harness.Bus + pump.go substitute.
-//   - Heartbeater: emits register / heartbeat envelopes Core ignores in
-//     scenarios; adds noise without coverage.
-//   - InventoryDeltaReporter: HandleBinPickedUp's flush call already
-//     guards on nil. Set explicitly via SetInventoryDeltaSink if a
-//     scenario needs delta accumulation tested.
-//   - Backup service: not touched by release-path code.
-//
-// AppConfig is minimal: namespace + line_id are used for station ID
-// derivation and log strings. WarLink stays disabled (default zero-
-// value), so plc.Manager.StartPolling polls an empty reporting-points
-// list — a benign goroutine until eng.Stop closes its stop channel.
-//
-// Each configure func edits the engine's Config before engine.New, for what
-// a scenario injects at construction (a DemandReconcileClock).
+// NewEdge builds and starts a real Edge engine with its EdgeHandler and
+// Ingestor wired (WireEdge), and registers its Stop with t.Cleanup. stationID
+// is the config's StationUID and the ingestor's destination filter (an
+// envelope to stationID or StationBroadcast is delivered), so a Core-side
+// envelope names the same station. Each configure func edits the engine's
+// Config before engine.New, for what a scenario injects at construction (a
+// DemandReconcileClock). The config is otherwise zero: WarLink is off. Not
+// wired:
+//   - Kafka and the outbox drainer: harness.Bus and its pump stand in, and
+//     the engine's direct sends ride the outbox to the Bus;
+//   - the heartbeater's loop and boot burst: a scenario sends the heartbeat
+//     and the watch list when it chooses (Heartbeat, SendBinWatch);
+//   - the inventory delta sink: HandleBinPickedUp skips its flush with none,
+//     and a scenario that needs one sets it (Engine.SetInventoryDeltaSink);
+//   - the backup service.
 func NewEdge(t *testing.T, stationID string, configure ...func(*engine.Config)) *Edge {
 	t.Helper()
 	db := OpenDB(t)
@@ -95,28 +77,73 @@ func NewEdge(t *testing.T, stationID string, configure ...func(*engine.Config)) 
 	eng.SetPreflightSource(stockedPreflight{})
 	eng.Start()
 	t.Cleanup(eng.Stop)
+	return WireEdge(t, eng, db, stationID)
+}
+
+// WireEdge wires a started engine as NewEdge wires its own: the send func, the
+// heartbeat, the inbound tables and the ingestor. For a scenario that builds
+// the engine itself (clocks of its own, an Edge restarted on the same
+// database), so its Edge is wired as every other harness Edge is.
+func WireEdge(t *testing.T, eng *engine.Engine, db *store.DB, stationID string) *Edge {
+	t.Helper()
+	// The engine's direct sends (its bins watch list, its order reconcile)
+	// through the outbox to the Bus, as main.go's data sender publishes them
+	// to the broker: the Edge's own door decides when the list goes.
+	eng.SetSendFunc(func(env *protocol.Envelope) error {
+		data, err := env.Encode()
+		if err != nil {
+			return err
+		}
+		_, err = db.EnqueueOutbox(data, "data.send")
+		return err
+	})
+
+	// The heartbeat as the heartbeater builds it, wired as main.go wires it but
+	// quoting the bins feed alone. The other feeds carry decision inputs no
+	// scenario was written with (the node list's CoreNodes and node kinds) or
+	// subjects this harness does not route (containment, refusals, catalog);
+	// quoted, Core would send each of them.
+	hb := messaging.NewHeartbeater(nil, stationID, "testharness", "testharness", "")
+	hb.FeedsFn = func() map[string]string {
+		return map[string]string{protocol.FeedBins: eng.FeedDigests()[protocol.FeedBins]}
+	}
+	hb.OwnedFn = eng.OwnedDigests
+	hb.CoreSpeaksFeedsFn = eng.CoreSpeaksFeeds
+	eng.SetHeartbeatBodyFunc(hb.HeartbeatBody)
 
 	edgeHandler := messaging.NewEdgeHandler(eng.OrderManager())
 
-	// Mirror cmd/shingoedge/main.go's wiring for the subject handlers F'
-	// Phase 2 scenarios actually exercise. Other subjects (catalog,
-	// status snapshots, registered/register_request) are deliberately
-	// left unwired — the SubjectRouter will
-	// log "no handler registered" if a scenario produces one; scenarios
-	// that need them can RegisterSubject on the router directly.
+	// The subject handlers scenarios exercise, as cmd/shingoedge/main.go wires
+	// them. The others (catalog, status snapshots, registered and
+	// register_request) are left out: the router logs "no handler registered"
+	// for one, and a scenario that needs it registers it itself.
 	subjectRouter := router.NewSubject()
+	// The node list as a plant applies it (cmd/shingoedge/main.go): the nodes
+	// with the loaders, bin-type families, payload bin types and scene the
+	// reply carries, and its digest held.
 	router.RegisterSubject(subjectRouter, protocol.SubjectNodeListResponse, func(_ *protocol.Envelope, resp *protocol.NodeListResponse) {
-		eng.SetCoreNodes(resp.Nodes, resp.PlantWide)
+		eng.ApplyNodeList(resp)
 	})
 	router.RegisterSubject(subjectRouter, protocol.SubjectBinPickedUp, func(_ *protocol.Envelope, bp *protocol.BinPickedUp) {
 		eng.HandleBinPickedUpMessage(*bp)
 	})
-	// The landing (Lane H): the one door that binds a carrier Core placed.
+	// The landing: the door that binds a carrier Core placed.
 	router.RegisterSubject(subjectRouter, protocol.SubjectBinLanded, func(_ *protocol.Envelope, bl *protocol.BinLanded) {
 		eng.HandleBinLanded(*bl)
 	})
 	router.RegisterSubject(subjectRouter, protocol.SubjectBinReturn, func(_ *protocol.Envelope, br *protocol.BinReturn) {
 		eng.HandleBinReturn(*br)
+	})
+	// Core's answer to the heartbeat, as main.go routes it but the plant zone's
+	// adoption (adoptPlantTimezone writes the config file main serves).
+	router.RegisterSubject(subjectRouter, protocol.SubjectEdgeHeartbeatAck, func(_ *protocol.Envelope, ack *protocol.EdgeHeartbeatAck) {
+		eng.OnCoreAck(ack)
+	})
+	// Core's node-bins feed, the answer to the watch list, as main.go routes it.
+	router.RegisterSubject(subjectRouter, protocol.SubjectBinsSnapshot, func(_ *protocol.Envelope, snap *protocol.NodeBinsSnapshot) {
+		if err := eng.ApplyNodeBinsSnapshot(*snap); err != nil {
+			t.Logf("edge harness: node-bins snapshot: %v", err)
+		}
 	})
 	// Core's answers to this Edge's asks, as the production composition root
 	// routes them (cmd/shingoedge/main.go): applied by kind, handed to a waiter.
@@ -160,7 +187,37 @@ func NewEdge(t *testing.T, stationID string, configure ...func(*engine.Config)) 
 		Engine:   eng,
 		Ingestor: ingestor,
 		DB:       db,
+		station:  stationID,
 	}
+}
+
+// Heartbeat sends the heartbeat this Edge's heartbeater would send now
+// (Engine.HeartbeatBody) through the outbox, for a Bus to carry to Core's
+// handler; Core's ack comes back to Engine.OnCoreAck.
+func (e *Edge) Heartbeat() error {
+	env, err := protocol.NewDataEnvelope(protocol.SubjectEdgeHeartbeat,
+		protocol.Address{Role: protocol.RoleEdge, Station: e.station}, protocol.Address{Role: protocol.RoleCore},
+		e.Engine.HeartbeatBody())
+	if err != nil {
+		return err
+	}
+	return e.Engine.SendEnvelope(env)
+}
+
+// SendBinWatch sends this Edge's bins watch list as the heartbeater's boot
+// burst does (Engine.PublishBinWatchAtBoot), through the outbox.
+func (e *Edge) SendBinWatch() error {
+	var err error
+	e.Engine.PublishBinWatchAtBoot(func(l *protocol.BinWatchList) error {
+		var env *protocol.Envelope
+		if env, err = protocol.NewDataEnvelope(protocol.SubjectBinsWatch,
+			protocol.Address{Role: protocol.RoleEdge, Station: e.station}, protocol.Address{Role: protocol.RoleCore}, l); err != nil {
+			return err
+		}
+		err = e.Engine.SendEnvelope(env)
+		return err
+	})
+	return err
 }
 
 // stockedPreflight is the changeover preflight with no Core to ask: every

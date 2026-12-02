@@ -20,8 +20,8 @@ import (
 
 // ── W1: THE DOUBLE-SUPPLY RACE ────────────────────────────────────────────
 //
-// One run of the demo plant (plants/master.yaml [demo] today) on 2026-08-31 lost four cells to the same three
-// seconds. The trace at ALN_004, wall clock:
+// The cases reproduce one cell in the seconds a single_robot swap is between
+// its pickup and its delivery, as traced at ALN_004 on the demo plant:
 //
 //	05:51:45  bin_picked_up: bin=24 at=ALN_004         the swap lifts the old carrier
 //	05:51:46  autoreorder eval: gate=no_bin_bound      ticks held, evaluator asleep
@@ -32,18 +32,9 @@ import (
 //	05:51:54  the in-flight swap sets ITS OWN bin down at ALN_004
 //	05:51:56  order 137 HOLDING at ALN_004 — cannot place onto an occupied position
 //
-// and order 137 never moved again. It was written into ALN_004's ActiveOrderID,
-// so CanAcceptOrders answered "active order in progress" forever and the removal
-// that would have freed the position could never be raised. A machine, a robot
-// and a carrier, locked together until a person intervenes.
-//
-// THE POPULATION THESE CASES HAVE TO REPRODUCE is the state of that cell at
-// 05:51:52, and the part that is hard to believe is that BOTH runtime order
-// pointers are empty. The swap's own pickup nulled ActiveOrderID at :45 —
-// correctly, for reasons handler_bin_picked_up.go carries a Springfield incident
-// about — and a single_robot swap has no staged leg. So the runtime says nothing
-// at all, while orders.process_node_id still names the cell. That row is the
-// witness, and asking it is the whole fix.
+// Both runtime order pointers are empty then: the swap's own pickup nulled
+// ActiveOrderID, and a single_robot swap has no staged leg. Only
+// orders.process_node_id still names the cell, so that row is the witness.
 
 // spokenForFixture seeds a consume cell mid-swap: single_robot, below its
 // reorder point, with Core answering the head position's occupancy.
@@ -52,6 +43,13 @@ import (
 // pickup→delivery gap the race lives in, true is the same cell once the carrier
 // has landed.
 func spokenForFixture(t *testing.T, occupied bool) (*Engine, *store.DB, int64) {
+	t.Helper()
+	return spokenForFixtureAs(t, occupied, protocol.ClaimRoleConsume)
+}
+
+// spokenForFixtureAs is spokenForFixture with the cell's role: the same cell
+// on a produce line, whose request reads the same vacant line.
+func spokenForFixtureAs(t *testing.T, occupied bool, role protocol.ClaimRole) (*Engine, *store.DB, int64) {
 	t.Helper()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -67,7 +65,7 @@ func spokenForFixture(t *testing.T, occupied bool) (*Engine, *store.DB, int64) {
 	testutil.MustNoErr(t, db.SetActiveStyle(procID, &styleID), "set active style")
 
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
-		StyleID: styleID, CoreNodeName: "ALN_004", Role: protocol.ClaimRoleConsume,
+		StyleID: styleID, CoreNodeName: "ALN_004", Role: role,
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "BRKT",
 		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: domain.Ptr(true),
 		InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
@@ -134,12 +132,14 @@ func countOrders(t *testing.T, db *store.DB) int {
 	return n
 }
 
-// TestConsumeDowngrade_RefusesWhileTheSwapIsStillInFlight is the race case.
+// TestConsumeDowngrade_RefusesWhileTheSwapIsStillInFlight is the race case:
+// the request is refused while the swap's own order row names the cell, and
+// mints no second plain move SYN_MARKET → ALN_004.
 //
-// RED before the docker suites were carried onto the two verdict signatures:
-// the request is ACCEPTED and mints a second plain move
-// SYN_MARKET → ALN_004 — order 137 in the run above, the one that never moved
-// again.
+// Scar: on the sim a consume cell asked for material in the seconds between a
+// swap's lift and its set-down; Core said the position was free, so the Edge
+// sent a vacant-line delivery, whose robot arrived at a full position and pinned
+// the cell's slot, locking machine, robot and carrier until a person stepped in.
 func TestConsumeDowngrade_RefusesWhileTheSwapIsStillInFlight(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID := spokenForFixture(t, false)
@@ -297,20 +297,13 @@ func TestConsumeDowngrade_LoaderWindowIsExempt(t *testing.T) {
 	}
 }
 
-// ── THE REGRESSION: W1'S WITNESS GOES BLIND WHEN THE LEG DEPARTS ──────────
+// ── THE DEPARTED LEG: W1'S WITNESS AFTER THE LEG LEAVES ───────────────────
 //
-// Every case above leaves the in-flight leg VISIBLE to orderWorksTheCell, so
-// the guard's row arm always had a row to refuse on. Production's window does
-// not look like that. 0cc734c3 (2026-09-03) rewrote that arm to filter its rows
-// through orderWorksTheCell, and single_robot's step-8 pickup at OutboundStaging
-// stamps the leg DEPARTED while its own step-7 placement is still unrecorded —
-// so the witness row is filtered away at exactly the instant it is needed.
-//
-// The reason this file could not see it: seedInFlightSwap creates a STEPLESS
-// order (CreateOrder, no steps_json), and the departure machinery reads
-// steps_json. A stepless row can never depart, so no case here could ever
-// produce the state the plant runs into. The fix is not defeated by a wrong
-// guard; it is defeated by an input the test never produced.
+// The guard's row arm filters its rows through orderWorksTheCell, and
+// single_robot's step-8 pickup at OutboundStaging takes the leg off the cell's
+// nodes while its own step-7 placement is still unrecorded: the row has to stay
+// the witness through that instant. seedInFlightSwap's stepless order cannot
+// depart, so the cases below seed a real leg (mkDepartedSinglePlacer).
 
 // mkDepartedSinglePlacer seeds the production state at the instant of the race:
 // a REAL single_robot leg (steps from the shipping builder), driven through the
@@ -327,8 +320,9 @@ func TestConsumeDowngrade_LoaderWindowIsExempt(t *testing.T) {
 //     pickup did, and it is the state the whole defect lives in. spokenForFixture
 //     seeds bin 24 there; left set, the case would pass for the wrong reason;
 //  4. the runtime ORDER pointers stay nil, so the durable-row arm is the only
-//     witness left. TestSingleRobotWindow_… pins the slot arm; this pins the row
-//     arm, which is the one 0cc734c3 blinded.
+//     witness left: the row arm's case, where
+//     TestSingleRobotWindow_RefusedAt4_AdmittedAt8OnceThePlacementIsRecorded
+//     holds the slot arm.
 func mkDepartedSinglePlacer(t *testing.T, eng *Engine, db *store.DB, nodeID int64) *storeorders.Order {
 	t.Helper()
 	node, err := db.GetProcessNode(nodeID)
@@ -366,19 +360,16 @@ func mkDepartedSinglePlacer(t *testing.T, eng *Engine, db *store.DB, nodeID int6
 	return after
 }
 
-// TestConsumeDowngrade_RefusesWhileTheDepartedSwapHasNotPlacedYet is the
-// regression case, and the one the whole design exists for.
+// TestConsumeDowngrade_RefusesWhileTheDepartedSwapHasNotPlacedYet: the leg has
+// left the cell's nodes and its step-7 placement at ALN_004 is recorded nowhere
+// the Edge can see (active_bin_id nil, Core's telemetry "empty", the carrier in
+// the robot's hands), so the cell looks bare to every position question and
+// only the order row knows better. The downgrade is refused.
 //
-// The leg has left the cell's nodes but its own step-7 placement at ALN_004 has
-// not been recorded anywhere the Edge can see — active_bin_id is nil and Core's
-// telemetry honestly answers "empty", because the carrier is in the robot's
-// hands. The cell therefore LOOKS bare to every surface that asks a position
-// question, and the only thing that knows better is the order row.
-//
-// RED at the unfixed tree on the file's own failure line: the leg is stamped
-// departed at step 8, orderWorksTheCell filters it out of the guard's row scan,
-// and the downgrade mints a second bare move SYN_MARKET→ALN_004 into a position
-// the leg that just "departed" is about to fill.
+// Scar: the step-8 pickup stamped the leg departed, orderWorksTheCell filtered
+// it out of the guard's row scan, and the downgrade minted a second bare move
+// SYN_MARKET→ALN_004 into the position the leg was about to fill. No case could
+// see it: seedInFlightSwap's stepless row never departs.
 func TestConsumeDowngrade_RefusesWhileTheDepartedSwapHasNotPlacedYet(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID := spokenForFixture(t, false)
@@ -452,12 +443,11 @@ func TestConsumeDowngrade_MintsOncePlacementIsRecorded(t *testing.T) {
 
 // ── W1'S LEFTOVER: A CART LANDED IN THE SAME SECOND AS THE RE-REQUEST ─────
 //
-// The sim's WELD-1 (round 4, Core order 271): a swap's supply landed a part-full
-// carrier at the cell, the sweep asked in the same second, and Core's occupancy,
-// a moment behind the landing this Edge had already bound, read the cell empty:
-// the swap was downgraded to a plain move onto the carrier, which never moved
-// again. The Edge's own record of the landing now holds the cell occupied for
-// landingSettle (heldByItsOwnLanding).
+// On the sim's WELD-1 a swap's supply landed a part-full carrier at the cell,
+// the sweep asked in the same second, and Core's occupancy, a moment behind the
+// landing this Edge had already bound, read the cell empty: the swap was
+// downgraded to a plain move onto the carrier. The Edge's own record of the
+// landing holds the cell occupied for landingSettle (heldByItsOwnLanding).
 
 // newOrdersSince is the type and delivery of each order created after the first n.
 func newOrdersSince(t *testing.T, db *store.DB, n int) []string {
@@ -479,11 +469,15 @@ func newOrdersSince(t *testing.T, db *store.DB, n int) []string {
 // TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap: Core reads the cell
 // empty, this Edge recorded a landing there this second: the request keeps the
 // swap and mints no plain move onto the cell. A landing records Core's part
-// (landing), its order's part (delivery) or the claim's part assumed (decision
-// 57), and each is a landing this second.
+// (landing), its order's part (delivery) or the claim's part assumed, and each
+// is a landing this second; without the settle read the request mints a move
+// SYN_MARKET → ALN_004.
 //
-// RED at edb48c1e: the request mints a move SYN_MARKET → ALN_004. RED for
-// delivery and assumed until the settle read every source a landing records.
+// Scar: on the sim plant (WELD-1) a request read in the second between this
+// Edge's landing and Core's feed row moving saw the cell empty and downgraded
+// the swap to a plain delivery onto the carrier that had just landed: a move
+// that could never drop, with no evac leg, which every later ask read as
+// already pointing there.
 func TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap(t *testing.T) {
 	t.Parallel()
 	for _, src := range []string{string(domain.CarrierFromLanding), string(domain.CarrierFromDelivery), "assumed"} {
@@ -511,6 +505,60 @@ func TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap(t *testing.T) {
 				t.Errorf("minted %v, want the swap", minted)
 			}
 		})
+	}
+}
+
+// TestProduceRequest_ACartLandedThisSecondKeepsTheSwap: the consume test above
+// on a produce line. Its REQUEST reads the same vacant line (planVacantLine,
+// for both roles), and so the same one answer to "is there a bin on this node"
+// (binOnNode): Core reads the cell empty, this Edge recorded a landing there this
+// second, and the request keeps its swap and sends no plain empty onto the
+// carrier that has just landed.
+//
+// Read from Core's record alone, the produce request mints a plain empty onto
+// the cell (retrieve ALN_004).
+func TestProduceRequest_ACartLandedThisSecondKeepsTheSwap(t *testing.T) {
+	t.Parallel()
+	eng, db, nodeID := spokenForFixtureAs(t, false, protocol.ClaimRoleProduce)
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "", false, string(domain.CarrierFromLanding)),
+		"the landing this Edge recorded")
+
+	before := countOrders(t, db)
+	if _, err := eng.RequestProduceSwap(nodeID, 0); err != nil {
+		t.Fatalf("request refused: %v", err)
+	}
+	minted := newOrdersSince(t, db, before)
+	swap := false
+	for _, o := range minted {
+		if !strings.HasPrefix(o, string(orders.TypeComplex)+" ") && strings.HasSuffix(o, " ALN_004") {
+			t.Errorf("minted a plain empty onto the cell a carrier landed on this second (%v): the produce "+
+				"request read Core's occupancy alone", minted)
+		}
+		if strings.HasPrefix(o, string(orders.TypeComplex)+" ") {
+			swap = true
+		}
+	}
+	if !swap {
+		t.Errorf("minted %v, want the swap", minted)
+	}
+}
+
+// TestProduceRequest_ALandingDoesNotLetASecondSwapPastTheInFlightOne: the
+// consume test of that name on a produce line: the request kept from its plain
+// empty by the landing still asks what is on its way (gateLineRows), and is
+// refused while the swap is in flight.
+func TestProduceRequest_ALandingDoesNotLetASecondSwapPastTheInFlightOne(t *testing.T) {
+	t.Parallel()
+	eng, db, nodeID := spokenForFixtureAs(t, false, protocol.ClaimRoleProduce)
+	seedInFlightSwap(t, db, nodeID)
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "", false, string(domain.CarrierFromLanding)),
+		"Core's re-arm, recorded as a landing")
+
+	before := countOrders(t, db)
+	if _, err := eng.RequestProduceSwap(nodeID, 0); err == nil {
+		t.Fatalf("request accepted while the swap is in flight; minted %v", newOrdersSince(t, db, before))
+	} else if !strings.Contains(err.Error(), "already on its way") {
+		t.Errorf("refusal = %q, want the sentence that says a bin is already coming", err)
 	}
 }
 
@@ -568,4 +616,216 @@ func TestConsumeDowngrade_ALandingDoesNotLetASecondSwapPastTheInFlightOne(t *tes
 	} else if !strings.Contains(err.Error(), "already on its way") {
 		t.Errorf("refusal = %q, want the sentence that says a bin is already coming", err)
 	}
+}
+
+// TestBinOnNode_IsTheRequestsAnswer: "is there a bin on this node" has one
+// answer, and every START asker reads REQUEST's. REQUEST's is one composition
+// for both roles (requestOccupancy): Core's record of the cell (claimOccupancy,
+// occupancyKnownNodesOnly) and the landing guard over the runtime row
+// (heldByItsOwnLanding), read as planVacantLine reads the head (isOccupied);
+// START's is each asker's reading through the plan's node state (nodeStateAt).
+// Every case of Core's record (no bin, a bin, no row, a copy that may not be
+// decided from, a name Core's node list does not know) against every case of
+// this Edge's record (nothing bound, the carrier departed, a landing just now,
+// one past its settle, a bin bound by no landing, no runtime row) agrees.
+func TestBinOnNode_IsTheRequestsAnswer(t *testing.T) {
+	t.Parallel()
+	for _, rec := range binRecords {
+		t.Run(rec.name, func(t *testing.T) {
+			t.Parallel()
+			eng, db, processID, node := binOnNodeFixture(t, rec)
+			claim := &processes.NodeClaim{CoreNodeName: "N", Role: protocol.ClaimRoleConsume,
+				SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "OLD"}
+			for _, rc := range binRuntimes {
+				rc.seed(t, db, node.ID)
+				rt, err := db.GetProcessNodeRuntime(node.ID)
+				if err != nil {
+					rt = nil
+				}
+				held, _ := eng.requestOccupancy(node, rt, claim, eng.claimOccupancy(claim))
+				request := isOccupied(held, "N")
+				for _, a := range binAskers {
+					if a.boundOnly && (rt == nil || rt.ActiveBinID == nil) || a.answeredOnly && !rec.answers {
+						continue
+					}
+					if start := a.bin(t, eng, processID); start != request {
+						t.Errorf("%s, %s: %s reads a bin %v, REQUEST %v", rec.name, rc.name, a.name, start, request)
+					}
+				}
+			}
+		})
+	}
+}
+
+// binAsker is one START asker of "is there a bin on this node", asked of N
+// through the plan's node state (nodeStateAt), as START asks it. boundOnly
+// marks an asker that asks only where the seat binds a carrier whose part it
+// records (the done rule: the part on the line is the Edge's to know).
+// answeredOnly marks the one asker that reads "cannot answer" as it read it
+// before, not as a bin (a position only the entering style uses).
+// PIN: TestPressPositions_ANewPositionReadsCoresRecord
+type binAsker struct {
+	name         string
+	bin          func(t *testing.T, eng *Engine, processID int64) bool
+	boundOnly    bool
+	answeredOnly bool
+}
+
+var binAskers = []binAsker{
+	{name: "START's node state", bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		return !eng.nodeStateAt(processID)("N").Empty
+	}},
+	{name: "the empty rule", bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		from := &processes.NodeClaim{CoreNodeName: "N", PayloadCode: "OLD"}
+		to := &processes.NodeClaim{CoreNodeName: "N", PayloadCode: "NEW"}
+		d := ApplyNodeState([]ChangeoverNodeDiff{{CoreNodeName: "N", Situation: SituationSwap, FromClaim: from, ToClaim: to}},
+			eng.nodeStateAt(processID))
+		return d[0].Situation == SituationSwap // empty: the refill only (Add)
+	}},
+	{name: "the press's vacancy split", bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		from, to := pressClaim("N", "N_B", "OLD"), pressClaim("N", "N_B", "NEW")
+		d := ChangeoverNodeDiff{CoreNodeName: "N", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}
+		// N_B is no node of the process: unsure, so a bin, and the split is N's.
+		return !pressHasVacantPosition(d, eng.nodeStateAt(processID))
+	}},
+	{name: "rule 12's reading of a leaving position", bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		from := []processes.NodeClaim{{CoreNodeName: "N", PayloadCode: "OLD"}}
+		to := []processes.NodeClaim{{CoreNodeName: "M", PayloadCode: "NEW"}}
+		return placesFor(from, to, domain.CoreNodeKinds{}).withLine(from, to, eng.nodeStateAt(processID)).leaving["N"]
+	}},
+	{name: "rule 12's reading of an entering position", bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		from := []processes.NodeClaim{{CoreNodeName: "M", PayloadCode: "OLD"}}
+		to := []processes.NodeClaim{{CoreNodeName: "N", PayloadCode: "NEW"}}
+		return placesFor(from, to, domain.CoreNodeKinds{}).withLine(from, to, eng.nodeStateAt(processID)).standing["N"]
+	}},
+	{name: "START's lift-ahead gate", bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		ahead, _ := eng.orderLiftAheadAt(releasedLiftAtN(t, eng, processID), []string{"N"}, eng.binAt(processID))
+		return ahead == liftLeaving // released towards its lift at N, and the bin is still there
+	}},
+	{name: "the done rule", boundOnly: true, bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		// A one-position consume Add whose seat records the entering part (NEW):
+		// done, Unchanged, only with that bin there.
+		to := &processes.NodeClaim{CoreNodeName: "N", Role: protocol.ClaimRoleConsume, PayloadCode: "NEW"}
+		d := ApplyNodeState([]ChangeoverNodeDiff{{CoreNodeName: "N", Situation: SituationAdd, ToClaim: to}},
+			eng.nodeStateAt(processID))
+		return d[0].AlreadyDone
+	}},
+	{name: "the entering press's own front", answeredOnly: true, bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		return enteringOnlyPlan(t, eng.nodeStateAt(processID), "N", "N_B")["N"] == SituationSwap
+	}},
+	{name: "the entering press's back", answeredOnly: true, bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		return enteringOnlyPlan(t, eng.nodeStateAt(processID), "M", "N")["N"] == SituationSwap
+	}},
+}
+
+// enteringOnlyPlan is the press positions' plan of an entering Index press on
+// front and back that no leaving claim stands on (PlanPressPositions): each
+// position's situation, the swap when a bin is there, else the delivery (Add).
+func enteringOnlyPlan(t *testing.T, state func(string) NodeState, front, back string) map[string]ChangeoverSituation {
+	t.Helper()
+	to := pressClaim(front, back, "NEW")
+	out := map[string]ChangeoverSituation{}
+	for _, d := range PlanPressPositions([]ChangeoverNodeDiff{{CoreNodeName: front, Situation: SituationAdd, ToClaim: &to}}, nil, state) {
+		out[d.CoreNodeName] = d.Situation
+	}
+	if len(out) != 2 {
+		t.Fatalf("the entering press on %s, %s planned %v, want both positions", front, back, out)
+	}
+	return out
+}
+
+// releasedLiftAtN is an order that only lifts N's bin, released past its wait
+// towards the lift (seedLiftOnlyAt, releaseFromItsWait), made once per engine.
+func releasedLiftAtN(t *testing.T, eng *Engine, processID int64) *storeorders.Order {
+	t.Helper()
+	if o, err := eng.db.GetOrderByUUID("uuid-bin-lift"); err == nil && o != nil {
+		return o
+	}
+	nodes, err := eng.db.ListProcessNodesByProcess(processID)
+	testutil.MustNoErr(t, err, "list nodes")
+	id := seedLiftOnlyAt(t, eng.db, findNodeByCoreName(nodes, "N").ID, "N", "uuid-bin-lift", orders.StatusPending)
+	releaseFromItsWait(t, eng.db, id)
+	o, err := eng.db.GetOrder(id)
+	testutil.MustNoErr(t, err, "read the lift")
+	return o
+}
+
+// binRecord is a case of Core's bins record at N.
+type binRecord struct {
+	name string
+	// rows is the bins copy pushed (nil: none, the copy not to be decided from).
+	rows []protocol.NodeBinsRow
+	// nodes is Core's node list (nil: none held, the check skipped).
+	nodes []protocol.NodeInfo
+	// answers is whether the Edge's copy answers for N (binOnNode's bin or no
+	// bin, not its "cannot answer").
+	answers bool
+}
+
+var binRecords = []binRecord{
+	{"Core: no bin", []protocol.NodeBinsRow{{Node: "N"}}, nil, true},
+	{"Core: a bin", []protocol.NodeBinsRow{{Node: "N", Occupied: true}}, nil, true},
+	{"Core: no row", []protocol.NodeBinsRow{{Node: "OTHER"}}, nil, false},
+	{"Core: not current", nil, nil, false},
+	{"Core: a name it does not know", []protocol.NodeBinsRow{{Node: "N"}}, []protocol.NodeInfo{{Name: "OTHER"}}, false},
+}
+
+// binRuntime is a case of this Edge's runtime row at N.
+type binRuntime struct {
+	name string
+	seed func(t *testing.T, db *store.DB, nodeID int64)
+}
+
+var binRuntimes = []binRuntime{
+	{"nothing bound", func(t *testing.T, db *store.DB, nodeID int64) { binSeat(t, db, nodeID, nil, "", 0) }},
+	{"the carrier departed", func(t *testing.T, db *store.DB, nodeID int64) {
+		binSeat(t, db, nodeID, nil, string(domain.CarrierDeparted), 0)
+	}},
+	{"landed just now", func(t *testing.T, db *store.DB, nodeID int64) {
+		binSeat(t, db, nodeID, domain.Ptr(int64(7)), string(domain.CarrierFromLanding), 0)
+	}},
+	{"landed an hour ago", func(t *testing.T, db *store.DB, nodeID int64) {
+		binSeat(t, db, nodeID, domain.Ptr(int64(7)), string(domain.CarrierFromLanding), 3600)
+	}},
+	{"bound, no landing", func(t *testing.T, db *store.DB, nodeID int64) { binSeat(t, db, nodeID, domain.Ptr(int64(7)), "", 0) }},
+	{"no runtime row", func(t *testing.T, db *store.DB, nodeID int64) {
+		_, err := db.DB.Exec(`DELETE FROM process_node_runtime_states WHERE process_node_id = ?`, nodeID)
+		testutil.MustNoErr(t, err, "delete the runtime row")
+	}},
+}
+
+// binSeat writes N's runtime row: the bin bound (nil: none), the lineside
+// source, and its stamp ago seconds ago, with the entering part recorded.
+func binSeat(t *testing.T, db *store.DB, nodeID int64, bin *int64, src string, ago int) {
+	t.Helper()
+	_, err := db.EnsureProcessNodeRuntime(nodeID)
+	testutil.MustNoErr(t, err, "ensure runtime")
+	_, err = db.DB.Exec(`UPDATE process_node_runtime_states SET active_bin_id = ?, lineside_payload_code = 'NEW',
+		lineside_payload_known = 1, lineside_source = ?, lineside_at = datetime('now', ?) WHERE process_node_id = ?`,
+		bin, src, fmt.Sprintf("-%d seconds", ago), nodeID)
+	testutil.MustNoErr(t, err, "seat N")
+}
+
+// binOnNodeFixture is one process with one node, N, and Core's record as rec
+// gives it.
+func binOnNodeFixture(t *testing.T, rec binRecord) (*Engine, *store.DB, int64, *processes.Node) {
+	t.Helper()
+	db := testEngineDB(t)
+	eng := testEngine(t, db)
+	processID, err := db.CreateProcess("BIN-PROC", "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	nodeID, err := db.CreateProcessNode(processes.NodeInput{
+		ProcessID: processID, CoreNodeName: "N", Code: "N", Name: "N", Sequence: 1, Enabled: true,
+	})
+	testutil.MustNoErr(t, err, "create node")
+	node, err := db.GetProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "read node")
+	if rec.nodes != nil {
+		eng.SetCoreNodes(rec.nodes, false)
+	}
+	if rec.rows != nil {
+		eng.binWatchSource = eng.stationService.WatchedBinNodes
+		testutil.MustNoErr(t, pushBins(eng, rec.rows...), "Core's record")
+	}
+	return eng, db, processID, node
 }

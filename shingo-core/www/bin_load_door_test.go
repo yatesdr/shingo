@@ -24,15 +24,12 @@ import (
 	"shingocore/store/payloads"
 )
 
-// bin_load_door_test.go — the bin-load telemetry door answers like its
-// bin-count and bin-clear siblings (I2).
-//
-// It took binList[0] on a node holding several carriers, loaded an unknown
-// payload at uop 0 (a write that looks like a measurement of an empty bin),
-// and ran the manifest write and the confirm as two transactions with the
-// confirm's failure logged and swallowed — a set-but-unconfirmed bin reported
-// "ok". The confirm is the gate that makes a full bin a drain source, so that
-// was a bin the Edge thought it had loaded and threshold replenishment could never see.
+// bin_load_door_test.go pins that the bin-load telemetry door answers like its
+// bin-count and bin-clear siblings: it loads the bin it names, refuses a node
+// holding several carriers and an unknown payload, and writes the manifest and
+// the confirm in one transaction. The confirm is the gate that makes a full bin
+// a drain source, so a set-but-unconfirmed bin answered "ok" is one the Edge
+// thinks it loaded and threshold replenishment cannot see.
 
 func TestApiBinLoad_AmbiguousMultipleBins_Returns409(t *testing.T) {
 	t.Parallel()
@@ -127,9 +124,7 @@ func TestApiBinLoad_WritesBothLedgerRowsOnce(t *testing.T) {
 		t.Fatalf("status: got %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 	rows, err := audit.ListBinUOPByBin(db.DB, bin.ID, 100, 0)
-	if err != nil {
-		t.Fatalf("ledger: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ledger")
 	count := map[string]int{}
 	for _, r := range rows {
 		count[r.Op]++
@@ -140,12 +135,14 @@ func TestApiBinLoad_WritesBothLedgerRowsOnce(t *testing.T) {
 	}
 }
 
-// TestApiBinLoad_ACarrierThePartMayNotRideIsRefused — the loader window's LOAD
-// is a person's declaration (D1 item 8): on a carrier the part may not ride it
-// is refused, 409, with the carrier, the allowed types and what to do with the
-// carrier in the sentence the Edge shows. The bin is left as it was: no payload,
-// no finding. It used to land and flag, and the flagged carrier was then
-// unsourceable for good while its parts held the loader's reorder level (D33).
+// TestApiBinLoad_ACarrierThePartMayNotRideIsRefused: the loader window's LOAD
+// is a person's declaration: on a carrier the part may not ride it is refused,
+// 409, with the carrier, the allowed types and what to do with the carrier in
+// the sentence the Edge shows. The bin is left as it was: no payload, no
+// finding.
+//
+// Scar: the load landed and flagged, and the flagged carrier was then
+// unsourceable for good while its parts held the loader's reorder level.
 func TestApiBinLoad_ACarrierThePartMayNotRideIsRefused(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -157,9 +154,7 @@ func TestApiBinLoad_ACarrierThePartMayNotRideIsRefused(t *testing.T) {
 			t.Fatalf("create bin type %s: %v", bt.Code, err)
 		}
 	}
-	if err := db.SetPayloadBinTypes(sd.Payload.ID, []int64{fits.ID}); err != nil {
-		t.Fatalf("the part rides LD-FITS only: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetPayloadBinTypes(sd.Payload.ID, []int64{fits.ID}), "the part rides LD-FITS only")
 	bin := testdb.CreateBinAtNode(t, db, "", sd.StorageNode.ID, "BIN-LD-FOREIGN")
 	if _, err := db.DB.Exec(`UPDATE bins SET bin_type_id=$1 WHERE id=$2`, foreign.ID, bin.ID); err != nil {
 		t.Fatalf("put the bin on the foreign carrier: %v", err)
@@ -173,7 +168,7 @@ func TestApiBinLoad_ACarrierThePartMayNotRideIsRefused(t *testing.T) {
 		t.Fatalf("status: got %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
 	// The sentence names the carrier, the carriers the part may ride and that
-	// nothing was loaded, and nothing else (owner, 2026-10-12).
+	// nothing was loaded, and nothing else.
 	for _, want := range []string{"LD-FOREIGN", "LD-FITS", "Nothing was loaded"} {
 		assertJSONError(t, rec.Body.Bytes(), want)
 	}
@@ -181,17 +176,13 @@ func TestApiBinLoad_ACarrierThePartMayNotRideIsRefused(t *testing.T) {
 		t.Errorf("the refusal tells the operator what to do with the carrier: %s", body)
 	}
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("re-read bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read bin")
 	if got.PayloadCode != bin.PayloadCode || got.UOPRemaining != bin.UOPRemaining {
 		t.Errorf("a refused LOAD wrote the bin: payload %q uop %d, was %q uop %d",
 			got.PayloadCode, got.UOPRemaining, bin.PayloadCode, bin.UOPRemaining)
 	}
 	var flagged bool
-	if err := db.DB.QueryRow(`SELECT undeclared_carrier_at IS NOT NULL FROM bins WHERE id=$1`, bin.ID).Scan(&flagged); err != nil {
-		t.Fatalf("read the finding: %v", err)
-	}
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT undeclared_carrier_at IS NOT NULL FROM bins WHERE id=$1`, bin.ID).Scan(&flagged), "read the finding")
 	if flagged {
 		t.Error("a refused LOAD flagged the carrier")
 	}
@@ -218,8 +209,8 @@ var heldCases = []heldCase{
 	}, true},
 	// The rest of the order's life before delivery holds the carrier the same
 	// way: in transit, held at a wait (staged), acknowledged by the fleet, and
-	// faulted short of its drop. Delivery gives the hold up (ApplyArrival);
-	// TestLoad_ADeliveredPullsCarrierLoadsAsARestingOneDoes pins that side.
+	// faulted short of its drop. Delivery gives the hold up (ApplyArrival).
+	// PIN: TestLoad_ADeliveredPullsCarrierLoadsAsARestingOneDoes
 	claimedAt(protocol.StatusInTransit),
 	claimedAt(protocol.StatusStaged),
 	claimedAt(protocol.StatusAcknowledged),
@@ -250,7 +241,7 @@ func claimedAt(status protocol.Status) heldCase {
 	}, true}
 }
 
-// heldRefusalSentence is the owner's sentence (2026-10-18), written out here
+// heldRefusalSentence is the held-carrier refusal's sentence, written out here
 // rather than read from the service so a change to it fails these pins.
 func heldRefusalSentence(order int64) string {
 	return fmt.Sprintf("Order %d holds this bin (robot on its way) — cancel it first, or load after it leaves.", order)
@@ -262,9 +253,7 @@ func assertHeldAnswer(t *testing.T, db *store.DB, tc heldCase, rec *httptest.Res
 	refusedCode int, bin *bins.Bin, holder int64, payload string) {
 	t.Helper()
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("re-read bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read bin")
 	if !tc.refused {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status: got %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -290,12 +279,14 @@ func assertHeldAnswer(t *testing.T, db *store.DB, tc heldCase, rec *httptest.Res
 	}
 }
 
-// TestApiBinLoad_AHeldCarrierIsRefused — the loader's LOAD refuses a carrier a
-// live order holds, by hard claim or by soft hold, 409 with the owner's sentence
-// naming the order (2026-10-18: "Refuse a held bin"). The held-step clear's sim
-// found it: Core's clear zeroed a home's carrier, a queued empty pull claimed it,
-// and a LOAD half a second later set it back to 30 parts, so the pull carried a
-// full away.
+// TestApiBinLoad_AHeldCarrierIsRefused pins that the loader's LOAD refuses a
+// carrier a live order holds, by hard claim or by soft hold: 409 with the
+// sentence naming the order.
+//
+// Scar: a simulation of the held-step clear zeroed a home's carrier, a queued
+// empty pull claimed it, and a LOAD half a second later set it back to 30
+// parts, so the pull carried a full carrier away. One rule keyed on the bin's
+// existing hold covers that and every other carrier in flight.
 func TestApiBinLoad_AHeldCarrierIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range heldCases {
@@ -316,8 +307,8 @@ func TestApiBinLoad_AHeldCarrierIsRefused(t *testing.T) {
 }
 
 // TestExecuteBinAction_LoadPayload_AHeldCarrierIsRefused — the admin Load
-// Payload asks the same check and answers with the same sentence (owner,
-// 2026-10-18): no admin bypass, the cancel is the audited override. Its refusal
+// Payload asks the same check and answers with the same sentence:
+// no admin bypass, the cancel is the audited override. Its refusal
 // keeps the action door's existing shape (400 with the error, which the bins
 // page toasts as "Error: <sentence>").
 func TestExecuteBinAction_LoadPayload_AHeldCarrierIsRefused(t *testing.T) {
@@ -363,9 +354,7 @@ func TestBinDetail_LoadRefusalAgreesWithTheLoadDoors(t *testing.T) {
 			var detail struct {
 				LoadRefusal *string `json:"load_refusal"`
 			}
-			if err := json.Unmarshal(got.Body.Bytes(), &detail); err != nil {
-				t.Fatalf("decode detail: %v", err)
-			}
+			testutil.MustNoErr(t, json.Unmarshal(got.Body.Bytes(), &detail), "decode detail")
 			switch {
 			case tc.refused && (detail.LoadRefusal == nil || *detail.LoadRefusal != heldRefusalSentence(holder)):
 				t.Errorf("the page offers a load the door refuses: load_refusal %v, want %q",
@@ -507,6 +496,11 @@ func loadBody(f *doorFix, fields map[string]any) map[string]any {
 // for byte, and what was written — nothing at all on a refusal. Every hold the
 // held-carrier arm refuses is TestApiBinLoad_AHeldCarrierIsRefused; it is
 // asked once here for the write set.
+//
+// Scar: a tote replace that committed its clear without its load recorded a
+// full tote as empty at Springfield, and a robot then carried it off as one.
+// ReplaceAtLine writes the clear, the load and the CMS departure in one
+// transaction.
 func TestBinLoadDoor_Arms(t *testing.T) {
 	t.Parallel()
 	storage := func(f *doorFix) string { return f.sd.StorageNode.Name }

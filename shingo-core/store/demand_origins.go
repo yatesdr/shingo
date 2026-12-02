@@ -32,34 +32,21 @@ func isOpenKeyViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == openKeyIndex
 }
 
-// demand_origins.go — Core's history of every demand episode.
-//
-// A DEMAND EPISODE is a continuous period during which a specific place needed
-// material. Edge keeps only what is open, in demand_origins_open, and deletes
-// the row on close; this table keeps every episode, open and closed. That is
-// the whole difference between the two names.
-//
-// STATE TRANSFER, NOT EVENTS. Edge sends the WHOLE episode row on every change,
-// stamped with a monotonic revision, and Core upserts it under a revision
-// guard. Rebuilding episode state here by replaying opened/closed events would
-// be a second copy maintained by replay — the uopCache mistake in a new place,
-// where a private incremental tally drifted from the database and left
-// Springfield reading 139 against a truth of 31.
-//
-// What the guard buys STRUCTURALLY rather than by handling: a duplicate
-// delivery is a no-op at equal revision, an out-of-order pair resolves by
-// comparison instead of a parking queue, a lost message self-heals on the next
-// change, and the LAST message is sufficient on its own — lose everything
-// except the close and this table still converges.
+// demand_origins.go is Core's history of every demand episode: a continuous
+// period during which a specific place needed material. Edge keeps only what is
+// open (demand_origins_open) and deletes the row on close; this table keeps every
+// episode. Edge sends the whole episode row on every change, stamped with a
+// monotonic revision, and Core upserts it under a revision guard rather than
+// replaying events into a second copy. So a duplicate is a no-op, an
+// out-of-order pair resolves by comparison, a lost message heals on the next
+// change, and the close alone converges.
+// PIN: TestUpsertDemandOrigin_RevisionGuard
+// PIN: TestUpsertDemandOrigin_CloseAloneConverges
 
-// DemandOrigin is one episode as Core stores it.
-//
-// THE TYPE LIVES IN domain/, not here, and this is an alias. www handlers must
-// not import shingocore/store (a depguard rule with no remaining exemptions),
-// so any row shape a handler needs to name has to be declared where a handler
-// can reach it. Internal store callers compile unchanged through the alias —
-// the pattern Stage 2A.2 established when it drained the original 17-file
-// ratchet, and the same arrangement sourceability_event.go uses.
+// DemandOrigin is one episode as Core stores it. The type lives in domain/ and
+// this is an alias: www handlers may not import shingocore/store (depguard), so
+// a row shape a handler names is declared where a handler can reach it, as
+// sourceability_event.go does.
 type DemandOrigin = domain.DemandOrigin
 
 // DemandEpisode is an episode plus its child-order count. Also domain-owned;
@@ -73,24 +60,14 @@ const (
 	CloseReasonSuperseded = domain.CloseReasonSuperseded
 )
 
-// UpsertDemandOrigin applies one state message under the revision guard.
-//
-// THE GUARD IS PER origin_id, and that is exactly why SupersedeOpenEpisode
-// exists alongside it — see the handler. Revisions are comparable only within
-// one episode; two different episodes for the same place have no ordering
-// relationship at all.
-//
-// ON UPDATE IT TOUCHES ONLY WHAT EDGE AUTHORS. signal_count is MEANT to be
-// accumulated on Core from its own signals. Listing it in the SET clause would
-// zero Core's own fact on every Edge message — silently, and only for episodes
-// that get more than one. (uop_delivered, the other Core-owned column this
-// clause protected, never had a writer and v185 drops it; see
-// domain.DemandOrigin for what that means for Stage 5.3.)
-//
-// A BLANK PAYLOAD OR NODE SAYS NOTHING: it keeps what an earlier revision said. An
-// older Edge's changeover episode carries neither, and no Edge has a later
-// revision to say a named one is gone. Pin:
-// TestKanbanPin_TheUpsertKeepsPayloadAndNodeABlankRevisionOmits.
+// UpsertDemandOrigin applies one state message under the revision guard, which
+// is per origin_id: two episodes for one place have no ordering, hence
+// SupersedeOpenEpisode. On update it touches only what Edge authors: signal_count
+// is Core's own tally, and setting it would zero it on every Edge message
+// (TestUpsertDemandOrigin_DoesNotZeroCoreOwnedFields). A blank payload or node
+// keeps what an earlier revision said: an older Edge's changeover episode carries
+// neither, and no Edge sends a later revision to say a named one is gone.
+// PIN: TestKanbanPin_TheUpsertKeepsPayloadAndNodeABlankRevisionOmits
 func (db *DB) UpsertDemandOrigin(o DemandOrigin) error {
 	var expected any
 	if o.ExpectedOrders != nil {
@@ -137,44 +114,17 @@ func (db *DB) UpsertDemandOrigin(o DemandOrigin) error {
 	return nil
 }
 
-// SupersedeOpenEpisode closes any OTHER episode still holding this place open.
-//
-// WHY THIS IS NEEDED AT ALL. The revision guard orders messages within one
-// origin_id; the partial unique index enforces one OPEN episode per
-// episode_key. Those are two different identities, and the gap between them is
-// reachable: the outbox drainer does not stop at a failed message, so a close
-// for episode A can fail to publish while a subsequent open for episode B on
-// the same key succeeds. B then arrives at a key A still holds, and without
-// this the insert violates the index and B is lost — the newer, truer episode
-// discarded to protect a stale one.
-//
-// WHY IT IS SOUND. Edge cannot have minted B while A was open there:
-// demand_origins_open has episode_key as its PRIMARY KEY, so the invariant is
-// structural, not a convention someone might have broken. B's existence is
-// therefore proof that A ended.
-//
-// IT DOES NOT BUMP THE REVISION, and that is the point. A's real close is still
-// out there at a higher revision; leaving A's revision alone means that close
-// still wins when it lands and replaces this placeholder with the true reason.
-// Bumping would make Core's own guess outrank the truth.
-//
-// A FORECAST AT THE KEY IS PROMOTED, NOT SUPERSEDED. A forecast (opened_at and
-// closed_at both NULL) is Core's record of this place's demand before it opens;
-// the Edge's open is that record changing tense, so closing it would sever the
-// record from its own opening. The same statement re-keys the forecast to the
-// Edge's origin_id at revision 0, and the UpsertDemandOrigin that follows lands
-// on it through ON CONFLICT (origin_id): the Edge's first message carries
-// revision 1, so the guard lets every Edge-authored column through, and the
-// Core-owned column the upsert never sets (signal_count) stays the
-// forecast's. The Edge never learns the forecast's id and needs no reply.
-// Only OPEN other rows are superseded. The index allows one unsettled row per
-// key, so at most one of the two arms finds a row. The re-key is skipped when
-// the Edge's origin_id already names a row (a redelivered open for an episode
-// that has since ended): that message says nothing about the forecast, and the
-// revision guard settles it against its own row. Nothing references origin_id
-// by foreign key and a forecast has no orders, so the re-key moves nothing
-// else. A data-modifying CTE runs whether or not the outer SELECT reads it;
-// the count returned is the superseded rows only.
+// SupersedeOpenEpisode closes any other episode still holding this place open:
+// the outbox drainer does not stop at a failed message, so episode B's open can
+// arrive at a key A's unpublished close still holds. Edge cannot mint B while A
+// is open (episode_key is demand_origins_open's primary key), so B proves A
+// ended. It does not bump the revision, so A's real close still wins when it
+// lands. A forecast at the key is promoted, not superseded: the same statement
+// re-keys it to the Edge's origin_id at revision 0, and the Edge's first message
+// (revision 1) then lands on it with signal_count kept; the re-key is skipped
+// when that origin_id already names a row. Returns the superseded count only.
+// PIN: TestSupersedeOpenEpisode_YieldsToTheRealClose
+// PIN: TestEdgeOpen_PromotesTheForecastNotSupersedes
 func (db *DB) SupersedeOpenEpisode(episodeKey, newOriginID string, at time.Time) (int64, error) {
 	var n int64
 	err := db.QueryRow(`
@@ -201,46 +151,25 @@ func (db *DB) SupersedeOpenEpisode(episodeKey, newOriginID string, at time.Time)
 	return n, nil
 }
 
-// OpenThresholdEpisode mints a Core-owned threshold episode at revision 1.
-//
-// The partial unique index is the point: if something already holds this place
-// open the write FAILS rather than quietly creating a second demand for one
-// need (a forecast at the place is promoted instead; see OpenCoreEpisode). "One open episode per place" is the
-// invariant the whole surface rests on, and a mint race is worth surfacing
-// rather than resolving into whichever wrote last.
-//
-// Core mints two kinds now — this one and the kanban keeper's. Cell
-// and changeover episodes are authored on Edge and arrive through the
-// state-transfer seam. One line over OpenCoreEpisode; kept as a name because the
-// threshold monitor and its tests read better asking for the thing they mean.
+// OpenThresholdEpisode mints a Core-owned threshold episode at revision 1. If
+// something already holds this place open the write fails (ErrEpisodeAlreadyOpen)
+// rather than creating a second demand for one need; a forecast at the place is
+// promoted (OpenCoreEpisode). Core mints this kind and the kanban keeper's; cell
+// and changeover episodes are authored on Edge. It is one line over
+// OpenCoreEpisode, kept as a name for the threshold monitor and its tests.
 func (db *DB) OpenThresholdEpisode(o DemandOrigin) (string, error) {
 	return db.OpenCoreEpisode(o)
 }
 
-// OpenCoreEpisode mints a Core-owned episode of any kind at revision 1.
-//
-// KIND COMES OFF THE ROW, which is what makes this the same INSERT for both
-// kinds Core mints — the threshold monitor's and the kanban keeper's.
-// It was already written that way; only the name said otherwise.
-//
-// THE DUPLICATE GUARD IS THE DATABASE. A partial unique index on
-// demand_origins(episode_key) WHERE closed_at IS NULL makes "one unsettled
-// record per place" a constraint rather than a convention, so two ticks racing
-// to mint the same episode do not need a lock between them: the loser's write
-// finds the winner's open row and returns nothing, and a failed mint must leave
-// NOTHING stamped so the next tick retries. A failure to record must never look
-// like a recording.
-//
-// A FORECAST AT THE KEY IS PROMOTED. The unsettled row the index allows may be
-// a forecast (opened_at NULL): the record of this place's demand before it
-// opens. Opening is that row changing tense, not a second row, so the conflict
-// arm stamps the opening onto the forecast (opened_at and the facts known at
-// the opening) and keeps the forecast's origin_id. The caller stamps its order
-// or ask with the id RETURNED here, which is the forecast's when one was
-// promoted and o.OriginID otherwise. When the row at the key is already OPEN
-// the arm's WHERE refuses it, no row comes back, and that is
-// ErrEpisodeAlreadyOpen exactly as the plain INSERT's 23505 used to be. One
-// statement either way.
+// OpenCoreEpisode mints a Core-owned episode of the row's kind at revision 1.
+// The duplicate guard is the database: the partial unique index on episode_key
+// (one unsettled record per place) lets two racing ticks need no lock, and the
+// loser gets ErrEpisodeAlreadyOpen with nothing stamped, so its next tick
+// retries. A forecast at the key is promoted: the conflict arm stamps the
+// opening onto it and keeps its origin_id. The caller stamps its order or ask
+// with the id returned, the forecast's when one was promoted and o.OriginID
+// otherwise. One statement either way.
+// PIN: TestOpenCoreEpisode_PromotesTheForecastAtItsKey
 func (db *DB) OpenCoreEpisode(o DemandOrigin) (string, error) {
 	var expected any
 	if o.ExpectedOrders != nil {
@@ -301,26 +230,12 @@ func (db *DB) OpenOriginForKey(episodeKey string) (string, error) {
 	return id, nil
 }
 
-// CloseDemandOriginByID ends an episode Core owns — threshold or kanban.
-//
-// IT DOES NOT TOUCH THE REVISION, and this comment used to say it bumped it.
-// Its UPDATE is byte-identical to CloseDemandOriginInferred's: both set
-// closed_at, close_reason and closed_by on an open row and leave revision
-// alone. There is no behavioural distinction between the two functions. The
-// only difference is the caller's claim about whose episode it is closing —
-// this one for episodes Core mints, the other for Edge-authored episodes Core
-// is closing provisionally — and the error string. Leaving the revision alone
-// is what the Edge-authored case needs (the owner's real close arrives at a
-// higher revision and wins the upsert guard), and it costs nothing here:
-// Core's own episodes never cross the seam inbound, so nothing compares their
-// revisions.
-//
-// Closing an already-closed episode is a NO-OP rather than an error: the level
-// edges are evaluated from several sites and the sweep runs underneath all of
-// them, so two of them racing to close one episode is ordinary.
-//
-// Returns whether a row actually moved, so a caller that reports what it closed
-// reports work it did rather than work it attempted.
+// CloseDemandOriginByID ends an episode Core owns (threshold or kanban). It
+// leaves the revision alone, as CloseDemandOriginInferred does with the same
+// UPDATE; the two differ only in whose episode the caller says it is closing.
+// Closing an already-closed episode is a no-op, since several sites and the
+// sweep may race to close one. Returns whether a row moved, so a caller reports
+// work done rather than attempted.
 func (db *DB) CloseDemandOriginByID(originID, reason, closedBy string, at time.Time) (bool, error) {
 	res, err := db.Exec(`
 		UPDATE demand_origins
@@ -334,26 +249,13 @@ func (db *DB) CloseDemandOriginByID(originID, reason, closedBy string, at time.T
 	return n > 0, nil
 }
 
-// CloseDemandOriginInferred ends an episode Core did NOT author, WITHOUT
-// touching the revision.
-//
-// THE REVISION IS DELIBERATELY LEFT ALONE, and this is the same reasoning
-// SupersedeOpenEpisode is built on. An Edge-authored episode's true close is
-// still out there — in flight, or dead-lettered and awaiting a retry — carrying
-// the revision Edge stamped on it. Bumping here would put Core's local revision
-// at or above that number, and the upsert guard (`WHERE revision < EXCLUDED.
-// revision`) would then silently DISCARD the real close when it lands. Core's
-// inference would permanently outrank the truth, and the surface would show
-// `unattributed` for an episode Edge knows ended `claim_removed`.
-//
-// So this close is a PLACEHOLDER by construction: it stops an ended demand
-// rendering as a permanent alarm, and it steps aside the moment the owner says
-// what actually happened.
-//
-// It is also the right shape for Core's own aging closes. Nothing else writes
-// those rows, so preserving the revision costs nothing there, and one rule —
-// "an inferred close never bumps" — is easier to keep true than a rule that
-// depends on remembering which kind you are holding.
+// CloseDemandOriginInferred ends an episode Core did not author, without
+// touching the revision, as SupersedeOpenEpisode does: the Edge's true close is
+// still in flight or awaiting retry at the revision Edge stamped, and a bump
+// would make the upsert guard discard it when it lands. So this close is a
+// placeholder: it stops an ended demand rendering as a permanent alarm and
+// steps aside when the owner says what happened.
+// PIN: TestSupersedeOpenEpisode_YieldsToTheRealClose
 func (db *DB) CloseDemandOriginInferred(originID, reason, closedBy string, at time.Time) (bool, error) {
 	res, err := db.Exec(`
 		UPDATE demand_origins
@@ -384,29 +286,12 @@ type OpenEpisodeState struct {
 	// the childless auto-close.
 	Children int
 
-	// EdgeLastSeen is WHEN CORE LAST HEARD FROM THIS STATION —
-	// edge_registry.last_heartbeat — and nil when Core cannot say at all:
-	// either there is no registry row, or there is one that registered and then
-	// never sent a heartbeat.
-	//
-	// IT IS DELIBERATELY THE TIMESTAMP AND NOT edge_registry.status, and that is
-	// this struct's whole point. status is written 'active' by Register and by
-	// every heartbeat, and exactly one thing ever moves it off 'active':
-	// MarkStaleEdges, on a 60-second ticker inside CoreHandler — a different
-	// service from the one running this sweep. Deciding reachability from
-	// status therefore infers it from the ABSENCE OF A STALENESS FLAG, so a
-	// stale-edge loop that is unstarted, misconfigured or itself broken leaves
-	// every station in the plant reading 'active' forever and the sweep closes
-	// EVERY OPEN EPISODE on the strength of a signal that was never computed.
-	// The sharpest case needs nothing broken at all: a station that registers at
-	// boot and never heartbeats has status 'active' and last_heartbeat NULL, and
-	// Core has never heard one word from it.
-	//
-	// So the sweep asks the positive question instead — when did we last hear
-	// from this Edge? — and the answer being absent is an UNKNOWN, not a "no".
-	// An unknown decorates; it never closes. See engine.classifyEdgeContact,
-	// which owns that decision, so a future reader cannot reintroduce the
-	// inverted one by adding a column back to this query.
+	// EdgeLastSeen is when Core last heard from this station
+	// (edge_registry.last_heartbeat), nil when it cannot say: no registry row,
+	// or a registration with no heartbeat since. It is the timestamp, not
+	// edge_registry.status, which stays 'active' unless another loop marks it
+	// stale; an absent answer is an unknown, which decorates and does not close
+	// (engine's classifyEdgeContact decides).
 	EdgeLastSeen *time.Time
 }
 
@@ -445,31 +330,12 @@ func (db *DB) ListOpenEpisodeStates() ([]OpenEpisodeState, error) {
 
 // AgeOutOrphanOrders retires orphan findings older than the cutoff.
 //
-// IT STAMPS A TIMESTAMP AND LEAVES origin_class ALONE. origin_class answers
-// "how did this order relate to a demand" — a create-time fact, true forever —
-// so a sweep that rewrote it would leave the row unable to say what it was
-// classified as at creation, which is a fact overwritten by a derivation. The
-// row still records that this order should have carried an origin; what changes
-// is only whether it is still being ASKED ABOUT. See migration 61.
-//
-// `orphan_aged_at IS NULL` IS NOT DECORATION. Without it the sweep restamps the
-// same rows on every pass, and "when did this stop being asked about" would
-// permanently read "a minute ago" — the timestamp would be measuring the sweep
-// rather than the order.
-//
-// CORRECTED 2026-07-28 (5.7): the clause above used to end "...and the trend
-// line Phase 6 draws off it would be flat by construction", which anticipated
-// the Phase 6 trend being keyed on THIS column. IT IS NOT, and building it that
-// way would have been a defect. The guard is still right and still necessary —
-// for the fresh/aged split, which is the question this column genuinely answers
-// — but orphan_aged_at is the wrong axis for a trend, most simply because it is
-// NULL on every orphan younger than the grace period, so the most recent
-// buckets are structurally empty and the line cannot see a rate that has just
-// started climbing. The trend is keyed on orders.created_at; the full reasoning
-// lives on domain.OrphanBucket.
-//
-// Returns the number retired, because a sweep that acts silently is
-// unauditable by construction — the same reason closed_by exists.
+// It stamps orphan_aged_at and leaves origin_class alone: that is a create-time
+// fact, and what changes is only whether the order is still asked about. The
+// `orphan_aged_at IS NULL` guard keeps the sweep from restamping, so the stamp
+// measures the order, not the sweep. The column serves the fresh/aged split;
+// the orphan trend keys on orders.created_at (domain.OrphanBucket). Returns the
+// number retired, so the sweep is auditable.
 func (db *DB) AgeOutOrphanOrders(createdBefore, agedAt time.Time) (int64, error) {
 	res, err := db.Exec(`
 		UPDATE orders
@@ -498,18 +364,10 @@ type OrphanFinding struct {
 	AgedAt *time.Time
 }
 
-// ListOrphanFindings returns the orphan bucket, live findings first.
-//
-// A NEW COLUMN IS NOT DONE UNTIL SOMETHING READS IT BACK AND ASSERTS ON THE
-// VALUE. closed_by shipped on this same table with a migration, a struct field
-// and every writer, and no reader — every read returned "" through a full green
-// gate, because the write path and the read path are different code and only
-// the one just written was tested. orphan_aged_at gets its reader in the commit
-// that creates it.
-//
-// Unbounded deliberately. The orphan bucket is orders whose origin went
-// missing, which should be near-empty; if it is large, that IS the finding, and
-// a LIMIT here would hide it behind a page boundary.
+// ListOrphanFindings returns the orphan bucket, live findings first: the reader
+// orphan_aged_at needs, since a column is not done until something reads it
+// back. It is unbounded on purpose: the bucket (orders whose origin went
+// missing) should be near-empty, and if it is large that is the finding.
 func (db *DB) ListOrphanFindings() ([]OrphanFinding, error) {
 	rows, err := db.Query(`
 		SELECT edge_uuid, `+helpers.RequesterSQL("")+`, created_at, orphan_aged_at
@@ -532,21 +390,12 @@ func (db *DB) ListOrphanFindings() ([]OrphanFinding, error) {
 	return out, rows.Err()
 }
 
-// ListOpenEpisodesOfKind returns every open episode of one kind.
-//
-// KIND-PARAMETERISED BECAUSE CORE NOW MINTS TWO. It was
-// ListOpenThresholdEpisodes with "threshold" baked into the WHERE and stamped
-// back onto every row; the kanban keeper needs the identical read for
-// its own kind, and a second copy of this query is a second set of columns to
-// forget to add to.
-//
-// THIS IS WHAT startupSweep REHYDRATES FROM, and without it every Core restart
-// mints a duplicate for every place that is currently below threshold while the
-// original stays open forever. That is not an edge case: restarting Core is the
-// remedy an operator reaches for BECAUSE the counts look wrong, which is
-// exactly when open episodes exist. The keeper depends on it more strongly
-// still: it holds NO in-memory episode state at all, so this read IS its memory
-// and a restart is indistinguishable from an ordinary tick.
+// ListOpenEpisodesOfKind returns every open episode of one kind, one query for
+// both kinds Core mints. The threshold monitor's startupSweep rehydrates from
+// it, so a restart does not mint a duplicate for every place below threshold;
+// the kanban keeper holds no episode state in memory, so this read is its
+// memory and a restart is an ordinary tick.
+// PIN: TestListOpenEpisodesOfKind_SeparatesKinds
 func (db *DB) ListOpenEpisodesOfKind(kind string) ([]DemandOrigin, error) {
 	rows, err := db.Query(`
 		SELECT origin_id, revision, episode_key, station_uid, core_node_name,
@@ -587,8 +436,8 @@ type KeeperEpisode struct {
 // together. Asked counts live root orders, for the reason on
 // CountLiveRootsByOrigin: a dig's legs are not more demand. Parked reads every live
 // order of the episode with a queue cause, the longest-waiting first (by created_at
-// then id, as ListOrdersByOrigin reads them). Pin:
-// TestKanbanCounts_TheBatchedReadsAgreeWithTheSingleReads.
+// then id, as ListOrdersByOrigin reads them).
+// PIN: TestKanbanCounts_TheBatchedReadsAgreeWithTheSingleReads
 func (db *DB) ListOpenKeeperEpisodes() ([]KeeperEpisode, error) {
 	live := `o.status NOT IN (` + protocol.TerminalStatusSQLList() + `)`
 	parked := live + ` AND COALESCE(o.queue_cause, '') <> ''`
@@ -633,17 +482,11 @@ func (db *DB) ListOpenThresholdEpisodes() ([]DemandOrigin, error) {
 // blank type mean "this origin is not an open kanban episode" — an ordinary
 // answer, not an error.
 //
-// ONE READ, TWO ANSWERS, because the sourcing path needs both and they come out
-// of the same episode key. A second method with its own SELECT would be a second
-// spelling of the same question, free to disagree the first time one of them
-// learned something — the ListOpenThresholdEpisodes / ListOpenEpisodesOfKind
-// adapter shape, applied here.
-//
-// The GROUP is what keeps the keeper out of its own group when it sources.
-// Without it an ask to top a group up can pick a carrier already standing IN
-// that group and deliver it to another position in the same group: a null trip
-// that also claims the carrier, drops `resident`, and re-opens the gap. The
-// design named this before the keeper existed — "never from the group itself".
+// It is KanbanEpisodeOf's one read, so the two halves cannot disagree. The
+// group keeps the keeper out of its own group when it sources: otherwise an ask
+// to top a group up can pick a carrier standing in that group and deliver it to
+// another position of the same group, a null trip that claims the carrier and
+// re-opens the gap.
 func (db *DB) KanbanEpisodeForOrigin(originID string) (groupNode, binType string, err error) {
 	ep, err := db.KanbanEpisodeOf(originID)
 	return ep.Group, ep.BinType, err
@@ -686,12 +529,9 @@ func (db *DB) KanbanEpisodeOf(originID string) (nodes.KanbanEpisode, error) {
 
 // GetDemandOrigin reads one episode back. Returns nil when absent.
 //
-// closed_by is read as a NullString because the column has no default and NULL
-// is a real value with its own meaning — "the sender did not say", i.e. an
-// older Edge or a row written before the column existed. It is a different fact
-// from "a notification path closed it", and a scan that could not distinguish
-// them would collapse the two, which is the entire reason the column has no
-// default in the first place.
+// closed_by is read as a NullString: the column has no default, and NULL means
+// "the sender did not say" (an older Edge, or a row older than the column),
+// which is a different fact from "a notification path closed it".
 func (db *DB) GetDemandOrigin(originID string) (*DemandOrigin, error) {
 	var (
 		o        DemandOrigin
@@ -737,26 +577,14 @@ func nullIfEmpty(s string) any {
 	return s
 }
 
-// ListDemandEpisodes returns episodes newest-first for the demand browser
-// (Stage 5.1), each joined to its child-order count.
-//
-// SCOPE IS "OPEN, PLUS ANYTHING THAT CLOSED INSIDE THE WINDOW", not "opened
-// inside the window". An episode that has been open for six hours is the single
-// most important row this page can show, and a window on opened_at would drop it
-// off the page precisely as it got bad enough to matter — the surface would go
-// quiet exactly when it should be loudest.
-//
-// LIMIT IS A HARD CAP, NOT A PAGE. Cardinality at a plant is unmeasured (the
-// sweep's cost is bounded by open-episode count, which nobody has counted at
-// Springfield yet), so an unbounded SELECT here is a query whose cost nobody
-// knows. The caller is told when the cap bit — see the returned truncated flag —
-// because a silently truncated list is a list that lies about what the floor is
-// doing.
-//
-// The child count is a correlated subquery over idx_orders_origin_id, a partial
-// index on exactly this lookup. Same construction ListOpenEpisodeStates uses and
-// for the same reason: nothing computed is ever stored, so cost is counted at
-// read time. A stored rollup starts drifting from what it summarises.
+// ListDemandEpisodes returns episodes newest-first for the demand browser, each
+// with its child-order count. The scope is open plus anything closed inside the
+// window, not opened inside it: a long-open episode is the most important row,
+// and a window on opened_at would drop it as it got worse. limit is a hard cap,
+// not a page, and truncated says when it bit. The child count is a correlated
+// subquery over the partial index idx_orders_origin_id, as in
+// ListOpenEpisodeStates: nothing computed is stored.
+// PIN: TestListDemandEpisodes_AForecastIsNotListed
 func (db *DB) ListDemandEpisodes(since time.Time, limit int) (episodes []DemandEpisode, truncated bool, err error) {
 	if limit <= 0 {
 		limit = 200
@@ -819,12 +647,9 @@ func (db *DB) ListDemandEpisodes(since time.Time, limit int) (episodes []DemandE
 // ListClosedBySince returns the closed_by value of every episode closed since
 // `since`, with NULL preserved as the empty string.
 //
-// FEEDS 5.6, AND THE NULL IS THE POINT. The sweep's share of closes climbing
-// toward 100% means the notification paths have silently stopped firing, and
-// nothing else in the system would say so. Aggregating in SQL with a GROUP BY
-// would be cheaper and would fold NULL into whatever the caller defaulted it to;
-// returning the raw values keeps the third state intact all the way to the
-// summariser, which counts it separately on purpose.
+// The sweep's share of closes climbing toward 100% means the notification paths
+// have stopped firing. The raw values, not a GROUP BY, keep NULL as a third
+// state all the way to the summariser, which counts it separately.
 func (db *DB) ListClosedBySince(since time.Time) ([]string, error) {
 	rows, err := db.Query(`
 		SELECT closed_by FROM demand_origins
@@ -849,16 +674,10 @@ func (db *DB) ListClosedBySince(since time.Time) ([]string, error) {
 // open kanban episode names. Nil means "not an open kanban episode", which
 // is every other order in the plant.
 //
-// THE ID, BECAUSE THE RESOLVER TAKES ONE. The episode key carries the CODE —
-// deliberately, so a log line and a restore are both readable — and every other
-// reader wants the code. ResolveStore's binTypeID parameter is the exception,
-// and this is the one place the translation happens rather than at each call
-// site, so a caller cannot get the direction wrong.
-//
-// A CODE THAT NAMES NO BIN TYPE RETURNS NIL, not an error. It means the type was
-// deleted out from under an open episode, and the honest consequence is an
-// untyped resolve — the same behaviour every order had before MG4-2 — rather
-// than refusing to place a carrier at all.
+// The episode key carries the type's code (readable in a log and a restore);
+// ResolveStore takes an ID, and this is the one place the code is translated. A
+// code that names no bin type (deleted under an open episode) returns nil, not
+// an error: an untyped resolve, rather than refusing to place a carrier.
 func (db *DB) KanbanBinTypeIDForOrigin(originID string) (*int64, error) {
 	_, code, err := db.KanbanEpisodeForOrigin(originID)
 	if err != nil || code == "" {

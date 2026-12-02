@@ -14,10 +14,9 @@ import (
 //
 // It keeps the topic's two properties a scenario can see: one partition, so
 // one order for every reader; and readers with no consumer group that open at
-// the LAST offset, so a reader is handed only what is published after it opened
-// and a reader opened after an outage is handed nothing from it. Delivery is
-// synchronous, on the publisher's goroutine. Nothing expires off the log: the
-// scenario reads it whole.
+// the last offset, so a reader opened after an outage is handed nothing from
+// it. Delivery is synchronous, on the publisher's goroutine. Nothing expires
+// off the log: the scenario reads it whole.
 type EphemeralTopic struct {
 	key []byte
 

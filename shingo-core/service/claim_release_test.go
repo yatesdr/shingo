@@ -1,17 +1,12 @@
 //go:build docker
 
-// claim_release_test.go — the coupled release primitive (commit 1).
-//
-// ClaimForDispatch (Acquire -> claim -> Confirm) leaves a CONFIRMED reservation
-// on success. Its inverse must release that reservation too, or a
-// dispatch-failure rollback that only clears claimed_by orphans the confirmed
-// row and bricks the bin via uq_reservations_bin_active. This test asserts
-// RE-ACQUIRABILITY after rollback — not just claimed_by IS NULL — because a
-// claimed_by-only rollback passes the latter while the bin stays bricked.
-//
-// The by-order twin went with ReleaseClaimByOrder, which lost its last caller to
-// the fleet-refusal demote door. The order-grain release set is TerminalizeOrder's
-// now, and it is pinned where it lives.
+// claim_release_test.go: the coupled release primitive. ClaimForDispatch
+// (Acquire -> claim -> Confirm) leaves a confirmed reservation, so its inverse
+// releases that reservation too, or a rollback that only clears claimed_by
+// orphans the confirmed row and bricks the bin through
+// uq_reservations_bin_active. The test asserts the bin can be acquired again
+// after the rollback, which a claimed_by-only rollback fails. The order-grain
+// release is TerminalizeOrder's, pinned where it lives.
 
 package service
 

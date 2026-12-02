@@ -7,14 +7,15 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 )
 
 // The synthetic plants of shared/scenefixtures, loaded with their rows as they
 // stand and not through the store's writers: dirty rows included (claims whose
 // style row is gone, styles whose process row is gone, soft-deleted styles).
-// The fixture is the synthetic plant, not a pull (owner ruling 2026-09-13).
-// Embedded rather than read by path, so a pin cannot skip on a missing input.
+// The fixture is the synthetic plant, not a pull. Embedded rather than read by
+// path, so a pin cannot skip on a missing input.
 
 type plantFixture struct {
 	Plant           string           `json:"plant"`
@@ -29,8 +30,9 @@ type plantFixture struct {
 	} `json:"nodes"`
 }
 
-// dirtyRows is what the fixture loader saw, so a test can assert it HAD the
-// dirty input rather than passing on a clean one.
+// dirtyRows counts the dirty claims the fixture loader saw, by kind: what a
+// test would assert to show it had the dirty input rather than a clean one.
+// No caller of loadPlantFixture reads it yet.
 type dirtyRows struct {
 	orphanClaims        int // claim whose style row does not exist
 	deletedStyleClaims  int // claim whose style is soft-deleted
@@ -41,8 +43,7 @@ type dirtyRows struct {
 //
 // UNTYPED ON PURPOSE: insertVerbatim writes whatever columns the row and the
 // table share, so a column added to the fixture reaches the database without a
-// struct field, and a column the picture never reads is still in the row the
-// backfill runs over. json.Number, so an id stays an id.
+// struct field. json.Number, so an id stays an id.
 func readPlantFixture(t *testing.T, plant string) plantFixture {
 	t.Helper()
 	var raw []byte
@@ -80,9 +81,7 @@ func insertVerbatim(t *testing.T, db *DB, table string, rows []map[string]any) {
 	tableCols := map[string]bool{}
 	for colRows.Next() {
 		var c string
-		if err := colRows.Scan(&c); err != nil {
-			t.Fatalf("scan column: %v", err)
-		}
+		testutil.MustNoErr(t, colRows.Scan(&c), "scan column")
 		tableCols[c] = true
 	}
 	colRows.Close()
@@ -133,7 +132,7 @@ func loadPlantFixture(t *testing.T, db *DB, f plantFixture) dirtyRows {
 	insertVerbatim(t, db, "process_nodes", f.ProcessNodes)
 	// The catalog goes in BEFORE the claims: a claim's capacity is resolved
 	// from it on every read, so a fixture loaded without it would read every
-	// capacity as 0 and the pins below would be about nothing.
+	// capacity as 0 and the pins on it would be about nothing.
 	insertVerbatim(t, db, "payload_catalog", f.PayloadCatalog)
 	insertVerbatim(t, db, "style_node_claims", f.StyleNodeClaims)
 

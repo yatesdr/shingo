@@ -20,19 +20,15 @@ func fifoOrder(t *testing.T, file, fn string) string {
 	return strings.Join(strings.Fields(order), " ")
 }
 
-// TestB1_FIFOTieBreaksByID: the plant-wide FIFO finder orders by load time and
-// then by bin id. Without the id, two bins loaded in the same instant (the
-// seeder stamps loaded_at to the second; a burst of arrivals does the same) were
-// chosen in whatever order Postgres returned them, and LIMIT 1 over that tie was
-// not a decision (the planner golden flaked on exactly this, SHIM).
+// TestB1_FIFOTieBreaksByID pins the plant-wide FIFO finder's order: load time,
+// then bin id, so two bins loaded in the same instant (the seeder stamps
+// loaded_at to the second, as a burst of arrivals does) are not chosen in
+// whatever order Postgres returns them. It reads the query, not a run: with two
+// SHIM bins at one loaded_at and the chosen row rewritten to move its heap
+// position, the lower id won five runs in five with or without the tie-break.
 //
-// WHY THE QUERY AND NOT A RUN. A behavioural test was tried first and measured:
-// two sourceable SHIM bins at one loaded_at, asked, the chosen row rewritten to
-// move its heap position, asked again. The lower id won five runs out of five
-// with or without the tie-break, so a run cannot tell the two apart. What is
-// deterministic is the ORDER BY itself.
-//
-// B1 flat bug (owner, 2026-09-25); was TestB1Pin_FIFOHasNoTieBreak, a verify-red.
+// Scar: LIMIT 1 over that tie was no decision, and the planner golden flaked on
+// exactly this.
 func TestB1_FIFOTieBreaksByID(t *testing.T) {
 	if got, want := fifoOrder(t, "bin_manifest.go", "func FindSourceFIFO("),
 		"COALESCE(b.loaded_at, b.created_at) ASC, b.id ASC"; got != want {
@@ -41,9 +37,8 @@ func TestB1_FIFOTieBreaksByID(t *testing.T) {
 }
 
 // TestB1_BuriedFIFOTieBreaksByID is the same rule for the dig reader the picker
-// reaches through the group resolver (GroupResolver.checkOldestBuried →
-// store.FindOldestBuriedBin): which buried bin a strict-FIFO retrieve digs for.
-// B1 flat bug (owner, 2026-09-26); was a verify-red of the same name shape.
+// reaches through the group resolver (binresolver.checkOldestBuried, then
+// store.DB.FindOldestBuriedBin): which buried bin a strict-FIFO retrieve digs for.
 func TestB1_BuriedFIFOTieBreaksByID(t *testing.T) {
 	if got, want := fifoOrder(t, "../lane_queries.go", "func (db *DB) FindOldestBuriedBin("),
 		"COALESCE(b.loaded_at, b.created_at) ASC, b.id ASC"; got != want {

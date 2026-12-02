@@ -34,7 +34,7 @@ func (h *Handlers) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// One reading of the dependencies for the whole view (LC10): the strip,
+	// One reading of the dependencies for the whole view: the strip,
 	// the flags below and the page's first render all come from it.
 	deps := h.probeDependencies()
 	fleetOK, msgOK, dbOK := deps.fleetOK, deps.msgOK, deps.dbOK
@@ -49,7 +49,7 @@ func (h *Handlers) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	// Inventory count anomalies: the open report_divergence episodes, where the
 	// Edge's lineside report and Core's count disagree about a carrier or a
-	// seat (owner ruling, 2026-09-24). The same list the Inventory page shows.
+	// seat. The same list the Inventory page shows.
 	// A failed read leaves the tile out rather than showing a zero it did not
 	// measure.
 	anomalies, err := h.engine.InventoryService().OpenReportDivergences()
@@ -65,7 +65,7 @@ func (h *Handlers) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		// flashing empty until the first poll lands.
 		"Health": health,
 		// The same reading as JSON: the page draws its meters and sparkline
-		// from it instead of asking /api/core/health again at load (LC10).
+		// from it instead of asking /api/core/health again at load.
 		"HealthJSON":   sseJSON(health),
 		"ActiveOrders": activeOrders,
 		"OrderProcess": h.processLabelsFor().orders(activeOrders),
@@ -117,17 +117,14 @@ func (h *Handlers) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "dashboard.html", data)
 }
 
-// handleDashboardActiveOrders answers the Dashboard's Active Orders card alone
-// (W4), so the page can swap it in on order-update instead of showing the
-// orders it was loaded with forever. Same reads and same partial as the page
-// (ListActiveOrders, then waitSinceFor: one history query per waiting status),
-// so a refreshed card is the reloaded one. The strip's "Active orders" figure
-// counts the same list, so the count rides a header with the card; without it
-// the strip and the card would disagree after the first swap.
-//
-// A failed read is a 500, not the "No active orders." card: this fragment
-// replaces what the page shows, and the page keeps its last card on a non-2xx
-// (the orders board's /orders/rows makes the same trade).
+// handleDashboardActiveOrders answers the Dashboard's Active Orders card alone,
+// so the page can swap it in on order-update. Same reads and same partial as
+// the page (ListActiveOrders, then waitSinceFor: one history query per waiting
+// status), so a refreshed card is the reloaded one. The strip's "Active orders"
+// figure counts the same list and rides a header (X-Active-Orders-Count) with
+// the card, so the two agree after a swap. A failed read is a 500, not the "No
+// active orders." card: the page keeps its last card on a non-2xx, as the
+// orders board's /orders/rows does.
 func (h *Handlers) handleDashboardActiveOrders(w http.ResponseWriter, r *http.Request) {
 	activeOrders, err := h.engine.OrderService().ListActiveOrders()
 	if err != nil {
@@ -191,7 +188,6 @@ func anomalyCount(n *int, ratio int) (said, parts string) {
 	if parts == "" {
 		return strconv.Itoa(*n), ""
 	}
-	// OWNER-WORDS
 	return strconv.Itoa(shown) + " UoP", parts
 }
 
@@ -213,7 +209,7 @@ func openFor(d time.Duration) string {
 }
 
 // apiEdgeReregister asks one edge (?station=) or every edge (omitted) to
-// re-send its registration, refreshing the cell catalog on demand (Q-034) — the
+// re-send its registration, refreshing the cell catalog on demand — the
 // Dashboard "Re-sync edges" button. The round-trip is the existing
 // edge.register_request over Kafka; the edge answers in a second or two with a
 // fresh catalog that HandleEdgeRegister upserts. Auth-gated (it drives the fleet).

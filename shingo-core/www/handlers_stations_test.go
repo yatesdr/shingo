@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/registry"
 )
 
@@ -85,9 +86,7 @@ func TestAPIStations_UnenrolledStationsLabelAsThemselves(t *testing.T) {
 		ID    string `json:"id"`
 		Label string `json:"label"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &got), "decode")
 	for _, s := range got {
 		if s.Label == "" {
 			t.Errorf("station %q came back with an empty label — an unenrolled "+

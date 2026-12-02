@@ -13,11 +13,7 @@ import (
 // Rejects: empty string, non-`/`-prefixed values, protocol-relative
 // (`//evil.example`) and backslash variants (`/\evil`), any URL that
 // parses with a scheme or host, javascript: URLs (caught by the scheme
-// check).
-//
-// Same byte-for-byte logic lived inline in shingo-core/www/auth.go and
-// shingo-edge/www/auth.go; promoted here so an open-redirect guard
-// can't silently drift between the two surfaces.
+// check). Both surfaces' login flows call it, so the guard is one.
 func SafeNextPath(raw string) string {
 	if raw == "" {
 		return ""

@@ -11,22 +11,12 @@ import (
 	"shingoedge/store/processes"
 )
 
-// echo_crossnode_pins_test.go — an Edge-created order that is tracked at one
-// process node (A, the creator) and delivers to ANOTHER process node on the same
-// Edge (B), after Core's projection echo.
-//
-// Core projects every order it admits back to the station that sent it
-// (CreateInboundOrder → projectOrder, since cdc95c55). The Edge applier guesses
-// process_node_id from the DELIVERY node (resolveProjectionNode), and
-// UpsertProjection keeps the stored value, so the order stays A's.
-//
-// BEFORE THE FIX (pinned at 1500969a) the conflict arm took the guess over the
-// stored value and the order became B's: B's tile listed it, the completion
-// chain ran for B and wiped B's pointer to B's own order, A's pointer was left
-// naming a finished order, the carrier bound at B, and — for the U2 — B's
-// double-tap guard refused PUSH EMPTY while A's went blind and filed a second U2.
-//
-// Four readers per creator:
+// echo_crossnode_pins_test.go: an Edge-created order tracked at one process
+// node (A, the creator) that delivers to another (B) on the same Edge, after
+// Core's projection echo (CreateInboundOrder, projectOrder). The Edge applier
+// guesses process_node_id from the delivery node (resolveProjectionNode), and
+// UpsertProjection keeps the stored value, so the order stays A's for four
+// readers:
 //
 //	(a) the board — which tile ListActiveByNodeKeys files it under;
 //	(b) the completion chain — which node orderCompletionCtx is built for;
@@ -34,9 +24,8 @@ import (
 //	    for an order of its own, after A's order completes;
 //	(d) the delivered handler — which node binds the carrier.
 //
-// Complex orders are not in scope: Core projects only what admitOrder admits
-// (lifecycle_service.go projectOrder), and complex intake does not go through
-// it, so a changeover evac or swap leg is never echoed.
+// Complex orders are out of scope: Core projects only what admitOrder admits,
+// and complex intake does not go through it.
 
 // echoNodes is one fixture: the creator node A, the destination node B, and an
 // order of B's own that B's runtime points at before A's order arrives.
@@ -183,6 +172,12 @@ const (
 
 // TestPinEcho_CrossNodeMoves is the per-creator table: after the echo every
 // creator's order is still A's, and every reader follows A.
+//
+// Scar: the conflict arm took the delivery-node guess over the stored value, so
+// the order became B's: B's tile listed it, the completion chain ran for B and
+// wiped B's pointer to its own order, A's pointer named a finished order, the
+// carrier bound at B, and for a U2 B's double-tap guard refused PUSH EMPTY while
+// A's went blind and filed a second U2.
 func TestPinEcho_CrossNodeMoves(t *testing.T) {
 	t.Parallel()
 
@@ -190,8 +185,6 @@ func TestPinEcho_CrossNodeMoves(t *testing.T) {
 	// only A's tile lists it; the completion chain runs for A and clears A's
 	// pointer; B's pointer to its own order is untouched; the delivered handler
 	// binds nowhere (the bin did not land at A, the node the order belongs to).
-	// Before the fix: row B, both tiles, ctx B, A's pointer dangling, B's
-	// pointer wiped, bound at B.
 	moveAfterEcho := echoObserved{
 		rowNode: echoA, boardA: true, boardB: false, ctxNode: echoA,
 		aActive: false, bOwnKept: true, boundAtA: false, boundAtB: false,
@@ -344,11 +337,10 @@ func TestPinEcho_Stage1DoubleTapSeesItsOwnU2AfterTheEcho(t *testing.T) {
 
 // TestPinEcho_CoreAuthoredRowTakesTheDeliveryNodeGuess: a projection of an order
 // the Edge never created lands as a new row (authored_by='core') whose
-// process_node_id is resolved from its delivery node — the only answer there is,
+// process_node_id is resolved from its delivery node, the only answer there is,
 // because Core has no Edge process node id. A second arrival of the same
-// projection leaves it where it is. Both hold before and after the echo stops
-// overwriting a stored process node: the first insert has nothing stored.
-// (Unchanged by the fix; pinned at 1500969a.)
+// projection leaves it where it is. The first insert has nothing stored, so
+// this holds whether or not the echo keeps a stored process node.
 func TestPinEcho_CoreAuthoredRowTakesTheDeliveryNodeGuess(t *testing.T) {
 	t.Parallel()
 	n := newEchoNodes(t, "ECA", protocol.ClaimRoleProduce, "BCA")

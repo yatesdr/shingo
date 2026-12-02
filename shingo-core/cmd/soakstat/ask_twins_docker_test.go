@@ -14,8 +14,8 @@ import (
 
 // TestAskTwins_AnOrderBeingAskedForCountsInFlight: soakstat's own spellings of
 // "parked" and "in flight", read against real rows. An order Core is asking the
-// fleet for is in flight whatever its status says, as the old in-create
-// `dispatched` row is: the stall kinds' rendered SQL puts it under "in flight",
+// fleet for is in flight whatever its status says: the stall kinds' rendered
+// SQL puts it under "in flight",
 // the order counts count it in flight and not queued, and the stranded report's
 // releaser reads it as live work bringing its resource. A `queued` row at rest
 // is parked, queued, and not a bringer.

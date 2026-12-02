@@ -5,13 +5,11 @@ import (
 	"testing"
 )
 
-// TestBlockersToReasons_PreservesSentencesExactly is the byte-identity pin.
-//
-// canCompleteChangeover used to return []string and completeCutover joined it
-// into "cannot cutover: <a>; <b>". Making blockers structured must not change
-// one character of that message — the floor reads it, and the changeover
-// post-mortems quote it. Blocker.Reason therefore carries the WHOLE sentence
-// and this projection is a plain field read, never a re-render.
+// TestBlockersToReasons_PreservesSentencesExactly pins that the projected
+// sentences join into the message completeCutover returns, "cannot cutover:
+// <a>; <b>", character for character: the floor reads it and post-mortems
+// quote it, so Blocker.Reason carries the whole sentence and the projection
+// is a field read.
 func TestBlockersToReasons_PreservesSentencesExactly(t *testing.T) {
 	t.Parallel()
 
@@ -57,10 +55,9 @@ func TestBlockersToReasons_NilAndEmpty(t *testing.T) {
 	}
 }
 
-// TestBlocker_HardIsDisplayOnly documents by assertion what the type's comment
-// asserts in prose: nothing in this package branches on Hard. If a future
-// change makes Hard control behaviour, that is the override the cutover gate
-// is not allowed to have, and this test is the place it should be argued.
+// TestBlocker_HardIsDisplayOnly pins that Hard does not change the projected
+// sentence. A change that makes Hard control behaviour is the override the
+// cutover gate does not have (Blocker), and this test is where it is argued.
 func TestBlocker_HardIsDisplayOnly(t *testing.T) {
 	t.Parallel()
 

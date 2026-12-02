@@ -11,27 +11,21 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// ---------------------------------------------------------------------------
-// A refused recovery must be retryable.
-//
-// recoveryEdgeUUID is deterministic per (bin, robot) — that is what makes a
-// racing double-create fail on the edge_uuid unique index instead of putting
-// two robots on one bin. But every fail() arm terminalizes the order, and
-// liveRecoveryOrderForBin only matches NON-terminal orders. So a refusal left a
-// terminal row holding the one uuid this (bin, robot) pair can ever use, the
-// in-flight check saw nothing, and the retry died on the unique index.
-//
-// The refusals are the ORDINARY path, not an exceptional one: slot_unavailable,
-// lane_held and fleet_failed are all things a working plant does, and the
-// function's own doc comment calls them "a legitimate 'not now', retry later".
-// One of them made the bin unrecoverable-by-order for good, leaving a pallet
-// jack as the only exit.
-// ---------------------------------------------------------------------------
+// A refused recovery must be retryable. recoveryEdgeUUID is deterministic per
+// (bin, robot), so a racing double-create fails on the edge_uuid unique index
+// instead of putting two robots on one bin; a refusal terminalizes the order,
+// and the next attempt frees the uuid that dead row holds
+// (ReleaseTerminalEdgeUUID). The refusals are the ordinary path, a "not now":
+// slot_unavailable, lane_held and fleet_failed are things a working plant does.
 
-// TestRecoverCarriedBin_RetryAfterAFleetRefusal is the F2 regression.
+// TestRecoverCarriedBin_RetryAfterAFleetRefusal: the fleet refuses, which fails
+// the order; then the fleet recovers and the operator presses again. That
+// second press must produce an order.
 //
-// The fleet refuses, which fails the order; then the fleet recovers and the
-// operator presses again. That second press must produce an order.
+// Scar: a refusal once left a terminal row holding the one uuid its (bin,
+// robot) pair can use, the in-flight check (live orders only) saw nothing, and
+// every retry died on the unique index: the bin was unrecoverable by order for
+// good, with a pallet jack the only exit.
 func TestRecoverCarriedBin_RetryAfterAFleetRefusal(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

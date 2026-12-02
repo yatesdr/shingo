@@ -27,21 +27,16 @@ func newLeg(t *testing.T, db *store.DB, uuid string) *orders.Order {
 	return leg
 }
 
-// TestSetQueueDetail_EveryLegWaitLandsInHistory is the leg half of "a wait's
-// cause lands on that wait's own row".
+// TestSetQueueDetail_EveryLegWaitLandsInHistory pins that a compound leg's
+// waits each land on a dated history row of their own: three causes, three
+// rows. A leg writes a cause and stays: dispatch/compound.go parks it with a
+// reason and leaves it `pending`, because being unsent is what the re-drive
+// selects, so it has one `pending` episode for life, and updating the row that
+// opened it would collapse every wait onto one row.
 //
-// A dig leg is the one population that writes a cause and then STAYS: seven sites
-// in dispatch/compound.go (five in AdvanceCompoundOrder, two in
-// handleStaleDigLeg) park it with a reason and deliberately leave the
-// status at `pending`, because being unsent is what the re-drive selects. The
-// stamp refused every one of them — `pending` is a birth certificate, not a
-// wait — so the cause lived only in orders.queue_cause, a live column
-// overwritten in place. A leg that parked three times left a record of ONE.
-//
-// Three causes in sequence, three dated rows. This is not the UPDATE the other
-// statuses get: a leg has exactly one `pending` episode for its whole life, so
-// updating "the row that opened the current episode" would collapse every wait
-// it ever has onto that single row — the same disease at a different address.
+// Scar: the stamp refused `pending` as a birth row, so a leg's cause lived only
+// in queue_cause, overwritten in place: a leg that parked three times left a
+// record of one, and a wedged leg none.
 func TestSetQueueDetail_EveryLegWaitLandsInHistory(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -88,12 +83,9 @@ func TestSetQueueDetail_EveryLegWaitLandsInHistory(t *testing.T) {
 	}
 }
 
-// TestSetQueueDetail_AWedgedLegShowsItsWait is the second half, and the one that
-// cost a diagnosis: a leg that parks ONCE and never moves again.
-//
-// Under the plain guard it left no dated record of any wait at all, so the only
-// trace of a leg wedged for an hour was a live column and a debug log that is
-// nil unless DebugLog is wired.
+// TestSetQueueDetail_AWedgedLegShowsItsWait pins the other half: a leg that
+// parks once and never moves again has its wait on a dated history row, not
+// only in a live column the next park overwrites.
 func TestSetQueueDetail_AWedgedLegShowsItsWait(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)

@@ -37,9 +37,7 @@ func TestBinPickedUp_ZeroesTheCountWithTheBin(t *testing.T) {
 	const orderUUID = "uuid-pick-zero"
 	orderID, err := db.CreateOrder(orderUUID, orders.TypeRetrieve,
 		&nodeID, false, 1, "PICK-ZERO-NODE", "", "", protocol.Height{}, false, "PART-PZ", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
 
@@ -99,7 +97,7 @@ func TestBinPickedUp_FlipReadinessReadsTheZeroedCount(t *testing.T) {
 	_ = orderUUID
 	// Drive ClearActiveBin through the inventory sink exactly as the handler
 	// does (handler_bin_picked_up.go), which is the write under test.
-	if _, err := eng.inventoryDelta.ClearActiveBin(nodeID); err != nil {
+	if _, err := eng.deltaSink().ClearActiveBin(nodeID); err != nil {
 		t.Fatalf("clear active bin: %v", err)
 	}
 

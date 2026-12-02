@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"database/sql"
 	"fmt"
 
 	"shingo/protocol"
@@ -13,14 +14,82 @@ import (
 // resolved to a concrete one (a group to a child, a blank pickup to a plant-wide
 // source), with the carrier each dropoff puts down carried forward.
 
-// stepReader is what BinTypeAtNode reads: a node by name, and what stands on it.
+// stepReader is what BinAtNode reads: a node by name, and what stands on it.
 type stepReader interface {
 	GetNodeByDotName(name string) (*nodes.Node, error)
 	ListBinsByNode(nodeID int64) ([]*bins.Bin, error)
 }
 
+// NodeByName is the one node door a walk may answer from a read of its own: a
+// node by its dot-name, as store.DB.GetNodeByDotName answers it (the replay
+// walk's walkNodes, or a complex attempt's read of its plan, dispatch's
+// attemptNodes).
+type NodeByName interface {
+	GetNodeByDotName(name string) (*nodes.Node, error)
+}
+
+// StepNodesDB is the replay walk's one read of the nodes its steps name: every
+// name in one statement, keyed by the name as asked, a name the store does not
+// answer absent (store.DB.GetNodesByDotNames, which agrees with
+// GetNodeByDotName).
+// PIN: TestGetByDotNames_AgreesWithGetByDotName (store/nodes)
+type StepNodesDB interface {
+	GetNodesByDotNames(names []string) (map[string]*nodes.Node, error)
+}
+
+// walkNodes is one replay walk's read of the nodes its steps name
+// (ReComplexSteps): every name in one statement at the walk's start, carried
+// for the walk and dropped with it, answering the walk's own asks (StepNode,
+// cartBeforeStepOver, unwallOwnPickups). A name the statement did not answer is
+// absent (GetNodeByDotName's sql.ErrNoRows); a failed statement leaves every
+// name to the store; a name no step names (a slot the walk has just chosen) is
+// read from the store; a lane wait's node, an RDS point, is not read; copies
+// are handed out. It holds only fields no planner call changes, since the
+// planner writes nothing.
+// PIN: TestWalkNodes_AnswerAsTheStoreDoes
+type walkNodes struct {
+	db     Reader
+	asked  map[string]bool        // the names the steps name
+	byName map[string]*nodes.Node // the statement's answers; nil when it failed
+}
+
+// readWalkNodes is the walk's one statement over the names steps name.
+func readWalkNodes(db Reader, steps []Step) *walkNodes {
+	w := &walkNodes{db: db, asked: map[string]bool{}}
+	var names []string
+	for _, s := range steps {
+		if s.Node == "" || s.WaitKind == WaitKindLane || w.asked[s.Node] {
+			continue
+		}
+		w.asked[s.Node] = true
+		names = append(names, s.Node)
+	}
+	if found, err := db.GetNodesByDotNames(names); err == nil {
+		w.byName = found
+	}
+	return w
+}
+
+// GetNodeByDotName is the store's door over the walk's read.
+func (w *walkNodes) GetNodeByDotName(name string) (*nodes.Node, error) {
+	if w.byName == nil || !w.asked[name] {
+		return w.db.GetNodeByDotName(name)
+	}
+	n, ok := w.byName[name]
+	if !ok {
+		return nil, sql.ErrNoRows
+	}
+	c := *n
+	return &c, nil
+}
+
+// ListBinsByNode is the store's: the walk carries nodes, not what stands on them.
+func (w *walkNodes) ListBinsByNode(nodeID int64) ([]*bins.Bin, error) {
+	return w.db.ListBinsByNode(nodeID)
+}
+
 // Planner is the planner's parts that choose a destination or shape legs, over
-// one Reader and the one picker. It reads, and it never holds or writes.
+// one Reader and the one picker. It reads; it holds and writes nothing.
 type Planner struct {
 	db       Reader
 	finder   *Finder
@@ -48,42 +117,35 @@ func (p *Planner) debug(format string, args ...any) {
 	}
 }
 
-// ComplexSteps validates and resolves all steps, returning concrete node names.
-//
-// Pure function — does NOT side-effect sendError on failure. Callers
-// decide how to surface the error (intake may queue on capacity
-// errors via classifyResolutionError; the scanner replay path
-// re-runs resolution per tick).
-//
-// Error shape: "step N: <reason>" — index info preserved so callers
-// don't need to re-format. The wrapped reason from resolveStepNode
-// preserves the original resolver substring so
-// classifyResolutionError's ResolutionCapacity branch can match.
-//
-// need carries the order's PayloadCode, its Asker and its ProcessNode (who
-// asks, which the strict fence reads); each step's SetDownNode is derived here.
+// ComplexSteps validates and resolves all steps, returning concrete node
+// names. It sends nothing on failure: the caller decides (intake may queue on a
+// capacity error, classified by dispatch's classifyResolutionError; the scanner
+// replay re-runs resolution each tick). An error reads "step N: <reason>",
+// with the resolver's own substring kept so the capacity classification still
+// matches. need carries the order's PayloadCode, its Asker and its ProcessNode
+// (who asks, which the strict fence reads); each step's SetDownNode is derived
+// here.
 func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]Step, error) {
 	defer observe(p.db, "complex-steps")()
 	payloadCode, asker := need.PayloadCode, need.Asker
 	var resolved []Step
 	// The carrier the most recently resolved pickup is holding, which is the one
-	// the next dropoff puts down. See the storeType comment in resolveStepNode
-	// for why the dropoff cannot work this out for itself at intake.
-	var carrier *int64
+	// the next dropoff puts down: its type for the bin-type fence, its part for
+	// the group pick's pins (cartStatement). stepNodeAt's carrier-type note says
+	// why the dropoff cannot work this out for itself at intake.
+	var cart *bins.Bin
 	var drops []groupDrop
+	// The waits held where the pickup after them lifts from a node group: each
+	// takes that pickup's slot once the walk has resolved it (takePickupSlots).
+	var held []int
 	for i, step := range steps {
-		// MG3-4: where this leg's carrier is GOING, for the pickup that has not
-		// happened yet. See resolveStepNode.
+		// Where this leg's carrier is going, for the pickup that has not
+		// happened yet (NextDropoffNode).
 		nextDrop := NextDropoffNode(steps, i)
 		switch step.Action {
 		case protocol.ActionPickup, protocol.ActionDropoff:
-			// Blank dropoff = deferred destination (placeForDedicatedLoader resolves it
-			// after intake). Pass it through unchanged, same as reResolveComplexStepsFor.
-			if step.Action == protocol.ActionDropoff && step.Node == "" {
-				resolved = append(resolved, Step{Action: protocol.ActionDropoff, Empty: step.Empty,
-					PayloadCode: step.PayloadCode, ExclusiveSlot: step.ExclusiveSlot})
-				continue
-			}
+			// A dropoff names a node here: intake refuses one that does not
+			// (dispatch/complex_intake.go), and intake is this walk's caller.
 			stepOrderPayload := payloadCode
 			if step.Action == protocol.ActionDropoff {
 				stepOrderPayload = DropPayload(i, step.PayloadCode, payloadCode,
@@ -91,43 +153,39 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 					func(j int) bool { return steps[j].Empty })
 			}
 			nodeName, group, err := p.StepNode(step, stepOrderPayload,
-				Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: nextDrop}, carrier)
+				Need{PayloadCode: payloadCode, Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: nextDrop,
+					underWait: heldJustBefore(held, len(resolved))}, cart)
 			if err != nil {
 				return nil, fmt.Errorf("step %d: %w", i, err)
 			}
-			// A GROUP DROP NEVER WALLS THIS PLAN'S OWN LATER PICKUP (Q1), asked
-			// once every step has its slot (unwallOwnPickups).
+			// A group drop that would wall this plan's own later pickup is
+			// re-asked once every step has its slot (unwallOwnPickups).
 			if step.Action == protocol.ActionDropoff && group != "" {
 				drops = append(drops, groupDrop{i: len(resolved), group: group,
 					payload: StepPayload(step, stepOrderPayload),
-					stated:  binresolver.BinTypeFrom(carrier, "complex step: no preceding pickup resolved to exactly one carrier")})
+					stated:  cartStatement(cart, payloadCode, StepPayload(step, stepOrderPayload))})
 			}
 			if step.Action == protocol.ActionPickup {
-				carrier = BinTypeAtNode(p.db, nodeName)
+				cart = BinAtNode(p.db, nodeName)
 			}
 			resolved = append(resolved, Step{Action: step.Action, Node: nodeName, Group: group, Empty: step.Empty,
 				PayloadCode: step.PayloadCode, BinID: step.BinID, ExclusiveSlot: step.ExclusiveSlot})
 		case protocol.ActionWait:
-			// Wait may optionally include a node (drive-to-and-hold).
-			// If present, resolve it; otherwise it's a bare wait (split point only).
-			// THE AUTHOR'S KIND IS CARRIED, NOT RE-DERIVED. This is a
-			// translation from the wire type to Core's, not a new author: the
-			// station stamped who owns its wait when it built the plan, and
-			// dropping the stamp here would put the guessing back exactly where
-			// it was — the fence would see an unowned wait and read it as the
-			// station's by the drain-window default, which is right today by
-			// accident and wrong the moment that window closes.
+			// Wait may include a node (drive-to-and-hold), resolved if present;
+			// otherwise a bare wait (a split point only). The author's kind is
+			// carried, not re-derived: the station stamped who owns its wait, and
+			// a fence seeing no stamp would read it as the station's only by the
+			// drain-window default.
 			if step.Node != "" {
-				// nil carrier: a wait puts nothing down, so there is nothing for the
-				// bin-type fence to narrow on.
-				nodeName, group, err := p.StepNode(step, payloadCode,
-					Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: nextDrop}, nil)
+				w, atPickup, err := p.waitStep(steps, i, payloadCode,
+					Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: nextDrop})
 				if err != nil {
 					return nil, fmt.Errorf("step %d: %w", i, err)
 				}
-				resolved = append(resolved, Step{
-					Action: protocol.ActionWait, Node: nodeName, Group: group, WaitKind: step.WaitKind,
-				})
+				if atPickup {
+					held = append(held, len(resolved))
+				}
+				resolved = append(resolved, w)
 			} else {
 				resolved = append(resolved, Step{Action: protocol.ActionWait, WaitKind: step.WaitKind})
 			}
@@ -135,10 +193,111 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 			return nil, fmt.Errorf("step %d: unknown step action: %s", i, step.Action)
 		}
 	}
-	if _, err := p.unwallOwnPickups(resolved, drops, asker); err != nil {
+	takePickupSlots(resolved, held)
+	if _, err := p.unwallOwnPickups(p.db, resolved, drops, asker); err != nil {
 		return nil, err
 	}
 	return resolved, nil
+}
+
+// A wait at a group holds where its pickup lifts: a robot cannot stand at a
+// group, so a station wait followed by a pickup at the same group takes the
+// slot the pickup resolves to, by the pickup's own rules, and the wait and the
+// lift name one member (a 2-Robot Swap with No staging fed from a group). A
+// wait at a plain node, or one whose pickup is elsewhere, resolves by itself;
+// a wait or pickup naming a lane is refused (stepNodeAt). When the pair's slot
+// is in a lane, the lane's gate goes in front of the wait (dispatch's
+// spliceLaneWait), and a pickup a wait is held under digs a buried bin out
+// first (Need.underWait).
+// PIN: TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts (dispatch)
+// PIN: TestDispatcher_ComplexOrder_AWaitAtAGroupMovesWithItsPickup (dispatch)
+
+// waitHeldAtPickup reports whether wait is held where next, the step right after
+// it, lifts: a station wait naming a node, then a pickup, of one group by name (a
+// step's group is its Group stamp when it has one, else its node). It reads
+// nothing: whether that name is a node group is the caller's to know, from the
+// node's row (resolvesGroup) or from the wait's Group stamp, which only this
+// file writes on a wait: a group's resolution (stepNodeAt) and takePickupSlots.
+func waitHeldAtPickup(wait, next Step) bool {
+	return wait.Action == protocol.ActionWait && protocol.IsStationWaitKind(wait.WaitKind) && wait.Node != "" &&
+		next.Action == protocol.ActionPickup && groupName(wait) == groupName(next)
+}
+
+// WaitsUnderItsLift reports whether wait, a resolved step, holds the robot
+// under the bin next lifts: a station wait at the very node of the pickup right
+// after it. It is the shape the group's wait takes once it has its pickup's slot
+// (takePickupSlots), and the one a wait at a plain spot always had. Read after
+// resolution, by node: the robot is sent to wait.Node, and the lane gate keys on
+// where the robot goes (dispatch's spliceLaneWait).
+func WaitsUnderItsLift(wait, next Step) bool {
+	return wait.Action == protocol.ActionWait && protocol.IsStationWaitKind(wait.WaitKind) && wait.Node != "" &&
+		next.Action == protocol.ActionPickup && next.Node == wait.Node
+}
+
+// groupName is the name a step was resolved from: its Group stamp, else its node.
+func groupName(s Step) string {
+	if s.Group != "" {
+		return s.Group
+	}
+	return s.Node
+}
+
+// wireStep is a request step as waitHeldAtPickup reads it: a request carries no
+// Group stamp.
+func wireStep(s protocol.ComplexOrderStep) Step {
+	return Step{Action: s.Action, Node: s.Node, WaitKind: s.WaitKind}
+}
+
+// resolvesGroup reports whether a step at node is resolved across a node group to
+// one of its slots (stepNodeAt): node is a node group, and the planner has a
+// resolver to resolve it with.
+func (p *Planner) resolvesGroup(node *nodes.Node) bool {
+	return node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassNGRP && p.resolver != nil
+}
+
+// waitStep resolves intake's wait at steps[i], which names a node. A wait held
+// where its pickup lifts from a node group is not resolved by itself: it keeps
+// the group's name, and atPickup says so, until the walk has resolved the pickup
+// and takePickupSlots gives it that slot. Any other wait resolves by itself
+// (nil carrier: a wait puts nothing down, so there is nothing for the bin-type
+// fence to narrow on), on the one read of its node either way.
+func (p *Planner) waitStep(steps []protocol.ComplexOrderStep, i int, payloadCode string, leg Need) (w Step, atPickup bool, err error) {
+	step := steps[i]
+	w = Step{Action: protocol.ActionWait, WaitKind: step.WaitKind}
+	if i+1 >= len(steps) || !waitHeldAtPickup(wireStep(step), wireStep(steps[i+1])) {
+		w.Node, w.Group, err = p.StepNode(step, payloadCode, leg, nil)
+		return w, false, err
+	}
+	node, rerr := p.db.GetNodeByDotName(step.Node)
+	if rerr != nil {
+		return w, false, fmt.Errorf("node %q not found", step.Node)
+	}
+	if p.resolvesGroup(node) {
+		w.Node, w.Group = step.Node, step.Node
+		return w, true, nil
+	}
+	if node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassLANE {
+		// The pickup it is held under names the lane as its source, and that is
+		// the refusal that says what to name instead (stepNodeAt).
+		return w, false, fmt.Errorf("%s: %q", protocol.MsgLaneIsNotASource, step.Node)
+	}
+	w.Node, w.Group, err = p.stepNodeAt(node, step, payloadCode, leg, nil)
+	return w, false, err
+}
+
+// takePickupSlots gives each wait at an index in held the node and Group stamp
+// of the pickup right after it, as the walk resolved that pickup: the one lookup
+// the two steps share. It reports whether any wait moved.
+func takePickupSlots(steps []Step, held []int) bool {
+	moved := false
+	for _, i := range held {
+		next := steps[i+1]
+		if steps[i].Node != next.Node || steps[i].Group != next.Group {
+			steps[i].Node, steps[i].Group = next.Node, next.Group
+			moved = true
+		}
+	}
+	return moved
 }
 
 // ReComplexSteps walks an already-resolved step list and
@@ -158,34 +317,29 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 //     capacity (queue, retry next tick), buried (replay reshuffle), and
 //     other errors (fail) via classifyResolutionError.
 func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, changed bool, err error) {
-	payloadCode, asker := need.PayloadCode, need.Asker
+	asker := need.Asker
 	defer observe(p.db, "complex-steps-replay")()
+	// The walk's one read of the nodes its steps name (walkNodes), for the walk
+	// and its helpers below; dropped when it returns.
+	w := readWalkNodes(p.db, steps)
 	newSteps = make([]Step, 0, len(steps))
 	var drops []groupDrop
+	var held []int // the waits that take their pickup's slot, as at intake
 	for i, step := range steps {
 		if step.Node == "" {
 			newSteps = append(newSteps, step)
 			continue
 		}
 		if step.WaitKind == WaitKindLane {
-			// A LANE WAIT IS EXEMPT, EXPLICITLY. Its node is an RDS map point,
-			// not a Core node — deliberately, so a point that never holds a bin
-			// stays out of the node graph (PropLaneGatePoint). So the lookup
-			// below cannot find it and it would ride the "node vanished —
-			// unrecoverable" arm: the right OUTCOME (passed through untouched)
-			// reached by a branch that means something else.
-			//
-			// That matters beyond tidiness. That arm is where a genuinely
-			// missing node lands, and a reader debugging one should not have to
-			// know that every gated plan takes it too. Naming the case also
-			// makes it fail loudly if a plant ever configures a gate point that
-			// HAPPENS to collide with a Core node name — without this, such a
-			// wait would be looked up, possibly found to be an NGRP, and
-			// re-resolved into a storage slot, silently re-aiming the gate.
+			// A lane wait is exempt by name: its node is an RDS map point, not a
+			// Core node (PropLaneGatePoint), so the lookup below would take the
+			// "node vanished" arm for the right outcome by a branch meaning
+			// something else, and a gate point colliding with a Core node name
+			// would be re-resolved into a storage slot.
 			newSteps = append(newSteps, step)
 			continue
 		}
-		node, lookupErr := p.db.GetNodeByDotName(step.Node)
+		node, lookupErr := w.GetNodeByDotName(step.Node)
 		if lookupErr != nil || node == nil {
 			// Node vanished from Core — unrecoverable. Fall through to
 			// the original step; the claim path will surface a usable
@@ -194,89 +348,235 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 			continue
 		}
 		if !(node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassNGRP) {
-			// Already a concrete node — no re-resolution needed.
+			// Already a concrete node — no re-resolution needed. A wait chosen
+			// from a group still follows its pickup: the pass that makes the
+			// pickup's choice again (asIntent) moves the wait with it.
+			if step.Group != "" && heldAt(steps, i) {
+				held = append(held, i)
+			}
 			newSteps = append(newSteps, step)
 			continue
 		}
-		// Step still references an NGRP; re-attempt resolution. Carry Empty so
-		// the produce empty-leg distinction survives replay re-resolution.
-		ps := protocol.ComplexOrderStep{Action: step.Action, Node: step.Node, Empty: step.Empty,
-			PayloadCode: step.PayloadCode, BinID: step.BinID, ExclusiveSlot: step.ExclusiveSlot}
-		// Same carrier question as intake, asked of the already-resolved list.
-		// The resolver would derive one from the asker here (this path has a real
-		// order), but a complex PARENT owns legs rather than cargo — its bin_id is
-		// NULL by design and its holds can name two carriers at once — so the
-		// paired pickup is the better answer and this prefers it.
-		stepOrderPayload := payloadCode
-		if step.Action == protocol.ActionDropoff {
-			stepOrderPayload = DropPayload(i, step.PayloadCode, payloadCode,
-				func(j int) bool { return steps[j].Action == protocol.ActionPickup },
-				func(j int) bool { return steps[j].Empty })
+		if heldAt(steps, i) {
+			// A wait at the group its pickup lifts from takes the pickup's slot,
+			// not one of its own (takePickupSlots).
+			held = append(held, i)
+			newSteps = append(newSteps, step)
+			continue
 		}
-		newName, group, resolveErr := p.StepNode(ps, stepOrderPayload,
-			Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: NextDropoffStep(steps, i)},
-			p.BinTypeBeforeStep(steps, i))
-		// A GROUP DROP NEVER WALLS THIS PLAN'S OWN LATER PICKUP (Q1), on replay as
-		// at intake, asked once every step has its slot (unwallOwnPickups).
-		if resolveErr == nil && step.Action == protocol.ActionDropoff && group != "" {
-			drops = append(drops, groupDrop{i: len(newSteps), group: group,
-				payload: StepPayload(ps, stepOrderPayload),
-				stated: binresolver.BinTypeFrom(p.BinTypeBeforeStep(steps, i),
-					"complex step: no preceding pickup resolved to exactly one carrier")})
+		// Step still references an NGRP; re-attempt resolution.
+		rebuilt, drop, rerr := p.reResolveGroupStep(w, steps, newSteps, i, node, need, held)
+		if rerr != nil {
+			return steps, false, fmt.Errorf("step %d: %w", i, rerr)
 		}
-		var vacate *Vacate
-		if resolveErr != nil {
-			// THE VACATED-SLOT RULE, WHERE THIS WOULD WAIT. A group drop with no
-			// free child may still land on the child a committed lift empties first.
-			// Only on capacity, and only with the order in hand (the dispatch pass):
-			// intake is unchanged, since the pair is not formed there yet.
-			if need.Order == 0 || step.Action != protocol.ActionDropoff || CapacityShape(resolveErr) == "" {
-				return steps, false, fmt.Errorf("step %d: %w", i, resolveErr)
-			}
-			sofar := append(append([]Step(nil), newSteps...), steps[i:]...)
-			name, st := p.VacatedGroupChild(need, sofar, i, node)
-			if st == nil {
-				return steps, false, fmt.Errorf("step %d: %w", i, resolveErr)
-			}
-			newName, group, vacate = name, step.Node, st
+		if drop != nil {
+			drops = append(drops, *drop)
 		}
-		if newName != step.Node {
+		if rebuilt.Node != step.Node {
 			changed = true
 		}
-		// The rebuild drops any stamp the step carried: it names a node this
-		// resolve may have moved off. A stamp only this resolve just granted rides.
-		// Who owns a wait survives the rebuild (WaitKind, WaitLane): only the node
-		// is re-resolved.
-		newSteps = append(newSteps, Step{Action: step.Action, Node: newName, Group: group, Empty: step.Empty,
-			PayloadCode:   step.PayloadCode,
-			BinID:         step.BinID,
-			ExclusiveSlot: step.ExclusiveSlot,
-			WaitKind:      step.WaitKind,
-			WaitLane:      step.WaitLane,
-			WaitGroup:     step.WaitGroup,
-			Vacate:        vacate,
-			Anchor:        step.Anchor})
+		newSteps = append(newSteps, rebuilt)
 	}
-	moved, err := p.unwallOwnPickups(newSteps, drops, asker)
+	if takePickupSlots(newSteps, held) {
+		changed = true
+	}
+	moved, err := p.unwallOwnPickups(w, newSteps, drops, asker)
 	if err != nil {
 		return steps, false, err
 	}
 	return newSteps, changed || moved, nil
 }
 
-// StepPayload is the payload THIS step's bin selection resolves against.
-//
-// A leg may name its own, and exactly one kind does: the refill leg of a
-// changeover swap. That order carries the FROM-style payload because its
-// opening pickup has to find the bin physically on the line, while the carrier
-// it fetches has to suit the style arriving. Marking the leg Empty drops the
-// full-bin content match but not bin-type compatibility, which resolves against
-// whatever payload reaches PayloadBinTypeRuleArm — so before the step
-// could say, the press was handed a carrier of the type it was leaving
-// (sim 2026-08-24, N1-c).
-//
-// Everything else says nothing and gets the order's payload, which is what it
-// has always got.
+// reResolveGroupStep is ReComplexSteps' arm for step i, which still names node
+// group node: the step re-resolved (its node, the group, and for a drop the
+// stamp and the credit it rides with), the group drop unwallOwnPickups asks again
+// (nil for none), or the resolution error the walk returns. newSteps is the
+// walk's plan before step i.
+func (p *Planner) reResolveGroupStep(w *walkNodes, steps, newSteps []Step, i int, node *nodes.Node, need Need,
+	held []int) (Step, *groupDrop, error) {
+	step := steps[i]
+	payloadCode, asker := need.PayloadCode, need.Asker
+	// Carry Empty so the produce empty-leg distinction survives replay
+	// re-resolution.
+	ps := protocol.ComplexOrderStep{Action: step.Action, Node: step.Node, Empty: step.Empty,
+		PayloadCode: step.PayloadCode, BinID: step.BinID, ExclusiveSlot: step.ExclusiveSlot}
+	// Same carrier question as intake, asked of the already-resolved list.
+	// The resolver would derive one from the asker here (this path has a real
+	// order), but a complex PARENT owns legs rather than cargo — its bin_id is
+	// NULL by design and its holds can name two carriers at once — so the
+	// paired pickup is the better answer and this prefers it.
+	stepOrderPayload := payloadCode
+	if step.Action == protocol.ActionDropoff {
+		stepOrderPayload = DropPayload(i, step.PayloadCode, payloadCode,
+			func(j int) bool { return steps[j].Action == protocol.ActionPickup },
+			func(j int) bool { return steps[j].Empty })
+	}
+	cart := p.cartBeforeStepOver(w, steps, i)
+	leg := Need{PayloadCode: payloadCode, Asker: asker, ProcessNode: need.ProcessNode,
+		SetDownNode: NextDropoffStep(steps, i), underWait: heldJustBefore(held, i)}
+	var traded map[string]Credit
+	if need.Order != 0 && step.Action == protocol.ActionDropoff {
+		leg.trade, traded = p.tradeAt(need, append(append([]Step(nil), newSteps...), steps[i:]...), i)
+	}
+	newName, group, resolveErr := p.stepNodeOver(w, ps, stepOrderPayload, leg, cart)
+	// A group drop that would wall this plan's own later pickup is re-asked,
+	// on replay as at intake, once every step has its slot (unwallOwnPickups).
+	var drop *groupDrop
+	if resolveErr == nil && step.Action == protocol.ActionDropoff && group != "" {
+		drop = &groupDrop{i: len(newSteps), group: group,
+			payload: StepPayload(ps, stepOrderPayload),
+			stated:  cartStatement(cart, payloadCode, StepPayload(ps, stepOrderPayload))}
+	}
+	var vacate *Vacate
+	var credit *Credit
+	if c, ok := traded[newName]; ok && resolveErr == nil {
+		// The swap on the cart's own pinned home: stamped where the one credit
+		// stamps a fungible drop (StampOf), and a Standing credit rides the step
+		// to the hand's slot claim, as the gates hand it on (Step.Credit).
+		vacate = StampOf(newName, true, c)
+		if c.By == CreditStanding {
+			credit = &c
+		}
+	}
+	if resolveErr != nil {
+		// THE VACATED-SLOT RULE, WHERE THIS WOULD WAIT. A group drop with no
+		// free child may still land on the child a committed lift empties first.
+		// Only on capacity, and only with the order in hand (the dispatch pass):
+		// intake does not ask it, since the pair is not formed there yet.
+		if need.Order == 0 || step.Action != protocol.ActionDropoff || CapacityShape(resolveErr) == "" {
+			return Step{}, nil, resolveErr
+		}
+		sofar := append(append([]Step(nil), newSteps...), steps[i:]...)
+		name, st, c := p.VacatedGroupChild(need, sofar, i, node)
+		if name == "" {
+			return Step{}, nil, resolveErr
+		}
+		newName, group, vacate = name, step.Node, st
+		if c.By == CreditStanding {
+			credit = &c
+		}
+	}
+	// The rebuild drops any stamp the step carried: it names a node this
+	// resolve may have moved off. A stamp only this resolve just granted rides.
+	// Who owns a wait survives the rebuild (WaitKind, WaitLane): only the node
+	// is re-resolved.
+	return Step{Action: step.Action, Node: newName, Group: group, Empty: step.Empty,
+		PayloadCode:   step.PayloadCode,
+		BinID:         step.BinID,
+		ExclusiveSlot: step.ExclusiveSlot,
+		WaitKind:      step.WaitKind,
+		WaitLane:      step.WaitLane,
+		WaitGroup:     step.WaitGroup,
+		Vacate:        vacate,
+		Anchor:        step.Anchor,
+		Credit:        credit}, drop, nil
+}
+
+// tradeAt is the group pick's first rung for set-down i of need.Order's plan
+// (steps, the walk's plan so far), and the credits it found, by member: the
+// swap on the cart's own pinned home (binresolver.GroupResolver.Trade). A
+// member is traded when ClearAtStep clears it for this set-down with a credit
+// a gate takes: a grant the final-drop gate re-asks and admits on its stamp
+// (Grants; StampOf writes one on a fungible drop), or the sibling waiting
+// standing on it (b2, unstamped). Anything else is no trade, so the gates do
+// not revert what the pick chose; nor is a member another set-down of this
+// plan targets (tripSetsDownAt's rule; the reserve holds one slot per
+// set-down).
+func (p *Planner) tradeAt(need Need, steps []Step, i int) (binresolver.TradeFunc, map[string]Credit) {
+	traded := map[string]Credit{}
+	return func(child *nodes.Node) ([]int64, bool) {
+		if setsDownElsewhere(steps, i, child.Name) {
+			return nil, false
+		}
+		c := p.ClearAtStep(need, steps, i, child.Name)
+		var vacating []int64
+		switch {
+		case c.Grants() && StampOf(child.Name, true, c) != nil:
+			vacating = []int64{c.Bin}
+			if c.By == CreditOwn {
+				vacating = c.Taken
+			}
+		case c.By == CreditStanding:
+			vacating = []int64{c.Bin}
+		default:
+			return nil, false
+		}
+		traded[child.Name] = c
+		return vacating, true
+	}, traded
+}
+
+// setsDownElsewhere reports whether a set-down of steps other than step i
+// targets node: that set-down holds the node's slot (tradeAt,
+// VacatedGroupChild).
+func setsDownElsewhere(steps []Step, i int, node string) bool {
+	for j, s := range steps {
+		if j != i && s.Action == protocol.ActionDropoff && s.Node == node {
+			return true
+		}
+	}
+	return false
+}
+
+// heldAt is waitHeldAtPickup for steps[i] and the step after it.
+func heldAt(steps []Step, i int) bool {
+	return i+1 < len(steps) && waitHeldAtPickup(steps[i], steps[i+1])
+}
+
+// ownHeldEmptyIn is the slot of an empty carrier orderID holds by reservation
+// in group (a member slot of it, or a slot of one of its lanes), standing where
+// a robot can reach it; "" when it holds none there, or at intake, where there
+// is no order yet (orderID 0). Asked only when the finder found no empty for a
+// pickup a wait is held under, so it reads nothing on any other path.
+// PIN: TestDispatcher_ComplexOrder_AWaitInALaneDigsItsBinOutFirst (dispatch)
+func (p *Planner) ownHeldEmptyIn(group *nodes.Node, orderID int64) string {
+	if orderID == 0 {
+		return ""
+	}
+	ids, err := p.db.BinsReservedByOrder(orderID)
+	if err != nil {
+		return ""
+	}
+	for _, id := range ids {
+		b, err := p.db.GetBin(id)
+		if err != nil || b == nil || b.PayloadCode != "" || b.NodeID == nil {
+			continue
+		}
+		slot, err := p.db.GetNode(*b.NodeID)
+		if err != nil || slot == nil || slot.ParentID == nil {
+			continue
+		}
+		in := *slot.ParentID == group.ID
+		if !in {
+			lane, lerr := p.db.GetNode(*slot.ParentID)
+			in = lerr == nil && lane != nil && lane.NodeTypeCode == protocol.NodeClassLANE &&
+				lane.ParentID != nil && *lane.ParentID == group.ID
+		}
+		if !in {
+			continue
+		}
+		if ok, aerr := p.db.IsSlotAccessible(slot.ID); aerr != nil || !ok {
+			continue
+		}
+		return slot.Name
+	}
+	return ""
+}
+
+// heldJustBefore reports whether the step at index i is the pickup a held wait
+// stands under: the last wait the walk held is the step before it.
+func heldJustBefore(held []int, i int) bool {
+	return len(held) > 0 && held[len(held)-1] == i-1
+}
+
+// StepPayload is the payload THIS step's bin selection resolves against. A leg
+// may name its own, and one kind does: the refill leg of a changeover swap,
+// whose order carries the from-style payload because its opening pickup finds
+// the bin on the line, while the carrier it fetches suits the arriving style.
+// Marking the leg Empty drops the full-bin content match but not bin-type
+// compatibility, which resolves against the payload that reaches
+// PayloadBinTypeRuleArm. Every other step gets the order's payload.
+// PIN: TestStepPayload_StepOverridesTheOrder (dispatch)
 func StepPayload(step protocol.ComplexOrderStep, orderPayload string) string {
 	if step.PayloadCode != "" {
 		return step.PayloadCode
@@ -297,18 +597,13 @@ func ResolvedStepPayload(step Step, orderPayload string) string {
 }
 
 // DropPayload is the payload a dropoff at step i asks its group with: its own,
-// if it names one; NONE, if the carrier it puts down is EMPTY (the nearest
-// pickup ahead of it is an Empty pickup); otherwise the order's (C2b Q4).
-//
-// An empty may be stored wherever an empty may stand (payloadAllowedAt passes an
-// empty payload), so asking with the order's payload refused it every lane that
-// declares another one: a consume press's swap stamped with the payload it is
-// leaving lifts an empty off the press, sets it down in the market, and waited
-// under ngrp-resolve for a lane declared for that payload. A full set down
-// mid-route still carries the order's payload, and is still fenced by it.
-//
-// pickupEmpty(j) answers whether step j is an Empty pickup, and false for every
-// other step, so the request's steps and the resolved plan share this walk.
+// if it names one; none, if the carrier it puts down is empty (the nearest
+// pickup ahead of it is an Empty pickup); otherwise the order's. An empty may
+// be stored wherever an empty may stand (payloadAllowedAt passes an empty
+// payload); a full set down mid-route carries the order's payload and is
+// fenced by it. pickupEmpty(j) answers whether step j is an Empty pickup, so
+// the request's steps and the resolved plan share this walk.
+// PIN: TestDropPayload
 func DropPayload(i int, stepPayload, orderPayload string, isPickup, pickupEmpty func(j int) bool) string {
 	if stepPayload != "" {
 		return stepPayload
@@ -333,41 +628,68 @@ func DropPayload(i int, stepPayload, orderPayload string, isPickup, pickupEmpty 
 // the iterations that happen to re-resolve and stale on the ones that do not.
 // The lists are a handful of steps long, so the scan costs nothing.
 func (p *Planner) BinTypeBeforeStep(steps []Step, i int) *int64 {
+	return p.binTypeBeforeStepOver(p.db, steps, i)
+}
+
+// binTypeBeforeStepOver is BinTypeBeforeStep with the pickup's node read through
+// r: the store, or the replay walk's one read of its steps (walkNodes).
+func (p *Planner) binTypeBeforeStepOver(r stepReader, steps []Step, i int) *int64 {
+	if cart := p.cartBeforeStepOver(r, steps, i); cart != nil {
+		id := cart.BinTypeID
+		return &id
+	}
+	return nil
+}
+
+// CartBeforeStep is BinTypeBeforeStep's cart: the one bin standing where the
+// nearest pickup ahead of index i lifts, nil when that is not exactly one bin.
+func (p *Planner) CartBeforeStep(steps []Step, i int) *bins.Bin {
+	return p.cartBeforeStepOver(p.db, steps, i)
+}
+
+// cartBeforeStepOver is CartBeforeStep with the pickup's node read through r
+// (BinAtNode's two reads, once).
+func (p *Planner) cartBeforeStepOver(r stepReader, steps []Step, i int) *bins.Bin {
 	defer observe(p.db, "bin-type-before-step")()
 	for j := i - 1; j >= 0; j-- {
 		if steps[j].Action != protocol.ActionPickup || steps[j].Node == "" {
 			continue
 		}
-		return BinTypeAtNode(p.db, steps[j].Node)
+		return BinAtNode(r, steps[j].Node)
 	}
 	return nil
 }
 
-// BinTypeAtNode names the carrier standing at a just-resolved pickup slot,
-// so the dropoff that follows can be fenced by type at intake.
-//
-// EXACTLY ONE, OR NOTHING — the same rule typeFromDestinationPosition uses for
-// the same reason. A slot holding one carrier is a statement about what this leg
-// is about to carry. Zero means the pickup resolved against something this read
-// cannot see (a lane whose slot rows live a level down, a group child picked for
-// a bin not yet placed), and many means the answer is a guess. Both return nil,
-// which resolves the dropoff untyped exactly as it did before.
-//
-// BEST EFFORT THROUGHOUT. Every error path returns nil rather than failing the
-// intake: this is a narrowing, and a narrowing that cannot be computed must not
-// be able to refuse an order Edge just asked for.
-func BinTypeAtNode(db stepReader, nodeName string) *int64 {
-	b := BinAtNode(db, nodeName)
-	if b == nil {
-		return nil
+// cartStatement is what a dropoff puts down, as the store resolution is told
+// it: the cart's type when its lift is pinned to exactly one bin, and the part
+// that cart carries (binresolver.BinTypeStatement.ForPart), which the group
+// pick reads against a member's part pin; untyped, with no part, otherwise.
+// An empty, the cart's own or one the drop's payload says it puts down
+// (dropPayload "", DropPayload's answer after an Empty pickup), belongs to its
+// order's part (orderPart, ForEmptyOf), whose home is its own.
+func cartStatement(cart *bins.Bin, orderPart, dropPayload string) binresolver.BinTypeStatement {
+	if cart == nil {
+		st := binresolver.UnknownBinType("complex step: no preceding pickup resolved to exactly one carrier")
+		if dropPayload == "" {
+			st = st.ForEmptyOf(orderPart)
+		}
+		return st
 	}
-	id := b.BinTypeID
-	return &id
+	st := binresolver.KnownBinType(cart.BinTypeID).ForPart(cart.PayloadCode)
+	if cart.PayloadCode == "" {
+		st = st.ForEmptyOf(orderPart)
+	}
+	return st
 }
 
-// BinAtNode is the one carrier standing on nodeName, nil when it holds none or
-// more than one (or a read fails): BinTypeAtNode's answer with the cart, for a
-// caller that states it (binresolver.KnownCarrier). The same two reads.
+// BinAtNode is the one carrier standing on nodeName: the cart a just-resolved
+// pickup lifts, so the dropoff that follows can be fenced by its type at intake
+// and its part read against a group's pins (cartStatement). Exactly one, or
+// nothing, the rule typeFromDestinationPosition uses: zero means the pickup
+// resolved against something this read cannot see (a lane's slot rows, a group
+// child picked for a bin not yet placed), and many is a guess; both resolve the
+// dropoff untyped. Every error returns nil: a narrowing that cannot be computed
+// does not refuse an order. Two reads: the node, and what stands on it.
 func BinAtNode(db stepReader, nodeName string) *bins.Bin {
 	defer observe(db, "bin-type-at-node")()
 	if nodeName == "" {
@@ -384,23 +706,24 @@ func BinAtNode(db stepReader, nodeName string) *bins.Bin {
 	return binsAt[0]
 }
 
-// StepNode resolves a single step's node. If the node is a synthetic
-// group (NGRP), it is automatically resolved via the group resolver. If the
-// node is concrete, it is returned directly. If no node is provided, the
-// global fallback resolves via payload code.
+// StepNode resolves a single step's node: a node group through the group
+// resolver, a concrete node as it stands, and no node through the shared
+// finder's plant-wide fallback by payload code. Every source-finding path here
+// routes through the shared finder (dispatch.SourceFinder's picker); a buried
+// answer is dispatched blind, as the fallback below says.
 //
-// Every source-finding path in this function now routes through the shared
-// dispatch.SourceFinder (C(i)): the last inline copies of the plant-wide bin
-// finders are gone, and the forbidigo carve-out that marked them
-// (exclusions rule #7, complex_steps.go arm) is deleted with them. The
-// Reshuffle→blind-dispatch mappings below preserve pre-fold behaviour
-// byte-for-byte; surfacing the burial is a C(ii) decision.
-//
-// leg is who asks and where this step's carrier goes: the order's Asker and
-// ProcessNode, and the step's SetDownNode (its next dropoff). No other field of
-// it is read.
+// leg is who asks and where this step's carrier goes: the order's Asker,
+// ProcessNode and PayloadCode (the part an empty it sets down belongs to), and
+// the step's SetDownNode (its next dropoff). No other field of it is read.
 func (p *Planner) StepNode(step protocol.ComplexOrderStep, orderPayload string,
-	leg Need, carrierTypeID *int64) (string, string, error) {
+	leg Need, cart *bins.Bin) (string, string, error) {
+	return p.stepNodeOver(p.db, step, orderPayload, leg, cart)
+}
+
+// stepNodeOver is StepNode with the step's node read through r: the store, or
+// the replay walk's one read of its steps (walkNodes).
+func (p *Planner) stepNodeOver(r stepReader, step protocol.ComplexOrderStep, orderPayload string,
+	leg Need, cart *bins.Bin) (string, string, error) {
 	defer observe(p.db, "step-node")()
 	asker := leg.Asker
 	payloadCode := StepPayload(step, orderPayload)
@@ -414,101 +737,11 @@ func (p *Planner) StepNode(step protocol.ComplexOrderStep, orderPayload string,
 		return b.NodeName, "", nil
 	}
 	if step.Node != "" {
-		node, err := p.db.GetNodeByDotName(step.Node)
+		node, err := r.GetNodeByDotName(step.Node)
 		if err != nil {
 			return "", "", fmt.Errorf("node %q not found", step.Node)
 		}
-		// Auto-detect group nodes and resolve to a concrete slot.
-		if node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassNGRP && p.resolver != nil {
-			// Empty pickup leg (produce node's "bring an empty to fill"):
-			// resolve to a slot holding an EMPTY compatible carrier, not a
-			// payload-matching full. Mirrors the source finder's group-scoped
-			// empty tier (planTransport, empty intent), which also bypasses the
-			// full-retrieve resolver for empties. (Pre-fix every complex pickup resolved as
-			// OrderTypeRetrieve — a full — which delivered a full to produce
-			// nodes; step.Empty now carries the distinction the old comment
-			// here said it would need.)
-			if step.Action == protocol.ActionPickup && step.Empty {
-				// Through the shared finder (tier 3 runs the same
-				// FindEmptyCompatibleBinInGroup this used to call inline, with
-				// excludeID=0 because the need carries no DeliveryNode).
-				res := p.finder.Pick(Need{
-					SourceNode:  step.Node,
-					PayloadCode: payloadCode,
-					ProcessNode: leg.ProcessNode,
-					SetDownNode: leg.SetDownNode,
-					Intent:      IntentEmpty,
-					Asker:       asker,
-				})
-				switch res.Outcome {
-				case OutcomeFound:
-					return res.Node.Name, step.Node, nil
-				case OutcomeReshuffle:
-					// Pre-fold behaviour, preserved BYTE-FOR-BYTE for C(i): the
-					// inline call never checked slot accessibility, so a buried
-					// empty was dispatched at blind. The finder's tier-6 check
-					// now SEES the burial; acting on it (reshuffle instead of a
-					// robot fault at an unreachable slot) is a C(ii) decision,
-					// not a ratchet side effect.
-					return res.Buried.Slot.Name, step.Node, nil
-				default:
-					// Wait and Structural both collapse to the resolution error
-					// this caller has always returned. Known string delta, DB-
-					// error path only: the inline code distinguished a db error
-					// ("cannot resolve empty in group") from no-bin; the finder
-					// folds both into Wait.
-					return "", "", fmt.Errorf("no empty carrier in group %s", step.Node)
-				}
-			}
-			// Per STEP, not per order: one complex order's steps go both ways,
-			// which is why the resolver takes a direction rather than the
-			// order's type.
-			mode := binresolver.ResolveModeRetrieve
-			if step.Action == protocol.ActionDropoff {
-				mode = binresolver.ResolveModeStore
-			}
-			// THE CARRIER TYPE, FOR THE DROPOFF THAT HAS ONE. At intake the order
-			// row does not exist yet (complex_intake.go passes reservations.Anyone
-			// for exactly that reason), so the resolver's own derivation has no id
-			// to work from and the per-node Allowed Bin Types fence would be
-			// skipped — on a destination choice that is then LOCKED IN, because
-			// reResolveComplexStepsFor only re-resolves steps still naming a group.
-			//
-			// The pickup that precedes it is the answer: it resolves to a slot
-			// holding a specific carrier, and that carrier is the one this leg puts
-			// down. Nil on a retrieve, and nil when the pickup could not be pinned
-			// to exactly one bin, which resolves untyped as it always did.
-			storeCarrier := binresolver.NoBinType
-			if mode == binresolver.ResolveModeStore {
-				storeCarrier = binresolver.BinTypeFrom(carrierTypeID,
-					"complex step: no preceding pickup resolved to exactly one carrier")
-				// A DROP INTO A GROUP IS CHOSEN BY THE ONE CHOOSER (C2c ruling 1),
-				// at intake and at acquiring alike. Its own later pickups are set
-				// aside once every step has its slot (unwallOwnPickups).
-				choice, err := p.ChooseDrop(node, DropNeed{Payload: payloadCode, Stated: storeCarrier, Asker: asker})
-				if err != nil {
-					return "", "", fmt.Errorf("cannot resolve group %s: %w", step.Node, err)
-				}
-				return choice.Slot.Name, step.Node, nil
-			}
-			result, err := p.resolver.Resolve(node, mode, payloadCode, storeCarrier, asker, nil)
-			if err != nil {
-				return "", "", fmt.Errorf("cannot resolve group %s: %w", step.Node, err)
-			}
-			return result.Node.Name, step.Node, nil
-		}
-		// A concrete source for an empty: a partial of the part to finish, in
-		// its home or standing here, comes first (Finder.PartialToFinish), as it
-		// does at a group source (tier 2b).
-		// Not at a line position: a press's deck pickup is the index move of the
-		// deck's own carrier, not a refill to finish a partial with.
-		if step.Action == protocol.ActionPickup && step.Empty && payloadCode != "" && p.finder != nil &&
-			!p.finder.isLinePosition(node.Name) {
-			if pb := p.finder.PartialToFinish(payloadCode, node.Name, 0, asker); pb != nil && pb.NodeName != "" {
-				return pb.NodeName, "", nil
-			}
-		}
-		return node.Name, "", nil
+		return p.stepNodeAt(node, step, orderPayload, leg, cart)
 	}
 	// Global fallback: when Edge sends no node, resolve the pickup SOURCE using
 	// the payload code (FindSourceBinFIFO / FindEmptyCompatibleBin). Blank
@@ -517,14 +750,10 @@ func (p *Planner) StepNode(step protocol.ComplexOrderStep, orderPayload string,
 	if payloadCode != "" {
 		switch step.Action {
 		case protocol.ActionPickup:
-			// Global fallback resolver: no order-level destination context here
-			// (we are picking the source), so no node to exclude. Pass 0.
-			// Empty leg sources an empty carrier (FindEmptyCompatibleBin),
-			// matching the NGRP empty branch above; otherwise a full (FIFO).
-			// Through the shared finder: a need with NO source node and
-			// NodeLocal=false skips tiers 1-4 and lands exactly on the tier-5
-			// plant-wide calls this used to make inline (preferZone "" and
-			// excludeID 0 because the need carries no DeliveryNode).
+			// No order-level destination here (this picks the source), so no
+			// node to exclude: a need with no source node and NodeLocal false
+			// skips tiers 1-4 and lands on the tier-5 plant-wide finders, an
+			// empty carrier for an Empty leg, else a full (FIFO).
 			intent := IntentFull
 			if step.Empty {
 				intent = IntentEmpty
@@ -541,7 +770,7 @@ func (p *Planner) StepNode(step protocol.ComplexOrderStep, orderPayload string,
 				p.debug("resolveStepNode: global fallback pickup → %s (bin %d)", res.Node.Name, res.Bin.ID)
 				return res.Node.Name, "", nil
 			case OutcomeReshuffle:
-				// Pre-fold blind dispatch preserved — see the NGRP branch above.
+				// A buried answer is dispatched blind, as in stepNodeAt's NGRP branch.
 				return res.Buried.Slot.Name, "", nil
 			default:
 				if step.Empty {
@@ -554,36 +783,126 @@ func (p *Planner) StepNode(step protocol.ComplexOrderStep, orderPayload string,
 	return "", "", fmt.Errorf("step requires either node or payload_code for resolution")
 }
 
-// NextDropoffNode names where the carrier a leg is picking up is GOING — the
-// first dropoff at or after this step that names a node.
-//
-// ── MG3-4: OUTFLOW TYPING, AND WHY THE DESTINATION IS THE INPUT ─────────────
-//
-// A press empty pull has no payload to reason from: it is asking for an empty
-// carrier, and "empty" says nothing about which type. The only fact available at
-// selection time is the position it is going TO, and that position's effective
-// bin types say what fits there.
-//
-// This threads the destination in. The finder decides what to do with it —
-// exactly one effective type at the position means that is the want; zero or
-// many leaves today's behaviour untouched, because "this slot fits anything" and
-// "nobody has said" are both answered correctly by not narrowing.
-//
-// IT IS NOT THE FENCE'S INPUT. The strict fence asks who the leg is FOR, the
-// order's process node (Need.ProcessNode); this node is only where the carrier
-// is set down (Need.SetDownNode). An index refill sets its empty down on the
-// paired node for the press, and a fence keyed on the paired node shut the
-// press out of the group built to serve it. Pin:
-// TestStrictGroup_ComplexLegToThePairedNodeIsNotFencedForItsSupportedPress.
-//
-// INERT ON EMPTY CONFIG, deliberately. A plant with no per-position bin types
-// and no kanbans threads a node name that changes no decision. That is
-// why it lands regardless of what the census says about how many positions are
-// typed today: the wire has to exist before the config is worth populating.
-//
-// The FIRST dropoff at or after the step, not the last: a multi-leg plan drops
-// at several places, and the one that matters for a pickup is where that
-// carrier is set down next.
+// stepNodeAt is StepNode for a step whose node has been read (node is
+// step.Node's row): a node group resolved to one of its slots by the step's own
+// rules, a concrete node as it stands.
+func (p *Planner) stepNodeAt(node *nodes.Node, step protocol.ComplexOrderStep, orderPayload string,
+	leg Need, cart *bins.Bin) (string, string, error) {
+	asker := leg.Asker
+	payloadCode := StepPayload(step, orderPayload)
+	// A pickup or a wait naming a lane is refused by name: a lane is its slots,
+	// and its own node never holds a bin, so the order would sit for ever. The
+	// Edge's save refuses a lane in every role; its complex-order API and a
+	// hand-posted request do not. A set-down naming a lane is not this rule's.
+	// PIN: TestComplexIntake_RefusesAPickupOrWaitNamingALane (dispatch)
+	if node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassLANE {
+		switch step.Action {
+		case protocol.ActionPickup:
+			return "", "", fmt.Errorf("%s: %q", protocol.MsgLaneIsNotASource, step.Node)
+		case protocol.ActionWait:
+			return "", "", fmt.Errorf("%s: %q", protocol.MsgLaneIsNotAStagingNode, step.Node)
+		}
+	}
+	// Auto-detect group nodes and resolve to a concrete slot.
+	if p.resolvesGroup(node) {
+		// An Empty pickup leg ("bring an empty to fill") resolves to a slot
+		// holding an empty compatible carrier, not a payload-matching full, as
+		// the finder's group-scoped empty tier does (step.Empty carries it).
+		if step.Action == protocol.ActionPickup && step.Empty {
+			// Through the shared finder (tier 3, FindEmptyCompatibleBinInGroup,
+			// excludeID 0 because the need carries no DeliveryNode).
+			res := p.finder.Pick(Need{
+				SourceNode:  step.Node,
+				PayloadCode: payloadCode,
+				ProcessNode: leg.ProcessNode,
+				SetDownNode: leg.SetDownNode,
+				Intent:      IntentEmpty,
+				Asker:       asker,
+			})
+			switch res.Outcome {
+			case OutcomeFound:
+				return res.Node.Name, step.Node, nil
+			case OutcomeReshuffle:
+				// A pickup a wait is held under digs first: the robot would be sent
+				// to stand under an empty it cannot reach, so the order takes the
+				// dig before it goes, as a full's burial does through the resolver.
+				// PIN: TestDispatcher_ComplexOrder_AWaitInALaneDigsItsBinOutFirst (dispatch)
+				if leg.underWait {
+					return "", "", fmt.Errorf("the empty carrier in group %s is buried: %w", step.Node, res.Buried)
+				}
+				// Any other buried empty is dispatched blind: the slot is not checked
+				// for access here, and in a marked lane the gate holds such a pickup
+				// at the group's waiting spot, under lane-target-buried.
+				return res.Buried.Slot.Name, step.Node, nil
+			default:
+				// The empty its own dig exposed: the group's empty finders are
+				// owner-blind (BinUnheldSQL) and the dig reserved the bin for this
+				// order, so a pickup a wait is held under takes the empty it holds
+				// in this group, as a full's owner-aware resolver would.
+				if leg.underWait {
+					if slot := p.ownHeldEmptyIn(node, asker.OrderID); slot != "" {
+						return slot, step.Node, nil
+					}
+				}
+				// Wait and Structural both answer the resolution error below; a DB
+				// error and no bin read alike, as the finder folds both into Wait.
+				return "", "", fmt.Errorf("no empty carrier in group %s", step.Node)
+			}
+		}
+		// Per STEP, not per order: one complex order's steps go both ways,
+		// which is why the resolver takes a direction rather than the
+		// order's type.
+		mode := binresolver.ResolveModeRetrieve
+		if step.Action == protocol.ActionDropoff {
+			mode = binresolver.ResolveModeStore
+		}
+		// The carrier type, for the dropoff that has one: at intake the order row
+		// does not exist, so the resolver cannot derive it, and the destination
+		// is then locked in (reResolveComplexStepsFor re-resolves only steps
+		// still naming a group). The preceding pickup's one cart is the answer
+		// (cartStatement); none resolves untyped.
+		storeCarrier := binresolver.NoBinType
+		if mode == binresolver.ResolveModeStore {
+			storeCarrier = cartStatement(cart, leg.PayloadCode, payloadCode)
+			// A drop into a group is chosen by the one chooser (ChooseDrop), at
+			// intake and at acquiring alike. Its own later pickups are set
+			// aside once every step has its slot (unwallOwnPickups).
+			choice, err := p.ChooseDrop(node, DropNeed{Payload: payloadCode, Stated: storeCarrier, Asker: asker,
+				Trade: leg.trade})
+			if err != nil {
+				return "", "", fmt.Errorf("cannot resolve group %s: %w", step.Node, err)
+			}
+			return choice.Slot.Name, step.Node, nil
+		}
+		result, err := p.resolver.Resolve(node, mode, payloadCode, storeCarrier, asker, nil)
+		if err != nil {
+			return "", "", fmt.Errorf("cannot resolve group %s: %w", step.Node, err)
+		}
+		return result.Node.Name, step.Node, nil
+	}
+	// A concrete source for an empty: a partial of the part to finish, in
+	// its home or standing here, comes first (Finder.PartialToFinish), as it
+	// does at a group source (tier 2b).
+	// Not at a line position: a press's deck pickup is the index move of the
+	// deck's own carrier, not a refill to finish a partial with.
+	if step.Action == protocol.ActionPickup && step.Empty && payloadCode != "" && p.finder != nil &&
+		!p.finder.isLinePosition(node.Name) {
+		if pb := p.finder.PartialToFinish(payloadCode, node.Name, 0, asker); pb != nil && pb.NodeName != "" {
+			return pb.NodeName, "", nil
+		}
+	}
+	return node.Name, "", nil
+}
+
+// NextDropoffNode names where the carrier a leg is picking up is going: the
+// first dropoff at or after this step that names a node, since that is where
+// the carrier is set down next. It is outflow typing's input: an empty pull has
+// no payload to reason from, so the finder reads what fits at this position
+// (typeFromDestinationPosition), and a plant with no per-position types
+// narrows nothing. It is not the strict fence's input, which is who the leg is
+// for (Need.ProcessNode): an index refill sets its empty down on the paired
+// node for the press, and a fence keyed on it would shut the press out.
+// PIN: TestStrictGroup_ComplexLegToThePairedNodeIsNotFencedForItsSupportedPress (engine)
 func NextDropoffNode(steps []protocol.ComplexOrderStep, from int) string {
 	for i := from; i < len(steps); i++ {
 		if steps[i].Action == protocol.ActionDropoff && steps[i].Node != "" {

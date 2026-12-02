@@ -1,21 +1,13 @@
-// The robot panel on a cell operator screen (operator-robot-panel.js, the life
-// cycle; operator-robot-map.js, the drawing): when it shows and goes, what it
-// draws, its crop, its tap, its stream, and that hidden is zero work.
-//
-// THE PAGE RUNS FOR REAL, as operator-refresh.test.js boots it: the station's
-// shipping modules, operator.js last, in one vm with a small fake DOM, a fake
-// clock (every timer and animation frame runs when the pin says) and fake
-// event streams; the view, the scene and the panel's stream are served here.
-// The panel's drawing is loaded through its one import(), which this file
-// answers with operator-robot-map.js and the shared scene modules it imports
-// (scene-geom, scene-net, scene-path, scene-view, comet-layer), each loaded
-// once with its imports bound, as a browser's module map holds them
-// (shared/testdata/js/shared-modules.js).
-//
-// THE SCENE is synthetic, whole metres on a made-up grid: no plant data.
-//
-// Runs under plain Node (no npm). Exit 0 = pass, 1 = any failure. Run via the
-// Go wrapper operator_robot_panel_test.go.
+// operator-robot-panel.test.js, a case of TestJSUnits: the robot panel on a
+// cell operator screen (operator-robot-panel.js, the life cycle;
+// operator-robot-map.js, the drawing): when it shows and goes, what it draws,
+// its crop, its tap, its stream, and that hidden is zero work. The page boots
+// as operator-refresh.test.js boots it, every timer and animation frame on a
+// fake clock; the view, the scene and the panel's stream are served here. The
+// panel's one import() answers with operator-robot-map.js and the shared
+// scene modules, each loaded once with its imports bound
+// (shared/testdata/js/shared-modules.js). The scene is synthetic, whole
+// metres on a made-up grid.
 
 'use strict';
 
@@ -577,8 +569,8 @@ function tap(h, under) {
     const fit = h.map().inspect().fit;
     eq([chip.find(k => k.tagName === 'text').textContent, +chip.find(k => k.tagName === 'text').attrs['font-size'] * fit.s],
         ['AMR-07', 12], 'its chip names the robot at 12 px whatever the zoom');
-    // D16 (owner's F5): the robot's destination takes Core's hot-node accent;
-    // the cell's other nodes the quiet mark (U10 marked all five).
+    // The robot's destination takes Core's hot-node accent; the cell's other
+    // nodes the quiet mark.
     eq(marksOf(h), { hot: ['PLN_03'], quiet: ['PLN_01', 'PLN_02', 'PLN_04', 'PLN_05'] },
         'one robot: its destination, PLN_03, takes the accent, and the cell\'s other four nodes do not');
     const quiet = h.layer('nodes').children.find(n => n.attrs.stroke === undefined);
@@ -641,8 +633,8 @@ function tap(h, under) {
     eq([h.cometLayer().children[0].attrs['class'], h.cometLayer().children[10].attrs['class']], ['map-comet-head', 'map-comet-head-hollow'],
         'the robot leaving from the cell carries (solid); the one still far from its source fetches (hollow): Core\'s orderLeg');
     eq(h.rows(), ['AMR-01', 'AMR-02'], 'one row each; the robot leaving for the supermarket has no ETA to this screen');
-    // D16: both destinations take the accent, the one off the cell too, and it
-    // joins the crop (U10's crop held the cell and the robots only).
+    // Both destinations take the accent, the one off the cell too, and it
+    // joins the crop.
     eq(marksOf(h), { hot: ['PLN_03', 'SMN_01'], quiet: ['PLN_01', 'PLN_02', 'PLN_04', 'PLN_05'] },
         'a swap: both robots\' destinations take the accent, the supermarket one off the cell included');
     const smn = proj(SCENE.points.SMN_01.x, SCENE.points.SMN_01.y);
@@ -781,7 +773,7 @@ async function eightRobots(label, spots) {
     return { h: h, moved: moved };
 }
 await eightRobots('eight across the plant', [[0, 0], [60, 0], [0, 40], [60, 40], [20, 30], [50, 10], [30, 10], [10, 20]]);
-// The busy cell (owner, 2026-11-14): eight robots working one screen's
+// The busy cell: eight robots working one screen's
 // orders at once, at and around its five nodes. The chips stack downward
 // and the crop widens until none is cut.
 const busy = await eightRobots('eight at the cell', [[36, 26], [38, 26], [40, 26], [42, 26], [44, 26], [40, 20], [38, 22], [42, 22]]);
@@ -846,13 +838,11 @@ ok(jam.moved >= 4 && jam.h.map().inspect().fits > 2, 'the jam stacks the chips a
     eq(h.rows(), ['AMR-07'], 'a position again: no longer lost');
 }
 
-// ── 9b. An order with a robot that never gets a position (flat gap: it was
-// never said). Lost 3 x the interval after the panel opened, or after the
-// order was handed over if later. The interval is the last one the stream
-// said: its first frame, {available}, carries Core's poll (D17), so before any
-// position frame the deadline is the {available} frame's interval; after a
-// position frame, that frame's. The row says Position lost and names no robot:
-// the stored one may be stale (D14).
+// ── 9b. An order with a robot that never gets a position: lost 3 x the
+// interval after the panel opened, or after the order was handed over if
+// later, the interval the stream last said (its {available} frame's, then each
+// position frame's). The row says Position lost and names no robot: the stored
+// one may be stale.
 {
     const h = bootPage({ view: cellView({ 3: [order(501, 'in_transit', 'AMR-07', 'PLN_03')] }) });
     await h.boot();
@@ -929,7 +919,7 @@ ok(jam.moved >= 4 && jam.h.map().inspect().fits > 2, 'the jam stacks the chips a
     eq([h.visible(), h.toggle().attrs['aria-pressed']], [true, 'true'], 'tapped away, the toggle shows it again, still enabled');
 }
 
-// ── 10b. The close hint (owner H2): the panel's top edge says a tap hides it,
+// ── 10b. The close hint: the panel's top edge says a tap hides it,
 // and a tap on the hint is a tap on the panel.
 {
     const h = await shownPage(cellView({ 3: [order(501, 'in_transit', 'AMR-07', 'PLN_03')] }));
@@ -996,21 +986,19 @@ ok(jam.moved >= 4 && jam.h.map().inspect().fits > 2, 'the jam stacks the chips a
     eq([readonly.toggle().attrs['aria-pressed'], readonly.openPanelStream()], ['false', null], 'a store that cannot be written: the toggle still holds for the page');
 }
 
-// ── 11a. OFF UNTIL AN OPERATOR TURNS IT ON (owner, 2026-11-15). A screen
-// nobody has pressed ROBOTS on shows no panel, loads nothing, opens no stream
-// and sets no timer, its first dispatch included: the zero cost of hidden. The
-// button is drawn off (aria-pressed false: its dimmed outline). A press turns it on and remembers "on"; from then
-// the panel shows on dispatch and goes on delivery, as built; a tap hides it
-// for the orders that had a robot and leaves the toggle and the store as they
-// were; another press turns it off and remembers "off".
+// ── 11a. OFF UNTIL AN OPERATOR TURNS IT ON: a screen nobody has pressed
+// ROBOTS on shows no panel, loads nothing, opens no stream and sets no timer
+// (aria-pressed false). A press turns it on and remembers "on": the panel
+// shows on dispatch and goes on delivery, and a tap hides it for those orders;
+// another press turns it off and remembers "off".
 {
     const v = cellView({ 3: [order(501, 'dispatched', 'AMR-07', 'PLN_03')] });
     const h = bootPage({ view: cellView({ 3: [order(501, 'queued', '', 'PLN_03')] }), fresh: true });
     await h.boot();
     eq([h.toggle().textContent, h.toggle().attrs['aria-pressed'], h.stored['shingo.robot-panel.7']], ['ROBOTS', 'false', undefined],
         'never pressed: the button is drawn off with no order running, and nothing is stored');
-    // Off and on are told apart by the button's colours alone (owner: "the
-    // colors do enough there"): the off rule changes the outline and the word.
+    // Off and on are told apart by the button's colours alone: the off rule
+    // changes the outline and the word.
     const css = fs.readFileSync(path.join(SRC_DIR, 'operator.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     const offRule = (css.match(/\.os-header-btn\.robots\[aria-pressed="false"\]\s*\{([^}]*)\}/) || [])[1] || '';
     ok(/border-color\s*:/.test(offRule) && /(^|[;\s])color\s*:/.test(offRule), 'operator.css draws off apart from on: its outline and its word', offRule);
@@ -1067,7 +1055,7 @@ ok(jam.moved >= 4 && jam.h.map().inspect().fits > 2, 'the jam stacks the chips a
     h.frame(available(true));
     await h.flush();
     eq(h.visible(), true, 'and shows when the feed answers');
-    // Core's link goes down while shown (U9: {available: false} again).
+    // Core's link goes down while shown ({available: false} again).
     h.frame(available(false));
     await h.flush();
     eq([h.visible(), h.openPanelStream()], [false, null], 'the Core link down: hidden, its stream closed');
@@ -1170,7 +1158,7 @@ await zeroWork('{available: false} first', async h => {
     h.frame(available(false));
 });
 
-// ── 14b. A hidden page is a hide cause (lead ruling on U10, 5): the stream
+// ── 14b. A hidden page is a hide cause: the stream
 // closed and the timers stopped while the page is hidden, whatever the board
 // does meanwhile; the page shown again shows the panel again.
 {
@@ -1252,13 +1240,11 @@ await zeroWork('{available: false} first', async h => {
     eq(h.rows(), ['AMR-02Replanning'], 'its row: Replanning');
 }
 
-// ── 17. After a Core-side release (the owner's F4: lane gate, table turn,
-// vacate, hard release). Core moves the order on and tells the Edge nothing
-// (LEAD-NOTES open item 1), so the Edge order stays staged while its robot
-// drives, and staged is vendor-tracked: positions flow and the robot is drawn.
-// Driving is the positions' word, not the Edge status's: a robot moving on an
-// order that is not faulted gets its route and comet, counts for the calm,
-// and its row gives the tile's in-transit words, not Arrived.
+// ── 17. After a Core-side release (lane gate, table turn, vacate, hard
+// release) Core tells the Edge nothing, so the order stays staged while its
+// robot drives; staged is vendor-tracked, so positions flow. Driving is the
+// positions' word: a robot moving on an unfaulted order gets its route and
+// comet, counts for the calm, and its row reads in transit, not Arrived.
 {
     const released = extra => cellView({ 3: [order(1701, 'staged', 'AMR-17', 'PLN_03', extra)] });
     const eta = new Date(Date.UTC(2026, 10, 14, 12, 3, 30)).toISOString();

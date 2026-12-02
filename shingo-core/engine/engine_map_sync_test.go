@@ -13,8 +13,8 @@ import (
 
 func TestMajorityMap_PicksTheMapMostOfTheFleetIsOn(t *testing.T) {
 	t.Parallel()
-	// The Hopkinsville shape, measured 2026-08-06: eleven robots on Hop_20 and
-	// AMR-11 on Hop_21, connected, held undispatchable by RDS.
+	// The Hopkinsville shape: eleven robots on Hop_20 and AMR-11 on Hop_21,
+	// connected, held undispatchable by RDS.
 	robots := []fleet.RobotStatus{
 		{VehicleID: "AMR-01", CurrentMap: "Hop_20", MapMD5: "aaa", Connected: true},
 		{VehicleID: "AMR-02", CurrentMap: "Hop_20", MapMD5: "aaa", Connected: true},
@@ -143,16 +143,12 @@ func TestMapFetchReason(t *testing.T) {
 	}
 }
 
-// A DISCONNECTED ROBOT NEITHER VOTES NOR SERVES.
-//
-// This is the one that cost an afternoon. RDS keeps publishing a dropped
-// robot's cached basic_info -- name, map, hash, all present -- so it reads as a
-// perfectly good source. Ask it for its map and RDS times out and answers
-// {"code":0,"msg":"ok"}: a success envelope for a robot that is not there.
-//
-// Measured at Springfield 2026-08-07, AMR-01 at connection_status 0 returned
-// exactly that for every Robokit call, while AMR-03 returned the whole 7.3 MB
-// map in 1.7 s.
+// TestMajorityMap_SkipsDisconnectedRobots: a disconnected robot neither votes
+// nor serves. RDS keeps publishing a dropped robot's cached basic_info (name,
+// map, hash), so it reads as a good source; asked for its map, RDS times out
+// and answers {"code":0,"msg":"ok"}, a success envelope for a robot that is not
+// there. At Springfield a robot at connection_status 0 answered every Robokit
+// call that way, while a connected one returned the whole 7.3 MB map in 1.7 s.
 func TestMajorityMap_SkipsDisconnectedRobots(t *testing.T) {
 	t.Parallel()
 	robots := []fleet.RobotStatus{

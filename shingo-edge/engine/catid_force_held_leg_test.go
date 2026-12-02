@@ -17,10 +17,11 @@ import (
 // cart, landed and known PART-OLD, stays bound), the PLC changes to the
 // incoming part and the first counted part forces the cutover. Every incoming
 // stroke at the position, before the force and after it, is logged at the
-// position (decision 55) and never charged to the outgoing cart; when the
-// incoming cart lands it takes its own strokes from its full count, stamped
-// PART-NEW. Before decision 38, each was charged to the outgoing cart, stamped
-// PART-OLD, and Core accepted it: the wrong cart.
+// position and never charged to the outgoing cart; when the incoming cart lands
+// it takes its own strokes from its full count, stamped PART-NEW.
+//
+// Scar: each such stroke was charged to the outgoing cart, stamped PART-OLD,
+// and Core accepted it: the wrong cart.
 func TestPinForcedCutover_AHeldBackLegsStrokesAreLogged(t *testing.T) {
 	t.Parallel()
 	eng, db, pid, from, coID, _, cm := forceRig(t, "auto")
@@ -28,7 +29,7 @@ func TestPinForcedCutover_AHeldBackLegsStrokesAreLogged(t *testing.T) {
 	fromClaim := runtimeOf(t, eng, nodeID).ActiveClaimID
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, fromClaim, binPtr(9951), 40), "the outgoing cart")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-OLD", true, "landing"), "landed PART-OLD")
-	sink := eng.inventoryDelta.(*fakeDeltaSink)
+	sink := eng.deltaSink().(*fakeDeltaSink)
 	mark := len(sink.binCalls)
 
 	st := changedTo(cm, pid, "1002", time.Now().Add(-5*time.Minute))

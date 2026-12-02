@@ -10,7 +10,7 @@ import (
 	"shingoedge/store/processes"
 )
 
-// autopush_cycle_pins_test.go — one auto_push unloader cycle (first pinned at e83cccd1):
+// autopush_cycle_pins_test.go — one auto_push unloader cycle:
 // a full is on the window, the operator CLEARs it, the empty-out (U2) lifts the
 // carrier, the U2 lands. Where the next full is pulled, and what each step costs
 // in Core node-bins reads.
@@ -66,9 +66,8 @@ func (f *ugFixture) deliveredFullAt(t *testing.T, nodeID int64, core, payload st
 // covered locally (the carrier is still on it); the landing finds the pull in
 // flight locally too. Core gate reads per cycle: CLEAR 0 + pickup 1 + landing 0.
 //
-// BEFORE (pinned at e83cccd1): the pickup had no gate and the refill came from the
-// landing (CLEAR 1 + landing 1 = 2 reads), so the window stood empty for the
-// whole U2 trip.
+// Scar: the pickup had no gate and the refill came from the landing (CLEAR 1 +
+// landing 1 = 2 reads), so the window stood empty for the whole U2 trip.
 func TestAutoPushCycle_SingleWindow_RefillsAtThePickup(t *testing.T) {
 	t.Parallel()
 	f := newCycleUnloader(t, "ACS")

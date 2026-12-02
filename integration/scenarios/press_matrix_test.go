@@ -1,22 +1,11 @@
-// The press tranche's scenario matrix, carried end to end across the two
-// modules: every swap mode × every case of the swap chain × both roles ×
-// flipped and unflipped, each cell that does not exist listed with why.
-//
-// The tranche's prompt puts the matrix here and not in the sim
-// (PROMPT-lead-press-tranche2-swap-chain-2026-10-21.md, "The sim"): this module
-// builds the Edge's steps and runs Core, so each cell is FORCED into its state
-// (Core's rows, the Edge's orders) rather than waited for, and its outcome is
+// The press scenario matrix, carried end to end across the two modules: every
+// swap mode × every case of the swap chain × both roles × flipped and
+// unflipped, each cell that does not exist listed with why. Each cell is forced
+// into its state (Core's rows, the Edge's orders) rather than waited for, and
 // read at both ends: the Edge's rows, Core's rows and queue codes, and where
-// the bins end up.
-//
-// Every cell is the plain keep-staged recovery cell (ksrCell): the line holds
-// A's bin, A's market holds A's stock, no spare is kept and none is parked on
-// the spot. Its claims reach Core's mirror (mirror): W5's hold and fallback
-// read the fed shape there (DECISIONS D6.11). The Edge's inventory sink is
-// wired, so a landing binds as it does in the plant, and a delivery that does
-// not bind fails the cell.
-//
-// The cases, from the prompt's matrix paragraph and the lead's brief:
+// the bins end up. Every cell is the plain keep-staged recovery cell with its
+// claims on Core's mirror and the Edge's inventory sink wired, so a delivery
+// that does not bind fails it. The cases:
 //
 //	vacant            a vacant dependent position: the prime first, the swap
 //	                  held behind it (waiting_for_outside), then the swap runs
@@ -24,7 +13,7 @@
 //	                  held behind it
 //	wrong             a wrong carrier on the on-deck: cleared, primed, swapped,
 //	                  the swap held behind the clear (waiting_for_outside)
-//	wrong-at-nothing  consume: the part's carrier counted at nothing (D4.3)
+//	wrong-at-nothing  consume: the part's carrier counted at nothing
 //	marker            a bare marker on the on-deck: wrong, so the same
 //	dry               the role's market dry: the swap queues
 //	                  (waiting_for_material) and goes when stock lands
@@ -86,8 +75,8 @@ type pmCase struct {
 	run  func(p *pmCell)
 }
 
-// The reasons a cell does not exist. Each is a fact of the code, and the
-// structural ones are pinned by TestScenario_PressMatrix_TheCellsThatDoNotExist.
+// The reasons a cell does not exist. Each is a fact of the code.
+// PIN: TestScenario_PressMatrix_TheCellsThatDoNotExist holds the structural ones.
 const (
 	pmNoDependent = "a dependent position exists only on a press: NodeClaim.DependentPositions is nil " +
 		"off two_robot_press_index, so chainReadiness reads nothing and no prime or clear is made"
@@ -101,6 +90,11 @@ const (
 	pmFlipNoIndex = "the flip shapes only the press's index swap; a changeover into a vacant press plans " +
 		"each position an Add (a plain delivery), which the flip does not shape, and the outgoing mode " +
 		"has no flip"
+	pmFlipVacantPress = "a changeover into a vacant press plans each position an Add (a plain delivery), " +
+		"the same flipped or not: the outgoing press's flip shapes only its changeover swap, and into a " +
+		"vacant press there is none (pmPressFlipShapesNothing)"
+	pmFlipColdNoSwap = "the flip shapes only the press's index swap, and a cold press's request drops its " +
+		"swap: one tap makes the prime alone, the same flipped or not (pmPressFlipShapesNothing)"
 	pmNoCountGate = "consume has no count gate: the count check is the finalizing produce request's " +
 		"(produceRequest, \"no parts to finalize\")"
 	pmAtNothingConsume = "the at-nothing carrier is consume's (D4.3: a carrier of the part counted at " +
@@ -164,11 +158,17 @@ var pmCases = []pmCase{
 		if r.role == protocol.ClaimRoleConsume {
 			return pmNoCountGate
 		}
+		if r.flipped {
+			return pmFlipColdNoSwap
+		}
 		return ""
 	}},
 	{name: "changeover", run: pmChangeoverIntoVacant, na: func(r pmRow) string {
-		if r.flipped && !r.press() {
+		switch {
+		case r.flipped && !r.press():
 			return pmFlipNoIndex
+		case r.flipped:
+			return pmFlipVacantPress
 		}
 		return ""
 	}},
@@ -213,8 +213,10 @@ func TestScenario_PressMatrix(t *testing.T) {
 
 // TestScenario_PressMatrix_TheCellsThatDoNotExist pins the structural reasons
 // the matrix gives for the cells it skips: off a press there is no dependent
-// position (so no on-deck, no wrong carrier or marker on one, no prime), and
-// the flip changes no step of any swap but the press's.
+// position (so no on-deck, no wrong carrier or marker on one, no prime), the
+// flip changes no step of any swap but the press's, and on a press it shapes
+// nothing a cold request or a changeover into a vacant press makes
+// (pmPressFlipShapesNothing).
 func TestScenario_PressMatrix_TheCellsThatDoNotExist(t *testing.T) {
 	t.Parallel()
 	node := &processes.Node{Name: ksrLine}
@@ -244,7 +246,91 @@ func TestScenario_PressMatrix_TheCellsThatDoNotExist(t *testing.T) {
 			if mode != protocol.SwapModeTwoRobotPressIndex && !same {
 				t.Errorf("%s/%s: the flip changed the swap of a mode that is not a press", mode, role)
 			}
+			if mode == protocol.SwapModeTwoRobotPressIndex {
+				pmPressFlipShapesNothing(t, node, role, claim)
+			}
 		}
+	}
+}
+
+// pmPressFlipShapesNothing pins what the press's flip does not shape, on the
+// Edge's own pure planners and the cell's claims, no database:
+//
+//   - a cold press: the request's plan primes the vacant paired position and
+//     builds the swap, which a request with nothing counted drops
+//     (produceRequest); the plan less that swap is the same flipped or not;
+//   - a changeover into the vacant press (both positions' seats recording
+//     their carriers gone, B a carrier type of its own): every position is an
+//     Add, the same flipped or not. An Add is a plain delivery
+//     (planAddAction), with no swap for the flip to shape.
+func pmPressFlipShapesNothing(t *testing.T, node *processes.Node, role protocol.ClaimRole,
+	claim func(flipped bool) *processes.NodeClaim) {
+	t.Helper()
+	if role == protocol.ClaimRoleProduce {
+		cold := func(flipped bool) *edgeengine.ProducePlan {
+			plan, err := edgeengine.BuildProducePlan(node, &processes.RuntimeState{}, claim(flipped),
+				map[string]bool{ksrLine: true, ksrDeck: false}, edgeengine.Deck{})
+			mustNil(t, err, "the cold press's plan")
+			if plan.Dispatch == nil {
+				t.Fatalf("the cold press's plan (flipped %v) builds no swap for its request to drop", flipped)
+			}
+			plan.Dispatch = nil
+			return plan
+		}
+		plain, flipped := cold(false), cold(true)
+		if !slices.Equal(plain.Chain.Prime, []string{ksrDeck}) || len(plain.Chain.Clear) != 0 || plain.SimpleMove {
+			t.Errorf("the cold press plans %+v, want one prime to %s and the swap", *plain, ksrDeck)
+		}
+		if !reflect.DeepEqual(plain, flipped) {
+			t.Errorf("the flip changed the cold press's plan beyond the swap its request drops: flipped %+v, "+
+				"unflipped %+v", *flipped, *plain)
+		}
+	}
+
+	// Vacant by every reader: the seat, and the one answer to "is this node
+	// empty" (Empty: Core's record and no landing just now), which the empty
+	// rule reads.
+	vacant := func(string) edgeengine.NodeState {
+		return edgeengine.NodeState{Seat: edgeengine.SeatEmpty, Empty: true}
+	}
+	into := func(flipped bool) []edgeengine.ChangeoverNodeDiff {
+		a, b := claim(flipped), claim(flipped)
+		b.PayloadCode, b.InboundSource = ksrPartB, ksrMktB
+		diffs := edgeengine.DiffStyleClaims([]processes.NodeClaim{*a}, []processes.NodeClaim{*b})
+		diffs = edgeengine.PlanPressPositions(diffs, map[string]string{ksrPartA: "KSR-TYPE-A", ksrPartB: "KSR-TYPE-B"},
+			vacant)
+		diffs = edgeengine.ApplyNodeState(diffs, vacant)
+		// The flip itself is the one field the two plans are let differ by.
+		for i := range diffs {
+			for _, c := range []**processes.NodeClaim{&diffs[i].FromClaim, &diffs[i].ToClaim} {
+				if *c != nil {
+					masked := **c
+					masked.RefillBy = refillFor(false)
+					*c = &masked
+				}
+			}
+		}
+		return diffs
+	}
+	show := func(diffs []edgeengine.ChangeoverNodeDiff) []string {
+		var out []string
+		for _, d := range diffs {
+			out = append(out, fmt.Sprintf("%s %s from %v to %v", d.CoreNodeName, d.Situation, d.FromClaim, d.ToClaim))
+		}
+		return out
+	}
+	plain, flipped := into(false), into(true)
+	at := map[string]edgeengine.ChangeoverSituation{}
+	for _, d := range plain {
+		at[d.CoreNodeName] = d.Situation
+	}
+	want := map[string]edgeengine.ChangeoverSituation{ksrLine: edgeengine.SituationAdd, ksrDeck: edgeengine.SituationAdd}
+	if len(plain) != len(want) || !reflect.DeepEqual(at, want) {
+		t.Errorf("%s: a changeover into the vacant press plans %v, want an Add at each position", role, show(plain))
+	}
+	if !reflect.DeepEqual(plain, flipped) {
+		t.Errorf("%s: the flip changed the plan of a changeover into the vacant press:\n flipped   %v\n unflipped %v",
+			role, show(flipped), show(plain))
 	}
 }
 
@@ -432,7 +518,7 @@ func (p *pmCell) held(label string, legs []domain.Order, code protocol.QueueCode
 // operator confirms a delivered one, and each ends confirmed at Core.
 func (p *pmCell) finish(label string, os ...domain.Order) {
 	p.t.Helper()
-	p.eventually(label+": done at both ends", func() bool {
+	p.driveUntil(label+": done at both ends", func() bool {
 		p.fleetStep()
 		done := true
 		for _, o := range os {
@@ -679,8 +765,8 @@ func pmWrong(p *pmCell) {
 }
 
 // pmWrongAtNothing: consume, A's carrier stamped with A and counted at
-// nothing on the paired position. It does not hold the part (D4.3), so it is
-// cleared like any wrong carrier.
+// nothing on the paired position. It does not hold the part, so it is cleared
+// like any wrong carrier.
 func pmWrongAtNothing(p *pmCell) {
 	wrong := p.put(ksrDeck, "KSR-WRONG", p.typeA.ID, ksrPartA, 0)
 	p.wrongDeckSwap("one tap, the part's carrier at nothing on the paired position", wrong)

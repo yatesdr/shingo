@@ -103,10 +103,9 @@ const (
 	agedOnContainment
 )
 
-// feedRow is everything the Edge says about one Core feed, in one place. A
-// feed's facts were six lists, and two had drifted: the Core-link page left
-// bins out, and its as-of rule was not the screens'. TestFeedRows_CoverAllFeeds
-// fails when a key of protocol.AllFeeds has no row.
+// feedRow is everything the Edge says about one Core feed, in one place, so
+// the Core-link page and the screens read one list and one as-of rule.
+// TestFeedRows_CoverAllFeeds fails when a key of protocol.AllFeeds has no row.
 type feedRow struct {
 	key string
 	// quote is the digest the heartbeat names for the feed; ok false leaves
@@ -121,7 +120,7 @@ type feedRow struct {
 	// keepRow: the feed has a feed_copy row at all (its times). The node-bins
 	// copy has none: it changes with every delivery, a row would be a SQLite
 	// write per bin movement, and after a restart the Edge quotes "" and Core
-	// sends it again. Pinned by TestNodeBins_NoSQLiteWrite.
+	// sends it again. PIN: TestNodeBins_NoSQLiteWrite.
 	keepRow bool
 	// aged is who a crossing of FeedAsOfAfter is announced to.
 	aged feedAged
@@ -261,16 +260,15 @@ func (b *feedBook) clock() time.Time {
 
 // sendDue reports whether an Edge-owned key whose digest Core does not hold
 // should be sent now, and records the send, under the resend guard Core applies
-// to its feeds (protocol/resend) and on the book's clock, as Core's compare
-// reads its own. The same digest inside the guard is in flight and is held
-// back, unless Core held it and now quotes otherwise (a restarted Core): then
-// it goes at once. A third send in a row raises a flag. quoted is the digest
-// Core holds for the key: when it is any copy sent since the last one Core
-// proved (resend.Record.Quoted, Core's rule) the streak starts over and the
-// flag clears, because Core's answer is as old as its ack and a key whose
-// value moves on every heartbeat is not stuck. A Core frozen at one digest is
-// believed once. Pinned by TestSendDue_AQuoteOfAnOlderSendConverges and
-// TestSendDue_AFrozenQuoteStillFlags.
+// to its feeds (protocol/resend), on the book's clock. The same digest inside
+// the guard is in flight and held back, unless Core held it and now quotes
+// otherwise (a restarted Core): then it goes at once. A third send in a row
+// raises a flag. When quoted (Core's digest for the key) is any copy sent
+// since the last one Core proved (resend.Record.Quoted, Core's rule), the
+// streak starts over and the flag clears: Core's answer is as old as its ack,
+// and a key whose value moves on every heartbeat is not stuck. A Core frozen
+// at one digest is believed once.
+// PIN: TestSendDue_AQuoteOfAnOlderSendConverges, TestSendDue_AFrozenQuoteStillFlags
 func (e *Engine) sendDue(key, digest, quoted string) bool {
 	now := e.feeds.clock()
 	e.feeds.mu.Lock()
@@ -320,7 +318,7 @@ func (e *Engine) converged(key string) {
 // list it answers. It is a quote like an ack's: any copy sent since the last
 // one proved ends the streak, and when it is the last send, a Core that
 // restarts before its next ack is healed on its first one (resend.Record: a
-// held send quoted otherwise was lost). Pinned by
+// held send quoted otherwise was lost). PIN:
 // TestHeldByCore_AnOlderSendEndsTheStreak and
 // TestSendDue_ARestartedCoreIsHealedAtOnce.
 func (e *Engine) heldByCore(key, digest string) {
@@ -357,7 +355,7 @@ func (e *Engine) LastCoreAck() (local, server time.Time) {
 // (OnCoreAck): after LastCoreAck has moved, outside the book's lock, on the
 // ack's goroutine, so it must not block. It is how a reader of the Core link
 // learns the ack arrived without polling LastCoreAck; the www robot stream
-// says {available} from it. nil removes it. Pinned by
+// says {available} from it. nil removes it. PIN:
 // TestOnCoreAck_TellsTheObserverAfterTheAckMoved.
 func (e *Engine) SetCoreAckObserver(fn func()) {
 	e.feeds.mu.Lock()

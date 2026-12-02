@@ -10,7 +10,7 @@ import (
 	"shingocore/store/audit"
 )
 
-// TestBinManifestService_Unconfirm_WritesItsLedgerRow pins I5: Unconfirm leaves
+// TestBinManifestService_Unconfirm_WritesItsLedgerRow pins that Unconfirm leaves
 // a manifest_unconfirmed row the way Confirm leaves manifest_confirmed, with the
 // bin's unchanged count on both sides, in the same transaction as the flag.
 func TestBinManifestService_Unconfirm_WritesItsLedgerRow(t *testing.T) {

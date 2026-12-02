@@ -1,11 +1,5 @@
 //go:build sim
 
-// Package simwarlink is a fake plc.WarlinkClient for sim mode (brief T3.1). It
-// is anchored on the discovery handshake (ListPLCs + ListTags) so the REAL
-// plc.Manager poll pipeline runs against it unchanged: poll loop → ListTags →
-// cache → pollReportingPoint → CalculateDelta → enqueueProductionTick. There is
-// no SSE implementation (S3) — dev config uses poll mode and OpenEventStream
-// returns a reader that never delivers.
 package simwarlink
 
 import (
@@ -110,7 +104,7 @@ type FakeClient struct {
 	plcs []string                    // distinct PLC names, sorted (stable output)
 	vals map[string]map[string]int64 // plcName → tagName → counter (production and station)
 	// bools are writable BOOL tags: a light curtain's state, standing in for
-	// the cell's bypass button (S7). A bool write creates or sets one; the
+	// the cell's bypass button. A bool write creates or sets one; the
 	// counters stay unwritable.
 	bools map[string]map[string]bool
 	// idents are part-identity tags (a process's CATID), set through
@@ -129,19 +123,19 @@ type FakeClient struct {
 	ready   ReadinessFunc // nil = always ready (backward-compatible)
 }
 
-// NewFakeClient builds the fake from the sim process list and starts one ticker
-// goroutine per process (under ctx) that increments its counter by uop_per_tick
-// every tick_interval. ctx owns the tickers' lifetime; edge main passes a
-// process-lived context (the sim runs until exit, like the core driver).
-// SetReadinessFunc sets the per-process readiness gate (G3). Call before the
-// first tick or at any time — the check is read under RLock on each tick.
-// Nil means always ready (the default, backward-compatible behavior).
+// SetReadinessFunc sets the per-process readiness gate. Call it before the
+// first tick or at any time: each tick reads it under the read lock. Nil
+// means always ready (the default).
 func (f *FakeClient) SetReadinessFunc(fn ReadinessFunc) {
 	f.mu.Lock()
 	f.ready = fn
 	f.mu.Unlock()
 }
 
+// NewFakeClient builds the fake from the sim process list and starts one ticker
+// goroutine per process (under ctx) that increments its counter by uop_per_tick
+// every tick_interval. ctx owns the tickers' lifetime; edge main passes a
+// process-lived context (the sim runs until exit, like the core driver).
 func NewFakeClient(ctx context.Context, cfg config.SimConfig, clk clock.Clock) *FakeClient {
 	f := &FakeClient{vals: make(map[string]map[string]int64), bools: make(map[string]map[string]bool), idents: make(map[string]map[string]int64), overrun: make(map[string]bool), lines: make(map[string][]*procLine), enabled: make(map[string]map[string]bool), clk: clk}
 	procs := make([]*procLine, 0, len(cfg.Processes))
@@ -213,7 +207,7 @@ func (f *FakeClient) tick(ctx context.Context, pl *procLine, t clock.Ticker) {
 		case <-ctx.Done():
 			return
 		case <-t.C():
-			// Readiness gate (G3): a real PLC stops counting when the machine
+			// Readiness gate: a real PLC stops counting when the machine
 			// isn't ready (starved input, no output bin, off shift). The fake
 			// checks the injected ReadinessFunc and stalls the line (nothing
 			// loads or counts) when the machine should idle.
@@ -435,9 +429,9 @@ func (f *FakeClient) ReadTagValue(ctx context.Context, plcName, tagName string) 
 // a CountingSlot, pauses or resumes its loading when it is a PauseLoading,
 // sets the PLC's overrun switch when it is an Overrun on
 // OverrunTag, and a BOOL tag when it is a bool (a curtain's state, the sim's
-// bypass button), registering its PLC if new; any other write is discarded (Q4:
-// zone lights / heartbeats have no sim effect) and reports success. A counter
-// is never written.
+// bypass button), registering its PLC if new; any other write (a zone light, a
+// heartbeat) is discarded and reports success. A counter is never written.
+// PIN: TestFakeReadWriteAndStream
 func (f *FakeClient) WriteTagValue(ctx context.Context, plcName, tagName string, value any) error {
 	if id, ok := value.(Identity); ok {
 		return f.setIdentity(plcName, tagName, int64(id))
@@ -480,9 +474,9 @@ func (f *FakeClient) WriteTagValue(ctx context.Context, plcName, tagName string,
 	return nil
 }
 
-// OpenEventStream returns a reader that stays open and never delivers. Poll mode
-// never calls this; a closed/blocking reader would break a misconfigured sse
-// mode, so we hand back a live pipe whose writer is never used (S3).
+// OpenEventStream returns a reader that stays open and never delivers. Poll
+// mode does not call it; a closed reader would break a misconfigured sse mode,
+// so it hands back a live pipe whose writer is never used.
 func (f *FakeClient) OpenEventStream(ctx context.Context) (io.ReadCloser, error) {
 	r, _ := io.Pipe()
 	return r, nil

@@ -1,13 +1,12 @@
-// production.load.test.js — the Production page's LOAD modal
-// (production.js onLoadPayloadChanged) fills each manifest line's count with a
-// full bin of the part, by protocol.ManifestItem's count rule: a template of
-// ONE line counts pieces, so its default is the standard pack itself, never the
-// pack times an assembly's pieces per cycle; a kit's lines are each the pack
-// times their ratio, as they always were.
-//
-// The function is lifted out of production.js by name (the page wires itself
-// when it loads) and run in a vm with a stubbed DOM and transport, as
-// ask-pending.test.js runs the page's submits.
+// production.load.test.js, run by TestProductionLoadDefaultJS: the Production
+// page's LOAD modal (production.js onLoadPayloadChanged) fills each manifest
+// line's count with a full bin of the part, by protocol.ManifestItem's count
+// rule: a template of ONE line counts pieces, so its default is the standard
+// pack itself, not the pack times an assembly's pieces per cycle; a kit's
+// lines are each the pack times their ratio. The function is lifted out of
+// production.js by name (the page wires itself when it loads) and run in a vm
+// with a stubbed DOM and transport, as ask-pending.test.js runs the page's
+// submits.
 
 const fs = require('fs');
 const path = require('path');

@@ -21,9 +21,9 @@ import (
 //
 // A hand dispatch moves a pending order to `queued` before it takes its hand, so
 // a scanner pass in between can take the same order through its held-bin arm.
-// Under A1 the `→ dispatched` CAS runs inside the hand's transaction, before the
-// fleet call, so the loser has taken nothing and created no vendor order. The CAS
-// is the detector; the loser yields (SYNTH §2.4). What it must not do is treat
+// The `→ dispatched` CAS runs inside the hand's transaction, before the fleet
+// call, so the loser has taken nothing and created no vendor order. The CAS is
+// the detector, and the loser yields. What it must not do is treat
 // the lost CAS as a fleet failure: fail the order, release its claim, or demote
 // its holds, all of which now belong to the winner's dispatch.
 

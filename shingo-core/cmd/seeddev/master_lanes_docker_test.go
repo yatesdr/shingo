@@ -27,8 +27,7 @@ import (
 //	NO AIR BUBBLES  after the walk, no lane of either corridor zone has an empty
 //	                slot with a cart in front of it (the census, over live carts).
 //	TWO DIGS        two four-blocker digs at once in one group both walk: the
-//	                headroom is two lanes' worth (the closing run of 2026-08-13
-//	                deadlocked with one).
+//	                headroom is two lanes' worth (one lane's has deadlocked).
 //
 // The rig's engine is started and stopped, as the kanban family's is, so every
 // step is a synchronous call from the test.
@@ -50,8 +49,8 @@ func masterPlant(t *testing.T) *plantspec.Plant {
 	return p
 }
 
-// newMasterRig seeds the master into a fresh database with a stopped engine on
-// the simulator: the kanban family's rig, on the whole plant.
+// newMasterRig is the master in a database of its own (newKanbanRigOf) with a
+// stopped engine on the simulator: the kanban family's rig, on the whole plant.
 func newMasterRig(t *testing.T) (*kanbanRig, *plantspec.Plant) {
 	t.Helper()
 	p := masterPlant(t)

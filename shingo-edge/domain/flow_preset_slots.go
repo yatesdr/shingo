@@ -6,7 +6,7 @@ import (
 )
 
 // flow_preset_slots.go — what a recipe asks the floor for, and what a style
-// minted from it is called (pick-a-part brief, unit U3).
+// minted from it is called.
 
 // Slot is one part a recipe needs: the positions that part runs on and the
 // role it plays there. A mutual partner pair — two cells each naming the other
@@ -47,8 +47,8 @@ func PayloadSlots(cells []FlowCell) []Slot {
 }
 
 // ProduceSlots counts the slots that make parts — the fact the station's
-// "two off?" question reads (brief O-12: two PRODUCE slots, not two slots: a
-// weld cell's consume + produce recipe has two slots and one produced part).
+// "two off?" question reads: two produce slots, not two slots, since a weld
+// cell's consume and produce recipe has two slots and one produced part.
 func ProduceSlots(slots []Slot) int {
 	n := 0
 	for _, s := range slots {
@@ -59,8 +59,7 @@ func ProduceSlots(slots []Slot) int {
 	return n
 }
 
-// MintedStyleName is the name a style minted from parts takes (owner ruling
-// R-D, 2026-10-17): one part → its code; two → the shared prefix collapsed,
+// MintedStyleName is the name a style minted from parts takes: one part → its code; two → the shared prefix collapsed,
 // `1234-567/8`; three or more → the produced parts' codes, collapsed the same
 // way (the outgoing parts — what the cell makes is what it is called by).
 // `parts` are in slot order with their roles; an existing style is never

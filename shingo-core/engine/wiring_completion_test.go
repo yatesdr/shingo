@@ -15,7 +15,7 @@ import (
 	"shingocore/store/orders"
 )
 
-// --- Characterization tests for handleOrderCompleted (wiring.go:410-495) ---
+// --- Characterization tests for handleOrderCompleted (wiring_completion.go) ---
 //
 // handleOrderCompleted is the safety-net arrival path triggered by Edge receipt
 // confirmation (HandleOrderReceipt → EventOrderCompleted). The bin should
@@ -181,12 +181,9 @@ func TestOrderCompleted_SafetyNetArrival(t *testing.T) {
 	}
 	order.HoldFromBirth(bin.ID)
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
-	// Claim the bin for this order — Phase 3 of bin-transit-state moved the
-	// safety-net guard predicate from "bin.NodeID == sourceNode" to
-	// "bin.ClaimedBy == order.ID". In production the bin is always claimed
-	// by the time delivery fires (ClaimForDispatch at planning time);
-	// without the claim here the safety-net correctly skips because nothing
-	// signals the bin still belongs to this order.
+	// Claim the bin for this order: the safety net re-applies only a bin this
+	// order still claims (reapplyRefused), as a delivering order's bin is in
+	// production; unclaimed, the net rightly skips.
 	testdb.ClaimBinForTest(t, db, bin.ID, order.ID)
 
 	// Verify bin is still at storage node
@@ -203,16 +200,12 @@ func TestOrderCompleted_SafetyNetArrival(t *testing.T) {
 }
 
 // TestOrderCompleted_ConfirmedNetNoOpsAfterClaimCleared is the negative twin of
-// TestOrderCompleted_SafetyNetArrival, pinning the terminal-chokepoint
-// consequence for confirmed orders: on the Delivered→Confirmed transition,
-// TerminalizeOrder clears claimed_by BEFORE fireCompleted emits
-// EventOrderCompleted (see dispatch.transition — status write precedes the
-// hooks), so by the time handleOrderCompleted runs the claim-based safety-net
-// guard finds no claim and no-ops. The net therefore CANNOT recover a confirmed
-// order whose delivery-arrival failed — that residual is made visible instead by
-// TerminalizeOrder's unconditional _TRANSIT anomaly stamp (pinned in
-// store: TestTerminalizeOrder_AnomalyAndDetailByStatus). Setup mirrors the
-// positive twin but omits the claim to reproduce the post-TerminalizeOrder state.
+// TestOrderCompleted_SafetyNetArrival: on Delivered→Confirmed, TerminalizeOrder
+// clears claimed_by before EventOrderCompleted fires, and the net skips a
+// terminal order (reapplyRefused), so it cannot recover a confirmed order whose
+// delivery arrival failed. That residual shows instead as TerminalizeOrder's
+// _TRANSIT anomaly stamp (store's TestTerminalizeOrder_AnomalyAndDetailByStatus).
+// The setup omits the claim, as TerminalizeOrder leaves it.
 func TestOrderCompleted_ConfirmedNetNoOpsAfterClaimCleared(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -391,30 +384,15 @@ func TestOrderCompleted_LinesideStaging(t *testing.T) {
 	}
 }
 
-// TestRegression_LateConfirmDoesNotTeleportReclaimedBin is the bug 2b
-// regression. Plant-test 2026-04-27 (SMN_001 / SMN_002): an evac order
-// delivered an empty bin to AMRSM (its destination), the fulfillment
-// scanner immediately re-claimed the bin for a queued order and the new
-// order's robot moved it to a third node (the bin loader); then the
-// original order's late CONFIRMED edge receipt arrived and the safety net
-// teleported the bin back to AMRSM — leaving the UI showing the bin at
-// AMRSM while it was physically at the bin loader.
+// TestRegression_LateConfirmDoesNotTeleportReclaimedBin: an order delivers a
+// bin, the scanner re-claims it for a queued order whose robot moves it to a
+// third node, and only then does the first order's late CONFIRMED receipt
+// arrive (the order still `delivered`); the safety net must not move the bin
+// back to the first order's destination. The net re-applies only a bin that
+// has not landed and that this order still claims (reapplyRefused).
 //
-// Pre-fix the guard at handleOrderCompleted only skipped the safety net
-// when the bin was AT this order's destination. A bin re-claimed and moved
-// to a third node fell through and got clobbered. New guard: skip unless
-// the bin is STILL at this order's source (the only state in which
-// handleOrderDelivered's authoritative move could have failed).
-//
-// Phase 2 #10 reconciliation (2026-04-27 v2 direction doc): this test
-// covers the realistic plant-tested race window — late CONFIRMED arrives
-// AFTER a re-claim has moved the bin elsewhere. Dev c's "three race
-// windows" framing (event before / during / after re-claim) breaks down
-// to: before-reclaim isn't a guard-relevant case (bin still at source,
-// safety net's normal path is correct); during-reclaim is a Go-level
-// concurrency case the test harness doesn't model deterministically;
-// after-reclaim is what this test asserts. Existing coverage is adequate;
-// the dev a/c disagreement on Bug 2b is resolved as keep-the-guard.
+// Scar: at a plant test a late confirm teleported an empty back to its
+// destination, so the UI showed it there while it stood at the bin loader.
 func TestRegression_LateConfirmDoesNotTeleportReclaimedBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

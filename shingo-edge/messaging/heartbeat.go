@@ -1,18 +1,20 @@
 package messaging
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"shingo/protocol"
 )
 
 // CellCatalogFunc returns the edge's cell catalog (PLC-grouped reporting points)
-// to attach to the registration payload (Q-034). Nil or a nil return means "no
-// catalog" — an old/absent catalog is not an error.
+// to attach to the registration payload. Nil or a nil return means "no
+// catalog": an old or absent catalog is not an error.
 type CellCatalogFunc func() []protocol.CellCatalogEntry
 
 // TimezoneFunc returns the edge's resolved plant display zone (IANA name).
@@ -32,7 +34,7 @@ type Heartbeater struct {
 	stopOnce sync.Once
 	stopCh   chan struct{}
 
-	// CatalogFn, when set, supplies the Q-034 cell catalog included on every
+	// CatalogFn, when set, supplies the cell catalog included on every
 	// register (startup + reconnect). Set post-construction, like DebugLog.
 	CatalogFn CellCatalogFunc
 
@@ -77,6 +79,20 @@ type Heartbeater struct {
 	// Start (and on a Kafka reconnect, with the other one-shots), so the list
 	// rides the boot burst. Nil sends none: the first ack asks instead.
 	BinWatchFn func(publish func(*protocol.BinWatchList) error)
+	// AfterOwedBurst, when set, runs after a burst the loop sent because the
+	// boot's did not get out (sendOwedBoot): the boot's order reconcile
+	// (cmd/shingoedge setupKafkaSubscribers). An error keeps the boot owed.
+	// Set post-construction, before Start.
+	AfterOwedBurst func() error
+
+	// bootOwed is whether this Edge's boot still owes Core its burst: a
+	// register the broker refused (the boot's, a reconnect's, or one Core
+	// asked for), or a boot reconcile it refused (OweBoot). heartbeatOut is
+	// whether the last heartbeat got out. The loop's first heartbeat that gets
+	// out while the boot is owed sends the burst again, then AfterOwedBurst,
+	// once. PIN: TestHeartbeater_ABootBurstThatMetNoBrokerGoesOutWhenItAnswers
+	bootOwed     atomic.Bool
+	heartbeatOut atomic.Bool
 
 	DebugLog DebugLogFunc
 }
@@ -84,8 +100,9 @@ type Heartbeater struct {
 // NewHeartbeater creates a heartbeater for the given edge identity.
 //
 // instance identifies ONE RUN of the edge process and must be generated ONCE
-// by the composition root, not here — this constructor runs again on the
-// Kafka-retry path. See config.NewInstanceID.
+// by the composition root, not here: this constructor runs inside
+// setupKafkaSubscribers, inline or on the Kafka-retry goroutine (cmd/shingoedge
+// main.go). See config.NewInstanceID.
 func NewHeartbeater(client *Client, stationID, version, instance string, ordersTopic string) *Heartbeater {
 	stopCh := make(chan struct{})
 	return &Heartbeater{
@@ -110,7 +127,8 @@ func (h *Heartbeater) Start() {
 // trip after the burst rather than at the loop's first tick 60 s later, and no
 // decision is actable before a first ack (engine Actable, NotActableNoAck).
 // It goes last so its feed digests are read after the watch list is out. A
-// Kafka reconnect re-fires the whole burst.
+// Kafka reconnect re-fires the whole burst, and so does the loop, once, after
+// a register the broker refused (sendOwedBoot).
 func (h *Heartbeater) SendBootBurst() {
 	h.sendRegister()
 	h.sendNodeListRequest()
@@ -119,12 +137,9 @@ func (h *Heartbeater) SendBootBurst() {
 	h.sendHeartbeat()
 }
 
-// Stop halts the heartbeat loop. Deliberately NOT called on any shutdown path:
-// the heartbeater is a process-lifetime component (main.go starts it and does
-// not defer Stop — the Kafka client close tears the goroutine down at exit).
-// Investigated as a possible missing-shutdown-call bug and resolved as
-// intentional, not a defect. Kept as a real method for a future graceful-
-// shutdown path that needs to stop heartbeats before process exit.
+// Stop halts the heartbeat loop. No shutdown path calls it: the heartbeater
+// lives for the process (main.go starts it and does not defer Stop), and it
+// is kept for a shutdown that must stop heartbeats before the process exits.
 func (h *Heartbeater) Stop() {
 	h.stopOnce.Do(func() { close(h.stopCh) })
 }
@@ -167,7 +182,8 @@ func (h *Heartbeater) sendRegister() {
 		return
 	}
 	if err := h.sender.PublishEnvelope(env, "register"); err != nil {
-		log.Printf("heartbeater: send register failed after retries: %v", err)
+		log.Printf("heartbeater: send register failed after retries: %v — sent again with the first heartbeat that gets out", err)
+		h.bootOwed.Store(true)
 	} else {
 		log.Printf("heartbeater: sent edge.register (station=%s)", h.stationID)
 		h.DebugLog.Log("register sent station=%s", h.stationID)
@@ -202,14 +218,49 @@ func (h *Heartbeater) sendNodeListRequest() {
 	}
 }
 
-// RequestNodeSync sends a node list request to core on demand.
+// RequestNodeSync sends a node list request to core with the sender's tries:
+// the resyncs Core's own messages ask for (cmd/shingoedge buildInboundRouter).
+// A Sync button asks through RequestNodeSyncOnce.
 func (h *Heartbeater) RequestNodeSync() {
 	h.sendNodeListRequest()
 }
 
-// RequestCatalogSync sends a payload catalog request to core on demand.
+// RequestCatalogSync sends a payload catalog request to core with the
+// sender's tries, as RequestNodeSync does a node list request.
 func (h *Heartbeater) RequestCatalogSync() {
 	h.sendCatalogRequest()
+}
+
+// RequestNodeSyncOnce sends one node list request, with no retry, and says
+// whether Kafka took it: the node Sync buttons' ask (main.go hands it to the
+// engine's SetNodeSyncFunc), whose press is answered at once, ok only when the
+// ask was sent. The boot burst, the loop and RequestNodeSync keep the sender's
+// tries. PIN: TestHeartbeater_ASyncPressSendsOnceAndAnswersWhetherKafkaTookIt
+func (h *Heartbeater) RequestNodeSyncOnce() error {
+	return h.askOnce(protocol.SubjectNodeListRequest, h.nodeListRequest())
+}
+
+// RequestCatalogSyncOnce sends one payload catalog request, as
+// RequestNodeSyncOnce does a node list request: the catalog Sync buttons' ask.
+func (h *Heartbeater) RequestCatalogSyncOnce() error {
+	return h.askOnce(protocol.SubjectCatalogPayloadsRequest, &protocol.CatalogPayloadsRequest{})
+}
+
+// askOnce sends one request to Core with one publish, and returns why it did
+// not go, in the words a Sync door shows before "no ... sent".
+func (h *Heartbeater) askOnce(subject string, body any) error {
+	env, err := protocol.NewDataEnvelope(subject,
+		protocol.Address{Role: protocol.RoleEdge, Station: h.stationID}, protocol.Address{Role: protocol.RoleCore}, body)
+	if err != nil {
+		return fmt.Errorf("the request could not be built (%w)", err)
+	}
+	if err := h.sender.PublishOnce(env); err != nil {
+		log.Printf("heartbeater: %s on a Sync press not sent: %v", subject, err)
+		return fmt.Errorf("Kafka did not take it (%w)", err)
+	}
+	log.Printf("heartbeater: sent %s on a Sync press (station=%s)", subject, h.stationID)
+	h.DebugLog.Log("%s sent on a Sync press station=%s", subject, h.stationID)
+	return nil
 }
 
 func (h *Heartbeater) sendCatalogRequest() {
@@ -263,12 +314,43 @@ func (h *Heartbeater) sendHeartbeat() {
 	)
 	if err != nil {
 		log.Printf("heartbeater: build heartbeat: %v", err)
+		h.heartbeatOut.Store(false)
 		return
 	}
-	if err := h.sender.PublishEnvelope(env, "heartbeat"); err != nil {
+	err = h.sender.PublishEnvelope(env, "heartbeat")
+	h.heartbeatOut.Store(err == nil)
+	if err != nil {
 		log.Printf("heartbeater: send heartbeat failed after retries: %v", err)
 	} else {
 		h.DebugLog.Log("heartbeat sent station=%s", h.stationID)
+	}
+}
+
+// OweBoot records that this boot's work did not all reach Core (main: the boot
+// reconcile was refused): the loop's next heartbeat that gets out sends the
+// burst again, then AfterOwedBurst.
+func (h *Heartbeater) OweBoot() {
+	h.bootOwed.Store(true)
+}
+
+// sendOwedBoot sends what a boot the broker refused still owes Core, once a
+// heartbeat has got out: the burst again, then AfterOwedBurst. A refusal of
+// either leaves the boot owed for the next heartbeat that gets out. The loop
+// calls it after every tick's heartbeat; it does nothing unless both hold.
+func (h *Heartbeater) sendOwedBoot() {
+	if !h.heartbeatOut.Load() || !h.bootOwed.CompareAndSwap(true, false) {
+		return
+	}
+	log.Printf("heartbeater: Kafka answers again: re-sending the boot burst it refused (station=%s)", h.stationID)
+	h.SendBootBurst()
+	if h.bootOwed.Load() {
+		return // the register was refused again
+	}
+	if h.AfterOwedBurst != nil {
+		if err := h.AfterOwedBurst(); err != nil {
+			log.Printf("heartbeater: after the late boot burst: %v — owed until the next heartbeat that gets out", err)
+			h.bootOwed.Store(true)
+		}
 	}
 }
 
@@ -277,12 +359,9 @@ func (h *Heartbeater) coreSpeaksFeeds() bool {
 }
 
 func (h *Heartbeater) loop() {
-	// Recover-and-restart-with-5s-backoff. The earlier
-	// recover-and-exit silently killed the goroutine on panic — the
-	// process kept running but heartbeats permanently stopped,
-	// Core's deadman tripped ~30s later, and the edge got marked
-	// stale in a loop. Loud restart is strictly more diagnostic
-	// than silent exit.
+	// A panic restarts the loop after 5 s, loudly, rather than ending it:
+	// a process with no heartbeats is marked stale by Core's deadman.
+	// Scar: messaging-heartbeat-loop-exit-on-panic
 	for {
 		func() {
 			defer func() {
@@ -301,18 +380,18 @@ func (h *Heartbeater) loop() {
 				case <-ticker.C:
 					h.sendHeartbeat()
 					tick++
-					// Re-request node list and payload catalog every
-					// other tick (base interval is 60s → ~2 min poll), for
-					// an older Core only: a Core that answers feed digests
-					// sends both when they differ from what this Edge
-					// holds. The node list is not display-only — CoreNodes
-					// gates the delivery and prime paths
-					// (engine/operator_produce.go) — so neither path may
-					// leave it to go stale.
+					// Every other tick (~2 min at 60 s), an older Core is
+					// asked for the node list and catalog again; a Core
+					// that answers feed digests sends both when they
+					// differ. CoreNodes gates the delivery and prime paths
+					// (engine/operator_produce.go), so it must not go stale.
 					if tick%2 == 0 && !h.coreSpeaksFeeds() {
 						h.sendNodeListRequest()
 						h.sendCatalogRequest()
 					}
+					// A boot the broker refused: its burst again, and
+					// what main owes after it, once this heartbeat got out.
+					h.sendOwedBoot()
 				}
 			}
 		}()

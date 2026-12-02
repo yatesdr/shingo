@@ -9,9 +9,9 @@ package protocol
 // known, a type that states no totes per layer, or a remainder (a cart that
 // is no whole number of layers). A known 0 is a height of 0.
 //
-// One spelling for every reader: the Edge's empties line and the unloader
-// card's height (NodeBinsRow.Layers), Core's unloader walk and the keeper's
-// heights (domain.Bin.Layers). Pinned by TestToteLayers.
+// One spelling for every reader: NodeBinsRow.Layers (the Edge's board
+// empties, Core's unloader walk in kanban) and domain.Bin.Layers call it.
+// PIN: TestToteLayers
 func ToteLayers(totesOnCart, totesPerLayer *int) (int, bool) {
 	if totesOnCart == nil || !IsToteType(totesPerLayer) || *totesOnCart%*totesPerLayer != 0 {
 		return 0, false

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/store/nodes"
 	"shingocore/store/scene"
@@ -60,18 +61,6 @@ func (f *fakeStore) key(areaName, instanceName string) string {
 	return areaName + "/" + instanceName
 }
 
-func (f *fakeStore) DeleteScenePointsByArea(areaName string) error {
-	if f.errDelete != nil {
-		return f.errDelete
-	}
-	for k, sp := range f.points {
-		if sp.AreaName == areaName {
-			delete(f.points, k)
-		}
-	}
-	return nil
-}
-
 func (f *fakeStore) UpsertScenePoint(sp *scene.Point) error {
 	if f.errUpsert != nil {
 		return f.errUpsert
@@ -80,18 +69,6 @@ func (f *fakeStore) UpsertScenePoint(sp *scene.Point) error {
 	// recorded state.
 	cp := *sp
 	f.points[f.key(sp.AreaName, sp.InstanceName)] = &cp
-	return nil
-}
-
-func (f *fakeStore) DeleteSceneEdgesByArea(areaName string) error {
-	if f.errDelete != nil {
-		return f.errDelete
-	}
-	for k, se := range f.edges {
-		if se.AreaName == areaName {
-			delete(f.edges, k)
-		}
-	}
 	return nil
 }
 
@@ -337,21 +314,14 @@ func TestSyncScenePoints_DeletePerAreaCalled(t *testing.T) {
 	}
 }
 
-// A FAILED AREA KEEPS ITS PREVIOUS SCENE, AND IS NOT COUNTED AS SYNCED.
+// TestSyncScenePoints_FailedAreaRollsBackAndIsNotCounted: a failed area keeps its
+// previous scene and is not counted as synced. A failure rolls the area back, so
+// nothing was synced and nothing is counted, and the area holds the scene it had
+// rather than a partial one that looks complete. The sync as a whole does not
+// abort: other areas proceed.
 //
-// This test used to assert the opposite half of that sentence. It pinned
-// `total` at 1 on a failing write with the note "counts attempts, not
-// successes" — a characterisation of the old loop, which upserted row by row on
-// the bare connection and logged each failure. That number was a count of
-// things this function tried to do, published from a function whose doc comment
-// says it returns "the total number of points synced": a figure that reads as
-// measured and is not, which is the defect class this branch exists to remove.
-//
-// Under the per-area transaction the answer is unambiguous. A failure rolls the
-// area back, so nothing was synced, so nothing is counted — and the area still
-// holds the scene it had before, rather than a partial one that looks complete.
-// The sync as a whole still does not abort: other areas proceed, which is the
-// part of "errors logged, not fatal" worth keeping.
+// Scar: the loop once upserted row by row and counted every row it tried, so on
+// a failing write `total` read as points synced when it was points attempted.
 func TestSyncScenePoints_FailedAreaRollsBackAndIsNotCounted(t *testing.T) {
 	t.Parallel()
 	db := newFakeStore()
@@ -382,12 +352,14 @@ func TestSyncScenePoints_FailedAreaRollsBackAndIsNotCounted(t *testing.T) {
 	}
 }
 
-// The area is swapped as ONE operation, not a delete followed by N inserts.
+// TestSyncScenePoints_ReplacesAnAreaInOneOperation: the area is swapped as one
+// operation, not a delete followed by N inserts. It asserts the call sequence,
+// not the outcome, which is the same either way (as
+// TestSyncScenePoints_DiffsBeforeItDestroys does).
 //
-// Asserted on the call sequence rather than the outcome, because the outcome is
-// identical either way — that is exactly why the gap survived so long. Only the
-// sequence can tell "deleted, then re-inserted, with a window in between" from
-// "swapped". Same reasoning as TestSyncScenePoints_DiffsBeforeItDestroys.
+// Scar: the per-area delete and re-insert once ran as loose autocommit
+// statements, leaving a window in which an area had no edges, and the confidence
+// roll-up reading scene_edges in it lost every sample in that area to orphans.
 func TestSyncScenePoints_ReplacesAnAreaInOneOperation(t *testing.T) {
 	t.Parallel()
 	db := newFakeStore()
@@ -528,11 +500,41 @@ func TestSyncFleetNodes_UpdatesZoneOnExisting(t *testing.T) {
 	}
 
 	n, err := db.GetNodeByName("bin1")
-	if err != nil {
-		t.Fatalf("bin1 disappeared: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bin1 disappeared")
 	if n.Zone != "AreaA" {
 		t.Errorf("Zone = %q, want %q (zone should have been reconciled)", n.Zone, "AreaA")
+	}
+}
+
+// TestSyncFleetNodes_AFleetLocationWithNoName: a bin location the fleet's map
+// gives no name is not made a node, and the sync says so in one line naming its
+// area; the named location beside it is made one.
+func TestSyncFleetNodes_AFleetLocationWithNoName(t *testing.T) {
+	t.Parallel()
+	db := newFakeStore()
+	db.nodeTypes["STAG"] = &nodes.NodeType{ID: 7, Code: "STAG"}
+	said := &recordingLog{}
+
+	created, _ := SyncFleetNodes(db, said.log, nil, map[string]string{" ": "AreaA", "bin1": "AreaB"})
+	if created != 1 {
+		t.Errorf("created = %d, want 1 (bin1 only)", created)
+	}
+	if _, err := db.GetNodeByName("bin1"); err != nil {
+		t.Errorf("bin1 not made a node: %v", err)
+	}
+	for _, n := range db.nodes {
+		if nodes.NameIsBlank(n.Name) {
+			t.Errorf("node %d made with no name (%q)", n.ID, n.Name)
+		}
+	}
+	var lines []string
+	for _, l := range said.lines {
+		if strings.Contains(l, "has no name") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], `"AreaA"`) {
+		t.Errorf("the sync said %q about the nameless location, want one line naming area AreaA", lines)
 	}
 }
 
@@ -601,9 +603,7 @@ func TestSyncFleetNodes_NoNodeTypeStillCreates(t *testing.T) {
 		t.Errorf("created = %d, want 1", created)
 	}
 	n, err := db.GetNodeByName("bin1")
-	if err != nil {
-		t.Fatalf("bin1 not created: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bin1 not created")
 	if n.NodeTypeID != nil {
 		t.Errorf("NodeTypeID = %v, want nil when STAG lookup fails", n.NodeTypeID)
 	}
@@ -711,9 +711,7 @@ func TestSync_HappyPath(t *testing.T) {
 	var running atomic.Bool
 
 	total, created, deleted, err := Sync(db, noopLog, nil, syncer, &running, "", nil)
-	if err != nil {
-		t.Fatalf("Sync: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Sync")
 	if total != 2 {
 		t.Errorf("total = %d, want 2", total)
 	}
@@ -804,9 +802,8 @@ type laneDiffCall struct {
 	EdgesAtCallTime int
 }
 
-// TestSyncFleetNodes_FailedDeleteIsNotCounted pins the count-on-error fix: a
-// node the store refused to delete is neither counted as deleted nor announced
-// as one.
+// TestSyncFleetNodes_FailedDeleteIsNotCounted: a node the store refused to delete
+// is neither counted as deleted nor announced as one.
 func TestSyncFleetNodes_FailedDeleteIsNotCounted(t *testing.T) {
 	t.Parallel()
 	db := newFakeStore()

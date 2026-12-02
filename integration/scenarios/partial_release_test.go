@@ -1,12 +1,8 @@
-// Package scenarios contains end-to-end integration tests that exercise
-// the Edge↔Core wire round-trip through the harness Bus. Each scenario
-// runs both processes against real test databases (SQLite for Edge,
-// Postgres-via-testcontainer for Core) and asserts on bin records,
-// order rows, and runtime state — the things that survive a process
-// restart and that operators actually see.
-//
-// The build tag `docker` matches Core's existing pattern: these tests
-// require Docker for the Postgres container. Skipped cleanly otherwise.
+// Package scenarios holds the end-to-end tests that run an Edge and a Core
+// together over the harness Bus, each against a real test database (SQLite for
+// the Edge, Postgres in a container for Core), and assert on bin records,
+// order rows and runtime state: what survives a restart and what an operator
+// sees. The docker tag matches Core's: without it these files are not built.
 //
 //go:build docker
 
@@ -18,10 +14,9 @@ import (
 
 	"shingo/integration/harness"
 	"shingo/protocol"
-	"shingo/protocol/router"
+	"shingo/protocol/testutil"
 
 	"shingocore/dispatch"
-	coremessaging "shingocore/messaging"
 	corebins "shingocore/store/bins"
 	corenodes "shingocore/store/nodes"
 	coreorders "shingocore/store/orders"
@@ -31,45 +26,16 @@ import (
 	edgeharness "shingoedge/testharness"
 )
 
-// TestScenario_PartialReleaseLandsBinWithCorrectManifest is the
-// closed-loop bin-centric integration test for fixes #11 and #15.
-//
-// Round 1 of the partial-return loop:
-//
-//  1. Setup: bin at line claimed by a staged complex order. Bin's
-//     uop_remaining starts at full capacity (a fresh bin from the
-//     prior cycle's swap). Core has the authoritative bin record.
-//
-//  2. Edge enqueues an OrderRelease envelope with RemainingUOP=300
-//     (the SEND PARTIAL BACK disposition, simulating the operator's
-//     declaration that 300 of capacity remain in the bin).
-//
-//  3. Bus pumps Edge → Core. The envelope round-trips through real
-//     JSON marshaling and Core's protocol.Ingestor → CoreHandler →
-//     Dispatcher.HandleOrderRelease → BinManifestService.SyncOrClearForReleased.
-//
-//  4. Assert: bin record at Core reflects the partial state:
-//     - uop_remaining = 300 (#15 sync)
-//     - manifest reconstructed as {"items":[{"catid":..,"qty":300}]} (#15)
-//     - payload_code preserved
-//     - claimed_by preserved (release does not unclaim — that comes at
-//     arrival via ApplyArrival)
-//
-// What this catches that unit tests miss:
-//   - JSON marshal/unmarshal of OrderRelease envelope (a type change
-//     in protocol.OrderRelease that breaks decoding would surface here)
-//   - The full ingestor → handler → service → DB chain (a misrouted
-//     envelope type would never reach SyncOrClearForReleased)
-//   - The atomic JSONB rebuild SQL running against real Postgres (a
-//     pgx-version subtlety in jsonb_build_object would surface here)
-//
-// Round 2 of the loop (Core → Edge: bin returns as a partial supply
-// for the next cycle, Core's count of it survives the wire) is
-// covered in shingo-edge/engine/runtime_uop_binding_test.go's
-// TestRuntimeBinding_DeliveredFlipsCacheAndPointers, which validates
-// the Edge seating that partial count. Wiring that into the harness
-// scenario is the next layer of integration testing — see SHINGO_TODO.md
-// for the open work.
+// TestScenario_PartialReleaseLandsBinWithCorrectManifest: a bin at the line,
+// claimed by a staged complex order, is released by the Edge with
+// RemainingUOP 300 (SEND PARTIAL BACK). The OrderRelease crosses the Bus as
+// real JSON into Core's ingestor, Dispatcher.HandleOrderRelease and
+// BinManifestService.SyncOrClearForReleased, against real Postgres. Core's bin
+// then reads uop_remaining 300, its manifest rebuilt to one line naming the
+// template's part number and no qty (the count is uop_remaining), its
+// payload_code and its claim kept (ApplyArrival unclaims at the next arrival).
+// The Edge's seating of the partial count that comes back is
+// TestRuntimeBinding_DeliveredFlipsCacheAndPointers.
 func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 	t.Parallel()
 	// ── Core setup ─────────────────────────────────────────────────
@@ -85,30 +51,20 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 		NodeID:    &sd.LineNode.ID,
 		Status:    "staged",
 	}
-	if err := coreDB.CreateBin(bin); err != nil {
-		t.Fatalf("create bin: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.CreateBin(bin), "create bin")
 	// A payload whose CODE and template PART NUMBER differ. The reconstruction
 	// writes part numbers, and sd.Payload is code "PART-A" with no template
 	// lines at all — so the assertion below could be satisfied by either
 	// identifier, and the rebuild could not run for want of a part list.
 	pay := &corepayloads.Payload{Code: "SCN-PART-PAYLOAD", UOPCapacity: 1000}
-	if err := coreDB.CreatePayload(pay); err != nil {
-		t.Fatalf("create payload: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.CreatePayload(pay), "create payload")
 	const wantPart = "SCN-PART-1"
-	if err := coreDB.CreatePayloadManifestItem(&corepayloads.ManifestItem{
+	testutil.MustNoErr(t, coreDB.CreatePayloadManifestItem(&corepayloads.ManifestItem{
 		PayloadID: pay.ID, PartNumber: wantPart, PartsPerCycle: 1,
-	}, ""); err != nil {
-		t.Fatalf("create template line: %v", err)
-	}
+	}, ""), "create template line")
 	const fullManifest = `{"items":[{"catid":"STALE-PART","qty":1000}]}`
-	if err := coreDB.SetBinManifest(bin.ID, fullManifest, pay.Code, 1000); err != nil {
-		t.Fatalf("set manifest: %v", err)
-	}
-	if err := coreDB.ConfirmBinManifest(bin.ID, ""); err != nil {
-		t.Fatalf("confirm manifest: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.SetBinManifest(bin.ID, fullManifest, pay.Code, 1000), "set manifest")
+	testutil.MustNoErr(t, coreDB.ConfirmBinManifest(bin.ID, ""), "confirm manifest")
 
 	// Staged complex order claiming the bin. The release path requires
 	// Status=Staged AND claimed_by=order.ID.
@@ -125,14 +81,9 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 			`{"action":"pickup","node":"` + sd.LineNode.Name + `"},` +
 			`{"action":"dropoff","node":"OUTBOUND-DEST"}]`,
 	}
-	if err := coreDB.CreateOrder(order); err != nil {
-		t.Fatalf("create order: %v", err)
-	}
-	// CreateOrder may set initial status; force staged + claimed_by so
-	// the release path's WHERE guard matches.
-	if err := coreDB.UpdateOrderStatus(order.ID, string(dispatch.StatusStaged), "scenario setup"); err != nil {
-		t.Fatalf("force staged: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.CreateOrder(order), "create order")
+	// CreateOrder writes the order's status as given, so the row is born
+	// staged; claimed_by, the release path's other guard, comes next.
 	// Reserve→claim→confirm: a bare ClaimBin fails the demoted-CAS seatbelt
 	// (needs a pending reservation for this order+bin).
 	coreharness.ClaimBinForTest(t, coreDB, bin.ID, order.ID)
@@ -140,23 +91,17 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 	// Need the OUTBOUND-DEST node for step resolution downstream
 	// (HandleOrderRelease reads steps to figure out post-wait segments).
 	outNode := &corenodes.Node{Name: "OUTBOUND-DEST", Enabled: true}
-	if err := coreDB.CreateNode(outNode); err != nil {
-		t.Fatalf("create outbound node: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.CreateNode(outNode), "create outbound node")
 
-	// Build the Core dispatcher + handler stack. The trackingBackend
+	// Build the Core dispatcher and main's tables over it (no engine),
+	// routing the release alone, with no inbox dedup. The trackingBackend
 	// captures fleet calls so we can assert them if needed (not used
 	// by this scenario but sets up the dispatcher correctly).
 	backend := coreharness.NewTrackingBackend()
 	emitter := &noopEmitter{}
 	dispatcher := dispatch.NewDispatcher(coreDB, backend, emitter, "core", "shingo.dispatch", nil)
-	coreHandler := coremessaging.NewCoreHandler(coreDB, nil, "core", "shingo.dispatch", dispatcher)
-	coreIngestor := protocol.NewIngestor(nil)
-	coreRouter := router.New[string]()
-	router.Register(coreRouter, protocol.TypeOrderRelease, coreHandler.HandleOrderRelease)
-	coreIngestor.Dispatch = func(env *protocol.Envelope) {
-		coreRouter.Dispatch(env, env.Type)
-	}
+	core := coreharness.NewTables(t, coreDB, dispatcher,
+		coreharness.RoutesOnly(protocol.TypeOrderRelease), coreharness.NoInboxDedup())
 
 	// ── Edge setup ─────────────────────────────────────────────────
 	// Edge side is minimal: we just need an outbox to enqueue from
@@ -176,7 +121,7 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 		},
 		harness.CoreSide{
 			CoreStore:    coreDB,
-			CoreIngestor: coreIngestor,
+			CoreIngestor: core.Ingestor,
 		},
 	)
 
@@ -194,13 +139,9 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 		protocol.Address{Role: protocol.RoleCore},
 		releasePayload,
 	)
-	if err != nil {
-		t.Fatalf("build envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build envelope")
 	encoded, err := env.Encode()
-	if err != nil {
-		t.Fatalf("encode envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode envelope")
 	if _, err := edgeDB.EnqueueOutbox(encoded, protocol.TypeOrderRelease); err != nil {
 		t.Fatalf("enqueue release on Edge outbox: %v", err)
 	}
@@ -213,33 +154,26 @@ func TestScenario_PartialReleaseLandsBinWithCorrectManifest(t *testing.T) {
 
 	// ── Assert bin record post-release ─────────────────────────────
 	got, err := coreDB.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 
-	// #15: uop_remaining synced to operator-declared value
+	// uop_remaining synced to the operator's declared value.
 	if got.UOPRemaining != partialUOP {
 		t.Errorf("UOPRemaining = %d, want %d (#15: SyncOrClearForReleased should sync)",
 			got.UOPRemaining, partialUOP)
 	}
 
-	// #15: payload_code preserved on partial release (only RELEASE
-	// EMPTY clears it)
+	// payload_code kept on a partial release (only RELEASE EMPTY clears it).
 	if got.PayloadCode != pay.Code {
 		t.Errorf("PayloadCode = %q, want %q (preserved on partial)",
 			got.PayloadCode, pay.Code)
 	}
 
-	// #15: manifest rewritten to single-payload form. Pre-fix this
-	// would still carry qty=1000 (the pre-release value); post-fix
-	// it's reconstructed to qty=300.
+	// The manifest is rebuilt to one line naming the template's part number.
 	if got.Manifest == nil {
 		t.Fatal("Manifest = nil; want reconstructed single-payload manifest")
 	}
 	parsed, err := got.ParseManifest()
-	if err != nil {
-		t.Fatalf("parse manifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse manifest")
 	if len(parsed.Items) != 1 {
 		t.Fatalf("manifest items = %d, want 1 (single-payload normalization)",
 			len(parsed.Items))
@@ -287,7 +221,6 @@ func (noopEmitter) EmitOrderSkipped(_ int64, _, _, _, _ string)             {}
 func (noopEmitter) EmitOrderCancelled(_ int64, _, _, _, _ string, _ *int64) {}
 func (noopEmitter) EmitOrderCompleted(_ int64, _, _ string, _ *int64)       {}
 func (noopEmitter) EmitOrderResumed(_ int64, _, _ string)                   {}
-func (noopEmitter) EmitOrderWaitChanged(_ int64, _, _ string)               {}
 func (noopEmitter) EmitOrderFaulted(_ int64, _, _, _ string)                {}
 func (noopEmitter) EmitOrderFaultedRecovered(_ int64, _, _, _ string)       {}
 func (noopEmitter) EmitBinHeld(int64)                                       {}

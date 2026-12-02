@@ -8,7 +8,7 @@ import (
 	"shingoedge/store/counters"
 )
 
-// TestBuildCellCatalog pins the Q-034 grouping: reporting points collapse to one
+// TestBuildCellCatalog pins the catalog's grouping: reporting points collapse to one
 // cell per PLCName, disabled points included, deterministic order so an
 // unchanged point set re-registers identically.
 func TestBuildCellCatalog(t *testing.T) {

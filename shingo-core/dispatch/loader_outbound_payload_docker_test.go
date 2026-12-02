@@ -15,12 +15,11 @@ import (
 	"shingocore/store/orders"
 )
 
-// loader_outbound_payload_docker_test.go — a loader's outbound move (the L2) as
-// Core receives it, from either Edge. An Edge from before the B3 close-out files
-// it when the empty is confirmed, usually with a blank part, and Core fills the
-// part from the bin at dispatch (payloadForDispatch); a current Edge files it at
-// LOAD with the part loaded. Core takes both, and both reach the fleet with the
-// robot group of what the carrier holds.
+// A loader's outbound move (the L2) as Core receives it, from either Edge. An
+// older Edge files it when the empty is confirmed, usually with a blank part,
+// and Core fills the part from the bin at dispatch (payloadForDispatch); a
+// current Edge files it at LOAD with the part loaded. Core takes both, and
+// both reach the fleet with the robot group of what the carrier holds.
 
 // TestLoaderOutbound_CoreAcceptsBothEdges is the mixed-version pin, both ways:
 // the same move request from a loader window holding a loaded carrier, once
@@ -93,9 +92,8 @@ func TestPayloadForDispatch_ReadsTheBinOnlyForABlankNeed(t *testing.T) {
 	d, _ := newTestDispatcher(t, cdb, testdb.NewTrackingBackend())
 
 	// Each order points at a bin of its own and holds its reservation: a pending
-	// order pointing at a bin it holds nothing on is a pointer wedge (C1 sweeps
-	// top-level pending orders too), and the pointer is what payloadForDispatch
-	// reads, so it stays.
+	// order pointing at a bin it holds nothing on is a pointer wedge, and the
+	// pointer is what payloadForDispatch reads, so it stays.
 	mk := func(uuid, payload, intent string) *orders.Order {
 		bin := createTestBinAtNode(t, db, bp.Code, storageNode.ID, "BIN-"+uuid)
 		o := &orders.Order{

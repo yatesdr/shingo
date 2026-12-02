@@ -8,23 +8,13 @@ import (
 	"shingocore/store/schema"
 )
 
-// v188 — cms_transactions.notes dropped, and the edge_registry comments that
-// said Core mints the uid corrected.
-//
-// cms_transactions.notes had no writer (store/cms CreateInTx never inserted
-// it) and one reader, the Notes column of Diagnostics' CMS table, which goes
-// with it. Rows written before the writer stopped may carry a note: down
-// brings the column back with its default, not those values (the pre-deploy
-// read counts them: SELECT count(*) FROM cms_transactions WHERE notes <> '').
-//
-// edge_registry's table comment said "Core mints the uid rather than the Pi",
-// and its station_uid column "Core mints it at enrollment". An Edge mints its
-// own uid at first boot (shingoedge ensureIdentity, config.NewStationUID); Core
-// mints one only when a person enrolls a station (registry.Enroll). Up applies
-// the true text; down puts v185's back (store/schema/comments.sql).
-//
-// One transaction (the runner's): the table's lock, the drop, the comments.
-// Idempotent (DROP COLUMN IF EXISTS; a comment set twice is set).
+// v188 drops cms_transactions.notes, which had no writer, and its one reader
+// (Diagnostics' CMS Notes column) goes with it; down brings the column back
+// with its default, not old values (the pre-deploy read counts them). It also
+// corrects edge_registry's comments: an Edge mints its own uid at first boot
+// (shingoedge ensureIdentity, config.NewStationUID), and Core mints one only
+// when a person enrolls a station (registry.Enroll); down puts v185's text back.
+// One transaction: the table's lock, the drop, the comments. Idempotent.
 
 const (
 	v188RegistryComment   = `COMMENT ON TABLE edge_registry IS 'The identity table, one row per Edge, keyed by station_uid (total and never blank since v185): what Core correlates all history to, and what an envelope''s Address.Station carries. display_name is the operator''s label, set on Core. The uid is minted once, by the Edge at its first boot (stn- and 16 hex) or by Core when a person enrolls a station, and never changes: replacement hardware keeps a station''s uid by restoring the old Edge''s backup (shingoedge --restore) or by an engineer setting it in the Edge''s yaml, so history does not move because identity did not move (v188). Not the BIGSERIAL id either: it is real and it is read (registry.List scans it), but it is allocated by an INSERT ... ON CONFLICT driven by an Edge-supplied string, a consequence of the name, not independent of it. bound_hostname and conflict_* are the duplicate-edge detector (v64); bound_instance, prev_instance and bound_at are the binding lease (v66), for the case the hostname detector is blind to: two Pis flashed from one SD image share a hostname. See registry.Register for why recurrence, an instance coming back after being displaced, is the signature a restarting single Pi can never produce. The conflict_* columns are the alarm''s persisted state, not a derived view: the question has this ever happened here has to be answerable in SQL months later.'`

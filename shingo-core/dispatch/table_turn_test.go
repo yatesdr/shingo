@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/dispatch/plan"
 )
 
@@ -82,9 +83,7 @@ func TestTurnRule_WaitsReleaseInOrder(t *testing.T) {
 	t.Parallel()
 	d := ruleDispatcher(map[string]turnNode{"X": {rad: 1.57, side: TableTurnSideLift}})
 	out, err := d.spliceTurnWaits([]resolvedStep{voWait("", WaitKindStation), ttPick("X"), ttDrop("Y"), voWait("", WaitKindStation), ttPick("Y")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if seg, more, _ := splitSegment(out, 0); shape(seg) != "wait@X:turn" || !more {
 		t.Errorf("after the station's release: %s (more=%v), want only the drive to the turn wait", shape(seg), more)
 	}
@@ -148,34 +147,33 @@ func TestSpliceStepShift_CountsATurnWaitAsInserted(t *testing.T) {
 }
 
 // TestTurnRule_EverySwapLegUntouchedByAnAngleElsewhere is the plan's proof
-// that a swap does not change: every complex leg every Edge builder sends, for
-// every role and mode (the Edge's frozen swap wire, swap_wire_golden.json),
+// that a swap does not change: every complex leg the Edge's frozen swap wire
+// holds (swap_wire_golden.json: each role and mode's normal swap as sent, and
+// its changeover orders),
 // comes through the turn rule byte for byte while another node carries an
 // angle, and no wait of it owes a turn.
 func TestTurnRule_EverySwapLegUntouchedByAnAngleElsewhere(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(repoRootFor(t), "shingo-edge", "engine", "testdata", "swap_wire_golden.json"))
-	if err != nil {
-		t.Fatalf("read the Edge's swap wire golden: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the Edge's swap wire golden")
 	var doc any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("parse the swap wire golden: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &doc), "parse the swap wire golden")
 	var legs [][]protocol.ComplexOrderStep
 	var walk func(v any)
 	walk = func(v any) {
 		switch x := v.(type) {
 		case map[string]any:
-			if steps, ok := x["Steps"].([]any); ok && len(steps) > 0 {
+			// "Steps" is a changeover order's (an order spec), "steps" a normal
+			// swap's order as sent (its outbox message).
+			for _, key := range []string{"Steps", "steps"} {
+				steps, ok := x[key].([]any)
+				if !ok || len(steps) == 0 {
+					continue
+				}
 				b, err := json.Marshal(steps)
-				if err != nil {
-					t.Fatalf("re-marshal a leg: %v", err)
-				}
+				testutil.MustNoErr(t, err, "re-marshal a leg")
 				var leg []protocol.ComplexOrderStep
-				if err := json.Unmarshal(b, &leg); err != nil {
-					t.Fatalf("a leg is not complex steps: %v", err)
-				}
+				testutil.MustNoErr(t, json.Unmarshal(b, &leg), "a leg is not complex steps")
 				legs = append(legs, leg)
 			}
 			for _, w := range x {

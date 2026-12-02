@@ -1,13 +1,5 @@
 // A line with no bin on it, filled end to end across the two modules by every
-// button, in every swap mode.
-//
-// Every swap opens by lifting the line's bin, so on a bare line the answer is
-// one plain order bringing a bin to it: a full of the part to a consume line,
-// an empty to a produce line, and one more to each bare paired position of a
-// press. This drives each button against the real Core engine and fleet
-// simulator (the keep-staged recovery cell, without a staged spare) and carries
-// what it made to the end: delivered, confirmed at Core and a bin on every
-// position.
+// button, in two_robot and on the press.
 //
 //go:build docker
 
@@ -22,6 +14,13 @@ import (
 	"shingoedge/domain"
 )
 
+// TestScenario_BareLine_EveryButtonFillsIt drives each button on a bare line
+// against the real Core engine and fleet simulator (the keep-staged recovery
+// cell without a staged spare) and carries what it made to the end: delivered,
+// confirmed at Core and a bin on every position. Every swap opens by lifting
+// the line's bin, so a bare line's answer is one plain order bringing a bin to
+// it (planVacantLine): a full to a consume line, an empty to a produce line,
+// and one more to each bare paired position of a press.
 func TestScenario_BareLine_EveryButtonFillsIt(t *testing.T) {
 	t.Parallel()
 	type door struct {
@@ -44,6 +43,14 @@ func TestScenario_BareLine_EveryButtonFillsIt(t *testing.T) {
 		}},
 	}
 	for _, mode := range protocol.ConfigurableSwapModes() {
+		// Sequential and single_robot are not carried here: on a bare line every
+		// mode's answer is the one plain delivery (planVacantLine), so they put
+		// two_robot's orders on the bus. The Edge's decision per mode and door is
+		// TestRequestCensus's bare rows. The press makes a second delivery and
+		// stays.
+		if mode == protocol.SwapModeSequential || mode == protocol.SwapModeSingleRobot {
+			continue
+		}
 		for _, d := range doors {
 			t.Run(fmt.Sprintf("%s/%s", mode, d.name), func(t *testing.T) {
 				t.Parallel()
@@ -79,7 +86,7 @@ func TestScenario_BareLine_EveryButtonFillsIt(t *testing.T) {
 						len(toLine), len(toDeck), wantDeck)
 				}
 				made := append(toLine, toDeck...)
-				c.eventually(d.name+": every delivery landed and confirmed", func() bool {
+				c.driveUntil(d.name+": every delivery landed and confirmed", func() bool {
 					c.fleetStep()
 					done := true
 					for _, o := range made {

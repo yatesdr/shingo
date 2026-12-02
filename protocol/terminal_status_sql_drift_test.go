@@ -13,21 +13,12 @@ import (
 )
 
 // TestTerminalStatusSQLHasOneSpelling refuses a hand-spelled copy of the
-// terminal-status set in SQL anywhere outside protocol/.
-//
-// protocol.TerminalStatusSQLList() derives 'cancelled','confirmed','failed',
-// 'skipped' from the status enum. A query that types the four out agrees with
-// it today and silently stops agreeing the day a terminal status is added or
-// renamed — the same drift that left `pending` and `sourcing` watched by
-// nothing (see StatusSQLList). One such copy was live in
-// engine/reconciliation_service.go when this landed.
-//
-// It flags an IN-list whose members are EXACTLY the terminal set. A wider list
-// (store/telemetry's completion set, which adds delivered; its defensive
-// 'canceled') is a different population on purpose and is not a copy.
-//
-// MIGRATIONS ARE EXEMPT: a migration is frozen history, and its SQL must mean
-// what it meant when it ran, whatever the enum says later.
+// terminal-status set in SQL anywhere outside protocol/: a query that types
+// the four values out agrees with protocol.TerminalStatusSQLList() until a
+// terminal status is added or renamed. It flags an IN-list whose members are
+// exactly the terminal set; a wider list (store/telemetry's completion set,
+// which adds delivered) is a different population and not a copy. Migrations
+// are exempt: their SQL means what it meant when it ran.
 func TestTerminalStatusSQLHasOneSpelling(t *testing.T) {
 	t.Parallel()
 

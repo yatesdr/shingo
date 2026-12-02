@@ -6,8 +6,7 @@ import (
 	"shingoedge/config"
 )
 
-// log_gate_test.go — what the Edge mirrors to stderr, which under systemd is
-// the journal (memory close-out addendum A, 2026-09-24).
+// What the Edge mirrors to stderr, which under systemd is the journal.
 
 // edgeSubsystems is every debuglog subsystem the Edge logs under.
 var edgeSubsystems = []string{
@@ -15,11 +14,10 @@ var edgeSubsystems = []string{
 	"outbox", "plant_claims", "plc", "production_ticks", "protocol", "release",
 }
 
-// THE DEFAULT KEEPS THE PER-TICK CHATTER OUT OF THE JOURNAL. outbox,
-// inventory_delta, kafka and reporter were 82% of Hopkinsville's 13,092
-// journal lines an hour (reporter went with production.report, 2026-09-27);
-// every other subsystem still reaches it. Inverts the pin that every
-// subsystem did.
+// TestLogGate_DefaultMutesThePerTickSubsystems: under the default config the
+// per-tick subsystems (outbox, inventory_delta, kafka) stay out of the
+// journal and every other subsystem reaches it (config's
+// TestStderrSubsystems_AbsentUsesDefaults tells the journal story).
 func TestLogGate_DefaultMutesThePerTickSubsystems(t *testing.T) {
 	dbg := mustInitDebugLog(nil)
 	defer dbg.Close()

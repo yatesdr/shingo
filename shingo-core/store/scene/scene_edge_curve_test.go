@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/scene"
 )
@@ -26,18 +27,12 @@ func handles(e *scene.Edge) string {
 	return "(" + f(e.Ctrl1X) + "," + f(e.Ctrl1Y) + ")/(" + f(e.Ctrl2X) + "," + f(e.Ctrl2Y) + ")"
 }
 
-// TestCoverage_SceneEdge_ControlHandlesRoundTrip is the READER for migration
-// 62's four columns. A column with a migration, a struct field and every writer
-// but nothing that reads it back has passed a full gate on this repo before
-// (closed_by), so the assertion here is on the VALUES that come out of
-// Postgres, not on the absence of an error from the INSERT.
-//
-// It also pins the two things NULL has to mean. A straight aisle stores four
-// NULLs and reads back as not-Curved, which is what makes the renderer's
-// straight-vs-cubic decision safe; and re-syncing a scene that has since been
-// straightened must CLEAR the stored handles, which only the UPDATE half of
-// the upsert can do. An upsert whose SET clause is exercised only by its own
-// INSERT is the same family of bug as the write-only column.
+// TestCoverage_SceneEdge_ControlHandlesRoundTrip reads back the four control
+// handle columns' values from Postgres, not only the INSERT's success. It pins
+// what NULL means: a straight aisle stores four NULLs and reads back
+// not-Curved, which the renderer's straight-or-cubic decision rests on, and a
+// re-sync of a lane since straightened clears its stored handles, which only
+// UpsertEdge's UPDATE half can do; a lane that gains a bend stores it.
 func TestCoverage_SceneEdge_ControlHandlesRoundTrip(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -89,17 +84,13 @@ func TestCoverage_SceneEdge_ControlHandlesRoundTrip(t *testing.T) {
 		t.Errorf("straight aisle stored a handle coordinate: %s", handles(s))
 	}
 
-	// THE UPDATE HALF. Somebody straightens LM10-LM113 in RoboShop; the next
-	// sync re-upserts it with no handles. If the SET clause omitted them the
-	// map would keep drawing yesterday's bend forever, with nothing anywhere
-	// saying it was stale.
+	// The UPDATE half: LM10-LM113 straightened in RoboShop is re-upserted with
+	// no handles. A SET clause without them would keep the old bend stored.
 	straightened := *curved
 	straightened.ClassName = "StraightPath"
 	straightened.Ctrl1X, straightened.Ctrl1Y = nil, nil
 	straightened.Ctrl2X, straightened.Ctrl2Y = nil, nil
-	if err := scene.UpsertEdge(db.DB, &straightened); err != nil {
-		t.Fatalf("UpsertEdge straightened: %v", err)
-	}
+	testutil.MustNoErr(t, scene.UpsertEdge(db.DB, &straightened), "UpsertEdge straightened")
 	after := edgesByName(t, db.DB)["LM10-LM113"]
 	if after == nil {
 		t.Fatal("edge vanished on update")
@@ -116,9 +107,7 @@ func TestCoverage_SceneEdge_ControlHandlesRoundTrip(t *testing.T) {
 	rebent.ClassName = "BezierPath"
 	rebent.Ctrl1X, rebent.Ctrl1Y = f64(-0.287), f64(22.094)
 	rebent.Ctrl2X, rebent.Ctrl2Y = f64(0.303), f64(22.142)
-	if err := scene.UpsertEdge(db.DB, &rebent); err != nil {
-		t.Fatalf("UpsertEdge rebent: %v", err)
-	}
+	testutil.MustNoErr(t, scene.UpsertEdge(db.DB, &rebent), "UpsertEdge rebent")
 	final := edgesByName(t, db.DB)["LM10-LM113"]
 	if final == nil || !final.Curved() {
 		t.Fatalf("a lane that gained a bend did not store it: %+v", final)
@@ -132,9 +121,7 @@ func TestCoverage_SceneEdge_ControlHandlesRoundTrip(t *testing.T) {
 func edgesByName(t *testing.T, db *sql.DB) map[string]*scene.Edge {
 	t.Helper()
 	all, err := scene.ListEdges(db)
-	if err != nil {
-		t.Fatalf("ListEdges: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListEdges")
 	out := make(map[string]*scene.Edge, len(all))
 	for _, e := range all {
 		out[e.InstanceName] = e

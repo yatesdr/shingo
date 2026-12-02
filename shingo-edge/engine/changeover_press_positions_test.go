@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
 
@@ -74,35 +75,48 @@ func TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound(t *testin
 	}
 }
 
-// TestPressPositions_APositionAddedToTheSamePressIsDeliveredTo: a press that
-// gains a position on the same front, the carrier type unchanged, so the press
-// is not split: the added position is an Add unless a bin is bound there.
-func TestPressPositions_APositionAddedToTheSamePressIsDeliveredTo(t *testing.T) {
+// TestPressPositions_ANewPositionReadsCoresRecord: a position only the entering
+// style uses (an entering Index press's own front that no leaving claim stands
+// on, and its back) is asked the one answer to "is there a bin on this node",
+// through the plan's node state: Core's record reading no bin plans the
+// delivery, a bin the per-position swap, whatever the seat says. Where the
+// Edge's copy cannot answer (no row, not current, a name Core's node list does
+// not know) it plans from the seat: the delivery, and the swap only when a bin
+// is bound there (TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound).
+func TestPressPositions_ANewPositionReadsCoresRecord(t *testing.T) {
 	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "")
-	to := crossModeFromPressIndex("PART-B", "FRONT", "MIDDLE", "BACK")
-	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"}
-	held := func(string) NodeState { return NodeState{Seat: SeatBin} }
-	for _, c := range []struct {
+	seats := []struct {
 		name  string
-		state func(string) NodeState
-		want  map[string]ChangeoverSituation
+		bound bool
+		seat  func(t *testing.T, eng *Engine, nodeID int64)
 	}{
-		{"every seat unknown", seatOnly(SeatUnknown),
-			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationAdd}},
-		{"every seat holding a bin", held,
-			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationSwap}},
-	} {
-		got := plannedPress([]processes.NodeClaim{from}, []processes.NodeClaim{to}, binTypes, c.state)
-		if len(got) != len(c.want) {
-			t.Errorf("%s: planned %v, want %v", c.name, got, c.want)
-			continue
-		}
-		for n, s := range c.want {
-			if got[n] != s {
-				t.Errorf("%s: %s planned %s, want %s (all: %v)", c.name, n, got[n], s, got)
+		{"the carrier departed", false, func(t *testing.T, eng *Engine, nodeID int64) {
+			binSeat(t, eng.db, nodeID, nil, string(domain.CarrierDeparted), 0)
+		}},
+		{"a bin bound", true, func(t *testing.T, eng *Engine, nodeID int64) {
+			binSeat(t, eng.db, nodeID, domain.Ptr(int64(7)), "", 0)
+		}},
+	}
+	for _, rec := range binRecords {
+		t.Run(rec.name, func(t *testing.T) {
+			t.Parallel()
+			eng, _, processID, node := binOnNodeFixture(t, rec)
+			for _, s := range seats {
+				s.seat(t, eng, node.ID)
+				want := SituationAdd
+				if rec.answers && rec.rows[0].Occupied || !rec.answers && s.bound {
+					want = SituationSwap
+				}
+				for _, at := range []struct{ name, front, back string }{
+					{"its own front", "N", "N_B"}, {"its back", "M", "N"},
+				} {
+					if got := enteringOnlyPlan(t, eng.nodeStateAt(processID), at.front, at.back)["N"]; got != want {
+						t.Errorf("%s, %s: the entering press's position N (%s) planned %s, want %s",
+							rec.name, s.name, at.name, got, want)
+					}
+				}
 			}
-		}
+		})
 	}
 }
 

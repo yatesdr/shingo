@@ -9,35 +9,12 @@ import (
 	"time"
 )
 
-// defaults_snapshot.go — the shipped defaults, rendered so a change to one is a
-// DIFF.
-//
-// PHASE 1 APPLIED TO BEHAVIOUR INSTEAD OF SCHEMA, and the parallel is exact.
-// The defaults ARE the schema of how this system behaves when nobody has said
-// otherwise: there is no file you can open to see them all, they are scattered
-// across struct tags and accessor fallbacks, and changing one is a
-// one-character edit that is invisible in review. That is the same shape as the
-// baseline-DDL problem, and it fails the same way — silently, and only on the
-// machines that matter.
-//
-// A test cannot close this on its own. The hysteresis band test used to pin
-// 10%; at margin 0 it would still have been GREEN while asserting nothing,
-// because the band it checked would not have existed. A test that leans on a
-// default goes vacuous the day someone retunes it, and it keeps looking like
-// coverage — which is worse than deleting it. The band test is now written as a
-// property over a range so it cannot go vacuous; this file is the systemic
-// backstop for every default that has no such test.
-//
-// WHAT IT PINS AND WHAT IT DOES NOT. It renders the SHIPPED CODE DEFAULT — what
-// every installation gets when its yaml says nothing. A plant overriding
-// hysteresis_percent in its own config does not touch this file and does not
-// break anything, which is correct: a per-plant tuning decision is local. What
-// requires acknowledgement is changing what EVERYONE gets, and that now shows
-// up as a reviewable line rather than a silent edit — "what depended on 10%?"
-// is a question somebody can ask.
-//
-// Regenerate with `make defaults-snapshot`. TestDefaultsSnapshotIsCurrent fails
-// with that command in its message.
+// The shipped defaults, rendered so a change to one is a diff: what every
+// installation runs when its yaml says nothing, scattered across Defaults()
+// and accessor fallbacks, where a one-character retune is invisible in review.
+// A plant's own override does not touch the rendering. Regenerate with `make
+// defaults-snapshot`; TestDefaultsSnapshotIsCurrent fails with that command in
+// its message.
 
 // DefaultsSnapshotPath is the committed rendering, relative to the module root.
 const DefaultsSnapshotPath = "config/defaults.snapshot.txt"
@@ -49,8 +26,8 @@ const DefaultsRegenCommand = "make defaults-snapshot"
 //
 // Two sections, because a raw field dump is not the whole story:
 //
-//   - FIELDS — the zero-value Config's fields, which is what an installation
-//     with an empty yaml actually holds.
+//   - FIELDS — Defaults()'s fields, what an installation with an empty yaml
+//     holds.
 //   - RESOLVED — values computed by accessors that apply a fallback. These are
 //     the ones that matter most and the ones a field dump misses entirely: a
 //     nil *float64 tells a reviewer nothing, while "margin at reorder_point 50
@@ -111,15 +88,9 @@ func renderStruct(prefix string, v reflect.Value) []string {
 			continue
 		}
 		if isSecretField(f, name) {
-			// TWO REASONS, either sufficient. Defaults() GENERATES a random
-			// session secret, so rendering it would make this file differ from
-			// itself on every run and the staleness test would fail
-			// permanently on a tree nobody touched. And a snapshot that renders
-			// secrets is a snapshot that COMMITS them.
-			//
-			// Whether a secret is set at all is still visible, which is the
-			// reviewable fact — a default that stopped being generated would
-			// show up here.
+			// Not rendered: Defaults() generates a random session secret, so
+			// the file would differ from itself every run, and a rendered
+			// secret is a committed one. Whether it is set still shows.
 			out = append(out, path+" = "+secretState(fv))
 			continue
 		}
@@ -154,20 +125,15 @@ func renderValue(v reflect.Value) string {
 	}
 }
 
-// SECRET DETECTION IS BELT AND BRACES, because the failure mode is a
-// credential in git and there is no undoing that.
+// secretMarkers are the field-name words isSecretField treats as a secret.
+// Secret detection has three layers, because a credential in git cannot be
+// taken back:
 //
-//  1. An explicit `snapshot:"secret"` struct tag — the declaration, which is
-//     the only signal that cannot be defeated by a rename.
-//  2. A field-NAME heuristic, as the safety net for a field whose author did
-//     not know about the tag.
-//  3. A scan of the RENDERED OUTPUT (see scanForUnredactedSecrets) that fails
-//     the test if anything got through anyway.
-//
-// The name heuristic alone was the original design and it is not enough: it
-// breaks the day somebody adds an apiToken field spelled `bearer` or `pat`. The tag
-// alone is not enough either, because it has to be remembered. The output scan
-// is what makes a miss loud rather than silent.
+//  1. an explicit `snapshot:"secret"` struct tag, which a rename cannot defeat;
+//  2. this field-name heuristic, for a field whose author did not know the tag
+//     (it misses a token field named `bearer` or `pat`);
+//  3. a scan of the rendered output (ScanForUnredactedSecrets) that fails the
+//     test if anything got through anyway.
 var secretMarkers = []string{"secret", "password", "key", "token", "credential", "passwd", "auth"}
 
 func isSecretField(f reflect.StructField, name string) bool {
@@ -189,11 +155,10 @@ func isSecretField(f reflect.StructField, name string) bool {
 var secretLike = regexp.MustCompile(`[A-Za-z0-9+/=_-]{24,}`)
 
 // ScanForUnredactedSecrets returns the rendered lines whose value looks like a
-// credential. Empty is the only acceptable result.
-//
-// This is the backstop that makes the two detectors above fail LOUDLY instead
-// of silently. It is deliberately dumb: it does not know what a secret is, only
-// that a 24-character opaque blob has no business in a defaults file.
+// credential; empty is the only acceptable result. It is the backstop that
+// makes a miss by the two detectors above loud, and deliberately dumb: it does
+// not know what a secret is, only that a 24-character opaque blob has no
+// business in a defaults file.
 func ScanForUnredactedSecrets(rendered string) []string {
 	var bad []string
 	for line := range strings.SplitSeq(rendered, "\n") {

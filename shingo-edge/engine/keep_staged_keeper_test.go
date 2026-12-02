@@ -51,7 +51,7 @@ func keeperCell(t *testing.T) (*Engine, *store.DB, int64) {
 
 // A refill that ended failed, skipped or cancelled is not re-created: a
 // structural failure would repeat on a timer, and a cancel is someone saying
-// stop (SPR 2026-10-08: five cancels, five identical re-creations). REQUEST
+// stop (at SPR, five cancels drew five identical re-creations). REQUEST
 // re-arms it.
 func TestKeepStagedKeeper_EndedRefillIsNotRecreated(t *testing.T) {
 	t.Parallel()
@@ -71,12 +71,11 @@ func TestKeepStagedKeeper_EndedRefillIsNotRecreated(t *testing.T) {
 	}
 }
 
-// SPR ALN_011 2026-10-08. The swap was planned before keep-staged was switched
-// on: it fetches its own carrier and drops it ON the spot as its staging stop,
-// and a wrong bin stands there. The floor used to read the waiting swap as
-// lifting a spare, and ordered a return of the standing bin plus two refills:
-// the return queued behind the swap's own carrier, the swap behind the bin. It
-// must order nothing while a live leg still drops onto the spot.
+// SPR ALN_011: the swap was planned before keep-staged was switched on: it
+// fetches its own carrier and drops it on the spot as its staging stop, and a
+// wrong bin stands there. Nothing is ordered while a live leg still drops onto
+// the spot (a return of the standing bin plus two refills would queue behind
+// the swap's own carrier, and the swap behind the bin).
 func TestKeepStagedKeeper_SwapThatDropsOnTheSpotOrdersNothing(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
@@ -96,6 +95,32 @@ func TestKeepStagedKeeper_SwapThatDropsOnTheSpotOrdersNothing(t *testing.T) {
 	got := readSpotOrders(t, db, nodeID)
 	if got.refills != 0 || got.returns != 0 {
 		t.Fatalf("refills=%d returns=%d, want 0 and 0: the swap drops onto the spot itself", got.refills, got.returns)
+	}
+}
+
+// A tool change takes the entering style's kept spare as its incoming bin:
+// its leg lifts the spare off the spot and holds it there until Tooling
+// done, then sets it down on the line. The spot reads empty from the lift
+// on, while the robot still stands on it with the bin: the keeper orders the
+// next spare once the leg has moved it to the line, never while it holds
+// there, or a second bin comes to the node.
+func TestKeepStagedKeeper_ALegHoldingTheLiftedSpareOrdersNothing(t *testing.T) {
+	t.Parallel()
+	eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
+		map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}})
+	steps := buildToolingEvacSteps(ksLine, ksDest, nil, keeperClaimByID(t, db, nodeID), ksSpot)
+	if !holdsOnSpot(steps, ksSpot) {
+		t.Fatalf("the tool change's leg %+v does not lift the spare and hold it on the spot: the fixture is wrong", steps)
+	}
+	leg := mkSwapLeg(t, db, nodeID, "tool-change-leg", steps, "")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(leg.ID, string(protocol.StatusQueued)), "queued")
+	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &leg.ID, nil), "slot")
+
+	for i := 0; i < 3; i++ {
+		eng.sweepCellLevels()
+	}
+	if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 0 {
+		t.Fatalf("refills=%d returns=%d while the leg holds the spare on the spot, want 0 and 0", got.refills, got.returns)
 	}
 }
 
@@ -126,12 +151,13 @@ func TestKeepStagedKeeper_IdleBareSpotGetsOneRefill(t *testing.T) {
 	}
 }
 
-// Whoever holds the cell's prime lock decides the cell, and the keeper started
-// in that moment leaves it to them: a request, or a changeover start writing the
-// spot's refills. Here the test holds it the way a changeover start does: the
-// keeper, with nothing coming yet, finds the cell being decided and leaves it;
-// the holder writes its refills. Without the lock the keeper reads nothing
-// coming and adds its own.
+// Whoever holds the cell's prime lock decides the cell now, and a keeper pass
+// started in that moment does not decide beside it: turned away, it is marked
+// and run once the cell is free (drainKeeperMarks), from the rows the holder
+// wrote. Here the test holds the lock and writes two refills while the pass
+// starts: the pass, whether turned away and run by the drain or run after the
+// holder let go, finds both coming and adds nothing. Without the lock the
+// keeper reads nothing coming and adds its own.
 func TestKeepStagedKeeper_RequestAndKeeperTogetherCreateOnce(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID := keeperCell(t)
@@ -144,11 +170,12 @@ func TestKeepStagedKeeper_RequestAndKeeperTogetherCreateOnce(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		eng.keepSpot(node, claim)
+		eng.keepSpot(node, claim, keeperSweep)
 	}()
 	eng.refillSpot(node, claim, 2, orders.Attached("floor-request"))
 	mu.Unlock()
 	<-done
+	eng.drainKeeperMarks()
 
 	if got := readSpotOrders(t, db, nodeID); got.refills != 2 {
 		t.Fatalf("refills = %d, want the request's 2 and nothing from the keeper", got.refills)
@@ -176,12 +203,10 @@ func TestKeepStagedKeeper_StartAbortingTheCellDoesNotWaitOnItself(t *testing.T) 
 	testutil.MustNoErr(t, err, "refill coming")
 	holdingSwap(t, fx.db, nodeID)
 
-	// The start runs on the test's own goroutine, with no clock of its own. Its
-	// return is the answer; how long it takes says nothing. Under -race with
-	// the package's parallel tests sharing the SQLite driver's one allocator
-	// lock, a start that waits on nothing has taken 32 s. A start that waits on
-	// its own lock never returns, and go test -timeout fails it with every
-	// goroutine's stack, the keeper's among them.
+	// The start runs on the test's own goroutine, with no clock of its own; its
+	// return is the answer, not its time (under -race a start that waits on
+	// nothing has taken 32 s). A start that waits on its own lock never
+	// returns, and go test -timeout fails it with every goroutine's stack.
 	_, err = fx.eng.StartProcessChangeover(fx.processID, fx.toStyleID, "test", "keep-staged")
 	testutil.MustNoErr(t, err, "start")
 }
@@ -245,7 +270,7 @@ func TestKeepStagedKeeper_DecidesFromTheTable(t *testing.T) {
 		coreNeverAnswers(t, eng)
 		uuid := landedRefill(t, eng, db, nodeID)
 		holdActableBins(t, eng, line, protocol.NodeBinsRow{Node: ksSpot,
-			Inbound: []protocol.NodeBinsInbound{{OrderUUID: uuid, Payload: ksPart, From: ksMarket}}})
+			Inbound: []protocol.NodeBinsInbound{{OrderUUID: uuid}}})
 		eng.sweepCellLevels()
 		if got := readSpotOrders(t, db, nodeID); got.refills != 0 {
 			t.Fatalf("refills = %d behind a refill Core still has inbound, want 0", got.refills)

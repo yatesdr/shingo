@@ -36,21 +36,15 @@ func resolveProcessFromQuery(r *http.Request, processes []domain.Process) *domai
 	return nil
 }
 
-// templateFuncs builds the template FuncMap.
-//
-// Lifted out of NewRouter verbatim (2026-08-19): it was 54 lines and eleven
-// closures declared inline in the middle of route registration, which made the
-// router read as though template plumbing were part of the routing table. Core
-// has had this as a named function in its own helpers.go all along; this is the
-// same shape. No closure body changed.
+// templateFuncs builds the template FuncMap, the same shape as Core's
+// helpers.go.
 func templateFuncs() template.FuncMap {
 	funcs := template.FuncMap{
 		"join": strings.Join,
 		// uopShown and uopParts are a count as a page shows it above a ratio
-		// of 1 (owner, 2026-11-19): the whole UoP (protocol.SplitUOP) and the
-		// parts said beside it. uopParts is "" at a ratio of 1, where a page
-		// shows the count as it always did. Twins: count-words.js
-		// countReading and partsWords.
+		// of 1: the whole UoP (protocol.SplitUOP) and the parts said beside
+		// it. uopParts is "" at a ratio of 1, where a page shows the count as
+		// it is. Twins: count-words.js countReading and partsWords.
 		"uopShown": func(count, ratio int) int {
 			u, _ := protocol.SplitUOP(count, ratio)
 			return u
@@ -99,25 +93,22 @@ func templateFuncs() template.FuncMap {
 		// triggeredByLabel names what completed a changeover in the history
 		// panel (domain.Changeover.TriggeredBy).
 		"triggeredByLabel": triggeredByLabel,
-		// formatTime/formatTimePtr render plant-local via shared/planttime —
-		// the ONE implementation both binaries share, so a core board and an
-		// edge station cannot show the same event on different clocks. First
-		// paint is correct and final; there is no UTC-then-convert flicker.
-		// Nil/zero now renders "-" — core's spelling — replacing this
-		// binary's historical "" and changeover.html's hand-written "--".
+		// formatTime/formatTimePtr render plant-local through
+		// shared/planttime, the one implementation both binaries share, so a
+		// Core board and an Edge station show an event on one clock, final at
+		// first paint. Nil or zero renders "-", Core's spelling.
 		"formatTime": func(t time.Time) template.HTML {
 			return planttime.Format(t, plantLocation())
 		},
 		"formatTimePtr": func(t *time.Time) template.HTML {
 			return planttime.FormatPtr(t, plantLocation())
 		},
-		// plantTZ feeds header.html's inline `window.PLANT_TZ = "{{ plantTZ }}"`.
+		// plantTZ feeds partials/clock-globals.html's inline window.PLANT_TZ.
 		"plantTZ": func() string { return plantLocation().String() },
-		// serverClock feeds the head's inline `window.SHINGO_CLOCK = {{serverClock}}`.
-		// THE SERVER OWNS NOW, the same way it owns the zone: every elapsed
-		// reading in the UI used to difference a server stamp against the
-		// BROWSER's clock, which on the sim rig are not the same year. See
-		// planttime.ServerClock.
+		// serverClock feeds the same partial's window.SHINGO_CLOCK: the server
+		// owns now as it owns the zone, so an elapsed reading differences a
+		// server stamp against the server's clock, not the browser's, which on
+		// a sim stack is not even the same year (planttime.ServerClock).
 		"serverClock": planttime.ServerClockJS,
 		// simBadge renders "SIM 2x - 14:07" on a sim stack and NOTHING on a
 		// plant. Simulated time labels itself, or a screenshot of the rig reads
@@ -163,9 +154,8 @@ func templateFuncs() template.FuncMap {
 }
 
 // triggeredByLabels are the history panel's words for each triggered_by value
-// a completed changeover row carries: the seven written today, the two rows
-// from before 2026-11 carry, and manual-forced, the withdrawn prompt-mode
-// one-tap's.
+// a completed changeover row carries: the seven written today, the two older
+// rows carry, and manual-forced, the withdrawn prompt-mode one-tap's.
 var triggeredByLabels = map[string]string{
 	"manual":              "CUTOVER",
 	"manual-forced":       "Cut over now, past the gate",

@@ -13,10 +13,8 @@ import (
 	"shingocore/store/nodes"
 )
 
-// TestApplyArrival exercises BinService.ApplyArrival's two-branch contract:
-// staged vs. unstaged, claim-release in both. The orchestration body lives
-// in this package as of Phase 6.4a (moved from store/completion.go's
-// (db *DB).ApplyBinArrival, which has been deleted).
+// TestApplyArrival pins BinService.ApplyArrival's two branches, staged and
+// unstaged, each releasing the claim.
 func TestApplyArrival(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -55,11 +53,8 @@ func TestApplyArrival(t *testing.T) {
 			claimer := testdb.CreateOrder(t, db)
 			testdb.ClaimBinForTest(t, db, bin.ID, claimer.ID)
 
-			// placedByOrder is the CLAIMER, which is what a handoff is and what
-			// every production caller passes: an order delivering the bin it owns.
-			// It used to be 0 here, which no longer means "clear whatever claim is
-			// there" — the unclaim is owner-scoped, because an unscoped one erased
-			// other orders' claims on the rig.
+			// placedByOrder is the claimer, as every production caller passes: the
+			// unclaim is owner-scoped, so an order clears only its own claim.
 			evicted, err := svc.ApplyArrival(bin.ID, destNode.ID, tc.staged, tc.expiresAt, claimer.ID)
 			testutil.MustNoErr(t, err, "ApplyArrival")
 			if len(evicted) > 0 {
@@ -103,17 +98,16 @@ func TestApplyArrival(t *testing.T) {
 	}
 }
 
-// TestApplyArrival_EvictsStaleGhostOnOccupiedPhysicalNode verifies that a
-// delivery onto a physical node that shingo still records as holding a
-// different bin is proof (a delivery cannot physically complete onto an
-// occupied slot, so the completed delivery proves the slot was empty) that the
-// recorded bin is a stale ghost. ApplyArrival must place the arriving bin and
-// evict the ghost to _TRANSIT with an anomaly mark, never reject the newcomer —
-// and report evicted=true so the caller can alert.
+// TestApplyArrival_EvictsStaleGhostOnOccupiedPhysicalNode pins that a delivery
+// onto a physical node Core records as holding a different bin proves that
+// record a stale ghost (a delivery cannot complete onto an occupied slot):
+// ApplyArrival places the arriving bin, evicts the ghost to _TRANSIT with an
+// anomaly mark and returns its id, rather than refusing the newcomer. This is
+// the dead-claim case, the only one where the claim is cleared too.
 //
-// This is the DEAD-CLAIM case, and only here is the claim cleared too. Ownership
-// and position are separate facts; the live-holder contract is pinned by
-// TestApplyArrival_GhostEvictionKeepsALiveHolderClaim.
+// Scar: an eviction that left no trace on its victim let a Springfield
+// carrier's journal name an order from the night before; the caller now
+// writes each evicted bin's own audit row (engine.noteEvictedGhosts).
 func TestApplyArrival_EvictsStaleGhostOnOccupiedPhysicalNode(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -150,11 +144,8 @@ func TestApplyArrival_EvictsStaleGhostOnOccupiedPhysicalNode(t *testing.T) {
 
 	evicted, err := svc.ApplyArrival(arriving.ID, destNode.ID, false, nil, arrivingOrder.ID)
 	testutil.MustNoErr(t, err, "ApplyArrival")
-	// The IDENTITY of what was displaced, not just that something was. A bare
-	// bool was all this returned until the caller needed to write the evicted
-	// bin's own audit row — an eviction that leaves no trace on its victim is
-	// how CARRIER-0003's journal came to name an order from the night before
-	// (Springfield 2026-08-26). See engine.noteEvictedGhosts.
+	// The ids of what was displaced, not just that something was: the caller
+	// writes each evicted bin's own audit row.
 	if len(evicted) != 1 || evicted[0] != ghost.ID {
 		t.Fatalf("evicted = %v, want exactly [%d] (the occupied destination's stale ghost, by id)",
 			evicted, ghost.ID)
@@ -228,27 +219,16 @@ func TestApplyArrival_SyntheticDestNotEvicted(t *testing.T) {
 	}
 }
 
-// TestApplyArrival_GhostEvictionKeepsALiveHolderClaim is the ownership half of
-// the eviction contract, and the fix for the stranding chain in PLAN §R.5.
+// TestApplyArrival_GhostEvictionKeepsALiveHolderClaim pins the ownership half
+// of the eviction: "the slot was empty" is a fact about position, so a bin a
+// live order claims (a robot may be carrying it) loses its position, keeps its
+// claim and stays off the anomalies page.
 //
-// The eviction's licence is "a completed delivery proves this slot was empty".
-// That is a statement about POSITION. It says nothing about who owns the bin
-// whose position was wrong — and a bin claimed by a LIVE order is one a robot
-// may be carrying at that moment.
-//
-// Nulling that claim broke the carrier: its own arrival then read as a teleport
-// to the arrival guard ("this bin is not claimed by me"), the guard refused it,
-// the bin stranded at _TRANSIT owned by nobody, and the order confirmed anyway
-// — reporting a delivery it never made. On the rig one bin was refused twice,
-// for two different orders, 76 seconds apart.
-//
-// So: the position is evicted, the live claim survives, and the bin does NOT go
-// on the anomalies page — it is not an orphan awaiting an operator, it is owned
-// by an order that is still coming for it. The dead-holder case above is the one
-// that gets unclaimed and listed.
-//
-// Mutation: restore the unconditional `claimed_by=NULL` in EvictStaleGhostBinsTx
-// and the ClaimedBy assertion below fires.
+// Scar: nulling the live claim made the carrier's arrival read as a teleport;
+// the guard refused it and the bin stranded at _TRANSIT owned by nobody while
+// the order confirmed a delivery it never made, twice in 76 s on the rig.
+// MUTATION: restore the unconditional `claimed_by=NULL` in
+// EvictStaleGhostBinsTx and the ClaimedBy assertion below fires.
 func TestApplyArrival_GhostEvictionKeepsALiveHolderClaim(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -267,7 +247,7 @@ func TestApplyArrival_GhostEvictionKeepsALiveHolderClaim(t *testing.T) {
 	// The occupant, claimed by an order that is STILL LIVE — the carrier.
 	carried := &bins.Bin{BinTypeID: bt.ID, Label: "L-CARRIED", NodeID: &destNode.ID, Status: "available"}
 	testutil.MustNoErr(t, db.CreateBin(carried), "create carried bin")
-	carrier := dispatchedHolder(t, db) // non-terminal (C1.5: dispatched, the carrier is a committed robot)
+	carrier := dispatchedHolder(t, db) // non-terminal: dispatched, the carrier is a committed robot
 	testdb.ClaimBinForTest(t, db, carried.ID, carrier.ID)
 
 	arriving := &bins.Bin{BinTypeID: bt.ID, Label: "L-ARRIVING", NodeID: &startNode.ID, Status: "available"}
@@ -309,19 +289,14 @@ func TestApplyArrival_GhostEvictionKeepsALiveHolderClaim(t *testing.T) {
 	}
 }
 
-// TestListAnomalies_SeesAStrayOnAnySyntheticNode pins the widening: the page
-// filtered on the name _TRANSIT, and a bin stranded on a DIFFERENT synthetic
-// node was invisible to it.
+// TestListAnomalies_SeesAStrayOnAnySyntheticNode pins that the anomaly list
+// reads every synthetic node, not just _TRANSIT: a bin recorded unowned on a
+// node group is a stray by construction. The fixture carries no anomaly_at,
+// since the stamp is written only by paths that know they stranded something.
 //
-// A node group is not somewhere a bin can physically be, so a bin recorded on one
-// with no owner is a stray by construction — but with no anomaly stamp and no
-// _TRANSIT row it appeared on no page, was covered by no floor, and would be
-// handed out by no selector. Observed on the rig as bin 37 at SYN_COMP, unowned
-// and unseen for an entire run.
-//
-// The absence of anomaly_at is the point of the fixture: requiring the stamp
-// would re-hide exactly this shape, because the stamp is written by the paths
-// that KNOW they stranded something and this bin's problem is that nobody did.
+// Scar: on the rig a bin recorded unowned at a synthetic group node, with no
+// stamp and no _TRANSIT row, appeared on no page and was handed out by no
+// selector for a whole run.
 func TestListAnomalies_SeesAStrayOnAnySyntheticNode(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -348,31 +323,16 @@ func TestListAnomalies_SeesAStrayOnAnySyntheticNode(t *testing.T) {
 		"no floor covers it, and no selector will hand it out, so it is stranded silently", grp.Name)
 }
 
-// TestApplyArrival_DoesNotClearAnotherOrdersClaim is the integrity defect that
-// failed two swaps and cancelled their partners on the lane-stress rig
-// 2026-08-13.
+// TestApplyArrival_DoesNotClearAnotherOrdersClaim pins that an arrival's
+// unclaim clears only the placing order's claim: a dig leg setting a blocker
+// down in a parking slot must not clear the claim a demand holds on it.
 //
-// ── THE SPECIMEN ──────────────────────────────────────────────────────────
-//
-// Dig leg order 9 carried blocker bin 6 out of LSD_011 and set it down at
-// LSD_010. A blocker in a parking slot is an ordinary reachable bin of an
-// ordinary style — which is exactly what a demand resolves onto — and order 1
-// had already claimed it. Order 9's arrival cleared that claim, because the
-// unclaim was `WHERE id=$1` and nothing else.
-//
-// Everything after that followed: order 1 picked up its OWN bin with no claim on
-// it, so its intermediate set-down found "0 bins in transit under this claim" and
-// never recorded, and at final delivery the ledger check refused a robot carrying
-// a bin nobody owned. Order 1 failed on cargo_ledger_mismatch and took its
-// two-robot swap partner (order 7) with it. Twice in one window.
-//
-// The ledger check is right and the failure is honest — Core genuinely could not
-// identify what the robot was carrying. What produced the state it refused was
-// one unscoped UPDATE.
-//
-// MUTATION: drop the claimed_by predicate from applyArrival's unclaim. The
-// foreign claim is cleared again and the assertion fires — which is the rig's
-// own failure, one layer upstream of where it surfaced.
+// Scar: on the lane-stress rig a dig leg's arrival cleared a demand's claim on
+// the blocker it parked (the unclaim was `WHERE id=$1`); the demand lifted its
+// own bin unclaimed, its set-down never recorded, and the ledger check failed
+// it at final delivery with its swap partner, twice in one window.
+// MUTATION: drop the claimed_by predicate from helpers.PlaceBinTx's unclaim
+// and the assertion fires.
 func TestApplyArrival_DoesNotClearAnotherOrdersClaim(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -391,7 +351,7 @@ func TestApplyArrival_DoesNotClearAnotherOrdersClaim(t *testing.T) {
 	// THE DEMAND owns the bin. THE DIG LEG is putting it down. Two unrelated
 	// orders, which is the whole fixture: a dig parks a blocker, and the bin it
 	// parks is the most reachable one of its style in the group.
-	demand := dispatchedHolder(t, db) // (C1.5: the owner is a committed robot)
+	demand := dispatchedHolder(t, db) // the owner is a committed robot
 	digLeg := testdb.CreateOrder(t, db)
 	testdb.ClaimBinForTest(t, db, bin.ID, demand.ID)
 

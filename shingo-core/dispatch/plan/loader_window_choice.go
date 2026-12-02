@@ -16,7 +16,7 @@ type LoaderWindowsDB interface {
 	CountLiveCarrierRequestsByDeliveryNode(deliveryNode, intent string) (int, error)
 }
 
-// LoaderWindows is a loader replenishment's window choice (B3): the windows to
+// LoaderWindows is a loader replenishment's window choice: the windows to
 // ask at, in target order, and why each window passed over was passed over.
 type LoaderWindows struct {
 	// Chosen is where one carrier each is asked for.
@@ -29,46 +29,20 @@ type LoaderWindows struct {
 	// for the decision record.
 	Targets, Budget int
 	// ReadErrs are the reservation and open-ask reads that failed, by window,
-	// for the caller's debug line. Each such window is held, never chosen.
+	// for the caller's debug line. Each such window is held, not chosen.
 	ReadErrs map[string]error
 }
 
-// LoaderWindows chooses where a loader's replenishment asks, up to want carriers:
-// the loader's delivery targets in order, each gated at decision time by the
-// capacity verdict, by another order's slot reservation, and by whether what
-// this ask asks for (intent: an empty or a full) is already asked for there. It
-// writes nothing (the dispatcher births one order per chosen window).
-//
-// ANOTHER ORDER'S SLOT RESERVATION, which the capacity verdict does not read: a
-// window is one carrier's at a time, so a pull's issue into it would be refused
-// for as long as the holder holds it. The Core asks and the window pulls hold
-// their window from their issue (dispatch.Need.Window), and every plain order
-// holds its window at its acquire (dispatch's holdPosition), so a live ask of
-// either direction is named here first. No pull exists yet, so nobody is exempt
-// (owner 0). A name that resolves to no node passes, the answer the capacity
-// verdict gives it, so the dispatch produces the real error. (main's loader pull
-// window, rebase 4.)
-//
-// THE TARGET LIST IS THE BOUND. DeliveryTargets returns a budget equal to its
-// target count in every shape that exists — spread gives every window and the
-// window count, funnel and dedicated each give one node and 1 — so walking the
-// targets caps the ask at the budget; want stops it early when the loop needs
-// fewer, and the per-window checks remove the ones that cannot take one now.
-//
-// ONE ORDER PER WINDOW, FROM ANY ASKER. The open-ask count, of the ask's own
-// intent, is asked from any origin on purpose: two payloads at one shared-window
-// loader are two episodes that cannot see each other, so an episode-scoped
-// question would let both put a carrier on the same window. For an empty it
-// counts ASKS, not arrivals: a swap's evac leg names a home as its delivery node
-// but never asked for a carrier, and counting it deadlocked SMN_030 for 8h57m on
-// 2026-08-05. For a full the intent is shared with a complex order's parent, so
-// an evac bringing a full does count (see
-// orders.CountLiveCarrierRequestsByDeliveryNode). A live Core ask holds its
-// window's row from its issue, so the reservation arm above names it before this
-// count is asked; the count is for the orders that name the window and hold no
-// row on it yet: an Edge order before its acquire, a complex order's parent.
-// Arrivals are the capacity verdict's in-flight arm. Unreadable fails closed,
-// like every occupancy question.
+// LoaderWindows chooses where a loader's replenishment asks, up to want
+// carriers: the loader's delivery targets in order (loaders.DeliveryTargets
+// returns a budget equal to its target count, so the walk is the bound), each
+// gated now by the capacity verdict, by another order's slot reservation (a
+// window is one carrier's at a time, and the asks and window pulls hold their
+// window from their issue), and by an open ask of the same intent from any
+// origin (orders.CountLiveCarrierRequestsByDeliveryNode). That count is of
+// asks, not arrivals: a swap's evac names a home without asking for a carrier
+// (TestComingVectors_TheWindowReadersAgree's doc has the deadlock). It writes
+// nothing, and an unreadable check holds the window.
 func (p *Planner) LoaderWindows(in loaders.DeliveryTargetsInput, want int, intent string) LoaderWindows {
 	defer observe(p.db, "loader-windows")()
 	targets, budget := loaders.DeliveryTargets(in)
@@ -109,8 +83,9 @@ func (p *Planner) LoaderWindows(in loaders.DeliveryTargetsInput, want int, inten
 }
 
 // windowReserved reports whether another order's slot reservation speaks for the
-// window: one node read and one reservation read, as the window gate has made
-// them since slot reservations were read by every chooser.
+// window: one node read and one reservation read. No pull exists yet, so
+// nobody is exempt (owner 0); a name that resolves to no node passes, as the
+// capacity verdict passes it, so the dispatch produces the real error.
 func (p *Planner) windowReserved(name string) (bool, error) {
 	node, err := p.db.GetNodeByDotName(name)
 	switch {

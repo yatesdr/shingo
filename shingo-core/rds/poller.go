@@ -13,13 +13,10 @@ import (
 
 // PollerEmitter receives state transition events from the poller.
 //
-// EmitBlockCompleted fires once per block transition into FINISHED while
-// the parent order is still mid-flight. This is the per-pickup signal
-// the bin-transit-state design needs — vendor doesn't expose a separate
-// "PICKED_UP" order state, but block-level state IS in the poll snapshot
-// (just unused pre-2026-04). For pickup blocks, the engine handler
-// transitions the corresponding bin onto the synthetic _TRANSIT node so
-// the source slot is freed immediately.
+// EmitBlockCompleted fires once per block, on the poll that first reads it
+// FINISHED (diffBlockStates): the per-pickup signal, as RDS has no picked-up
+// order state. For a pickup block the engine moves the bin to the synthetic
+// _TRANSIT node, freeing its source slot (engine/wiring_block_completed.go).
 type PollerEmitter interface {
 	EmitOrderStatusChanged(orderID int64, rdsOrderID, oldStatus, newStatus, robotID, detail string, orderDetail *OrderDetail)
 	EmitBlockCompleted(orderID int64, rdsOrderID, blockID, location, binTask string, startTime, terminateTime int64)
@@ -49,15 +46,13 @@ type Poller struct {
 
 	mu     lockcheck.Mutex[lockorder.RDSPoller]
 	active map[string]OrderState // rdsOrderID -> last known state
-	// blockStates tracks per-block state per active RDS order so we can
-	// fire EmitBlockCompleted on the FIRST transition into FINISHED for
-	// each block. Map: rdsOrderID -> blockID -> last-seen state. Cleared
-	// alongside `active` when the parent order reaches a terminal state.
+	// blockStates is each active order's last-seen block states (rdsOrderID ->
+	// blockID -> state), so EmitBlockCompleted fires on a block's first
+	// FINISHED. Cleared with `active` when the order goes terminal.
 	blockStates map[string]map[string]OrderState
-	// faultedDeadline tracks RDS orders currently in FAILED state that
-	// are within the grace period. Map: rdsOrderID -> deadline. Orders
-	// past their deadline are escalated to grace-expiry on the next poll
-	// cycle. Cleared on recovery (FAILED->RUNNING) or terminal transition.
+	// faultedDeadline is each FAILED order's grace deadline (rdsOrderID ->
+	// deadline); past it, the next poll emits grace-expiry. Cleared on
+	// recovery or a terminal transition.
 	faultedDeadline map[string]time.Time
 	// awaitingWait holds, per RDS order, the last block a release appended
 	// while leaving the order open (ExpectNextWait). Map: rdsOrderID ->
@@ -75,24 +70,24 @@ type Poller struct {
 	graceDuration   time.Duration
 	stopChan        chan struct{}
 	stopOnce        sync.Once
-	// doneChan closes when run() returns, which is what makes Stop
-	// synchronous. started gates the wait: Stop is documented as safe
-	// before Start, and waiting on a loop that was never launched would
-	// block forever.
+	// doneChan closes when run() returns, which makes Stop synchronous.
+	// started gates the wait: Stop is safe before Start, and waiting on a loop
+	// that never launched would block forever.
 	doneChan chan struct{}
 	started  atomic.Bool
 }
 
-// stopDrainLimit bounds how long Stop waits for an in-flight poll to finish.
-// It is a safety net, not a timeout anyone should hit: a poll is bounded by
-// the HTTP client's own timeout per order, and the interval is seconds. If it
-// IS hit, a poll is wedged and Stop returning is better than hanging forever.
+// stopDrainLimit bounds how long Stop waits for an in-flight poll to finish: a
+// safety net, since each order's read is bounded by the HTTP client's timeout.
+// If it is hit, a poll is wedged, and Stop returning beats hanging forever.
 const stopDrainLimit = 30 * time.Second
 
+// NewPoller returns a poller, not yet started, that reads its tracked orders
+// from client every interval. graceDuration is how long a FAILED order waits
+// before grace-expiry; omitted or zero, it is config's FaultGrace default.
 func NewPoller(client *Client, emitter PollerEmitter, resolver OrderIDResolver, interval time.Duration, graceDuration ...time.Duration) *Poller {
-	// Fallback only — production passes cfg.RDS.FaultGrace. Kept in step
-	// with the config default so a caller that omits it can't silently
-	// drop back to a much shorter window.
+	// The config default (RDSConfig.FaultGrace), so a caller that omits it
+	// cannot drop to a shorter window.
 	gd := 45 * time.Minute
 	if len(graceDuration) > 0 && graceDuration[0] > 0 {
 		gd = graceDuration[0]
@@ -131,11 +126,10 @@ func (p *Poller) Track(rdsOrderID string) {
 // TrackReleased adds an RDS order that Core had already released past a wait
 // and left open, as boot finds one: seeded WAITING, with lastBlockID (the last
 // block RDS holds for it) armed as ExpectNextWait arms it. A plain Track seeds
-// CREATED, so after a restart in the seconds after a release, before the robot
-// moves off, the first WAITING read (still the old wait) would be a transition
-// and Core would stage the order at its next wait early. Seeded this way, a
-// WAITING read counts only once lastBlockID is FINISHED, as on the live path.
-// An order already being polled is left as it is.
+// CREATED, so after a restart before the robot moves off, the first WAITING
+// read (still the old wait) would be a transition and stage the order at its
+// next wait early. An order already being polled is left as it is.
+// PIN: TestPollerRestartAfterRelease
 func (p *Poller) TrackReleased(rdsOrderID, lastBlockID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -165,12 +159,11 @@ func (p *Poller) Untrack(rdsOrderID string) {
 // last block appended.
 //
 // The poller emits only on a state change, and a segment shorter than one poll
-// (or poll errors across it) reads WAITING before and after. Without this, that
-// second WAITING is never reported: Core keeps the order in_transit, the Edge
-// gets no OrderStaged, and no one can release the robot (order 112). With it, a
-// WAITING read counts as a transition once the last appended block is FINISHED
-// — the robot finished the segment and parked. A WAITING read before that
-// block finishes is the old wait, and is still not a transition.
+// (or poll errors across it) reads WAITING before and after; unreported, Core
+// keeps the order in_transit and no one can release the robot. So a WAITING
+// read counts as a transition once the last appended block is FINISHED; one
+// before that is the old wait.
+// PIN: TestPollerReportsNextWaitAfterRelease
 func (p *Poller) ExpectNextWait(rdsOrderID, lastBlockID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -200,30 +193,17 @@ func (p *Poller) reachedNextWait(rdsID string, state OrderState, detail *OrderDe
 }
 
 // reportRobotSwap reports a robot RDS moved an order to without changing the
-// order's state, through RobotChangeEmitter.
+// order's state, through RobotChangeEmitter: a swap is not a state change, and
+// unreported, Core names the old robot until the order's next transition.
+// PIN: TestPollerReportsARobotSwapWithinOneState
 //
-// THE POLLER EMITS ON STATE CHANGES, AND A ROBOT SWAP IS NOT ONE. RDS may move
-// an order to another robot (it marked all 200 of one plant's most recent
-// orders reassignable on 2026-11-14, and had moved none), and until then a
-// swap inside one state reached Core only at the order's next transition:
-// orders.robot_id, Core's board and mission_events named the old robot for the
-// rest of the state. Pinned by TestPollerReportsARobotSwapWithinOneState.
+// It is not a same-state status event: the engine's handleVendorStatusChange
+// reads every status event as a possible transition, and after a Core-side
+// release a WAITING -> WAITING event would stage the order again.
 //
-// NOT AS A SAME-STATE STATUS EVENT. handleVendorStatusChange reads every
-// status event as a possible transition: it maps the vendor state and moves
-// Core's status when the two differ. They differ for a same-state read after
-// a Core-side release (Core in_transit, RDS still WAITING at the old wait),
-// and a WAITING -> WAITING event there would stage the order again. The
-// poller's own WAITING -> WAITING (reachedNextWait) IS a transition, so the
-// handler cannot tell the two apart; the swap goes on its own event, which
-// writes the robot and nothing else.
-//
-// Only a change from a robot already seen for the order. The first robot seen
-// without a transition (the first read after a restart of an order seeded
-// WAITING by TrackReleased) is recorded, not reported: the poller cannot tell
-// it from the robot Core holds. A robot first seen with a transition rides
-// that transition, as it always has. An empty Vehicle is no change: Core
-// keeps the robot it holds when the fleet names none.
+// Only a change from a robot already seen for the order is reported: the
+// first robot read without a transition is recorded, and an empty Vehicle is
+// no change. PIN: TestPollerRecordsTheFirstRobotItReadsWithoutATransition
 func (p *Poller) reportRobotSwap(rdsID string, state OrderState, detail *OrderDetail, resolve func() (int64, bool)) {
 	if detail.Vehicle == "" {
 		return
@@ -275,25 +255,19 @@ func (p *Poller) SetGraceDuration(d time.Duration) {
 	p.graceDuration = d
 }
 
+// Start launches the poll loop.
 func (p *Poller) Start() {
 	p.started.Store(true)
 	go p.run()
 }
 
-// Stop halts polling and WAITS FOR THE LOOP TO EXIT before returning. After it
-// returns, no further poll can begin and none is in flight.
+// Stop halts polling and waits for the loop to exit (up to stopDrainLimit)
+// before returning: after it returns, no poll begins and none is in flight.
+// PIN: TestPollerStop_IsSynchronous
 //
-// SYNCHRONOUS BECAUSE "STOPPED" SHOULD MEAN STOPPED. Asynchronously, Stop only
-// asked: the loop returned at its own pace and a poll already running carried
-// on to completion, so a caller had no way to know when the polling actually
-// ceased. The test that was TestPollerStopHaltsPolling asserted exactly that
-// property against a 30ms wall-clock window, and failed about one run in eight
-// on a loaded box — the test was right and the contract was wrong. It was
-// deleted in `test(rds): retire the wall-clock Stop duplicate`;
-// TestPollerStop_IsSynchronous pins the contract without a clock.
-//
-// Safe to call before Start, and safe to call twice: stopOnce guards the close,
-// and started gates the wait so a loop that never launched is never waited on.
+// Safe to call before Start, and twice: stopOnce guards the close, and started
+// gates the wait so a loop that never launched is not waited on.
+// PIN: TestPollerStop_BeforeStartDoesNotBlock
 func (p *Poller) Stop() {
 	p.stopOnce.Do(func() { close(p.stopChan) })
 	if !p.started.Load() {
@@ -306,8 +280,8 @@ func (p *Poller) Stop() {
 }
 
 func (p *Poller) run() {
-	// Closing this is what lets Stop know the loop is finished. Deferred, so
-	// it happens on every return path including a panic.
+	// Closing this tells Stop the loop is finished; deferred, so every return
+	// path closes it, a panic's included.
 	defer close(p.doneChan)
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
@@ -317,18 +291,10 @@ func (p *Poller) run() {
 		case <-p.stopChan:
 			return
 		case <-ticker.C:
-			// STOP WINS OVER A TICK THAT ARRIVED AT THE SAME MOMENT. A select
-			// with two ready cases picks uniformly at random, so the outer
-			// select alone gives a stopped poller a coin-flip chance of
-			// polling once more on every tick — and it keeps flipping for as
-			// long as ticks keep arriving, so "one last poll" is the expected
-			// case rather than the bound. The wall-clock test that was
-			// TestPollerStopHaltsPolling caught this at roughly one run in
-			// six, reporting two and three polls after Stop, not one.
-			//
-			// Re-checking here stops a NEW poll from starting once Stop has been
-			// asked for. Stop then waits for this loop to return, so between the
-			// two, nothing is polling by the time Stop returns.
+			// Stop wins over a tick that arrived at the same moment: a select
+			// with two ready cases picks at random, so without this re-check a
+			// stopped poller could start another poll on a coin flip, again on
+			// every tick. Stop then waits for the loop to return.
 			select {
 			case <-p.stopChan:
 				return
@@ -400,12 +366,9 @@ func (p *Poller) poll() {
 			return oid, true
 		}
 
-		// Per-block diff: compare each block's current state against the
-		// last seen state for that block. Fire EmitBlockCompleted on the
-		// first transition into FINISHED. We do this BEFORE the order-
-		// state transition check so the per-block events arrive in
-		// causally-correct order (block FINISHED → order moves on) — even
-		// though the underlying RDS state field is sampled at one moment.
+		// Blocks before the order's state, so the events arrive in causal
+		// order (a block finishes, then the order moves on) though RDS
+		// samples both at one moment.
 		p.diffBlockStates(rdsID, detail, resolveOrderID)
 
 		if newState == oldState && !p.reachedNextWait(rdsID, newState, detail) {
@@ -431,8 +394,8 @@ func (p *Poller) poll() {
 			p.vehicles[rdsID] = detail.Vehicle
 		}
 		if newState == StateFailed {
-			// FAILED is no longer terminal per SEER docs. Record grace deadline
-			// and keep polling so the engine can recover or escalate on expiry.
+			// FAILED is not terminal (SEER): record the grace deadline and keep
+			// polling, so the order can recover or escalate on expiry.
 			p.active[rdsID] = newState
 			if _, hasDeadline := p.faultedDeadline[rdsID]; !hasDeadline {
 				p.faultedDeadline[rdsID] = time.Now().Add(p.graceDuration)
@@ -492,18 +455,12 @@ func (p *Poller) checkGraceExpiry() {
 	}
 }
 
-// diffBlockStates compares the per-block states in `detail` against the
-// last-seen states tracked for this RDS order, and fires EmitBlockCompleted
-// for each block that newly transitioned to FINISHED. Updates the tracked
-// per-block map in-place under the poller mutex.
-//
-// Block-level FINISHED events are the per-pickup signal the bin-transit-
-// state design uses: a "load" or "unload" block reaching FINISHED means
-// the robot has physically completed that step. The pickup-block case
-// drives a bin's transition onto the synthetic _TRANSIT node (engine
-// handler — see wiring_block_completed.go). Pre-2026-04 the per-block
-// state was already in the poll snapshot but only marshalled into
-// mission_events JSON — never compared, never surfaced as an event.
+// diffBlockStates compares the block states in detail with the last seen for
+// this order and fires EmitBlockCompleted for each block newly FINISHED,
+// updating the tracked map under the poller mutex. A FINISHED block is the
+// robot having done that step (PollerEmitter says what the engine does).
+// PIN: TestPollerEmitsBlockCompletedOnTransition
+// PIN: TestPollerBlockCompletedFiresOnce
 func (p *Poller) diffBlockStates(rdsID string, detail *OrderDetail, resolveOrderID func() (int64, bool)) {
 	if len(detail.Blocks) == 0 {
 		return
@@ -529,13 +486,10 @@ func (p *Poller) diffBlockStates(rdsID string, detail *OrderDetail, resolveOrder
 			continue
 		}
 		prev[b.BlockID] = b.State
-		// Only fire on the transition INTO FINISHED — once. Subsequent
-		// polls keep `prev[blockID] = FINISHED` so the equality check
-		// above short-circuits.
-		//
-		// startTime/terminateTime ride along from the same snapshot. They are
-		// only meaningful on a FINISHED block (an in-flight one has no
-		// terminate), which is exactly when this fires. 0 = not reported.
+		// Only the transition into FINISHED fires; later polls hold
+		// prev[blockID] = FINISHED and stop at the equality check above.
+		// startTime/terminateTime ride from the same snapshot, meaningful on
+		// a FINISHED block only; 0 = not reported.
 		if b.State == StateFinished && old != StateFinished {
 			newlyFinished = append(newlyFinished, blockTransition{
 				blockID:       b.BlockID,
@@ -556,13 +510,10 @@ func (p *Poller) diffBlockStates(rdsID string, detail *OrderDetail, resolveOrder
 
 	orderID, ok := resolveOrderID()
 	if !ok {
-		// Resolution failed (R4-9). These FINISHED blocks are not recorded
-		// as seen: their previous state goes back, so the next cycle that
-		// resolves the order reports each of them once. Recording them and
-		// dropping the events lost the pickup they carry (the bin's move to
-		// _TRANSIT, BinPickedUp) for good; a resolver that recovers is the
-		// common case, a row truly gone is the rare one, and that one just
-		// keeps failing here.
+		// Unresolved: the blocks' previous states go back, so the next poll
+		// that resolves the order reports each once; dropped, the pickup
+		// they carry is lost for good.
+		// PIN: TestPollerBlockFinishedSurvivesAResolveFailure
 		p.mu.Lock()
 		for _, b := range newlyFinished {
 			if b.prevState == "" {

@@ -10,29 +10,15 @@ import (
 )
 
 // defaults_snapshot.go — the shipped defaults, rendered so a change to one is a
-// DIFF.
-//
-// The same machinery as shingo-edge's config/defaults_snapshot.go, and for the
-// same reason: the defaults are how Core behaves when nobody has said
-// otherwise, there is no file you can open to see them all, and retuning one is
-// a one-character edit that is invisible in review. With the rendering
-// committed, it is a line somebody can question.
-//
-// It is a copy rather than a shared package on purpose. docs/shared-layer-promotion.md
-// promotes code only where Core and Edge disagreeing is a defect that reaches
-// the floor; two renderings of two modules' own defaults can drift apart
-// harmlessly, so each module owns its own.
-//
-// WHAT IT PINS. The SHIPPED CODE DEFAULT — what every installation gets when
-// its yaml says nothing. A plant overriding a value in its own config does not
-// touch this file.
-//
-// The committed rendering is also what the docs' configuration key table is
-// generated from (shared/scripts/docgen): the default column of
-// shingo-core/docs/configuration.md is this file's [FIELDS] section.
-//
-// Regenerate with `make defaults-snapshot`. TestDefaultsSnapshotIsCurrent fails
-// with that command in its message.
+// diff. The defaults are how Core behaves when nobody has said otherwise, and
+// retuning one is a one-character edit invisible in review; committed, the
+// rendering is a line somebody can question. It is the shipped code default,
+// not a plant's override. It copies shingo-edge's config/defaults_snapshot.go
+// rather than share a package: two modules' own defaults can drift apart
+// harmlessly (docs/shared-layer-promotion.md). The [FIELDS] section is the
+// default column of shingo-core/docs/configuration.md's key table
+// (shared/scripts/docgen). Regenerate with `make defaults-snapshot`.
+// PIN: TestDefaultsSnapshotIsCurrent
 
 // DefaultsSnapshotPath is the committed rendering, relative to the module root.
 const DefaultsSnapshotPath = "config/defaults.snapshot.txt"

@@ -5,48 +5,35 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-)
 
-// group_wait_points_post_test.go — the group waiting spots are saved against the
-// GROUP's node id, and nothing else in this suite can say so.
-//
-// ── WHY THIS NEEDS ITS OWN TEST ───────────────────────────────────────────
-//
-// The section renders two kinds of row against ONE endpoint. The per-lane rows
-// post `{node_id: <laneId>, key: lane_gate_point}`; the block's row posts
-// `{node_id: <groupId>, key: group_wait_points}`. Both are well-formed JSON to
-// the same handler, both return 200, and both write a real property.
-//
-// Post the block's list against a lane id and the UI reports success, the field
-// keeps its value on reload — GetNodeProperty finds it, on the wrong node — and
-// ONE aisle is gated by a legacy override while the rest of the block stays
-// ungated with nothing anywhere saying so. That is a config bug that survives a
-// page refresh, which is the kind that gets found on the floor.
-//
-// The drift scans cannot see it: TestNoMalformedDataActionInJS checks the SHAPE
-// of data-action values, and the template scan reads templates/*.html, where
-// none of this lives. Nothing else asserts which id a POST body carries.
-//
-// MUTATION (verified): change the group row's post to use
-// `parseInt(groupRow.dataset.laneId, 10)` or key 'lane_gate_point'. Either fires.
+	"shingo/protocol/testutil"
+)
 
 var (
 	// The block's spots, against the group.
 	groupPostRe = regexp.MustCompile(
 		`node_id:\s*parseInt\(\s*groupRow\.dataset\.groupId\s*,\s*10\s*\)\s*,\s*key:\s*'group_wait_points'`)
-	// The legacy per-lane override, against the lane. Pinned in the same test so
-	// a refactor that unified the two rows onto one id has to fail here rather
+	// The legacy per-lane override, against the lane: held beside the group's,
+	// so a refactor that unified the two rows onto one id fails here rather
 	// than quietly write both properties onto the same node.
 	lanePostRe = regexp.MustCompile(
 		`node_id:\s*parseInt\(\s*row\.dataset\.laneId\s*,\s*10\s*\)\s*,\s*key:\s*'lane_gate_point'`)
 )
 
+// TestGroupWaitPointsPostAgainstTheGroupID pins that the group waiting spots
+// are saved against the GROUP's node id. One endpoint takes two kinds of row:
+// the per-lane rows post `{node_id: <laneId>, key: lane_gate_point}`, the
+// block's row `{node_id: <groupId>, key: group_wait_points}`. Posted against a
+// lane id, the block's list still saves, reads back on reload (on the wrong
+// node) and gates one aisle while the rest of the block stays ungated. Nothing
+// else asserts which id a POST body carries.
+//
+// MUTATION: post the group row with `parseInt(groupRow.dataset.laneId, 10)` or
+// key 'lane_gate_point'. Either fires.
 func TestGroupWaitPointsPostAgainstTheGroupID(t *testing.T) {
 	t.Parallel()
 	body, err := fs.ReadFile(staticFS, "static/pages/nodes-detail.js")
-	if err != nil {
-		t.Fatalf("read nodes-detail.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read nodes-detail.js")
 	js := string(body)
 
 	if !groupPostRe.MatchString(js) {

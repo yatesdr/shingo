@@ -15,13 +15,12 @@ import (
 	"shingocore/store/payloads"
 )
 
-// produce_ingest_stamp_docker_test.go — the declared-full stamp on the produce
-// ingest (strict pack, lane P0). A station's RELEASE FULL on a bin counted
-// below its pack ships the counted number in Quantity and the declaration in
-// DeclaredQty; Core books the count and stamps the declaration in one
-// transaction, with a release_declared_full row naming who declared it, the
-// seat, and the departing order. Every other ingest is today's: the count, and
-// no row. Uses s1bIngestFixture (capacity 100, one bin on SYN-PRESS-S1B).
+// The declared-full stamp on the produce ingest. A station's RELEASE FULL on a
+// bin counted below its pack ships the counted number in Quantity and the
+// declaration in DeclaredQty; Core books the count and stamps the declaration
+// in one transaction, with a release_declared_full row naming who declared it,
+// the seat, and the departing order. Every other ingest books the count and
+// writes no row. Uses s1bIngestFixture (capacity 100, one bin on SYN-PRESS-S1B).
 
 // stampRow is the release_declared_full row for one bin, if any.
 type stampRow struct {
@@ -133,8 +132,8 @@ func TestIngestStamp_NoDeclarationBooksTheCount(t *testing.T) {
 	}
 }
 
-// An older Core: the stamped ingest decoded by today's struct, which has no
-// declaration fields, books the counted number with no error and no stamp.
+// An older Core: the stamped ingest decoded by a struct with no declaration
+// fields books the counted number with no error and no stamp.
 func TestIngestStamp_OlderCoreDecodeBooksTheCount(t *testing.T) {
 	t.Parallel()
 	d, bin, bp := s1bIngestFixture(t)

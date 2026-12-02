@@ -17,12 +17,11 @@ import (
 // empty from it, when the leg sets the empty down on the press's paired node.
 //
 // The strict fence asks whether the ASKER may source from the group
-// (nodes.GroupFencesAsker, keyed on the need's ProcessNode). A complex leg's
-// empty pickup used to build its need with ProcessNode = the leg's next
-// dropoff (plan.Planner.StepNode, and the allocator's re-anchor), which for an
-// index refill is the paired node, not the press. The paired node is not in
-// the group's supports, so the press's own refill was fenced out of the group
-// that exists to feed it. The next dropoff now rides as need.SetDownNode.
+// (nodes.GroupFencesAsker, keyed on the need's ProcessNode), so a complex leg's
+// empty pickup names the press as its ProcessNode and its next dropoff, for an
+// index refill the paired node, rides as need.SetDownNode. The paired node is
+// not in the group's supports: keyed on it, the press's own refill would be
+// fenced out of the group that exists to feed it.
 func TestStrictGroup_ComplexLegToThePairedNodeIsNotFencedForItsSupportedPress(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

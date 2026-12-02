@@ -119,6 +119,69 @@ func contains(xs []string, x string) bool {
 	return false
 }
 
+// A save of several families' pools writes one row per family whose pool it changed, named by
+// the family's code and reading the pool it replaced, and none for a pool it left as it was.
+// The set, in any order.
+func TestSaveKanban_APoolRowPerFamilyItChanged(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	k := testdb.MarkedGroup(t, db, "SKF-K")
+	family := map[string]int64{}
+	for _, code := range []string{"SKF-DELTA", "SKF-ALPHA", "SKF-ECHO", "SKF-CHARLIE", "SKF-BRAVO"} {
+		id, err := db.EnsureCarrierFamily(code)
+		testutil.MustNoErr(t, err, "family "+code)
+		family[code] = id
+	}
+	testutil.MustNoErr(t, db.SaveKanban(store.KanbanChange{NodeID: *k, EnsureRow: true,
+		Pools: map[int64]int{family["SKF-CHARLIE"]: 3, family["SKF-ECHO"]: 4}}, "stephen"), "first save")
+	testutil.MustNoErr(t, db.SaveKanban(store.KanbanChange{NodeID: *k, Pools: map[int64]int{
+		family["SKF-ECHO"]: 4, family["SKF-CHARLIE"]: 5, family["SKF-DELTA"]: 2, family["SKF-ALPHA"]: 6, family["SKF-BRAVO"]: 0,
+	}}, "ann"), "second save")
+	want := []string{
+		"kanban:pool:SKF-ALPHA >6@ann",
+		"kanban:pool:SKF-BRAVO >0@ann",
+		"kanban:pool:SKF-CHARLIE 3>5@ann",
+		"kanban:pool:SKF-CHARLIE >3@stephen",
+		"kanban:pool:SKF-DELTA >2@ann",
+		"kanban:pool:SKF-ECHO >4@stephen",
+	}
+	sort.Strings(want)
+	if got := kanbanAudit(t, db, *k); !reflect.DeepEqual(got, want) {
+		t.Errorf("the two saves' pool rows:\n got %v\nwant %v", got, want)
+	}
+}
+
+// One save's pool rows are written in the families' code order, whatever order the change's
+// map gives them: the code is the name each row carries, and the order the kanban's card lists
+// its families in (store.kanbanMinimumsSQL, ORDER BY f.code). The families are made out of
+// their codes' order, so their ids are not that order either: an id is a surrogate no plant
+// reads, and two plants holding the same families number them differently.
+func TestSaveKanban_PoolRowsComeInFamilyCodeOrder(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	k := testdb.MarkedGroup(t, db, "SKO-K")
+	family := map[string]int64{}
+	for _, code := range []string{"SKO-DELTA", "SKO-ALPHA", "SKO-ECHO", "SKO-CHARLIE", "SKO-BRAVO"} {
+		id, err := db.EnsureCarrierFamily(code)
+		testutil.MustNoErr(t, err, "family "+code)
+		family[code] = id
+	}
+	testutil.MustNoErr(t, db.SaveKanban(store.KanbanChange{NodeID: *k, EnsureRow: true, Pools: map[int64]int{
+		family["SKO-CHARLIE"]: 3, family["SKO-ALPHA"]: 1, family["SKO-ECHO"]: 5, family["SKO-BRAVO"]: 2, family["SKO-DELTA"]: 4,
+	}}, "stephen"), "the save")
+	rows, err := db.ListEntityAudit("node", *k)
+	testutil.MustNoErr(t, err, "audit")
+	got := []string{}
+	for i := len(rows) - 1; i >= 0; i-- { // newest first: read back to the order written
+		got = append(got, fmt.Sprintf("%s %s>%s", rows[i].Action, rows[i].OldValue, rows[i].NewValue))
+	}
+	want := []string{"kanban:pool:SKO-ALPHA >1", "kanban:pool:SKO-BRAVO >2", "kanban:pool:SKO-CHARLIE >3",
+		"kanban:pool:SKO-DELTA >4", "kanban:pool:SKO-ECHO >5"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the save's pool rows, in the order written:\n got %v\nwant %v: write them in the families' code order (kanbanSave.applyPools)", got, want)
+	}
+}
+
 // A plain group stays plain: its overflow is a property with the property's audit row. Its first
 // row ends the property, with an audit row: a kanban has no overflow.
 func TestSaveKanban_APlainGroupAndItsFirstRow(t *testing.T) {

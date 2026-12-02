@@ -10,14 +10,11 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// c2b_hand_pins_docker_test.go — C2b A.1: a dig leg is born holding nothing.
-//
-// Under v4 §2.6 (SYNTH Fork 1) a leg is born `pending` holding nothing and takes
-// its bin in its own hand, at its handover (store.ClaimCompoundLegBinTx through
-// acquireHand). Before C2b, store.CreateCompoundChildren claimed each leg's bin
-// and wrote its confirmed ledger row at birth, so a leg waiting its turn behind
-// the first held its blocker hard for the whole excavation. The blockers stay the
-// dig's because the parent holds the lane: the finders and the bin acquire keep
+// TestC2bPin_ADigLegIsBornHoldingNothing: a dig leg is born `pending` holding
+// nothing and takes its bin in its own hand at its handover
+// (store.ClaimCompoundLegBinTx through acquireHand), so a leg waiting its turn
+// holds no blocker hard for the whole excavation. The blockers stay the dig's
+// because the parent holds the lane: the finders and the bin acquire keep
 // everyone but the compound out of a lane a dig holds.
 func TestC2bPin_ADigLegIsBornHoldingNothing(t *testing.T) {
 	t.Parallel()
@@ -63,8 +60,8 @@ func TestC2bPin_ADigLegIsBornHoldingNothing(t *testing.T) {
 	if len(held) != 0 {
 		t.Fatalf("a dig leg waits holding: %v", held)
 	}
-	// AND THE SENT LEG HOLDS WHAT IT CARRIES: its hand took the bin claim and the
-	// confirmed row at its handover.
+	// And the sent leg holds what it carries: its hand took the bin claim and
+	// the confirmed row at its handover.
 	for _, leg := range legs {
 		if leg.VendorOrderID == "" || testdb.OnlyCart(t, leg) == nil {
 			continue

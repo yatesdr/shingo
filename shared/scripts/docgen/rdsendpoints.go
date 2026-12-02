@@ -1,23 +1,11 @@
 package main
 
-// rdsendpoints.go — the endpoint index at the top of docs/rds-api-reference.md:
-// every Seer RDS path the shingo-core/rds client calls, the client func that
-// calls it, and whether the fleet adapter (shingo-core/fleet/seerrds) reaches
-// that func.
-//
-// THE ENDPOINTS are the path literals in shingo-core/rds's non-test funcs: a
-// string starting "/<name>" in a func body is the endpoint that func calls,
-// and the func's GET or POST is which of the client's helpers it calls
-// (get/getRaw, post/postRaw, or an http.Client's Post).
-//
-// "USED BY THE ADAPTER" is reachability by name. The seeds are every rds
-// func the adapter's non-test files name — rds.X, or a method called on its
-// client or poller field (a.client.X, a.poller.X, client.X); from each, every
-// rds func its body calls is reached too, so an endpoint the adapter gets to
-// only through the poller, or through one wrapper calling another, is marked.
-// Matching is by func name within the rds package, not by type, which can
-// over-mark a func that shares a name with a reached one; it cannot
-// under-mark one.
+// rdsendpoints.go: the endpoint index of docs/rds-api-reference.md, every Seer
+// RDS path the shingo-core/rds client calls (a "/<name>" literal in a non-test
+// func body, its GET or POST by the helper it calls), the func, and whether the
+// fleet adapter (shingo-core/fleet/seerrds) reaches it: from every rds func the
+// adapter's non-test files name, through every rds func each calls, matched by
+// name. That can over-mark a func that shares a reached name, never under-mark.
 
 import (
 	"fmt"

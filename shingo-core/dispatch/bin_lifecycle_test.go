@@ -19,13 +19,13 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestEvacBindsResidentOffStyleBin pins the SPR ALN_006 fix: an evac/removal
-// pickup binds whatever bin is resident at its line node, even when that bin's
-// payload differs from the order's (active-style) tag. Before the fix the reserve
-// filtered the removal by order.PayloadCode, so a stale off-style leftover bin
-// never matched — the evac wedged in `sourcing` forever holding zero reservations.
-// The bin's recorded payload is left untouched: accounting is by the bin's real
-// payload, never rewritten to the order's tag.
+// TestEvacBindsResidentOffStyleBin pins that an evac/removal pickup binds whatever
+// bin is resident at its line node, even when that bin's payload differs from the
+// order's (active-style) tag, and leaves the bin's recorded payload untouched:
+// accounting is by the bin's real payload.
+//
+// Scar: at Springfield a reserve filtered the removal by order.PayloadCode, so a
+// stale off-style leftover bin never matched and the evac wedged holding nothing.
 func TestEvacBindsResidentOffStyleBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -209,18 +209,12 @@ func TestPartialConsumption_SyncsUOP(t *testing.T) {
 	}
 }
 
-// TestConcurrentRetrieveEmpty_BothClaimed_NoOverlap verifies that when two
-// retrieve_empty orders race for two available bins, each order claims a
-// different bin with no double-claims. This tests concurrent claim distribution
-// rather than the ghost-bin TOCTOU (which ClearAndClaim's atomic SQL prevents).
-//
-// The Find→Claim pair is intentionally non-atomic, so two goroutines can Find
-// the SAME bin before either Claims. Production tolerates that via
-// claimFirstAvailable, which retries the remaining candidates when a claim
-// loses the claimed_by guard; this test models the same retry so the outcome
-// is deterministic (the loser re-Finds — the winner's bin is now claimed and
-// skipped — and takes the other empty). Without the retry the test was flaky
-// under -race, asserting 2 claims but occasionally getting 1 on a collision.
+// TestConcurrentRetrieveEmpty_BothClaimed_NoOverlap pins that two retrieve_empty
+// orders racing for two bins each claim a different one: claim distribution, not
+// the ghost-bin TOCTOU (ClearAndClaim's atomic SQL prevents that). The Find→Claim
+// pair is non-atomic, so two goroutines can Find the same bin; the test retries
+// the remaining candidates when a claim loses the claimed_by guard (the loser
+// re-Finds and takes the other empty), so the outcome is deterministic under -race.
 func TestConcurrentRetrieveEmpty_BothClaimed_NoOverlap(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -241,8 +235,8 @@ func TestConcurrentRetrieveEmpty_BothClaimed_NoOverlap(t *testing.T) {
 	bin2 := &bins.Bin{BinTypeID: bt.ID, Label: "RACE-BIN-2", NodeID: &storageNode.ID, Status: "available"}
 	db.CreateBin(bin2)
 
-	// Create two orders that will race to claim. A claim is taken inside the
-	// hand, so each rests `pending` with its ask open (C1.5).
+	// Two orders that race to claim. A claim is taken inside the hand,
+	// so each rests `pending` with its ask open.
 	order1 := &orders.Order{EdgeUUID: "race-1", StationUID: "test", OrderType: protocol.OrderTypeRetrieveEmpty, Status: protocol.StatusPending, Quantity: 1, DeliveryNode: "LINE1-IN"}
 	testutil.MustNoErr(t, db.CreateOrder(order1), "create order1")
 	testdb.SeedAsk(t, db, order1.ID, protocol.StatusPending, "sg-race-1")
@@ -322,93 +316,12 @@ func TestConcurrentRetrieveEmpty_BothClaimed_NoOverlap(t *testing.T) {
 	}
 }
 
-// TestComplexOrder_RemainingUOP_ProcessNodeOnly verifies that in a complex
-// order with multiple pickups, only the pickup at the process node gets
-// remainingUOP applied. Other pickups (storage, staging) get plain claims.
+// ── HandleOrderRelease + RemainingUOP ───────────────────────────────────────
 //
-// SKIPPED: Phase 4b of bin-transit-state moved bin claiming off the
-// synchronous HandleComplexOrderRequest path into the scanner-driven
-// DispatchPreparedComplex path. The protocol.ComplexOrderRequest's
-// RemainingUOP is consumed by HandleOrderRelease at operator-release
-// time, not at intake — Edge's CreateComplexOrder doesn't thread it
-// through at submit. Re-enable when RemainingUOP-at-intake gets
-// persisted on the order row (the queued-then-replayed path needs to
-// recover it from somewhere across the queue boundary).
-func TestComplexOrder_RemainingUOP_ProcessNodeOnly(t *testing.T) {
-	t.Parallel()
-	t.Skip("Phase 4b: RemainingUOP-at-intake deferred until persisted on order row")
-	db := testDB(t)
-	_, _, bp := testdb.SetupTestData(t, db)
-
-	processNode := &nodes.Node{Name: "COMPLEX-LINE1", Enabled: true}
-	db.CreateNode(processNode)
-	stagingNode := &nodes.Node{Name: "COMPLEX-STAGING", Enabled: true}
-	db.CreateNode(stagingNode)
-
-	// Bin at process node (outgoing, depleted bin)
-	binProcess := &bins.Bin{BinTypeID: 1, Label: "BIN-CP-1", NodeID: &processNode.ID, Status: "staged"}
-	db.CreateBin(binProcess)
-	db.SetBinManifest(binProcess.ID, `{"items":[]}`, bp.Code, 100)
-	db.ConfirmBinManifest(binProcess.ID, "")
-
-	// Bin at staging node (incoming, should NOT have manifest changed)
-	binStaging := &bins.Bin{BinTypeID: 1, Label: "BIN-CP-2", NodeID: &stagingNode.ID, Status: "staged"}
-	db.CreateBin(binStaging)
-	db.SetBinManifest(binStaging.ID, `{"items":[{"catid":"NEW","qty":200}]}`, bp.Code, 200)
-	db.ConfirmBinManifest(binStaging.ID, "")
-
-	backend := testdb.NewTrackingBackend()
-	d, _ := newTestDispatcher(t, db, backend)
-
-	zero := 0
-	env := testEnvelope()
-	submitComplexAndDispatch(t, d, db, env, &protocol.ComplexOrderRequest{
-		OrderUUID:   "uuid-complex-pn",
-		PayloadCode: bp.Code,
-		Quantity:    1,
-		Steps: []protocol.ComplexOrderStep{
-			{Action: "pickup", Node: processNode.Name},   // outgoing depleted bin
-			{Action: "dropoff", Node: "COMPLEX-STAGING"}, // park old nearby
-			{Action: "pickup", Node: stagingNode.Name},   // grab new from staging
-			{Action: "dropoff", Node: processNode.Name},  // deliver new to line
-		},
-		RemainingUOP: &zero,
-	})
-
-	// Process node bin: should have manifest CLEARED (remainingUOP=0 applied)
-	gotProcess, _ := db.GetBin(binProcess.ID)
-	if gotProcess.PayloadCode != "" {
-		t.Errorf("process bin PayloadCode = %q, want empty (cleared)", gotProcess.PayloadCode)
-	}
-	if gotProcess.ClaimedBy == nil {
-		t.Error("process bin should be claimed")
-	}
-
-	// Staging node bin: should have manifest PRESERVED (plain claim, no remainingUOP)
-	gotStaging, _ := db.GetBin(binStaging.ID)
-	if gotStaging.PayloadCode != bp.Code {
-		t.Errorf("staging bin PayloadCode = %q, want %q (preserved)", gotStaging.PayloadCode, bp.Code)
-	}
-	if gotStaging.UOPRemaining != 200 {
-		t.Errorf("staging bin UOPRemaining = %d, want 200 (preserved)", gotStaging.UOPRemaining)
-	}
-	if gotStaging.ClaimedBy == nil {
-		t.Error("staging bin should be claimed")
-	}
-}
-
-// ──────────────────────────────────────────────────────────────────────────
-// HandleOrderRelease + RemainingUOP integration tests.
-//
-// These tests stage a complex order with a wait step (so it lands in
-// StatusStaged with the line bin claimed by ApplyComplexPlan), then call
-// HandleOrderRelease with various RemainingUOP values to assert the
-// late-binding manifest sync runs correctly before the fleet release.
-//
-// Maps to BinManifestService.SyncOrClearForReleased's three branches plus
-// the "wrong owner" failure surface (operator clicks release on an order
-// whose bin has been reassigned to someone else).
-// ──────────────────────────────────────────────────────────────────────────
+// These stage a complex order with a wait step (StatusStaged, the line bin
+// claimed by ApplyComplexPlan), then call HandleOrderRelease with various
+// RemainingUOP values: BinManifestService.SyncOrClearForReleased's three branches
+// plus the wrong-owner failure (a release on an order whose bin was reassigned).
 
 // stageComplexOrderWithLineBin sets up a complex order whose first non-wait
 // pickup is at the line node, dispatches it through HandleComplexOrderRequest
@@ -446,24 +359,17 @@ func stageComplexOrderWithLineBin(t *testing.T, db *store.DB, d *Dispatcher, lin
 		// nil at creation — release path is what we're testing.
 	})
 
-	// Phase 4b of bin-transit-state: HandleComplexOrderRequest now
-	// creates the order in `queued` and lets the fulfillment scanner
-	// drive the bin claim via DispatchPreparedComplex. The
-	// dispatcher-only test harness has no scanner (newTestDispatcher
-	// doesn't wire an engine bus), so we call DispatchPreparedComplex
-	// directly to mirror what the scanner would do in production.
+	// HandleComplexOrderRequest creates the order `queued` and the scanner
+	// drives the claim through DispatchPreparedComplex; this harness has no
+	// scanner, so the test calls DispatchPreparedComplex as the scanner would.
 	order, err := db.GetOrderByUUID(orderUUID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	// IsAcquiring, for the same reason submitComplexAndDispatch uses it: this is
 	// standing in for the scanner, and the scanner gates on the set, not a rung.
 	if protocol.IsAcquiring(order.Status) {
 		testutil.MustNoErr(t, d.DispatchPreparedComplex(order), "dispatch prepared complex")
 		order, err = db.GetOrderByUUID(orderUUID)
-		if err != nil {
-			t.Fatalf("re-get order after dispatch: %v", err)
-		}
+		testutil.MustNoErr(t, err, "re-get order after dispatch")
 	}
 	if testdb.OnlyCart(t, order) == nil {
 		t.Fatalf("expected order.BinID to be set by ApplyComplexPlan; got nil")
@@ -472,8 +378,9 @@ func stageComplexOrderWithLineBin(t *testing.T, db *store.DB, d *Dispatcher, lin
 		t.Fatalf("expected order to claim bin %d, got %d", bin.ID, *testdb.OnlyCart(t, order))
 	}
 
-	// Force StatusStaged so HandleOrderRelease accepts the release.
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, string(StatusStaged), "test: simulate robot waiting"), "set order staged")
+	// Staged as the fleet's WAITING stages it (the lifecycle's MarkStaged), so
+	// HandleOrderRelease accepts the release.
+	testutil.MustNoErr(t, d.lifecycle.MarkStaged(order, "fleet", protocol.OrderUpdate{}), "stage the order")
 	order, _ = db.GetOrderByUUID(orderUUID)
 	return order, bin
 }
@@ -629,7 +536,7 @@ func TestHandleOrderRelease_ACountLandsOnlyOnTheCartAtTheLine(t *testing.T) {
 			}
 			// The fleet set the full down on staging before the wait.
 			testutil.MustNoErr(t, db.MoveBinClearingStaging(full.ID, at["G-STG"].ID, true), "the full to staging")
-			testutil.MustNoErr(t, db.UpdateOrderStatus(o.ID, string(StatusStaged), "test: at its wait"), "staged")
+			testutil.MustNoErr(t, d.lifecycle.MarkStaged(o, "fleet", protocol.OrderUpdate{}), "at its wait")
 			zero := 0
 			d.HandleOrderRelease(testEnvelope(), &protocol.OrderRelease{OrderUUID: "g-count", RemainingUOP: &zero})
 
@@ -648,19 +555,14 @@ func TestHandleOrderRelease_ACountLandsOnlyOnTheCartAtTheLine(t *testing.T) {
 	}
 }
 
-// TestHandleOrderRelease_BinIDNilFallbackClearsManifest verifies the
-// source-node fallback path. Setup: an order with order.BinID=nil but a
-// bin sitting at order.SourceNode (the line). This is the production
-// failure mode for two-robot Order B observed on ALN_002 plant test
-// 2026-04-23 — ApplyComplexPlan didn't populate BinID, but the bin is
-// physically at the line and the operator's release wants its manifest
-// cleared. Without the fallback, HandleOrderRelease silently skipped the
-// sync and the bin landed at OutboundDestination still tagged.
+// TestHandleOrderRelease_BinIDNilFallbackClearsManifest pins the source-node
+// fallback: with order.BinID nil and a bin at order.SourceNode (the line),
+// HandleOrderRelease looks the bin up there and calls
+// SyncOrClearForReleasedNoOwner (no claim guard, since the bin is not this
+// order's claim), and the manifest clears.
 //
-// With the fallback: HandleOrderRelease detects BinID==nil, looks up the
-// bin at order.SourceNode, calls SyncOrClearForReleasedNoOwner (which
-// drops the claim guard since the fallback bin isn't claimed by this
-// order), and the manifest clears.
+// Scar: a two-robot leg's BinID was never populated, so a release skipped the
+// sync and the bin landed at its outbound destination still tagged.
 func TestHandleOrderRelease_BinIDNilFallbackClearsManifest(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -688,9 +590,7 @@ func TestHandleOrderRelease_BinIDNilFallbackClearsManifest(t *testing.T) {
 		StepsJSON:    `[{"action":"wait","node":"` + lineNode.Name + `"},{"action":"pickup","node":"` + lineNode.Name + `"},{"action":"dropoff","node":"OUTBOUND-DEST"}]`,
 		// BinID intentionally nil
 	}
-	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
-	// Force StatusStaged (CreateOrder may default to pending).
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, string(StatusStaged), "test: fallback scenario"), "set order staged")
+	testutil.MustNoErr(t, db.CreateOrder(order), "create order") // born staged: CreateOrder writes the status given
 
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 
@@ -715,19 +615,12 @@ func TestHandleOrderRelease_BinIDNilFallbackClearsManifest(t *testing.T) {
 	}
 }
 
-// TestDispatchPreparedComplex_QueuesOnFullConcreteStorageDropoff pins the #1
-// fix (regression 2b05dce): a complex changeover drop/evac whose final
-// dropoff is a FULL concrete storage slot must queue, not dispatch into the
-// occupied slot. The scanner dropped the capacity gate for every complex
-// order to unstick two-robot supply legs; the gate is restored here, scoped
-// to concrete STORAGE dropoffs — a child of a LANE or NGRP, which is what the
-// fixture below builds.
-//
-// NOT STAGING, though this comment said "storage/staging" for as long as the
-// gate existed. A staging node is a station with no parent and never passed
-// the storage rule (storageDropoffOf) at all; it is covered by declaration instead
-// (ExclusiveSlot), and TestDeclaredStagingOccupiedByABinQueues is its
-// counterpart to this test.
+// TestDispatchPreparedComplex_QueuesOnFullConcreteStorageDropoff pins that a
+// complex changeover drop/evac whose final dropoff is a full concrete storage slot
+// (a child of a LANE or NGRP, as the fixture builds) queues rather than
+// dispatching into the occupied slot. A staging node is a station with no parent,
+// outside the storage rule (storageDropoffOf): it is covered by declaration
+// (ExclusiveSlot), and TestDeclaredStagingOccupiedByABinQueues is its counterpart.
 func TestDispatchPreparedComplex_QueuesOnFullConcreteStorageDropoff(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -735,9 +628,7 @@ func TestDispatchPreparedComplex_QueuesOnFullConcreteStorageDropoff(t *testing.T
 
 	// Concrete storage slot under an NGRP, occupied → CheckDropoffCapacity blocks.
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("NGRP node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NGRP node type")
 	grp := &nodes.Node{Name: "DROP-NGRP", Enabled: true, IsSynthetic: true, NodeTypeID: &grpType.ID}
 	testutil.MustNoErr(t, db.CreateNode(grp), "create NGRP")
 	slot := &nodes.Node{Name: "DROP-NGRP-S1", Enabled: true, ParentID: &grp.ID}
@@ -760,7 +651,7 @@ func TestDispatchPreparedComplex_QueuesOnFullConcreteStorageDropoff(t *testing.T
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 	// Born `queued` (the birth row is exempt from the cause sweep); a second
-	// cause-less `→ queued` row is a write the ladder refuses (C1).
+	// cause-less `→ queued` row is a write the ladder refuses.
 	order, _ = db.GetOrder(order.ID)
 
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
@@ -781,13 +672,11 @@ func TestDispatchPreparedComplex_QueuesOnFullConcreteStorageDropoff(t *testing.T
 	}
 }
 
-// TestStorageDropoff_RoleGate pins the role classifier that scopes
-// the #1 capacity gate. The two-robot guard is the line-node case: a LINE /
-// production dropoff must classify false so a supply leg is NOT capacity-
-// gated (a sibling evac clears the line; Core can't model that), which is the
-// deadlock 2b05dce removed. NGRP roots classify false too — they're handled
-// by step re-resolution before the gate. A standalone STOR node is storage
-// for the complex family as for the plain path (one rule since 2026-10-25).
+// TestStorageDropoff_RoleGate pins the role classifier that scopes the storage
+// capacity gate. A LINE / production dropoff classifies false so a supply leg is
+// not capacity-gated (a sibling evac clears the line, which Core cannot model);
+// NGRP roots classify false (step re-resolution handles them first); a standalone
+// STOR node is storage for the complex family as for the plain path.
 func TestStorageDropoff_RoleGate(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -795,9 +684,7 @@ func TestStorageDropoff_RoleGate(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("NGRP node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NGRP node type")
 	grp := &nodes.Node{Name: "CLS-NGRP", Enabled: true, IsSynthetic: true, NodeTypeID: &grpType.ID}
 	testutil.MustNoErr(t, db.CreateNode(grp), "create NGRP")
 	slot := &nodes.Node{Name: "CLS-NGRP-S1", Enabled: true, ParentID: &grp.ID}
@@ -822,18 +709,11 @@ func TestStorageDropoff_RoleGate(t *testing.T) {
 	}
 }
 
-// TestHandleOrderRelease_BinIDNilFallbackPrefersClaim is the Phase 3
-// regression test for the bin-transit-state project. The fallback now
-// prefers a claim-based lookup (claimed_by = order.ID) over the node-
-// based one — critical because under transit semantics a claimed bin's
-// node_id is _TRANSIT, not the original source node, so the old node-
-// only fallback would silently miss the bin and the operator's release
-// would fail to clear/sync the manifest.
-//
-// Setup: order has BinID=nil (so we go through the fallback), but a
-// bin IS claimed by this order, sitting at a node OTHER than
-// sourceNode (mimicking transit). The fallback must find it via claim,
-// not via node lookup.
+// TestHandleOrderRelease_BinIDNilFallbackPrefersClaim pins that the fallback
+// prefers a claim-based lookup (claimed_by = order.ID) over the node-based one: a
+// claimed bin in transit sits at _TRANSIT, not the source node, so a node-only
+// fallback misses it. The order has BinID nil and a bin it claims at a node other
+// than its source node, which the fallback must find by claim.
 func TestHandleOrderRelease_BinIDNilFallbackPrefersClaim(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -867,8 +747,7 @@ func TestHandleOrderRelease_BinIDNilFallbackPrefersClaim(t *testing.T) {
 		StepsJSON:    `[{"action":"wait","node":"` + lineNode.Name + `"},{"action":"pickup","node":"` + lineNode.Name + `"},{"action":"dropoff","node":"OUTBOUND-DEST"}]`,
 		// BinID intentionally nil — fallback path will fire.
 	}
-	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, string(StatusStaged), "test: claim-first fallback"), "set order staged")
+	testutil.MustNoErr(t, db.CreateOrder(order), "create order") // born staged: CreateOrder writes the status given
 	// Set the claim AFTER the order exists so claimed_by points at a real ID.
 	if _, err := db.Exec(`UPDATE bins SET claimed_by=$1 WHERE id=$2`, order.ID, bin.ID); err != nil {
 		t.Fatalf("set claimed_by: %v", err)
@@ -914,8 +793,7 @@ func TestHandleOrderRelease_BinIDNilFallbackSyncsPartial(t *testing.T) {
 		PayloadCode:  bp.Code,
 		StepsJSON:    `[{"action":"wait","node":"` + lineNode.Name + `"},{"action":"pickup","node":"` + lineNode.Name + `"},{"action":"dropoff","node":"OUTBOUND-DEST"}]`,
 	}
-	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, string(StatusStaged), "test: fallback partial scenario"), "set order staged")
+	testutil.MustNoErr(t, db.CreateOrder(order), "create order") // born staged: CreateOrder writes the status given
 
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 
@@ -937,20 +815,14 @@ func TestHandleOrderRelease_BinIDNilFallbackSyncsPartial(t *testing.T) {
 	// fails on current code and passes once #15 lands.
 }
 
-// TestHandleOrderRelease_InTransitWithNoMoreSegmentsIsNoOp guards the
-// regression observed at Springfield 2026-04-30 (ALN_002 toast: "order must
-// be staged to release, got in_transit"). Edge's two-robot consolidated
-// release (ReleaseStagedOrders, post-2026-04-27) fans out to both legs of
-// a swap unconditionally; Order A is routinely already in_transit by the
-// time the operator clicks. Core must accept the duplicate and return a
-// no-op success rather than rejecting with an "invalid_state" error that
-// surfaces in the HMI and forces the operator to fail one of the orders.
+// TestHandleOrderRelease_InTransitWithNoMoreSegmentsIsNoOp pins that a release of
+// an in_transit order whose only wait was consumed is a no-op success: the Edge's
+// two-robot consolidated release (ReleaseStagedOrders) fans out to both legs of a
+// swap, and one is routinely in_transit when the operator clicks. No error reply,
+// no fleet block append (splitSegment returns nil past the final wait).
 //
-// Setup: a single-wait complex order forced into StatusInTransit with
-// WaitIndex=1 (i.e. the only wait was already consumed during a prior
-// release). Release fires; we expect no error reply enqueued and no
-// fleet-side block append (splitSegment returns nil for WaitIndex past
-// the final wait).
+// Scar: at Springfield the duplicate was rejected as invalid_state, surfaced on the
+// HMI as "order must be staged to release", and forced the operator to fail one.
 func TestHandleOrderRelease_InTransitWithNoMoreSegmentsIsNoOp(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -960,8 +832,9 @@ func TestHandleOrderRelease_InTransitWithNoMoreSegmentsIsNoOp(t *testing.T) {
 	order, _ := stageComplexOrderWithLineBin(t, db, d, lineNode, bp, "uuid-in-transit-noop", "BIN-IN-TRANSIT-NOOP")
 
 	// Simulate the prior release having already happened: order.Status is
-	// in_transit and WaitIndex has advanced past the only wait.
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, string(StatusInTransit), "test: prior release consumed the wait"), "force in_transit")
+	// in_transit (the lifecycle's Release) and WaitIndex has advanced past the
+	// only wait.
+	testutil.MustNoErr(t, d.lifecycle.Release(order, "test"), "the prior release")
 	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(order.ID, 1), "advance wait_index")
 
 	d.HandleOrderRelease(testEnvelope(), &protocol.OrderRelease{
@@ -970,9 +843,7 @@ func TestHandleOrderRelease_InTransitWithNoMoreSegmentsIsNoOp(t *testing.T) {
 	})
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	for _, m := range msgs {
 		if m.MsgType == string(protocol.TypeOrderError) {
 			t.Errorf("unexpected error reply enqueued: %s", string(m.Payload))
@@ -989,15 +860,11 @@ func TestHandleOrderRelease_InTransitWithNoMoreSegmentsIsNoOp(t *testing.T) {
 	}
 }
 
-// TestHandleOrderRelease_FaultedLegIsNoOp pins the A1 fix for the ALN_003
-// release divergence (Springfield 2026-06-12). Edge's two-robot consolidated
-// release fans out to both legs; when the delivery leg has bumper-faulted
-// (SEER FAILED → Core's non-terminal `faulted`), Core must NOT reply with an
-// `invalid_state` error: Edge converts any non-`manifest_sync_failed` order-error
-// into a terminal StatusFailed, killing the Edge mirror while Core's own order
-// stays alive and recovers — the exact divergence observed. Symmetric to the
-// in_transit no-op above: no error reply enqueued, status untouched, nothing
-// dispatched.
+// TestHandleOrderRelease_FaultedLegIsNoOp pins that a release fanned out to a
+// bumper-faulted delivery leg (SEER FAILED → Core's non-terminal `faulted`) gets
+// no invalid_state reply: the Edge turns any order error but manifest_sync_failed
+// into a terminal StatusFailed, killing its mirror while Core's order recovers. No
+// error reply, status untouched, nothing dispatched.
 func TestHandleOrderRelease_FaultedLegIsNoOp(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1007,8 +874,9 @@ func TestHandleOrderRelease_FaultedLegIsNoOp(t *testing.T) {
 	order, _ := stageComplexOrderWithLineBin(t, db, d, lineNode, bp, "uuid-faulted-noop", "BIN-FAULTED-NOOP")
 
 	// Simulate the delivery robot bumper-faulting mid-drop: SEER FAILED → Core
-	// `faulted` (recoverable), as rds/poller maps it.
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, string(StatusFaulted), "test: robot bumper-faulted mid-drop"), "force faulted")
+	// `faulted` (recoverable), as rds/poller maps it, through the lifecycle's
+	// MarkFaulted as the vendor-status arm calls it.
+	testutil.MustNoErr(t, d.lifecycle.MarkFaulted(order, "", protocol.TermRef{}, "robot bumper-faulted mid-drop", protocol.OrderUpdate{}), "fault the order")
 	before, _ := db.GetOrder(order.ID)
 
 	d.HandleOrderRelease(testEnvelope(), &protocol.OrderRelease{
@@ -1016,9 +884,7 @@ func TestHandleOrderRelease_FaultedLegIsNoOp(t *testing.T) {
 	})
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	for _, m := range msgs {
 		if m.MsgType == string(protocol.TypeOrderError) {
 			t.Errorf("faulted leg must not enqueue an order-error (Edge would terminally fail the mirror): %s", string(m.Payload))
@@ -1035,13 +901,11 @@ func TestHandleOrderRelease_FaultedLegIsNoOp(t *testing.T) {
 	}
 }
 
-// TestHandleOrderRelease_InTransitPastAStationWaitIsANoOp: an in_transit
-// order whose first (station) wait was already released, with a wait still
-// ahead, is driving to that wait. A release now is a repeat of the one that
-// sent it, and appending the segment after the wait ahead would carry the robot
-// through a wait nobody has released (N-a). It is a no-op: nothing appended,
-// WaitIndex unchanged, no error reply. This test used to pin the opposite (the
-// next segment dispatched), which was the defect.
+// TestHandleOrderRelease_InTransitPastAStationWaitIsANoOp pins that an in_transit
+// order whose first (station) wait was released, with a wait still ahead, takes a
+// release as a repeat of the one that sent it: appending the segment after the
+// wait ahead would carry the robot through a wait nobody released. Nothing
+// appended, WaitIndex unchanged, no error reply.
 func TestHandleOrderRelease_InTransitPastAStationWaitIsANoOp(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1069,7 +933,6 @@ func TestHandleOrderRelease_InTransitPastAStationWaitIsANoOp(t *testing.T) {
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(order.ID, "vendor-multi-wait", "DISPATCHED", ""), "set vendor")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, string(StatusInTransit), "test: mid-choreography"), "set in_transit")
 	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(order.ID, 1), "set wait_index")
 
 	backend := testdb.NewTrackingBackend()
@@ -1080,9 +943,7 @@ func TestHandleOrderRelease_InTransitPastAStationWaitIsANoOp(t *testing.T) {
 	})
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	for _, m := range msgs {
 		if m.MsgType == string(protocol.TypeOrderError) {
 			t.Errorf("unexpected error reply enqueued: %s", string(m.Payload))
@@ -1137,10 +998,8 @@ func TestDispatchPreparedComplex_NoSourceBinSkipsNotFails(t *testing.T) {
 	_ = lineNode
 
 	order, err := db.GetOrderByUUID("uuid-evac-empty")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
-	// Born `pending`, like every order (C1).
+	testutil.MustNoErr(t, err, "get order")
+	// Born `pending`, like every order.
 	if order.Status != StatusPending {
 		t.Fatalf("pre-dispatch status = %q, want %q", order.Status, StatusPending)
 	}
@@ -1149,9 +1008,7 @@ func TestDispatchPreparedComplex_NoSourceBinSkipsNotFails(t *testing.T) {
 	_ = d.DispatchPreparedComplex(order)
 
 	got, err := db.GetOrderByUUID("uuid-evac-empty")
-	if err != nil {
-		t.Fatalf("re-get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-get order")
 	if got.Status != StatusSkipped {
 		t.Errorf("status = %q, want %q (no_source_bin must route to Skip, not Fail)", got.Status, StatusSkipped)
 	}
@@ -1204,12 +1061,10 @@ func TestDispatchPreparedComplex_BinClaimedElsewhereHolds(t *testing.T) {
 	order, _ := db.GetOrderByUUID("uuid-evac-claimed")
 	_ = d.DispatchPreparedComplex(order)
 
-	// Behavior change: a bin present but claimed by another order
-	// is no longer a terminal Fail — the reserve holds the order acquiring (`pending` here, with no scanner to park it; C1) and
-	// the scanner retries it, because the contested bin frees when the other order
-	// completes (operator-driven hold-and-retry). A claimer that is actually dead/gone
-	// (like the bogus 999999 here) is cleared by the orphan-claim reaper, which
-	// then lets the retry through. Was: StatusFailed.
+	// A bin present but claimed by another order holds the order acquiring
+	// (`pending` here, with no scanner to park it) and the scanner retries,
+	// since the bin frees when the other order completes; a dead claimer (the
+	// bogus 999999 here) is cleared by the orphan-claim reaper.
 	got, _ := db.GetOrderByUUID("uuid-evac-claimed")
 	if got.Status != StatusPending {
 		t.Errorf("status = %q, want %q (bin present but claimed elsewhere now HOLDS for retry, not Fail)", got.Status, StatusPending)

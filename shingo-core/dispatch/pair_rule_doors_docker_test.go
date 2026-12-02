@@ -16,17 +16,15 @@ import (
 
 // ── census 14: a partner row that has not landed yet ───────────────────────
 
-// TestPairRule_AwaitingPartnerParksThenGoesWhenThePartnerLands: the first-created
-// leg of a pre-minted pair names a partner whose row Core has not ingested. It
-// must not go alone, must hold nothing while it waits, and must go the moment
-// the partner lands. The sentence on its row must be true about a partner with
-// no row: nothing can be "securing a bin" for an order that does not exist yet.
+// TestPairRule_AwaitingPartnerParksThenGoesWhenThePartnerLands pins that the
+// first-created leg of a pre-minted pair, naming a partner whose row Core has not
+// ingested, does not go alone, holds nothing while it waits and goes the moment the
+// partner lands. Its row's sentence is true of a partner with no row
+// (partnerSentence): nothing can be "securing a bin" for an order not yet there.
+// Three passes on that one wait say its park line once (WaitLines).
 //
-// DEFECT PIN on the sentence. Fails at bcbde0d2: partnerSentence renders
-// "Holding this leg until partner order X secures a bin" for this wait
-// (ochre-marten F9, verdigris-otter F9). The park and the release are coverage:
-// they pass at bcbde0d2, and removing the partnerPending arm from
-// DispatchPreparedComplex makes the first-leg assertion fail.
+// MUTATION: remove the partnerPending arm from DispatchPreparedComplex: the
+// first-leg assertion fails.
 func TestPairRule_AwaitingPartnerParksThenGoesWhenThePartnerLands(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -40,7 +38,13 @@ func TestPairRule_AwaitingPartnerParksThenGoesWhenThePartnerLands(t *testing.T) 
 	prSubmitLeg(d, "pr14-supply", "pr14-evac", sd.Payload.Code, sd.LineNode.Name,
 		prPick(sd.StorageNode.Name), prDropExcl(stage.Name), prWait(stage.Name), prPick(stage.Name),
 		prDrop(sd.LineNode.Name))
-	prScanPass(t, d, db, "pr14-supply")
+	said := prCaptureDebug(t, d)
+	for range 3 {
+		prScanPass(t, d, db, "pr14-supply")
+	}
+	if n := said("is not ready to go with it"); n != 1 {
+		t.Errorf("the supply's park line was said %d times over three passes on one wait, want once", n)
+	}
 
 	supply := prReloadUUID(t, db, "pr14-supply")
 	if supply.VendorOrderID != "" {
@@ -78,15 +82,11 @@ func TestPairRule_AwaitingPartnerParksThenGoesWhenThePartnerLands(t *testing.T) 
 // ends up with one leg Core never ingested.
 const badStepNode = "PR-NO-SUCH-NODE"
 
-// TestPairRule_PartnerRefusedAfterTheFirstLegParkedFailsItLoud is census 12, the
-// pre-minted door's order of events: the first leg parks waiting for its
-// partner, then Core refuses the partner. Nothing will ever ingest that row, so
-// the wait has no releaser; the waiting leg must fail — a fault an operator has
-// to see, not congestion — and say why, in the partner's own words.
-//
-// DEFECT PIN. Fails at bcbde0d2: the survivor stays parked under swap-hold
-// indefinitely, and only the 30-minute anomaly board ever notices
-// (verdigris-otter F9).
+// TestPairRule_PartnerRefusedAfterTheFirstLegParkedFailsItLoud pins the pre-minted
+// door's order of events: the first leg parks waiting for its partner, then Core
+// refuses the partner. Nothing will ingest that row, so the wait has no releaser:
+// the waiting leg fails, a fault an operator has to see, and says why in the
+// partner's own words.
 func TestPairRule_PartnerRefusedAfterTheFirstLegParkedFailsItLoud(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -127,12 +127,9 @@ func TestPairRule_PartnerRefusedAfterTheFirstLegParkedFailsItLoud(t *testing.T) 
 	prAssertHoldsNothing(t, db, supply, "a leg failed for its refused partner")
 }
 
-// TestPairRule_RefusedFirstLegFailsItsPartnerLoud is census 13, the other order:
-// Core refuses the FIRST leg, and the second then arrives naming a row that will
-// never exist. Once every door pre-mints both uuids this is the shape for all of
-// them — the second leg's pointer is present, its partner's row never will be.
-//
-// DEFECT PIN. Fails at bcbde0d2: the second leg parks under swap-hold forever.
+// TestPairRule_RefusedFirstLegFailsItsPartnerLoud pins the other order: Core
+// refuses the first leg, and the second arrives naming a row that will never exist
+// (the shape for every door that pre-mints both uuids). The second leg fails loud.
 func TestPairRule_RefusedFirstLegFailsItsPartnerLoud(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

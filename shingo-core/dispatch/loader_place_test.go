@@ -58,64 +58,47 @@ func TestHomeAcceptsCarrier(t *testing.T) {
 	}
 }
 
-// firstPickupNode names the step that lifts the carrier this leg carries. A
-// return leg opens with a station WAIT at the line and only then picks up, so
-// "first step" and "first pickup" are different steps and the distinction is the
-// point — reading the wait's node would name the line whether or not a pickup
-// happens there.
-func TestFirstPickupNode(t *testing.T) {
+// liftOrigin names the lift that first picked up the cart a set-down carries
+// (carrierPayloadFor reads that cart). A return leg opens with a station WAIT
+// at the line and only then picks up, so "first step" and "first pickup" are
+// different steps; and a trip that carries two carts sets each down where it
+// was lifted for, so "the trip's first pickup" is the wrong cart for its later
+// set-down.
+func TestLiftOrigin(t *testing.T) {
 	t.Parallel()
+	p := func(n string) resolvedStep { return resolvedStep{Action: protocol.ActionPickup, Node: n} }
+	d := func(n string) resolvedStep { return resolvedStep{Action: protocol.ActionDropoff, Node: n} }
+	w := func(n string) resolvedStep { return resolvedStep{Action: protocol.ActionWait, Node: n} }
+	// staged/single_robot/changeover/B, as the Edge builds it.
+	partChange := []resolvedStep{p("HOME-B"), d("STAGE"), w("LINE"), p("LINE"), d("OSTAGE"), p("STAGE"), d("LINE"),
+		p("OSTAGE"), d("HOME")}
 	tests := []struct {
 		name  string
 		steps []resolvedStep
+		at    int
 		want  string
 	}{
-		{
-			name: "return leg skips the leading wait",
-			steps: []resolvedStep{
-				{Action: protocol.ActionWait, Node: "LINE"},
-				{Action: protocol.ActionPickup, Node: "LINE"},
-				{Action: protocol.ActionDropoff, Node: "HOME"},
-			},
-			want: "LINE",
-		},
-		{
-			name: "supply leg picks at the home",
-			steps: []resolvedStep{
-				{Action: protocol.ActionPickup, Node: "HOME"},
-				{Action: protocol.ActionDropoff, Node: "LINE"},
-			},
-			want: "HOME",
-		},
-		{
-			name: "first of several pickups wins",
-			steps: []resolvedStep{
-				{Action: protocol.ActionPickup, Node: "HOME"},
-				{Action: protocol.ActionDropoff, Node: "STAGE"},
-				{Action: protocol.ActionPickup, Node: "STAGE"},
-			},
-			want: "HOME",
-		},
-		{
-			name:  "no pickup at all",
-			steps: []resolvedStep{{Action: protocol.ActionDropoff, Node: "HOME"}},
-			want:  "",
-		},
-		{
-			name: "a node-less pickup is not an answer",
-			steps: []resolvedStep{
-				{Action: protocol.ActionPickup},
-				{Action: protocol.ActionPickup, Node: "HOME"},
-			},
-			want: "HOME",
-		},
-		{name: "empty plan", steps: nil, want: ""},
+		{name: "return leg skips the leading wait", steps: []resolvedStep{w("LINE"), p("LINE"), d("HOME")}, at: 2,
+			want: "LINE"},
+		{name: "supply leg picks at the home", steps: []resolvedStep{p("HOME"), d("LINE")}, at: 1, want: "HOME"},
+		{name: "a re-collect carries the cart it set down", steps: []resolvedStep{p("HOME"), d("STAGE"), w("STAGE"),
+			p("STAGE"), d("LINE")}, at: 4, want: "HOME"},
+		{name: "a part change sets the line's old cart down last", steps: partChange, at: 8, want: "LINE"},
+		{name: "a part change sets the new part's full on the line", steps: partChange, at: 6, want: "HOME-B"},
+		{name: "nothing in hand", steps: []resolvedStep{d("HOME")}, at: 0, want: ""},
+		{name: "a node-less pickup is not an answer", steps: []resolvedStep{{Action: protocol.ActionPickup},
+			p("HOME"), d("LINE")}, at: 2, want: "HOME"},
+		{name: "empty plan", steps: nil, at: 0, want: ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := firstPickupNode(tc.steps); got != tc.want {
-				t.Errorf("firstPickupNode() = %q, want %q", got, tc.want)
+			got := ""
+			if o := liftOrigin(tc.steps, tc.at); o >= 0 {
+				got = tc.steps[o].Node
+			}
+			if got != tc.want {
+				t.Errorf("liftOrigin(step %d) lifted at %q, want %q", tc.at, got, tc.want)
 			}
 		})
 	}

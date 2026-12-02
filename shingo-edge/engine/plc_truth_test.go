@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"shingo/protocol/testutil"
 	"shingoedge/plc"
 	"testing"
 	"time"
@@ -19,9 +20,7 @@ func hourlyTotal(t *testing.T, db *store.DB, processID, styleID int64) int64 {
 	t.Helper()
 	bucket := counters.HourBucket(time.Now())
 	rows, err := db.ListHourlyCounts(processID, styleID, bucket-3600, bucket+2*3600)
-	if err != nil {
-		t.Fatalf("list hourly counts: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list hourly counts")
 	var n int64
 	for _, r := range rows {
 		n += r.Delta
@@ -75,9 +74,7 @@ func TestPLCTruth_JumpChargesTheCarrierBoundAtTheRead(t *testing.T) {
 	}
 
 	second := int64(2)
-	if err := db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &second, 1000); err != nil {
-		t.Fatalf("bind the second carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &second, 1000), "bind the second carrier")
 	if rt := runtimeRow(t, db, nodeID); rt.RemainingUOPCached != 1000 {
 		t.Errorf("second carrier RemainingUOP = %d, want 1000 (nothing charged later)", rt.RemainingUOPCached)
 	}
@@ -90,8 +87,6 @@ func TestPLCTruth_JumpChargesTheCarrierBoundAtTheRead(t *testing.T) {
 func runtimeRow(t *testing.T, db *store.DB, nodeID int64) *processes.RuntimeState {
 	t.Helper()
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("read runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read runtime")
 	return rt
 }

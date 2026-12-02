@@ -106,6 +106,13 @@ REPO_ROOT="$(pwd)"
 # local edits and commits saved first (deploy/sync-checkout.sh).
 # shellcheck source=deploy/sync-checkout.sh
 . "$REPO_ROOT/deploy/sync-checkout.sh"
+# The rollback slot and the way back both installers print
+# (deploy/rollback-slot.sh: slot_fill, slot_keep_next, print_rollback).
+SLOT_BIN=shingocore
+SLOT_UNIT=shingo-core
+SLOT_WHO=Core
+# shellcheck source=deploy/rollback-slot.sh
+. "$REPO_ROOT/deploy/rollback-slot.sh"
 
 if ! id -u shingo >/dev/null 2>&1; then
     echo "==> Creating 'shingo' system user..."
@@ -114,7 +121,7 @@ fi
 
 # curl is required by alert-on-stop.sh (Teams crash-alert hook). A missing
 # curl made the script silently log "WARN: webhook post failed" instead of
-# anything actionable on Springfield 2026-05-21. Install it loudly so that
+# anything actionable at a plant on 2026-05-21. Install it loudly so that
 # never happens again. apt-get is the only package manager we support here;
 # if the box runs something else (rpm-family, etc.), warn-and-continue —
 # the service still works, only Teams alerts are degraded.
@@ -183,11 +190,11 @@ parse_config_flag() {
 # operator does before reinstalling. That is precisely when discovery fell
 # through to scanning the filesystem.
 #
-# Measured at Hopkinsville 2026-08-07: with the service stopped, the scan found
+# Measured at a plant on 2026-08-07: with the service stopped, the scan found
 # three stray shingocore.yaml files -- a copy inside the checkout, a `shingo-test`
 # tree pointing at localhost, and a pre-FHS relic under /opt -- so `--yes`
 # correctly refused to guess and the install aborted with the service already
-# down. Springfield had survived the same code path only because it happened to
+# down. Another plant had survived the same code path only because it happened to
 # carry exactly one stray file.
 #
 # The unit says what the operator DECLARED. It is present whether the process is
@@ -419,18 +426,28 @@ confirm "Proceed?" || { echo "Aborted."; exit 0; }
 # ----------------------------------------------------------------------
 # Backup
 # ----------------------------------------------------------------------
+# ROOT'S ALONE, AND NOT IN /tmp, as the Edge's (install-edge.sh, Backup). The
+# tarball holds the config, with the database's password, and /tmp is any
+# local user's to read and systemd-tmpfiles' to clean. It sits under root-owned
+# /var/backups. The directory is 0700 and the file is 0600 from its creation
+# (the umask below), never by a later chmod.
+BACKUP_DIR=/var/backups/shingo-core
+mkdir -p /var/backups
+if [ -L "$BACKUP_DIR" ]; then
+    echo "ERROR: $BACKUP_DIR is a symlink; refusing to write the backup through it."
+    exit 1
+fi
+install -d -m 0700 -o root -g root "$BACKUP_DIR"
 BACKUP_TS=$(date +%Y%m%d-%H%M%S)
-BACKUP_PATH="/tmp/shingo-pre-install-${BACKUP_TS}.tar.gz"
+BACKUP_PATH="${BACKUP_DIR}/shingo-pre-install-${BACKUP_TS}.tar.gz"
 echo "==> Creating backup at ${BACKUP_PATH}"
 
 # Prune older backups before creating the new one — keep the most
-# recent 3. systemd-tmpfiles also cleans /tmp at the OS level on a
-# 10-day window, but on Pi SD cards the SQLite DB makes each tarball
-# meaningful (tens to hundreds of MB) so we don't want to wait. ls -t
+# recent 3; nothing else cleans this directory. ls -t
 # orders by mtime newest-first; tail -n +4 skips the first 3 and
 # emits everything older. xargs -r is a no-op when input is empty
 # (fresh install, no prior backups).
-ls -1t /tmp/shingo-pre-install-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f || true
+ls -1t "$BACKUP_DIR"/shingo-pre-install-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f || true
 
 BACKUP_FILES=()
 for f in "$LEGACY_CONFIG" /etc/shingo/shingocore.yaml; do
@@ -441,7 +458,7 @@ if [ ${#BACKUP_FILES[@]} -gt 0 ]; then
     # A failed backup stops the install: the rollback recipe below points at
     # this file. tar's stderr is shown only then (on success it is the notice
     # that it stored the paths without their leading slash).
-    if ! tar_err=$(tar czf "$BACKUP_PATH" "${BACKUP_FILES[@]}" 2>&1); then
+    if ! tar_err=$( (umask 077; tar czf "$BACKUP_PATH" "${BACKUP_FILES[@]}") 2>&1); then
         rm -f "$BACKUP_PATH"
         echo "ERROR: could not back up ${BACKUP_FILES[*]} to ${BACKUP_PATH}:"
         printf '%s\n' "$tar_err" | sed 's/^/       /'
@@ -462,10 +479,10 @@ echo "==> Building binary..."
 # had no join key to a commit.
 #
 # THE DUBIOUS-OWNERSHIP EXPLANATION FOR THIS IS REFUTED — recorded here so it
-# is not re-derived. Springfield's core did report version=dev commit=unknown
+# is not re-derived. A plant's core did report version=dev commit=unknown
 # on 2026-07-29, and "the installer runs under sudo against a repo owned by
 # the login user, so git refuses it" is the obvious reading. It is wrong:
-# measured on that box, `sudo git -C /home/setup/shingo describe` returns
+# measured on that box, `sudo git -C <the checkout> describe` returns
 # v0.0.14-941-g7c21ef3f with no complaint. Every other link checks out too —
 # main.Version/main.Commit exist for -X to target, and the stamping code was
 # already in the deployed commit. The 01:33 build simply did not come through
@@ -541,7 +558,7 @@ else
             *) echo "ERROR: migrate check did not run (exit $check_rc): the reason is above, not the database."
                echo "       (126: /tmp/shingocore could not be executed, e.g. a noexec /tmp; 127: runuser missing.)" ;;
         esac
-        echo "       Nothing was stopped or changed: Core is still running the previous build."
+        echo "       Nothing was stopped or changed: the service is as it was, on the previous build."
         rm -f /tmp/shingocore
         exit 1
     fi
@@ -555,78 +572,12 @@ else
     fi
 fi
 
-# print_rollback prints the way back to the build in the rollback slot
-# (/opt/shingo/shingocore.previous; THE ROLLBACK SLOT, below, fills it). It reads
-# the slot's record and where the database stands, not what this run did: a
-# rerun of the same build leaves the slot holding the release it replaced, and
-# the way back is still that release's. The database stands at this run's DB_TO
-# once Core has started on the new build (its argument: yes), else where migrate
-# check found it (DB_FROM). The down steps go from there to the version the
-# record says the slot's build was serving, newest first, then the mv, the start,
-# and last the record's removal, so a record never outlives its binary. A slot
-# with no record, or with a record whose sha256 is not the slot's (saved by an
-# older installer, or a write that failed), gets the recipe from this run's
-# versions and a line saying the version it needs is not recorded. It runs at
-# the end of a good install, and from the EXIT trap when the install fails after
-# the binary swap, which is when the operator needs it most.
+# print_rollback (deploy/rollback-slot.sh) prints the way back to the build in
+# the rollback slot. It runs at the end of a good install, and from the EXIT
+# trap when the install fails after the binary swap (SWAPPED), with STARTED
+# saying whether Core has started on the new build.
 SWAPPED=no
 STARTED=no
-rollback_down_note() {
-    echo "   Run the down step(s) before the mv: they are in shingocore.next only. If Core stopped before it"
-    echo "   finished migrating, \`shingocore.next migrate -config /etc/shingo/shingocore.yaml check\` says where the"
-    echo "   database stands; a down step for a version it has not reached refuses and changes nothing."
-}
-print_rollback() {
-    local started="$1" cur="$DB_FROM" rec_db="" rec_ver="" rec_at="" rec_sha="" prev_sha="" v
-    if [ ! -f /opt/shingo/shingocore.previous ]; then
-        echo " Rollback: there is no /opt/shingo/shingocore.previous to go back to."
-        return
-    fi
-    if [ "$DB_FROM" = "0" ]; then
-        echo " Rollback: this run created the database (born at v${DB_TO}); the previous build has none to return to."
-        return
-    fi
-    [ "$started" = yes ] && cur="$DB_TO"
-    if [ -f /opt/shingo/shingocore.previous.info ]; then
-        rec_db=$(sed -n 's/^db_version=//p' /opt/shingo/shingocore.previous.info | head -1)
-        rec_ver=$(sed -n 's/^version=//p' /opt/shingo/shingocore.previous.info | head -1)
-        rec_at=$(sed -n 's/^saved_at=//p' /opt/shingo/shingocore.previous.info | head -1)
-        rec_sha=$(sed -n 's/^sha256=//p' /opt/shingo/shingocore.previous.info | head -1)
-        prev_sha=$(sha256sum /opt/shingo/shingocore.previous 2>/dev/null | cut -d' ' -f1 || true)
-    fi
-    if [[ "$rec_db" =~ ^[0-9]+$ ]] && [[ "$cur" =~ ^[0-9]+$ ]] && [ -n "$rec_sha" ] && [ "$rec_sha" = "$prev_sha" ]; then
-        echo " Rollback to ${rec_ver:-the build in /opt/shingo/shingocore.previous} (saved ${rec_at:-at an unknown time}; it was serving the database at v${rec_db}, which stands at v${cur}):"
-        if [ "$cur" -gt "$rec_db" ]; then rollback_down_note; fi
-        echo "   sudo systemctl stop shingo-core"
-        v=$cur
-        while [ "$v" -gt "$rec_db" ]; do
-            echo "   sudo -u shingo /opt/shingo/shingocore.next migrate -config /etc/shingo/shingocore.yaml down $v"
-            v=$((v - 1))
-        done
-    else
-        if [ "$started" = yes ] && [ -n "$DB_FROM" ] && [ "$DB_TO" -gt "$DB_FROM" ]; then
-            echo " Rollback (this run takes the database from v${DB_FROM} to v${DB_TO}):"
-        else
-            echo " Rollback (the database was not migrated by this run):"
-        fi
-        echo "   The database version /opt/shingo/shingocore.previous needs is not recorded (no record beside it, or one"
-        echo "   that is not its own): the down steps below are this run's only. Check that release's schema first."
-        if [ "$started" = yes ] && [ -n "$DB_FROM" ] && [ "$DB_TO" -gt "$DB_FROM" ]; then
-            rollback_down_note
-        fi
-        echo "   sudo systemctl stop shingo-core"
-        if [ "$started" = yes ] && [ -n "$DB_FROM" ]; then
-            v=$DB_TO
-            while [ "$v" -gt "$DB_FROM" ]; do
-                echo "   sudo -u shingo /opt/shingo/shingocore.next migrate -config /etc/shingo/shingocore.yaml down $v"
-                v=$((v - 1))
-            done
-        fi
-    fi
-    echo "   sudo mv /opt/shingo/shingocore.previous /opt/shingo/shingocore"
-    echo "   sudo systemctl start shingo-core"
-    echo "   sudo rm -f /opt/shingo/shingocore.previous.info"
-}
 
 # ----------------------------------------------------------------------
 # FHS directories
@@ -660,7 +611,7 @@ fi
 DEPLOY_MARKER=/run/shingo-deploy-in-progress
 touch "$DEPLOY_MARKER"
 # The trap also prints the way back when the install fails after the binary
-# swap (print_rollback above). A rerun of the same build keeps the rollback slot,
+# swap (print_rollback, deploy/rollback-slot.sh). A rerun of the same build keeps the rollback slot,
 # but a run of another build would fill it with this one, so the recipe printed
 # here is the one to keep.
 trap 'rc=$?; rm -f "$DEPLOY_MARKER"; if [ "$rc" -ne 0 ] && [ "$SWAPPED" = yes ]; then echo ""; echo "The install stopped after the new binary went in (exit $rc). To go back to the previous build:"; print_rollback "$STARTED"; fi' EXIT
@@ -677,12 +628,12 @@ trap 'rc=$?; rm -f "$DEPLOY_MARKER"; if [ "$rc" -ne 0 ] && [ "$SWAPPED" = yes ];
 # old process then satisfies the `systemctl start` and `is-active` checks at
 # the end, and the install reports success while the previous build runs.
 #
-# This is the Springfield 2026-07-20 failure. It hit the EDGE installer (which
+# This is a plant's 2026-07-20 failure. It hit the EDGE installer (which
 # shares this logic) because edge is slow to exit and takes the SIGKILL path;
 # core survived only because it exits promptly on SIGTERM, which left the unit
 # still `is-active` so the stop below actually ran. That is luck, not design —
 # a slow core exit reproduces it here. See
-# INCIDENT-springfield-stale-binary-deploy.
+# the 2026-07-20 stale-binary deploy incident (library/plant-ops).
 #
 # `systemctl stop` is an INTENTIONAL exit, so the restart policy does not fire.
 if [ "$UNIT_EXISTS" = "yes" ]; then
@@ -742,75 +693,20 @@ fi
 # Install binary
 # ----------------------------------------------------------------------
 
-# THE ROLLBACK SLOT: /opt/shingo/shingocore.previous and its record,
-# /opt/shingo/shingocore.previous.info. The way back is a fact about the binary
-# in that slot (which release it is, and the database version it was serving),
-# not about this run, so it is written once, when the slot is filled, and read by
-# print_rollback on every run after.
-#   - The live binary is this build (sha256 equal), a rerun: the slot and its
-#     record are left as they are. Copying the live binary into the slot here on
-#     every run is what lost the release a second run replaced: the slot became
-#     the new build, the recipe went v185 -> v185 with no down step, and its mv
-#     put the new build back (closing step 5f's log, 2026-11-21).
-#   - Another build: the live binary goes into the slot (copied to a temp name,
-#     then renamed, so a failed copy leaves the old slot and record as they
-#     were), and its record is written beside it the same way: db_version (this
-#     run's DB_FROM, which migrate check read before anything stopped), version
-#     (its -version line), saved_at, sha256. A failed snapshot writes no record;
-#     a failed record is a WARNING, like a failed snapshot, and print_rollback
-#     then says the version is not recorded.
-#   - A fresh install (no live binary) writes neither.
-# The new binary is kept as shingocore.next: the down steps run with it, before
-# the mv, because only it carries the down steps for its own migrations and the
-# mv overwrites /opt/shingo/shingocore. Nothing stops a build from starting on a
-# database a newer migration changed (a build accepts a database newer than
-# itself), so the order matters. For a release older than the slot's: the
-# config backup in /tmp/shingo-pre-install-*.tar.gz plus a checkout of that
-# release's tag and a reinstall.
-if [ -f /opt/shingo/shingocore ]; then
-    NEW_SHA="$BUILD_SHA"
-    LIVE_SHA=$(sha256sum /opt/shingo/shingocore 2>/dev/null | cut -d' ' -f1 || true)
-    if [ -n "$LIVE_SHA" ] && [ "$LIVE_SHA" = "$NEW_SHA" ]; then
-        echo "==> The live binary is this build (sha256 ${LIVE_SHA:0:16}): /opt/shingo/shingocore.previous and its record are kept as they are"
-    else
-        LIVE_VERSION=$(/opt/shingo/shingocore -version 2>/dev/null | head -1 || true)
-        if cp -p /opt/shingo/shingocore /opt/shingo/shingocore.previous.tmp \
-            && mv -f /opt/shingo/shingocore.previous.tmp /opt/shingo/shingocore.previous; then
-            echo "==> Saved previous binary to /opt/shingo/shingocore.previous (${LIVE_VERSION:-its version unknown})"
-            if { echo "db_version=$DB_FROM"
-                 echo "version=$LIVE_VERSION"
-                 echo "saved_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-                 echo "sha256=$LIVE_SHA"
-               } > /opt/shingo/shingocore.previous.info.tmp \
-                && mv -f /opt/shingo/shingocore.previous.info.tmp /opt/shingo/shingocore.previous.info; then
-                echo "    and its record, /opt/shingo/shingocore.previous.info: it was serving the database at v${DB_FROM:-?}"
-            else
-                rm -f /opt/shingo/shingocore.previous.info.tmp /opt/shingo/shingocore.previous.info
-                echo "    WARNING: failed to write /opt/shingo/shingocore.previous.info; the rollback will not know the database version it needs"
-            fi
-        else
-            rm -f /opt/shingo/shingocore.previous.tmp
-            echo "    WARNING: failed to snapshot previous binary; install will continue"
-        fi
-    fi
-fi
+# THE ROLLBACK SLOT: /opt/shingo/shingocore.previous and its record
+# (deploy/rollback-slot.sh, slot_fill). Nothing stops a build from starting on
+# a database a newer migration changed (a build accepts a database newer than
+# itself), so the way back runs the down steps before the mv. For a release
+# older than the slot's: the config backup in /var/backups/shingo-core/
+# plus a checkout of that release's tag and a reinstall.
+slot_fill
 
 echo "==> Installing binary to /opt/shingo/shingocore..."
 mv /tmp/shingocore /opt/shingo/shingocore
 SWAPPED=yes
 chown shingo:shingo /opt/shingo/shingocore
 chmod 755 /opt/shingo/shingocore
-# A hard link, not a copy: it costs no space, so it cannot fail on a full disk
-# between the stop and the start (the next install's mv replaces the name, and
-# the link keeps this binary). The copy is only the fallback, and failing both
-# is a warning, not an exit: the rollback then needs this release rebuilt.
-if ln -f /opt/shingo/shingocore /opt/shingo/shingocore.next 2>/dev/null \
-    || cp -p /opt/shingo/shingocore /opt/shingo/shingocore.next; then
-    echo "==> Kept the new binary as /opt/shingo/shingocore.next (its migrate down is the rollback)"
-else
-    echo "    WARNING: could not keep /opt/shingo/shingocore.next; a rollback's down step needs this release's"
-    echo "             binary (install-core.sh --tag of this release rebuilds it, but also starts it)"
-fi
+slot_keep_next
 
 echo "==> Installing alert-on-stop.sh to /opt/shingo/..."
 cp "$REPO_ROOT/scripts/alert-on-stop.sh" /opt/shingo/alert-on-stop.sh
@@ -842,7 +738,7 @@ if [ ! -f /etc/shingo/shingocore.yaml ]; then
         # OS zone here is the same defect as seeding it into an existing config,
         # with a WIDER blast radius: core is the plant's authority for the zone,
         # and once edges inherit it, one wrong guess here is wrong on every box
-        # at the site. Hopkinsville's core VM reports America/New_York while the
+        # at the site. One plant's core VM reports America/New_York while the
         # plant clock is Central — that guess would have been wrong.
         #
         # Empty is the honest answer and a diagnosable one: an unset zone shows
@@ -853,7 +749,7 @@ if [ ! -f /etc/shingo/shingocore.yaml ]; then
         elif [ "$ASSUME_YES" != "yes" ]; then
             echo "    Plant timezone is UNSET. The OS zone is $CORE_TIMEZONE,"
             echo "    which is a suggestion, not the plant clock — confirm it."
-            if confirm "Record timezone: $CORE_TIMEZONE?"; then
+            if confirm "Record timezone: $CORE_TIMEZONE in the config?"; then
                 SEED_TZ="$CORE_TIMEZONE"
             fi
         else
@@ -879,7 +775,7 @@ if [ ! -f /etc/shingo/shingocore.yaml ]; then
 # IANA zone for plant-local display. Storage and the wire stay UTC; this is
 # the rendering clock only. Empty means UNCONFIGURED, and is left that way on
 # purpose: the installer never guesses a zone, because the box's OS zone is not
-# the plant's clock (Hopkinsville's core VM reports America/New_York while the
+# the plant's clock (one plant's core VM reports America/New_York while the
 # plant runs Central). Set it here, in the web UI, or with --timezone.
 # PLANT_TIMEZONE env still overrides this key.
 timezone: "${SEED_TZ}"
@@ -889,10 +785,10 @@ YAML
     chmod 644 /etc/shingo/shingocore.yaml
 else
     echo "==> /etc/shingo/shingocore.yaml already exists"
-    # Same narrow exception as edge: absent-or-empty timezone: means the
-    # display clock is running on the code default (America/Chicago) with
-    # nothing in the file recording that decision. Both live plants are in
-    # this state today — right by default, not by record.
+    # Same narrow exception as edge: absent-or-empty timezone: is an
+    # UNCONFIGURED clock. Display falls back to UTC (www/plant_timezone.go:
+    # visibly wrong beats plausibly right). It was the America/Chicago code
+    # default once.
     #
     # READ THE VALUE, do not pattern-match "looks set". The previous test was
     # `grep -qE 'timezone:[[:space:]]*[^[:space:]#]'`, and the quote character
@@ -907,14 +803,15 @@ else
         suggested_tz="$CORE_TIMEZONE"
         [ -z "$suggested_tz" ] && suggested_tz="America/Chicago"
         echo "    timezone: is unset in the existing config"
-        echo "    OS zone suggests: $suggested_tz (core is likely running the"
-        echo "    America/Chicago code default — confirm that is the plant clock)"
+        echo "    OS zone suggests: $suggested_tz"
+        echo "    CAUTION: the OS zone is a default, not the plant clock: a box can report"
+        echo "    an Eastern zone at a Central plant."
         write_tz=""
         if [ "$CORE_TIMEZONE_EXPLICIT" = "yes" ]; then
             # Typed, not guessed. Honour it with or without --yes.
             write_tz="$CORE_TIMEZONE"
         elif [ "$ASSUME_YES" = "yes" ]; then
-            echo "    --yes: leaving timezone unset (code default applies)"
+            echo "    --yes: leaving timezone unset (set it in the web UI or yaml)"
             echo "    pass --timezone IANA_ZONE to set it unattended"
         elif confirm "Record timezone: $suggested_tz in the config?"; then
             write_tz="$suggested_tz"
@@ -1014,6 +911,16 @@ systemctl start shingo-core
 # from here is one.
 RESTARTS_BEFORE=$(systemctl show shingo-core -p NRestarts --value 2>/dev/null || echo 0)
 
+# install_failed says why the install did not take; the EXIT trap then prints
+# the way back (print_rollback).
+install_failed() {
+    echo "ERROR: $1"
+    echo "The install FAILED. Recent journal:"
+    journalctl -u shingo-core -n 50 --no-pager || true
+    echo "Backup: $BACKUP_PATH"
+    exit 1
+}
+
 # WAIT FOR CORE TO ANSWER, NOT FOR is-active. The unit is Type=simple, so it
 # reads active the moment the process exists, while Core is still migrating the
 # database (the column-model migration takes minutes on a large plant database)
@@ -1073,10 +980,7 @@ while [ $((SECONDS - wait_start)) -lt "$HEALTH_WAIT_S" ]; do
     fi
     restarts_now=$(systemctl show shingo-core -p NRestarts --value 2>/dev/null || echo 0)
     if [ "${restarts_now:-0}" -gt "${RESTARTS_BEFORE:-0}" ]; then
-        echo "ERROR: shingo-core restarted while starting (NRestarts ${RESTARTS_BEFORE} -> ${restarts_now}): it is crash-looping."
-        echo "Recent journal:"
-        journalctl -u shingo-core -n 50 --no-pager || true
-        exit 1
+        install_failed "shingo-core restarted while starting (NRestarts ${RESTARTS_BEFORE} -> ${restarts_now}): it is crash-looping."
     fi
     if [ "$SECONDS" -ge "$next_note" ]; then
         echo "    still starting after $((SECONDS - wait_start))s: $(journalctl -u shingo-core -n 1 --no-pager -o cat 2>/dev/null || true)"
@@ -1086,10 +990,7 @@ while [ $((SECONDS - wait_start)) -lt "$HEALTH_WAIT_S" ]; do
 done
 
 if [ "$HEALTHY" = "no" ]; then
-    echo "ERROR: shingo-core did not answer ${WEB_URL} within ${HEALTH_WAIT_S}s."
-    echo "Recent journal:"
-    journalctl -u shingo-core -n 50 --no-pager || true
-    exit 1
+    install_failed "shingo-core did not answer ${WEB_URL} within ${HEALTH_WAIT_S}s."
 fi
 
 # "active" is not the same as "running the binary we just installed". A process
@@ -1182,6 +1083,21 @@ trap - EXIT
 echo "==> Enabling shingo-core on boot..."
 systemctl enable shingo-core
 
+# Journal retention is host-wide (journald has no per-unit retention), but it
+# ships with the product: unconfigured retention is how a plant ended up
+# holding ~15 days of journal — less than the age of the incident it was being
+# read for. Idempotent: skipped when the installed copy already matches.
+if [ -f /etc/systemd/journald.conf.d/10-shingo.conf ] && \
+   cmp -s "$REPO_ROOT/deploy/journald-shingo.conf" /etc/systemd/journald.conf.d/10-shingo.conf; then
+    echo "==> /etc/systemd/journald.conf.d/10-shingo.conf already current; leaving in place"
+else
+    echo "==> Installing /etc/systemd/journald.conf.d/10-shingo.conf..."
+    mkdir -p /etc/systemd/journald.conf.d
+    cp "$REPO_ROOT/deploy/journald-shingo.conf" /etc/systemd/journald.conf.d/10-shingo.conf
+    systemctl restart systemd-journald
+    echo "==> journald restarted: $(systemctl is-active systemd-journald)"
+fi
+
 echo ""
 echo "============================================================"
 echo " shingo-core install complete"
@@ -1199,20 +1115,6 @@ sync_checkout_source_line
 echo " Logs:    sudo journalctl -u shingo-core -f"
 if [ -n "$DB_FROM" ]; then
     print_rollback yes
-fi
-# Journal retention is host-wide (journald has no per-unit retention), but it
-# ships with the product: unconfigured retention is how Springfield ended up
-# holding ~15 days of journal — less than the age of the incident it was being
-# read for. Idempotent: skipped when the installed copy already matches.
-if [ -f /etc/systemd/journald.conf.d/10-shingo.conf ] && \
-   cmp -s "$REPO_ROOT/deploy/journald-shingo.conf" /etc/systemd/journald.conf.d/10-shingo.conf; then
-    echo "==> /etc/systemd/journald.conf.d/10-shingo.conf already current; leaving in place"
-else
-    echo "==> Installing /etc/systemd/journald.conf.d/10-shingo.conf..."
-    mkdir -p /etc/systemd/journald.conf.d
-    cp "$REPO_ROOT/deploy/journald-shingo.conf" /etc/systemd/journald.conf.d/10-shingo.conf
-    systemctl restart systemd-journald
-    echo "==> journald restarted: $(systemctl is-active systemd-journald)"
 fi
 if [ "$MODE" = "FRESH" ]; then
     echo ""

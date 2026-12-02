@@ -361,9 +361,7 @@ func TestSave_UnlistedMemberAcceptedByItsRead(t *testing.T) {
 	eng, db, pid, _, wl := counterRig(t)
 	wl.value = float64(1234)
 	err := eng.EditProcessCounter(pid, domain.ProcessCounterEdit{PLCName: "plc", TagName: "MES_Cell.Prod_Counter_02", Enabled: true})
-	if err != nil {
-		t.Fatalf("an unlisted member reading a whole number was refused: %v", err)
-	}
+	testutil.MustNoErr(t, err, "an unlisted member reading a whole number was refused")
 	if p := mustProcess(t, db, pid); p.CounterTagName != "MES_Cell.Prod_Counter_02" {
 		t.Errorf("tag = %q, want the member", p.CounterTagName)
 	}
@@ -382,9 +380,7 @@ func TestSave_NullTypedMemberIsCheckedByItsRead(t *testing.T) {
 	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"name":"Sta01.Counter.ACC","type":null,"configured":true,"enabled":false}`), &listed), "decode the listing")
 	wl.tags = append(wl.tags, listed)
 	wl.value = float64(1599)
-	if err := eng.EditProcessCounter(pid, domain.ProcessCounterEdit{PLCName: "plc", TagName: "Sta01.Counter.ACC", Enabled: true}); err != nil {
-		t.Fatalf("a null-typed member reading a whole number was refused: %v", err)
-	}
+	testutil.MustNoErr(t, eng.EditProcessCounter(pid, domain.ProcessCounterEdit{PLCName: "plc", TagName: "Sta01.Counter.ACC", Enabled: true}), "a null-typed member reading a whole number was refused")
 	if p := mustProcess(t, db, pid); p.CounterTagName != "Sta01.Counter.ACC" {
 		t.Errorf("tag = %q, want the member", p.CounterTagName)
 	}

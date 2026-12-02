@@ -1,0 +1,13 @@
+# comment-backlog: what the files the comment rules hold carried when the
+# rules came in, per rule. Read by the repolint's comment rules
+# (commentlists.go). A file named here holds exactly its line's count of the
+# rule's findings: more fails at the file, fewer fails here until the line is
+# lowered. A held file named nowhere is held at 0. A file at the base outside
+# comment-scope.txt is held to its count there for dates and outside
+# references, and a line here may raise that; it is held to nothing else.
+#
+# The lines only fall: a line above the list's copy at the base (or its first
+# commit, while the base has none) fails. -backlog rewrites the list to what
+# the files hold now, from shared/: go run ./scripts/repolint -root .. -backlog
+#
+#   <file> <rule> <count>

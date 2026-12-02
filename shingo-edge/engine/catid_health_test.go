@@ -36,11 +36,12 @@ func healthRig(t *testing.T, live string) (eng *Engine, db *store.DB, pid, a, b 
 
 // setLive puts the monitor on a confirmed value with a good read now.
 func setLive(cm *catidMonitor, pid int64, v string) {
+	now := time.Now()
 	cm.mu.Lock()
 	cm.states[pid] = &catidState{plcName: "plc", tagName: "MES_Cell.CATID_01", processName: "PRODUCE-PROC",
-		lastConfirmed: v, seenValue: v != "", confirmedAt: time.Now()}
+		lastConfirmed: v, seenValue: v != "", confirmedAt: now, lastOKAt: now}
 	cm.mu.Unlock()
-	cm.snapshots.Store(pid, &catidSnapshot{value: v, lastOK: time.Now()})
+	cm.snapshots.Store(pid, &catidSnapshot{value: v, lastOK: now})
 }
 
 func healthKinds(t *testing.T, eng *Engine, pid int64) map[string]CatidHealthItem {

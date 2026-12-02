@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
@@ -27,13 +28,9 @@ func sentReports(t *testing.T, db *store.DB) []string {
 func digestOf(t *testing.T, p *PlantClaimsPublisher, db *store.DB, pid int64) string {
 	t.Helper()
 	proc, err := processes.Get(db.DB, pid)
-	if err != nil {
-		t.Fatalf("get process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get process")
 	r, err := p.reportFor(*proc)
-	if err != nil {
-		t.Fatalf("report: %v", err)
-	}
+	testutil.MustNoErr(t, err, "report")
 	return r.Digest
 }
 
@@ -44,18 +41,14 @@ func TestPlantClaimsPublisher_DigestIsTheReportsOwn(t *testing.T) {
 	db, _ := countingPublisherDB(t)
 	p := NewPlantClaimsPublisher(db, "edge.test", 0)
 	pid, _ := seedClaimsProcess(t, db, "DIG", 3, 2)
-	if err := p.PublishChanged(pid); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
+	testutil.MustNoErr(t, p.PublishChanged(pid), "publish")
 	_, payloads := unsentClaimsPayloads(t, db)
 	if len(payloads) != 1 {
 		t.Fatalf("rows = %d, want 1", len(payloads))
 	}
 	got := decodeReport(t, payloads[0])
 	want, err := protocol.ClaimsDigest(got)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	if got.Digest == "" || got.Digest != want {
 		t.Errorf("wire digest = %q, want ClaimsDigest of the report %q", got.Digest, want)
 	}
@@ -75,9 +68,7 @@ func TestClaimsMembers_EveryStyledProcessAtItsReportsDigest(t *testing.T) {
 		t.Fatalf("create bare process: %v", err)
 	}
 	members, unread, err := p.ClaimsMembers()
-	if err != nil {
-		t.Fatalf("claims members: %v", err)
-	}
+	testutil.MustNoErr(t, err, "claims members")
 	want := map[string]string{"SAME": digestOf(t, p, db, pidSame), "STALE": digestOf(t, p, db, pidStale)}
 	if !reflect.DeepEqual(members, want) || len(unread) != 0 {
 		t.Errorf("members = %v, unread = %v; want %v and none", members, unread, want)
@@ -99,9 +90,7 @@ func TestSendClaims_TheReportOrTheEmptyOne(t *testing.T) {
 		t.Fatalf("create bare process: %v", err)
 	}
 	empty, err := withDigest(protocol.PlantClaimsReport{ProcessID: "GONE"})
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	always := func(string) bool { return true }
 	for _, tc := range []struct {
 		name, digest string

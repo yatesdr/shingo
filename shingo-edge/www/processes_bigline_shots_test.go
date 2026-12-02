@@ -13,30 +13,29 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
 	"shingoedge/store/processes"
 )
 
-// processes_bigline_shots_test.go — the Processes page photographed on the
-// big line (testdb.BigLinePlant: 23 positions, 108 nodes, 46 parts, 13
-// styles, 3 recipes in 12 versions, 2 light curtains, 1 Next carrier), at
-// desktop width, by the real engine, router and templates.
-//
-// Not CI. Each slice of the one-process-page build is photographed here before
-// and after, so its report shows the page at a real press's size and not on a
-// four-position line.
-//
-// Run:
+// TestBigLineShots photographs the Processes page at desktop width on the big
+// line (testdb.BigLinePlant), by the real engine, router and templates, so a
+// page change is seen at a real press's size. Not CI. Run:
 //
 //	BIGLINE_SHOTS_OUT=<dir> go test -tags shots ./www -run TestBigLineShots -count=1
 //
-// What it writes: bigline-list.png, bigline-styles.png, bigline-styles-set.png
-// (the same page tall enough to show Set for this style under the table),
-// bigline-recipe-groups.png (a recipe draft's group cards), bigline-settings.png,
-// a process just added: bigline-new-setup.png, bigline-new-settings.png, and a
-// Core loader's process: bigline-loader.png.
+// It writes:
+//
+//	bigline-list.png            the Processes list
+//	bigline-styles.png          the big press's Styles tab
+//	bigline-styles-set.png      the same, tall enough to show Set under the table
+//	bigline-recipe-groups.png   a recipe draft's group cards
+//	bigline-settings.png        the big press's Settings
+//	bigline-new-setup.png       a process just added: its Setup tab
+//	bigline-new-settings.png    the same with three positions on no screen
+//	bigline-loader.png          a Core loader's process
 func TestBigLineShots(t *testing.T) {
 	out := os.Getenv("BIGLINE_SHOTS_OUT")
 	if out == "" {
@@ -59,22 +58,12 @@ func TestBigLineShots(t *testing.T) {
 	// description and group, a counting production counter, its part set,
 	// the light curtains on two positions, and the running style's Next
 	// carrier (Robot 2).
-	if err := db.UpdateProcess(pid, "BIG-PRESS", "Synthetic big press"); err != nil {
-		t.Fatalf("describe: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateProcess(pid, "BIG-PRESS", "Synthetic big press"), "describe")
 	gid, err := db.CreateProcessGroup("Big Presses", "")
-	if err != nil {
-		t.Fatalf("group: %v", err)
-	}
-	if err := db.SetProcessGroupID(pid, &gid); err != nil {
-		t.Fatalf("set group: %v", err)
-	}
-	if err := db.SetProcessCounter(pid, "PLC_BIG", "BigCount", true, "", false); err != nil {
-		t.Fatalf("counter: %v", err)
-	}
-	if err := db.ReplaceProcessPayloads(pid, testdb.BigLineParts()); err != nil {
-		t.Fatalf("part set: %v", err)
-	}
+	testutil.MustNoErr(t, err, "group")
+	testutil.MustNoErr(t, db.SetProcessGroupID(pid, &gid), "set group")
+	testutil.MustNoErr(t, db.SetProcessCounter(pid, "PLC_BIG", "BigCount", true, "", false), "counter")
+	testutil.MustNoErr(t, db.ReplaceProcessPayloads(pid, testdb.BigLineParts()), "part set")
 	on := true
 	for _, n := range testdb.BigLineCurtains {
 		if err := processes.SetNodeCurtain(db.DB, seeded.Nodes[n], true, "PLC_BIG", "Curtain_"+n, &on); err != nil {
@@ -167,14 +156,12 @@ func TestBigLineShots(t *testing.T) {
 	// A recipe group's own settings, on its card: the newest One Spot, its
 	// groups set up (;groups=1, the page's own one-shot), nothing saved.
 	var recipe int64
-	if err := db.DB.QueryRow(`SELECT MAX(id) FROM flow_presets WHERE process_id = ? AND name = ?`, pid, recipes[0].name).Scan(&recipe); err != nil {
-		t.Fatalf("the One Spot recipe: %v", err)
-	}
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT MAX(id) FROM flow_presets WHERE process_id = ? AND name = ?`, pid, recipes[0].name).Scan(&recipe), "the One Spot recipe")
 	shot("bigline-recipe-groups.png", fmt.Sprintf("/processes?process=%d#tab=presets;recipe=%d;groups=1", pid, recipe), 1440, 2100)
 	shot("bigline-settings.png", fmt.Sprintf("/processes?process=%d#tab=settings", pid), 1440, 4200)
 
-	// A PROCESS JUST ADDED (slice 4): Add process asks a name and a group, so
-	// it has no screen, no position and no style. Its Setup tab, then three
+	// A PROCESS JUST ADDED: Add process asks a name and a group, so it has
+	// no screen, no position and no style. Its Setup tab, then three
 	// positions on no screen (the process's own positions write) and its
 	// Settings, where they are the "On no screen" row.
 	send := func(method, path string, body any) map[string]any {
@@ -212,16 +199,11 @@ func TestBigLineShots(t *testing.T) {
 	send("PUT", fmt.Sprintf("/api/processes/%d/positions", fresh), map[string]any{"nodes": loose})
 	shot("bigline-new-settings.png", fmt.Sprintf("/processes?process=%d#tab=settings", fresh), 1440, 1700)
 
-	// A CORE LOADER'S PROCESS (slice 5). Core sends a shared-window loader whose
-	// four windows (BLD_W1..BLD_W4, invented) are Core nodes, the engineer adds
-	// a process for it, and "Make a screen for this loader" (the real door,
-	// CreateLoaderBoard) puts the windows on a screen made for it. Every
-	// position of BIG-LOADER is then a loader window, so its list row reads
-	// core_boards true and the page draws it as Settings only, the loader's
-	// setup pointing at Core.
-	//
-	// LAST, so every shot above is the line it always was: the windows join
-	// the Core node list only here, and a node list is a whole replace.
+	// A CORE LOADER'S PROCESS, last: its windows join Core's node list (a
+	// whole replace) only here. Core sends a shared-window loader whose four
+	// invented windows are Core nodes; "Make a screen for this loader"
+	// (CreateLoaderBoard) puts them on a screen, so every BIG-LOADER position is
+	// a window and its row reads core_boards true: the page draws Settings only.
 	windows := []string{"BLD_W1", "BLD_W2", "BLD_W3", "BLD_W4"}
 	positions := make([]protocol.LoaderPosition, 0, len(windows))
 	for i, w := range windows {
@@ -230,27 +212,21 @@ func TestBigLineShots(t *testing.T) {
 	}
 	eng.SetCoreNodes(nodes, false)
 	parts := testdb.BigLineParts()
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{{
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{{
 		Name: "BIG Loader", LoaderKey: "loader:big", Role: "produce", Layout: "shared_window",
 		Replenishment: "operator", OutboundDest: testdb.BigLineSource, InboundSource: testdb.BigLineDestination,
 		Positions: positions,
 		Payloads:  []protocol.LoaderPayloadInfo{{PayloadCode: parts[0]}, {PayloadCode: parts[1]}},
-	}}); err != nil {
-		t.Fatalf("core loaders: %v", err)
-	}
+	}}), "core loaders")
 	made = send("POST", "/api/processes", map[string]any{"name": "BIG-LOADER", "description": "", "group_id": 0})
 	loaderPID := int64(made["id"].(float64))
 	send("POST", "/api/loader-boards", map[string]any{"loader_key": "loader:big", "process_id": loaderPID})
 	resp, err := http.Get(srv.URL + "/api/processes")
-	if err != nil {
-		t.Fatalf("GET /api/processes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GET /api/processes")
 	var rows []map[string]any
 	err = json.NewDecoder(resp.Body).Decode(&rows)
 	resp.Body.Close()
-	if err != nil {
-		t.Fatalf("decode /api/processes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "decode /api/processes")
 	coreBoards := map[string]any{}
 	for _, r := range rows {
 		coreBoards[fmt.Sprint(r["name"])] = r["core_boards"]

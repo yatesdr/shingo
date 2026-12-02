@@ -14,24 +14,17 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestDeliveredWithForeignCargo_FailsLoud is the deferred fail-vs-park
-// disposition, landed on the evidence rather than on an argument.
+// TestDeliveredWithForeignCargo_FailsLoud pins that a FINISHED order whose
+// robot carries a bin the ledger gives to another live order fails with a named
+// integrity message (both orders named), and that the refused arrival leaves
+// the bin where it is with its claim on the rightful owner. handleOrderDelivered
+// returns on the refusal, before it tells the Edge the order was delivered.
 //
-// The instrument read 121, then 2, then 1 as three extraction errors were
-// corrected, and every surviving specimen was explained benign — the last a
-// terminal order whose bin had moved on, closed by the terminal discriminator. A
-// refusal that survives all four cuts is a state the claim lifecycle should not
-// be able to produce, so the order fails with a named integrity message instead
-// of being reported delivered.
-//
-// Parking lost on a fact found while building: Core does not know what the robot
-// is holding, so parking keeps an order alive whose payload is unidentifiable
-// while it still holds a runtime slot — the dead-robot wedge.
-//
-// The order must NOT be announced to Edge as delivered on the way out. Failing an
-// order and announcing its delivery in the same breath is the exact lie this
-// thread has been unwinding (PLAN §R.5: an order confirmed while its bin sat at
-// _TRANSIT).
+// Scar: the arrival instrument's refusals fell from 121 to 2 to 1 as three
+// extraction errors were corrected, and every survivor was explained benign, so
+// a refusal past all four cuts is a state the claim lifecycle should not make.
+// Parking it lost: Core cannot tell what the robot holds, and a parked order
+// keeps its runtime slot, the dead-robot wedge.
 func TestDeliveredWithForeignCargo_FailsLoud(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -49,25 +42,10 @@ func TestDeliveredWithForeignCargo_FailsLoud(t *testing.T) {
 	// terminal order's leftovers.
 	bin := &bins.Bin{BinTypeID: bt.ID, Label: "FL-BIN", NodeID: &src.ID, Status: "available"}
 	testutil.MustNoErr(t, db.CreateBin(bin), "create bin")
-	// THE RIGHTFUL OWNER MUST BE LIVE *AND* INVISIBLE TO THE SCANNER, and the
-	// second half is what this fixture was missing.
-	//
-	// testdb.CreateOrder defaults to `queued` with no payload code. `queued` is in
-	// the acquiring set, so the running engine's fulfillment scanner picks the
-	// order up, finds it has no payload to source against, and STRUCTURALLY FAILS
-	// it — and failing an order releases its bin claims. The assertion at the end
-	// of this test then reads a nil claim and reports that the carrier stole it,
-	// which is not what happened at all.
-	//
-	// It is a race, not a certainty: it only bites when the scanner wins before the
-	// assertion. Locally it never did; CI under -race is slower and it did (job
-	// 94088537674 at 35445099, "order 1 failed: structural - order has empty
-	// payload_code"). Latent since this fixture was written.
-	//
-	// `in_transit` fixes it by being MORE faithful rather than less: a bin claimed
-	// by a live order that is not acquiring is exactly the real situation this test
-	// describes — a robot already en route to it — and it is outside
-	// IsAcquiring{queued, sourcing}, so nothing sweeps it.
+	// The rightful owner is live and outside the acquiring set (in_transit, a
+	// robot en route). testdb.CreateOrder's default, queued with no payload code,
+	// is one the running scanner fails structurally, releasing the claim asserted
+	// on below: a race a slow host loses. The fatal holds the fixture to that.
 	thief := testdb.CreateOrder(t, db, func(o *orders.Order) { o.Status = "in_transit" })
 	if protocol.IsAcquiring(thief.Status) {
 		t.Fatalf("fixture: the rightful owner is %q, which is in the acquiring set — the fulfillment "+

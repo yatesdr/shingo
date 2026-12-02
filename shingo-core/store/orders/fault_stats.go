@@ -60,25 +60,15 @@ type FaultGroup struct {
 }
 
 // faultCTE is the shared "every faulted row in the window, with what happened
-// next" CTE. Its one %s is the order scope; render it through faultCTEFor.
-//
-// IT USES LEAD, NOT DwellStats' MAX(from)→MAX(to). That difference is the whole
-// reason this query exists rather than four DwellStats pairs. DwellStats
-// measures an order's OUTERMOST faulted→X span (documented at
-// lead_time_queries.go), so an order that faults, recovers, faults again and
-// then fails would be counted as BOTH a recovery and a failure — the outcome
-// split would sum to more than the number of faults, and the recovery dwell
-// would span a fault the order had already recovered from. LEAD pairs each
-// faulted row with the row that actually followed it.
-//
-// The window bounds which FAULTED rows are counted, but the LEAD is computed
-// over each order's whole history, so a fault near the window's edge still sees
-// its real successor rather than a NULL. The order set is restricted to orders
-// that faulted in the window so this stays a bounded scan.
-//
-// dwell_s is NULL for a fault that never moved. Callers substitute the live
-// elapsed rather than dropping it: an order faulted for an hour with no next row
-// is the most interesting row on the page, not a missing one.
+// next" CTE. Its one %s is the order scope; render it through faultCTEFor. It
+// pairs each faulted row with the row that followed it (LEAD), where
+// DwellStats measures one span per order and pair, and would count a fault, a
+// recovery, a second fault and a failure as both a recovery and a failure. The
+// window bounds which faulted rows count, and LEAD runs over each order's whole
+// history, so a fault near the edge still sees its successor; the order set is
+// the orders that faulted in the window, a bounded scan. A fault with no next
+// row dwells until now: an order faulted for an hour is the page's most
+// interesting row, not a missing one.
 const faultCTE = `
 WITH windowed AS (
     SELECT DISTINCT order_id
@@ -239,11 +229,11 @@ func GetFaultStatsScoped(db *sql.DB, r LeadTimeRange, scope OrderScope, noticeAf
 }
 
 // fillFaultDays lays the counted days onto every plant day from the window's
-// start to the earlier of its end and now (R8). Before this the slice held only
-// the days that had a fault, so a seven-day window with faults on one day
-// printed a rate seven times too high. A day is keyed as the SQL ::date scans:
-// midnight UTC of the plant date. A counted day outside the span is kept, never
-// dropped: the fill may add zeros, it may not lose a count.
+// start to the earlier of its end and now, so the card's rate divides by the
+// window's days and not by the days that had a fault. A day is keyed as the SQL
+// ::date scans: midnight UTC of the plant date. A counted day outside the span
+// is kept: the fill adds zeros and loses no count.
+// PIN: TestGetFaultStats_RateDividesByTheWindowsPlantDays
 func fillFaultDays(counted []FaultDay, start, end, now time.Time, loc *time.Location) []FaultDay {
 	byDay := make(map[string]FaultDay, len(counted))
 	for _, d := range counted {

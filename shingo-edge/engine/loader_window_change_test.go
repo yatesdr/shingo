@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/service"
 	"shingoedge/store"
 	"shingoedge/store/processes"
@@ -21,9 +22,7 @@ import (
 //
 //   - A window or home Core adds goes on the one screen holding the loader's
 //     other windows, so it is a tile: the tiles are the screen's process_nodes
-//     (adoptChangeoverParticipants reads ListProcessNodesByStation). Before
-//     round 10 Core's send wrote none and the new window had no tile (round 8,
-//     shots 01-04).
+//     (adoptChangeoverParticipants reads ListProcessNodesByStation).
 //   - A dedicated loader's buffer spot Core adds is on the board at once: the
 //     strip is read from the loader itself (bufferStrip), not from positions,
 //     and the take never makes one a position.
@@ -39,13 +38,9 @@ func loaderChangePlant(t *testing.T, positions ...string) (*Engine, *store.DB, i
 	eng.loaderStore = newLoaderStore(eng)
 	eng.stationService.SetLoaderResolver(stationLoaderResolver{eng})
 	procID, err := db.CreateProcess("LWC-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	sid, err := db.CreateOperatorStation(stations.Input{ProcessID: procID, Name: "LWC-SCREEN", Enabled: true})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	for i, n := range positions {
 		if _, err := db.CreateProcessNode(processes.NodeInput{
 			ProcessID: procID, OperatorStationID: &sid, CoreNodeName: n,
@@ -66,9 +61,7 @@ type boardRead struct {
 func readBoard(t *testing.T, eng *Engine, sid int64) boardRead {
 	t.Helper()
 	view, err := eng.stationService.BuildView(context.Background(), sid)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	eng.stationService.StampBins(view, nil, false, nil)
 	var r boardRead
 	for _, tile := range view.Nodes {
@@ -115,9 +108,7 @@ func TestCoreLoaderChange_ADedicatedBoardDrawsItsScreensHomesAndCoresBuffers(t *
 	eng, _, sid := loaderChangePlant(t, "LWC-H1", "LWC-H2")
 
 	// Before: two homes on the screen, one buffer spot no screen holds.
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{dedicatedLoader([]string{"LWC-H1", "LWC-H2"}, []string{"LWC-B1"})}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{dedicatedLoader([]string{"LWC-H1", "LWC-H2"}, []string{"LWC-B1"})}), "SetCoreLoaders")
 	before := readBoard(t, eng, sid)
 	if want := []string{"LWC-H1", "LWC-H2"}; !slices.Equal(before.drawn, want) {
 		t.Fatalf("before: drawn = %v, want %v", before.drawn, want)
@@ -127,9 +118,7 @@ func TestCoreLoaderChange_ADedicatedBoardDrawsItsScreensHomesAndCoresBuffers(t *
 	}
 
 	// Core adds a home and a buffer spot.
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{dedicatedLoader([]string{"LWC-H1", "LWC-H2", "LWC-H3"}, []string{"LWC-B1", "LWC-B2"})}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{dedicatedLoader([]string{"LWC-H1", "LWC-H2", "LWC-H3"}, []string{"LWC-B1", "LWC-B2"})}), "SetCoreLoaders")
 	added := readBoard(t, eng, sid)
 	if want := []string{"LWC-H1", "LWC-H2", "LWC-H3"}; !slices.Equal(added.positions, want) || !slices.Equal(added.drawn, want) {
 		t.Errorf("after Core adds LWC-H3: positions %v, drawn %v; want both %v (a home Core adds goes on the screen holding the others)",
@@ -140,9 +129,7 @@ func TestCoreLoaderChange_ADedicatedBoardDrawsItsScreensHomesAndCoresBuffers(t *
 	}
 
 	// Core removes a home that is on the screen.
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{dedicatedLoader([]string{"LWC-H1", "LWC-H3"}, []string{"LWC-B1", "LWC-B2"})}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{dedicatedLoader([]string{"LWC-H1", "LWC-H3"}, []string{"LWC-B1", "LWC-B2"})}), "SetCoreLoaders")
 	removed := readBoard(t, eng, sid)
 	if want := []string{"LWC-H1", "LWC-H3"}; !slices.Equal(removed.positions, want) || !slices.Equal(removed.drawn, want) {
 		t.Errorf("after Core removes LWC-H2: positions %v, drawn %v; want both %v (a home Core removes comes off)",
@@ -153,21 +140,15 @@ func TestCoreLoaderChange_ADedicatedBoardDrawsItsScreensHomesAndCoresBuffers(t *
 func TestCoreLoaderChange_ASharedBoardDrawsItsScreensWindows(t *testing.T) {
 	t.Parallel()
 	eng, _, sid := loaderChangePlant(t, "LWC-W1", "LWC-W2")
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W2")}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W2")}), "SetCoreLoaders")
 	if got, want := readBoard(t, eng, sid).drawn, []string{"LWC-W1", "LWC-W2"}; !slices.Equal(got, want) {
 		t.Fatalf("before: drawn = %v, want %v", got, want)
 	}
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W2", "LWC-W3")}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W2", "LWC-W3")}), "SetCoreLoaders")
 	if got, want := readBoard(t, eng, sid).drawn, []string{"LWC-W1", "LWC-W2", "LWC-W3"}; !slices.Equal(got, want) {
 		t.Errorf("after Core adds LWC-W3: drawn = %v, want %v (a window Core adds goes on the screen)", got, want)
 	}
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W3")}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W3")}), "SetCoreLoaders")
 	r := readBoard(t, eng, sid)
 	if want := []string{"LWC-W1", "LWC-W3"}; !slices.Equal(r.positions, want) || !slices.Equal(r.drawn, want) {
 		t.Errorf("after Core removes LWC-W2: positions %v, drawn %v; want both %v", r.positions, r.drawn, want)
@@ -180,24 +161,20 @@ func TestCoreLoaderChange_ASharedBoardDrawsItsScreensWindows(t *testing.T) {
 // position write marks it too), and the mark keeps the process Core's
 // (CoreBoardProcesses) while a window Core removed is still on its screen:
 // here, kept there by a running order. CoreLoaderChanges names it. Without
-// the mark the removal made the process a line (round 8, shot 03).
+// the mark the removal would make the process a line.
 func TestCoreLoaderChange_AWindowCoreRemovesKeepsItsProcessALoaders(t *testing.T) {
 	t.Parallel()
 	eng, db, sid := loaderChangePlant(t, "LWC-W1", "LWC-W2")
 	svc := eng.stationService
 	pid := func() int64 {
 		st, err := db.GetOperatorStation(sid)
-		if err != nil {
-			t.Fatalf("station: %v", err)
-		}
+		testutil.MustNoErr(t, err, "station")
 		return st.ProcessID
 	}()
 	read := func() (bool, service.CoreLoaderChange, map[string]bool) {
 		t.Helper()
 		nodes, err := db.ListProcessNodes()
-		if err != nil {
-			t.Fatalf("list: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list")
 		boards := svc.CoreBoardProcesses(nodes, nil)
 		marks := map[string]bool{}
 		for _, n := range nodes {
@@ -210,9 +187,7 @@ func TestCoreLoaderChange_AWindowCoreRemovesKeepsItsProcessALoaders(t *testing.T
 	if _, _, marks := read(); marks["LWC-W1"] || marks["LWC-W2"] {
 		t.Fatalf("the seeded positions start marked: %v", marks)
 	}
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W2")}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W2")}), "SetCoreLoaders")
 	core, change, marks := read()
 	if !core || change.Added != nil || change.Removed != nil || !marks["LWC-W1"] || !marks["LWC-W2"] {
 		t.Fatalf("after Core's send: core %v, change %+v, marks %v; want Core's, no change, both marked", core, change, marks)
@@ -220,9 +195,7 @@ func TestCoreLoaderChange_AWindowCoreRemovesKeepsItsProcessALoaders(t *testing.T
 
 	// An order runs at LWC-W2 when Core adds LWC-W3 and removes LWC-W2.
 	order := activeOrderAt(t, db, positionID(t, db, sid, "LWC-W2"))
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W3")}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W3")}), "SetCoreLoaders")
 	core, change, marks = read()
 	if !core {
 		t.Errorf("after Core removes LWC-W2 the process is no longer Core's: its page would be a line's")
@@ -240,9 +213,7 @@ func TestCoreLoaderChange_AWindowCoreRemovesKeepsItsProcessALoaders(t *testing.T
 	// The order ends; the next send takes LWC-W2 off, though the loader set
 	// did not change.
 	endOrder(t, db, order)
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W3")}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{sharedLoader("LWC-W1", "LWC-W3")}), "SetCoreLoaders")
 	core, change, _ = read()
 	if !core || change.Added != nil || change.Removed != nil {
 		t.Errorf("after the order ends: core %v, change %+v; want Core's and nothing left", core, change)
@@ -261,25 +232,17 @@ func TestCoreLoaderChange_BuffersOtherProcessesAndPressesAreNotChanges(t *testin
 	eng, db, sid := loaderChangePlant(t, "LWC-H1")
 	svc := eng.stationService
 	st, err := db.GetOperatorStation(sid)
-	if err != nil {
-		t.Fatalf("station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "station")
 	other, err := db.CreateProcess("LWC-OTHER", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	for _, n := range []string{"LWC-H2", "LWC-PRESS"} {
 		if _, err := db.CreateProcessNode(processes.NodeInput{ProcessID: other, CoreNodeName: n, Code: n, Name: n, Enabled: true}); err != nil {
 			t.Fatalf("create %s: %v", n, err)
 		}
 	}
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{dedicatedLoader([]string{"LWC-H1", "LWC-H2", "LWC-H3"}, []string{"LWC-B1"})}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{dedicatedLoader([]string{"LWC-H1", "LWC-H2", "LWC-H3"}, []string{"LWC-B1"})}), "SetCoreLoaders")
 	nodes, err := db.ListProcessNodes()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	boards := svc.CoreBoardProcesses(nodes, nil)
 	if !boards[st.ProcessID] || boards[other] {
 		t.Fatalf("boards = %v, want only %d (LWC-PRESS was never a loader's)", boards, st.ProcessID)
@@ -298,14 +261,11 @@ func TestCoreLoaderChange_BuffersOtherProcessesAndPressesAreNotChanges(t *testin
 // like any member (Loader.Contains), so it is drawn as a tile with no part
 // (LoadablePayloadCodesAt: a buffer pins none; on the board its sheet says "No
 // payloads configured" and offers only CLOSE), and it is in the buffer strip
-// as well, read from the loader. "Make a screen" put every member on the new
-// screen until round 9 (rig, shots 03-06 of setup-round9).
+// as well, read from the loader.
 func TestCoreLoaderChange_ABufferSpotOnTheScreenIsASecondEmptyTile(t *testing.T) {
 	t.Parallel()
 	eng, _, sid := loaderChangePlant(t, "LWC-H1", "LWC-B1")
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{dedicatedLoader([]string{"LWC-H1"}, []string{"LWC-B1"})}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{dedicatedLoader([]string{"LWC-H1"}, []string{"LWC-B1"})}), "SetCoreLoaders")
 	r := readBoard(t, eng, sid)
 	if want := []string{"LWC-H1", "LWC-B1"}; !slices.Equal(r.drawn, want) {
 		t.Errorf("drawn = %v, want %v: the buffer spot is a tile of its own", r.drawn, want)
@@ -314,9 +274,7 @@ func TestCoreLoaderChange_ABufferSpotOnTheScreenIsASecondEmptyTile(t *testing.T)
 		t.Errorf("strip = %v, want %v: and it is in the strip", r.strip, want)
 	}
 	view, err := eng.stationService.BuildView(context.Background(), sid)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	for _, tile := range view.Nodes {
 		if tile.Node.CoreNodeName == "LWC-B1" && (tile.Loader == nil || len(tile.Loader.Parts) != 0) {
 			t.Errorf("the buffer spot's tile carries loader %+v, want its loader with no part", tile.Loader)
@@ -341,13 +299,9 @@ func TestBoardWindows_TheCacheAndTheAggregateAgree(t *testing.T) {
 	shared.LoaderKey = "loader:BW-S"
 	mixed := dedicatedLoader([]string{"BW-H3", "BW-H4"}, []string{"BW-B2", "BW-B3"})
 	mixed.LoaderKey = "loader:BW-D"
-	if err := db.ReplaceCoreLoaders([]protocol.LoaderInfo{unpinned, shared, mixed}); err != nil {
-		t.Fatalf("ReplaceCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders([]protocol.LoaderInfo{unpinned, shared, mixed}), "ReplaceCoreLoaders")
 	cached, err := db.ListCoreLoaders()
-	if err != nil {
-		t.Fatalf("ListCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListCoreLoaders")
 	want := map[string][]string{
 		"loader:BW-U": {"BW-H1", "BW-H2"},
 		"loader:BW-S": {"BW-W2", "BW-W1"},
@@ -365,5 +319,58 @@ func TestBoardWindows_TheCacheAndTheAggregateAgree(t *testing.T) {
 		if got := cl.BoardWindows(); !slices.Equal(got, want[cl.LoaderKey]) || !slices.Equal(projected, got) {
 			t.Errorf("%s: cache %v, aggregate %v; want both %v", cl.LoaderKey, got, projected, want[cl.LoaderKey])
 		}
+	}
+}
+
+// TestCoreLoaderChange_AGroupedHomeKeepsItsBoardAndItsBinding: once a plant
+// saves a dedicated loader, Core stands its homes and buffer in the loader's
+// group, and a station-scoped node list names each "Group.Child" (messaging
+// nodeInfos). The Edge keys bare names, so the screen keeps every tile, its
+// buffer strip and each home's position on the process (the same process_nodes
+// row, by its bare name), a home re-bound by a person is still a node Core
+// knows, and the home reads as a member of the loader's group. No write: the
+// node list changes nothing a person set.
+func TestCoreLoaderChange_AGroupedHomeKeepsItsBoardAndItsBinding(t *testing.T) {
+	t.Parallel()
+	eng, db, sid := loaderChangePlant(t, "LWC-H1", "LWC-H2")
+	// The live name set a screen's save checks against, as engine.New wires it
+	// (the fixture leaves it out, which would skip the check below).
+	eng.stationService.SetCoreNodeResolver(eng.coreNodeNameSet)
+	station, err := db.GetLiveOperatorStation(sid)
+	testutil.MustNoErr(t, err, "the screen")
+	loader := dedicatedLoader([]string{"LWC-H1", "LWC-H2"}, []string{"LWC-B1"})
+	bare := []protocol.NodeInfo{{Name: "LWC-H1"}, {Name: "LWC-H2"}, {Name: "LWC-B1"}}
+	eng.SetCoreNodes(bare, false)
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{loader}), "SetCoreLoaders")
+	before := readBoard(t, eng, sid)
+	bound := map[string]int64{}
+	for _, h := range []string{"LWC-H1", "LWC-H2"} {
+		n := eng.processNodeByCore(station.ProcessID, h)
+		if n == nil {
+			t.Fatalf("before: %s has no position on the process", h)
+		}
+		bound[h] = n.ID
+	}
+
+	// The plant saves the loader on Core: its positions stand in its group, and
+	// the node list names them under it.
+	grouped := []protocol.NodeInfo{{Name: "LWC dedicated", NodeType: protocol.NodeClassNGRP},
+		{Name: "LWC dedicated.LWC-H1"}, {Name: "LWC dedicated.LWC-H2"}, {Name: "LWC dedicated.LWC-B1"}}
+	eng.SetCoreNodes(grouped, false)
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{loader}), "SetCoreLoaders after the save")
+	after := readBoard(t, eng, sid)
+	if !slices.Equal(after.positions, before.positions) || !slices.Equal(after.drawn, before.drawn) || !slices.Equal(after.strip, before.strip) {
+		t.Errorf("grouped, the board = %+v, want it as before: %+v", after, before)
+	}
+	for h, id := range bound {
+		if n := eng.processNodeByCore(station.ProcessID, h); n == nil || n.ID != id {
+			t.Errorf("grouped, %s's position on the process = %v, want the same row %d", h, n, id)
+		}
+	}
+	if _, err := eng.stationService.SetNodes(sid, []string{"LWC-H1", "LWC-H2"}); err != nil {
+		t.Errorf("grouped, re-binding the homes by their names: %v, want them known", err)
+	}
+	if g := eng.CoreNodeKinds().GroupOf("LWC-H1"); g != "LWC dedicated" {
+		t.Errorf("grouped, LWC-H1 is a member of %q, want the loader's group", g)
 	}
 }

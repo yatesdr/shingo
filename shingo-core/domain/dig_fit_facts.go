@@ -1,7 +1,7 @@
 package domain
 
 // DigFitFacts is what the plan-time dig verdict reads (plan.DigFits), in one
-// statement (store.DB.DigFitFacts, which documents each field).
+// statement (store.DB.DigFitFacts).
 //
 //   - GrantedSlot / GrantedTo: the dug lane's shallowest slot in front of the
 //     deepest blocker, claimed by a live placer released into the lane (not

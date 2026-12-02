@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"shingo/protocol/testutil"
+	"shingoedge/config"
 	"shingoedge/domain"
+	"shingoedge/plc"
 )
 
 func TestDeriveIdentityTag(t *testing.T) {
@@ -28,7 +30,8 @@ func TestDeriveIdentityTag(t *testing.T) {
 
 // TestApplyCatidEdge_Debounce scripts the value-change state machine: baseline
 // confirm, no-change, a debounced change, flicker that must NOT confirm, and a
-// read failure that preserves (does not erase) the confirmed baseline.
+// read blip that preserves (does not erase) the confirmed baseline. A longer
+// outage is TestApplyCatidEdge_OutageForgetsAndRebaselines.
 func TestApplyCatidEdge_Debounce(t *testing.T) {
 	t.Parallel()
 	st := &catidState{}
@@ -75,9 +78,10 @@ func TestApplyCatidEdge_Debounce(t *testing.T) {
 		t.Fatal("rebound must clear the pending candidate")
 	}
 
-	// Read failure preserves the confirmed baseline (guard keeps last-known).
+	// A read blip (within tickIdentityFresh of the last good read) preserves
+	// the confirmed baseline.
 	applyCatidEdge(st, "88888888", true, tFlick.Add(2*time.Minute)) // start a new candidate
-	if confirmed, _ := applyCatidEdge(st, "", false, tFlick.Add(3*time.Minute)); confirmed {
+	if confirmed, _ := applyCatidEdge(st, "", false, tFlick.Add(2*time.Minute+time.Second)); confirmed {
 		t.Fatal("read failure must not confirm")
 	}
 	if !st.seenValue || st.lastConfirmed != "50029999" {
@@ -85,6 +89,36 @@ func TestApplyCatidEdge_Debounce(t *testing.T) {
 	}
 	if st.pending != nil {
 		t.Fatal("read failure must cancel the in-flight change window")
+	}
+}
+
+// TestApplyCatidEdge_OutageForgetsAndRebaselines: a failed read up to
+// tickIdentityFresh after the last good one keeps the confirmed value; blind
+// for longer, the tracker forgets it, and the first good read after the outage
+// is a baseline confirmed at once, not a change debounced against the part
+// from before the outage. Scar: HOP P400, the debounce held the pre-outage
+// part over the first strokes after a 20-hour WarLink outage, and they were
+// booked to it.
+func TestApplyCatidEdge_OutageForgetsAndRebaselines(t *testing.T) {
+	t.Parallel()
+	st := &catidState{}
+	t0 := time.Unix(0, 0)
+	applyCatidEdge(st, "40014711", true, t0)
+
+	applyCatidEdge(st, "", false, t0.Add(tickIdentityFresh))
+	if !st.seenValue || st.lastConfirmed != "40014711" {
+		t.Fatalf("a failure at tickIdentityFresh must keep the value; seen=%v lastConfirmed=%q", st.seenValue, st.lastConfirmed)
+	}
+	applyCatidEdge(st, "", false, t0.Add(tickIdentityFresh+time.Second))
+	if st.seenValue || st.lastConfirmed != "" {
+		t.Fatalf("blind past tickIdentityFresh must forget; seen=%v lastConfirmed=%q", st.seenValue, st.lastConfirmed)
+	}
+	tBack := t0.Add(20 * time.Hour)
+	if confirmed, isChange := applyCatidEdge(st, "40017211", true, tBack); !confirmed || isChange {
+		t.Fatalf("first read after the outage: got (confirmed=%v,isChange=%v), want (true,false): a baseline, at once", confirmed, isChange)
+	}
+	if st.lastConfirmed != "40017211" || !st.lastOKAt.Equal(tBack) {
+		t.Fatalf("after the outage: lastConfirmed=%q lastOKAt=%v, want 40017211 read at %v", st.lastConfirmed, st.lastOKAt, tBack)
 	}
 }
 
@@ -135,20 +169,20 @@ func TestOnConfirmedCATID_RaisesMismatchAlert(t *testing.T) {
 	}
 }
 
-// TestCATIDChangePrompt_PromptsOnChange pins the B1 PROMPT mode: with
+// TestCATIDChangePrompt_PromptsOnChange pins the PROMPT mode: with
 // changeover_auto_arm='prompt' a confirmed CATID CHANGE prompts the operator to
 // start a changeover, pre-filling the target when the new part maps to a known
 // style — but never on the baseline read, never when the new part already matches
 // the active style, and NEVER auto-starting a changeover (that is 'auto' mode).
-// Since the global default is now 'auto', this test sets the process to 'prompt'
-// explicitly to pin the round-2 prompt-only behavior under the off-switch.
+// The global default is 'auto', so this test sets the process to 'prompt'
+// explicitly: the prompt-only behavior under the off-switch.
 func TestCATIDChangePrompt_PromptsOnChange(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, _, styleID, _ := seedProduceNode(t, db, "two_robot")
 	eng := testEngine(t, db)
 
-	// Off-switch: 'prompt' keeps the round-2 prompt-only behavior (no auto-start).
+	// Off-switch: 'prompt' keeps the prompt-only behavior (no auto-start).
 	testutil.MustNoErr(t, db.SetChangeoverAutoArm(processID, "prompt"), "set prompt mode")
 
 	// Active style runs part 70000001; a second style maps to 50029999.
@@ -215,7 +249,7 @@ func TestCATIDChangePrompt_PromptsOnChange(t *testing.T) {
 // for is the operator who runs a changeover and then forgets to press CUTOVER,
 // leaving shingo attributing new parts to the old style. Starting changeovers
 // put four robots on the Hopkinsville floor chasing a style with zero stock
-// (2026-07-28).
+//.
 
 type autoCutoverSpyCall struct {
 	processID   int64
@@ -316,10 +350,11 @@ func TestAutoCutover_CleanFlip_CutsOverOnce(t *testing.T) {
 	}
 }
 
-// TestAutoCutover_NoChangeoverInProgress_NeverFires is the regression pin for
-// Hopkinsville 2026-07-28. The monitor must do NOTHING when no changeover is
-// running — it previously STARTED one here, which dispatched four robots toward
-// a style with zero available stock.
+// TestAutoCutover_NoChangeoverInProgress_NeverFires: the monitor does NOTHING
+// when no changeover is running.
+//
+// Scar: at Hopkinsville the monitor STARTED one here, which dispatched four
+// robots toward a style with zero available stock.
 func TestAutoCutover_NoChangeoverInProgress_NeverFires(t *testing.T) {
 	t.Parallel()
 	mon, st, processID, _, calls := setupAutoCutover(t, "auto", "70000001", "50029999", false)
@@ -440,5 +475,52 @@ func TestAutoCutover_OffMode_Silent(t *testing.T) {
 	mon.onConfirmedCATID(processID, st, true)
 	if prompts != 0 {
 		t.Fatalf("off mode prompted %d time(s), want 0", prompts)
+	}
+}
+
+// TestCatidWindow_SixtySecondsOnEveryTracker: at production values a value is
+// stable at 60 s and not a moment sooner, on a tracker primed at the start and
+// on one re-primed after a counter edit, the two places a tracker is made. An
+// engine given Config.CatidStableWindow holds that window on both instead.
+func TestCatidWindow_SixtySecondsOnEveryTracker(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	pid, err := db.CreateProcess("CELL", "", "plc", "MES_Cell.Prod_Counter_01", true)
+	testutil.MustNoErr(t, err, "create process")
+
+	for _, given := range []struct {
+		set, want time.Duration
+	}{
+		{0, time.Minute},
+		{time.Second, time.Second},
+		{7 * time.Second, 7 * time.Second},
+		{20 * time.Second, 20 * time.Second},
+	} {
+		eng := New(Config{AppConfig: &config.Config{}, DB: db, CatidStableWindow: given.set})
+		eng.plcMgr = plc.NewManager(nil, config.WarLinkConfig{}, 0, 0, nil, &recordingWarlink{})
+		cm := &catidMonitor{eng: eng, states: map[int64]*catidState{}}
+		for _, made := range []struct {
+			by   string
+			make func()
+		}{
+			{"prime", cm.prime},
+			{"reprime", func() { cm.reprime(pid) }},
+		} {
+			delete(cm.states, pid)
+			made.make()
+			st := cm.states[pid]
+			if st == nil {
+				t.Fatalf("%s made no tracker for the process", made.by)
+			}
+			t0 := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+			st.seenValue, st.lastConfirmed = true, "1002"
+			st.armCandidate, st.armCount, st.armFirstSeen = "1002", autoArmStableReads, t0
+			if st.stableAt(t0.Add(given.want - time.Nanosecond)) {
+				t.Errorf("%s, window %v: stable before %v", made.by, given.set, given.want)
+			}
+			if !st.stableAt(t0.Add(given.want)) {
+				t.Errorf("%s, window %v: not stable at %v", made.by, given.set, given.want)
+			}
+		}
 	}
 }

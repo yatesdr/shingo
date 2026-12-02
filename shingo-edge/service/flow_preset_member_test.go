@@ -9,10 +9,9 @@ import (
 	"shingoedge/domain"
 )
 
-// flow_preset_member_test.go — a recipe's source and destination are roles
-// where Core picks, so a recipe naming a member of a node group there is
-// refused at its save, as a claim naming one is; the group itself saves
-// (owner, 2026-11-11).
+// A recipe's source and destination are roles where Core picks, so a recipe
+// naming a member of a node group there is refused at its save, as a claim
+// naming one is; the group itself saves.
 
 // TestPresets_ARecipeNamingAMemberWhereCorePicksIsRefused takes a shape the
 // press runs and saves it twice: once with Core's list putting its outbound
@@ -37,7 +36,7 @@ func TestPresets_ARecipeNamingAMemberWhereCorePicksIsRefused(t *testing.T) {
 	// Core's list holds every node the shape names.
 	list := map[string]protocol.NodeInfo{"PM-GRP": {Name: "PM-GRP", NodeType: protocol.NodeClassNGRP}}
 	for _, c := range cells {
-		for _, n := range []string{c.CoreNodeName, c.PairedCoreNode, c.SecondPairedCoreNode, c.InboundSource,
+		for _, n := range []string{c.CoreNodeName, c.PairedCoreNode, c.InboundSource,
 			c.OutboundDestination, c.InboundStaging, c.OutboundStaging, c.PartialDestination} {
 			if n != "" {
 				list[n] = protocol.NodeInfo{Name: n}

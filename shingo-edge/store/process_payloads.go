@@ -1,8 +1,5 @@
 package store
 
-// Delegate file: the process part set lives in store/processes/. This
-// preserves the *store.DB method surface the services and tests use.
-
 import "shingoedge/store/processes"
 
 // ListProcessPayloads returns the stored half of a process's part set — the
@@ -11,7 +8,9 @@ func (db *DB) ListProcessPayloads(processID int64) ([]string, error) {
 	return processes.ListProcessPayloads(db.DB, processID)
 }
 
-// ReplaceProcessPayloads sets the stored half to exactly this list.
+// ReplaceProcessPayloads sets the stored half to this list, blanks and
+// duplicates dropped. It is not one transaction: a write that fails part way
+// leaves the set partly written (processes.ReplaceProcessPayloads).
 func (db *DB) ReplaceProcessPayloads(processID int64, codes []string) error {
 	return processes.ReplaceProcessPayloads(db.DB, processID, codes)
 }

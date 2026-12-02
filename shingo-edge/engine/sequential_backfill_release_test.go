@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/release"
 )
@@ -12,7 +15,7 @@ import (
 // sequential_backfill_release_test.go — when a sequential position's Order B
 // (the backfill robot) is created, walked through the messages Core sends for
 // Order A (the removal) and the station's RELEASE at the line: after that
-// release, never before (owner, 2026-11-15).
+// release, never before.
 
 // coreWaybill is Core's order.waybill for a leg, through the Edge's handler.
 func coreWaybill(h *relHarness, name, robot string) {
@@ -36,6 +39,11 @@ func backfills(h *relHarness) []int64 { return ordersDroppingAt(h.t, h.db, fxPre
 // A's robot (its waybill, which made B before this change) nor when A parks at
 // the line; the station's RELEASE there makes exactly one, attributed to A's
 // demand and linked to A as the handler always made it.
+//
+// Scar: Order B was once made when Core named A's robot; it reached the line
+// with a full bin and stood behind A until A left, and a pair parked at an idle
+// line was never sent back. B is made at the station's RELEASE of A at the
+// line.
 func TestSequentialBackfill_WhenTheSecondRobotIsCalled(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
@@ -185,7 +193,7 @@ func TestSequentialBackfill_NoneForARemovalEndedBeforeItsRelease(t *testing.T) {
 		do   func(h *relHarness)
 	}{
 		{"a person's abort", func(h *relHarness) {
-			testutil.MustNoErr(h.t, h.eng.orderMgr.AbortOrder(h.leg("removal")), "abort A")
+			testutil.MustNoErr(h.t, h.eng.orderMgr.CancelOrder(h.leg("removal")), "abort A")
 		}},
 		{"Core's cancel", func(h *relHarness) {
 			h.handler.HandleOrderCancelled(&protocol.Envelope{}, &protocol.OrderCancelled{OrderUUID: h.order("removal").UUID, Reason: "cancelled at Core"})
@@ -239,4 +247,181 @@ func TestSequentialBackfill_FollowsTheReleaseAtTheLineNotAnEarlierWait(t *testin
 	if b := backfills(h); len(b) != 1 {
 		t.Errorf("after the release at the line: backfills %v, want one", b)
 	}
+}
+
+// TestSequentialOneNode_SteadyState: a Sequential A/B position with no
+// partner, a one-node line: HOP's consume line, and
+// its produce dual, through the doors a plant uses. Every tick is charged to
+// the one node's bin whatever its active_pull bit reads (it is set dark, where
+// the parked-side skip would bite on a pair); Order B does not exist when Core
+// names A's robot or when A waits at the line, and the station's RELEASE there
+// makes exactly one, linked to A; and nothing on the way writes active_pull.
+// The paired press is the control: its release moves the line, so the
+// statement scan sees a write where there is one.
+func TestSequentialOneNode_SteadyState(t *testing.T) {
+	t.Parallel()
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		t.Run(string(role), func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			claim := h.seedNode(pairSpec{mode: protocol.SwapModeSequential, role: role, onePosition: true})
+			if claim.PairedCoreNode != "" {
+				t.Fatalf("fixture: the claim names partner %q, want none", claim.PairedCoreNode)
+			}
+			testutil.MustNoErr(t, h.db.SetActivePull(h.nodeID, false), "the node's bit dark")
+			proc, err := h.db.GetProcess(h.processID)
+			testutil.MustNoErr(t, err, "process")
+			sign := -1
+			if role == protocol.ClaimRoleProduce {
+				sign = 1
+			}
+			want := fxCount
+			tick := func(label string, d int) {
+				t.Helper()
+				h.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *proc.ActiveStyleID, Delta: int64(d)})
+				want += sign * d
+				if got := runtimeOf(t, h.eng, h.nodeID).RemainingUOPCached; got != want {
+					t.Errorf("%s: the node's count is %d, want %d: a one-node line charges every tick to its one bin",
+						label, got, want)
+				}
+			}
+			h.counter.Reset()
+
+			tick("a stroke before the request", 3)
+			h.requestRemoval(role)
+			coreWaybill(h, "removal", "AMR-1")
+			coreStagedAt(h, "removal", 0)
+			if b := backfills(h); len(b) != 0 {
+				t.Fatalf("Order A waits at the line, not released: backfills %v, want none", b)
+			}
+			tick("a stroke while Order A waits at the line", 2)
+			testutil.MustNoErr(t, orderClick("removal", dispEmpty)(h), "the station's RELEASE at the line")
+
+			b := backfills(h)
+			if len(b) != 1 {
+				t.Fatalf("after the release at the line: backfills %v, want exactly one", b)
+			}
+			if bo := backfillOf(h); bo == nil || bo.ID != b[0] {
+				t.Errorf("B %v is not the one A names as its sibling", bo)
+			}
+			if w := activePullWrites(h); len(w) != 0 {
+				t.Errorf("a one-node line wrote active_pull %d times:\n%s", len(w), strings.Join(w, "\n"))
+			}
+		})
+	}
+	t.Run("control: a paired side's release moves the line", func(t *testing.T) {
+		t.Parallel()
+		h := newRelHarness(t)
+		h.sequentialAB(protocol.ClaimRoleConsume, true)
+		h.counter.Reset()
+		coreWaybill(h, "removal", "AMR-1")
+		coreStagedAt(h, "removal", 0)
+		testutil.MustNoErr(t, orderClick("removal", dispEmpty)(h), "the station's RELEASE at the line")
+		if w := activePullWrites(h); len(w) == 0 {
+			t.Errorf("the pair's release wrote no active_pull: the scan cannot see the flip's write")
+		}
+	})
+}
+
+// activePullWrites is every statement the harness's store sent since its last
+// Reset that writes the active_pull bit.
+func activePullWrites(h *relHarness) []string {
+	var out []string
+	for _, s := range h.counter.Statements() {
+		if strings.Contains(s, "SET active_pull") {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// TestSequentialOneNode_CountsInTheGap is a characterisation. HOP's consume
+// line on one node: the operator takes one package off the bin before calling
+// and the line runs on it from Order A's lift until Order B sets the next bin
+// down. Strokes before the RELEASE are the bin's; what the release records for
+// the outgoing bin is what the release says, three ways; and the strokes in the
+// gap are charged to no bin: they open a no-cart row, for a person to settle,
+// naming the outgoing bin and its count when the release declared one.
+func TestSequentialOneNode_CountsInTheGap(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		disp     ReleaseDisposition
+		sent     *int  // OrderRelease.RemainingUOP: the count the release syncs onto the outgoing bin, nil none
+		bin      int64 // the gap's no-cart row: the outgoing bin it names, 0 none
+		declared int64 // and the count it says that bin left with
+	}{
+		{"release empty", dispEmpty, domain.Ptr(0), fxBin, 0},
+		{"send partial back, the operator's 6", dispPartial(6), domain.Ptr(6), fxBin, 6},
+		// A plain RELEASE syncs no count: the outgoing bin keeps the count Core
+		// holds for it, and the gap's row names no bin (only a release that
+		// declares a count stamps the seat with the bin and its count).
+		{"a plain release", dispNone, nil, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			h.seedNode(pairSpec{mode: protocol.SwapModeSequential, role: protocol.ClaimRoleConsume, onePosition: true})
+			proc, err := h.db.GetProcess(h.processID)
+			testutil.MustNoErr(t, err, "process")
+			tick := func(d int) {
+				h.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *proc.ActiveStyleID, Delta: int64(d)})
+			}
+			tick(3)
+			// The operator takes a package of 6 off the bin and calls: nothing
+			// records the package.
+			h.requestRemoval(protocol.ClaimRoleConsume)
+			coreWaybill(h, "removal", "AMR-1")
+			coreStagedAt(h, "removal", 0)
+			tick(2)
+			if got := runtimeOf(t, h.eng, h.nodeID).RemainingUOPCached; got != 37 {
+				t.Fatalf("before the release the station counts %d, want 37 (42 less the 5 strokes)", got)
+			}
+			h.mark()
+			testutil.MustNoErr(t, orderClick("removal", tc.disp)(h), "the RELEASE at the line")
+			rels := h.releaseEnvelopes()["removal"]
+			if len(rels) != 1 || !samePtr(rels[0].RemainingUOP, tc.sent) {
+				t.Fatalf("the release records %s for the outgoing bin, want %s", releaseCounts(rels), countWord(tc.sent))
+			}
+			h.pickedUp("removal")
+			if rt := runtimeOf(t, h.eng, h.nodeID); rt.ActiveBinID != nil {
+				t.Fatalf("after the lift the seat still holds bin %d", *rt.ActiveBinID)
+			}
+			tick(4) // the gap: the line runs on the package
+			holds, err := h.db.ListOpenCatidHolds(h.processID)
+			testutil.MustNoErr(t, err, "holds")
+			if len(holds) != 1 || holds[0].Reason != "no-cart" || holds[0].Qty != 4 ||
+				holds[0].LastBinID != tc.bin || holds[0].LastDeclared != tc.declared {
+				t.Errorf("the gap's strokes: %+v, want one open no-cart row of 4 naming bin %d at %d",
+					holds, tc.bin, tc.declared)
+			}
+			t.Logf("PIN %s: the release syncs %s onto the outgoing bin; the gap's 4 are a no-cart row on bin %d at %d",
+				tc.name, countWord(tc.sent), tc.bin, tc.declared)
+		})
+	}
+}
+
+// releaseCounts is a leg's releases' counts, for a failure message.
+func releaseCounts(rels []protocol.OrderRelease) string {
+	var out []string
+	for _, r := range rels {
+		if r.RemainingUOP == nil {
+			out = append(out, "none")
+			continue
+		}
+		out = append(out, strconv.Itoa(*r.RemainingUOP))
+	}
+	return "[" + strings.Join(out, " ") + "]"
+}
+
+// samePtr reports whether two optional counts say the same: both none, or the
+// same number.
+func samePtr(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+
+// countWord is an optional count as a failure message says it.
+func countWord(n *int) string {
+	if n == nil {
+		return "none"
+	}
+	return strconv.Itoa(*n)
 }

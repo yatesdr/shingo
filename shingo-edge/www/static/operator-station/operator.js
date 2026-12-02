@@ -1,15 +1,13 @@
-// Operator Station Display — touch-centric 10" screen.
-// Entry module wires SSE → loadView, refreshes the view, and bootstraps
-// the render / modal / load-bin / release / keypad sub-modules.
+// operator.js: the Operator Station Display's entry module (a touch-first 10"
+// screen). It wires the event stream to loadView, refreshes the view, and boots
+// the render, modal, load-bin, release and keypad modules.
 //
-// THE BOARD DOES NOT POLL. It fetches its view when the stream says something
-// it draws changed (an event it takes, or the Edge's coalesced nudge after any
-// write), on every connect of the stream, when the stream reports a frame it
+// The board does not poll. It fetches its view when the stream says something
+// it draws changed (an event it takes, or the Edge's coalesced nudge after a
+// write: nudgeAfterWrite, EventBoardNudge), on every connect, on a frame it
 // never received (the bus's stream-gap), when the screen becomes visible, and
-// after the operator's own taps. Every door that writes a view input emits
-// (the Edge's nudgeAfterWrite and EventBoardNudge); a lost frame is a
-// reconnect or a gap, never a silence; a stream with no frame for 75 s is
-// treated as dead. An idle board makes no request at all.
+// after the operator's own taps; a stream with no frame for 75 s is treated as
+// dead, and an idle board makes no request. PIN: TestJSUnits/operator-refresh.test.js
 
 import { stationID, STATION_TOASTS, friendlyOrderError, postAction, el, fetchWithTimeout } from './operator-util.js';
 import {
@@ -53,16 +51,12 @@ let eventPending = false;
 // The debounce applied to event-driven refreshes: at most one build per this.
 const eventCapMs = 500;
 
-// THE FOLLOW-UP LIVES IN loadView, NOT IN THE TIMER. A refresh asked for while
+// The follow-up lives in loadView, not in the timer: a refresh asked for while
 // a build runs is recorded (refreshPending, eventPending) and served from
-// loadView's finally, whichever path started the build — postAction and the
-// modal callbacks call loadView directly. An earlier version kept its only
-// continuation inside the timer's callback and returned early while a build
-// was in flight, so a build started off that path swallowed the request.
-// Nothing re-arms otherwise: there is no idle chain.
-//
-// armRefresh keeps whichever deadline is SOONER, so an event landing while one
-// is queued is served at the earlier time instead of pushing it back.
+// loadView's finally, whichever path started the build (postAction and the
+// modal callbacks call loadView directly). Nothing re-arms otherwise: there is
+// no idle chain. armRefresh keeps whichever deadline is sooner, so an event
+// landing while one is queued is served at the earlier time.
 function armRefresh(delayMs) {
     const dueAt = Date.now() + delayMs;
     if (refreshTimer !== null) {
@@ -78,24 +72,14 @@ function armRefresh(delayMs) {
     }, delayMs);
 }
 
-// loadView is single-flight: concurrent callers join the running build
-// instead of starting another one.
-//
-// The old shape cleared refreshTimer *before* awaiting the build, so the
-// re-entrancy guard was released for the whole duration of the fetch. Every
-// SSE event landing during a build (onOrderUpdate / onCounterUpdate /
-// onMaterialRefresh fire once or twice a second on a live plant) therefore
-// armed another concurrent build. Edge serialises all DB work on a single
-// connection (store.Open sets SetMaxOpenConns(1)), so those builds queue
-// behind each other and behind the write stream, and every one of them gets
-// slower — a ratchet that only a process restart cleared. Springfield's
-// 22-home bin-loader board measured 3.1s on a freshly restarted edge and
-// 25-116s after a day of uptime, purely from this pile-up.
-//
-// Joining rather than dropping matters: postAction awaits loadView to show
-// the result of what the operator just did, and a dropped refresh would
-// leave the board stale. A joined caller may get a snapshot that predates
-// its own action, so it sets refreshPending to earn one prompt follow-up.
+// loadView is single-flight: concurrent callers join the running build instead
+// of starting another. The Edge serialises its database work on one connection
+// (store.Open's SetMaxOpenConns(1)), so concurrent builds queue behind each
+// other and the write stream, and each gets slower. Joining rather than
+// dropping matters: postAction awaits loadView to show what the operator just
+// did, and a joined caller, whose snapshot may predate its own action, sets
+// refreshPending to earn one prompt follow-up.
+// Scar: edge-www-station-view-build-pileup
 async function loadView() {
     if (inFlightLoad) {
         refreshPending = true;
@@ -107,12 +91,10 @@ async function loadView() {
         return await inFlightLoad;
     } finally {
         inFlightLoad = null;
-        // The ONE follow-up point, run for every build regardless of which
-        // path started it (see above). A tap's refresh requested mid-build is
-        // served at once; an event's waits out the cap from this build's start
-        // (a bug fixed: it re-armed at 0 ms, so steady events gave
-        // back-to-back builds); nothing asked, nothing armed. Pinned by
-        // operator-refresh.test.js.
+        // The one follow-up point, for every build whichever path started it:
+        // a tap's refresh asked for mid-build is served at once; an event's
+        // waits out the cap from this build's start; nothing asked, nothing
+        // armed. PIN: TestJSUnits/operator-refresh.test.js (the debounce cap)
         let delay = -1;
         if (eventPending) delay = Math.max(0, startedAt + eventCapMs - Date.now());
         if (refreshPending) delay = 0;
@@ -170,24 +152,11 @@ function drawHeader() {
 
 async function doLoadView() {
     try {
-        // Bounded (fetchWithTimeout): loadView is single-flight, so a hung view
-        // fetch — a severed connection — would hold every later refresh behind
-        // it until a hard refresh. On timeout it throws → caught below → the
-        // next refresh can start. The timeout only guards a true hang: it is set
-        // well above the slowest legitimate view so it never aborts a slow-but-working
-        // one (a 10s cap once stranded a heavy bin-loader view mid-load).
-        //
-        // An abort here now propagates: the handler honours r.Context() and the
-        // shared build is cancelled once its last waiter leaves, so the server
-        // stops holding the single DB connection. Before that, an under-set
-        // timeout made the pile-up strictly worse — every retry added an orphan
-        // build and removed none.
-        //
-        // CONDITIONAL: the request quotes the ETag of the view it holds, and an
-        // unchanged view answers 304 with no body, so a refetch that finds
-        // nothing new costs no bytes, no parse and no render
-        // (handlers_operator_stations.go writeConditional). The cache is
-        // bypassed so the 304 reaches here.
+        // Bounded (fetchWithTimeout, 30 s, above the slowest legitimate view):
+        // with loadView single-flight, a hung fetch would hold every later
+        // refresh behind it. The request quotes the held view's ETag and skips
+        // the cache, and an unchanged view answers 304 with no body
+        // (writeConditional), so a refetch that finds nothing new costs nothing.
         const headers = viewETag ? { 'If-None-Match': viewETag } : undefined;
         const res = await fetchWithTimeout('/api/operator-stations/' + stationID + '/view',
             { headers: headers, cache: 'no-store' }, 30000);
@@ -203,15 +172,11 @@ async function doLoadView() {
         fetchOK = true;
         setLink({ answering: streamUp, dataAt: new Date(serverNow()).toISOString() });
         shownSign = JSON.stringify(stationSign());
-        // THE CELL PICTURE, FETCHED ONLY WHEN ITS VERSION MOVED. The view
-        // carries `cell_version` and no picture; this puts one back on the
-        // object every renderer reads, from a copy held across fetches. On the
-        // ordinary fetch it is an assignment and nothing else.
-        //
-        // AWAITED, so the picture is on the view before renderAll draws it.
-        // The wait happens on the fetch that changed the version and on the
-        // first fetch of the session, which is the load the operator is already
-        // watching, and never again.
+        // The view carries cell_version, not the picture: ensureCellPicture
+        // puts the held one back on the view every renderer reads, fetching it
+        // only when the version moved. Awaited, so the picture is on the view
+        // before renderAll draws it; the wait falls on the session's first
+        // fetch and on one that changed the version.
         await ensureCellPicture(getView());
         // The composer holds its own copy of the view for the screens stacked
         // over the board. Handing it the new one keeps an OPEN picker's rows
@@ -227,19 +192,13 @@ async function doLoadView() {
 }
 
 // ensureCellPicture attaches the held picture to this view, fetching a new one
-// first when the view's version no longer matches the one the held picture
-// carries.
-//
-// A FAILED FETCH KEEPS THE OLD PICTURE rather than blanking it. The station
-// board draws a cell an operator is standing in front of; a picture that is one
-// edit out of date is better than no picture, and the next fetch tries again
-// because the version still will not match.
-//
-// A VIEW WITH NO VERSION AT ALL is an edge older than this feature answering a
-// newer page (or the other way round). Nothing is fetched and nothing is
-// attached, which draws the "No positions on this station yet" caption — the
-// same thing a station with no positions shows, and better than a request loop
-// against a door that is not there.
+// first when the view's version no longer matches the held picture's. A failed
+// fetch keeps the old picture rather than blanking it: one edit out of date
+// beats no picture, and the next fetch tries again because the version still
+// does not match. A view with no version at all (an Edge older than the page,
+// or the reverse) fetches and attaches nothing, which draws the "No positions
+// on this station yet" caption, as a station with no positions shows, rather
+// than loop requests against a door that is not there.
 let cellPictureFetch = null;
 
 async function ensureCellPicture(view) {
@@ -282,34 +241,25 @@ function renderAll() {
                 renderModal(entry);
             }
         } else {
-            // The selected node is genuinely absent from a SUCCESSFULLY loaded
-            // view — it was deleted, unassigned from this station, or the
-            // process changed under the operator. Closing is right; a modal
-            // acting on a node that no longer exists is worse.
-            //
-            // C5 (2026-07-31) checked the failure path and it is safe: a failed
-            // or timed-out fetch returns from doLoadView BEFORE renderAll, so a
-            // network blip cannot reach this branch and slam the modal shut
-            // mid-interaction. Only a real, parsed view without the node does.
+            // The selected node is absent from a successfully loaded view
+            // (deleted, unassigned from this station, or its process changed),
+            // so the modal closes. A failed or timed-out fetch returns from
+            // doLoadView before renderAll, so a network blip does not reach
+            // this branch.
             closeModal();
         }
     }
 }
 
 // scheduleRefresh asks for the board to be refreshed soon. Safe to call from
-// anywhere, any number of times: it never starts a second concurrent build and
-// never drops a request (loadView serves one asked for mid-build).
-//
-// The prompt follow-up (rather than an immediate second build) also gives Core
-// time to process receipt + ApplyBinArrival after auto-confirm. With the
-// retrieve_empty staging exemption in Core, bins are available immediately; this
-// covers residual latency.
-//
-// THE DEBOUNCE IS A CAP: at most one event-driven build per eventCapMs. An
-// event on a quiet board arms one eventCapMs out (armRefresh keeps the sooner
-// deadline, so later events do not push it back); one landing mid-build waits
-// for the build to settle and then for eventCapMs from that build's start.
-// A tap's own refresh is not an event and is never delayed (loadView).
+// anywhere, any number of times: it starts no second concurrent build and
+// drops no request (loadView serves one asked for mid-build). The debounce is
+// a cap, at most one event-driven build per eventCapMs: an event on a quiet
+// board arms one eventCapMs out (armRefresh keeps the sooner deadline, so a
+// later event does not push it back); one landing mid-build waits for the
+// build to settle and then for eventCapMs from that build's start. A tap's own
+// refresh is not an event and is not delayed (loadView).
+// PIN: TestJSUnits/operator-refresh.test.js
 function scheduleRefresh() {
     if (inFlightLoad) {
         // A build is already running and will re-arm when it settles. Record the
@@ -344,14 +294,12 @@ function handleOrderFailed(data) {
 }
 
 // handleOrderCancelled toasts a cancel this station did not ask for, in Core's
-// words — which carry the fleet's own code and text when the fleet stopped it:
-// "complex cancelled: fleet order stopped — RDS error 60009: Cannot find path to
-// new block target [PLN_05] (#3751)". The Edge emits it only for an order still
-// live here, so an operator's own abort is never toasted back at them.
-//
+// words, which carry the fleet's own code and text when the fleet stopped it
+// ("complex cancelled: fleet order stopped — RDS error 60009: Cannot find path
+// to new block target [PLN_05] (#3751)"). The Edge emits it only for an order
+// still live here, so an operator's own abort is not toasted back at them.
 // Sticky and red, like order-failed: the order is gone from the tile either
-// way, and before this the board said nothing at all about why (HK 400t,
-// 2026-11-04 — seven swaps stopped by RDS, the press heard nothing).
+// way. PIN: TestJSUnits/operator-refresh.test.js (its order-cancelled case)
 function handleOrderCancelled(data) {
     const reason = data && (data.reason || data.Reason);
     let msg = (data && data.order_type ? data.order_type + ' ' : '') + 'cancelled';
@@ -362,17 +310,13 @@ function handleOrderCancelled(data) {
 }
 
 // ─── Alerts: the post-cutover flag and the part-change alerts ───
-//
 // One place at the top of the screen (#os-alerts) holds them: the post-cutover
 // part-id flag and the three part-change alerts (catid-mismatch,
 // catid-change-prompt, catid-auto-cutover). Each is shown when it arrives, on
-// the stations of the process it names and nowhere else, and stays until
-// dismissed on that screen. NOTHING IS STORED: a screen that was closed or
-// reloading when an alert arrived does not show it.
-//
-// A BOARD OF LOADER TILES (isBoard) DRAWS NONE OF THEM: it is a forklift's
-// screen, not a press's, and takes no banner. Pinned by
-// operator-refresh.test.js.
+// the stations of the process it names, and stays until dismissed on that
+// screen. Nothing is stored: a screen closed or reloading when an alert arrived
+// does not show it. A board of loader tiles (isBoard) draws none of them: it is
+// a forklift's screen, not a press's. PIN: TestJSUnits/operator-refresh.test.js
 
 function onBoard() { return isBoard(claimedNodes()); }
 
@@ -451,9 +395,9 @@ function handleCatidChangePrompt(data) {
 }
 
 // autoCutoverWords is the automatic cutover's notice, from the event's own
-// fields: which changeover, on what part, and — when it completed past its
-// gate — what it left running. Pure; pinned by operator-auto-cutover.test.js,
-// which reads the Go event's JSON.
+// fields: which changeover, on what part, and, when it completed past its
+// gate, what it left running. Pure. PIN: TestCATIDAutoCutoverEvent_FieldsAreRead
+// (operator-auto-cutover.test.js, which reads the Go event's JSON)
 function autoCutoverWords(data) {
     const name = data.process_name || 'the process';
     let s = 'Changeover ' + (data.changeover_id ? '#' + data.changeover_id + ' ' : '') + 'on ' + name +
@@ -471,27 +415,16 @@ function handleCatidAutoCutover(data) {
 }
 
 // ── the post-cutover part-id flag ──
-//
-// After a cutover, if the press's live part id still disagrees with the style it
-// was set to, the Edge flags the changeover. The flag is fetched when the
-// changeover state moved (postCutoverKey) and when its event names this
-// process. The banner offers three answers: Changeover (the picker, on the
-// style the part maps to when exactly one does), Update CATID (the part joins
-// the style the changeover set; only when no other style runs it, as the
-// Edge would refuse it), and Dismiss. Every one clears it on the Edge, which
-// takes it down on every station (changeover-verify-cleared), and so does the
-// press reporting a part of the style it was set to.
-//
-// NO DESKTOP LINK. It used to offer "Review part-id config", which opened the
-// desktop's /processes on the kiosk (owner 2026-11-11).
-//
-// ONLY WHEN THE KEY MOVED OR THE EVENT ASKED. This is an HTTP request, and it
-// used to run on every CHANGED view, which stopped being fine once a flow save
-// changed one too: a preset applied to forty parts is forty view changes.
-//
-// The key is recorded only once a fetch answered, so a failed one is tried
-// again on the station's next view fetch, with no timer of its own (a bug
-// fixed: it was latched before the fetch and never retried).
+// After a cutover, if the press's live part id still disagrees with the style
+// it was set to, the Edge flags the changeover. The banner offers Changeover
+// (the picker, on the style the part maps to when exactly one does), Update
+// CATID (the part joins the style the changeover set, when no other style runs
+// it, as the Edge would refuse it) and Dismiss; each clears the flag on the
+// Edge, which takes it down on every station (changeover-verify-cleared), as
+// does the press reporting a part of its style. The flag is an HTTP fetch, made
+// when the changeover state moved (postCutoverKey) or its event names this
+// process, and the key is recorded once a fetch answered, so a failed one is
+// tried again on the next view fetch. PIN: TestJSUnits/operator-refresh.test.js
 let lastPostCutoverKey = null;
 
 function postCutoverKey(view) {
@@ -558,13 +491,13 @@ function clearFlagButton(pid, label, route) {
 
 function renderPostCutoverFlag(pid, flag) {
     const buttons = [];
-    // Changeover: the picker, never a one-tap start (a start sends robots).
+    // Changeover: the picker, not a one-tap start (a start sends robots).
     // The banner stays until the start clears the flag.
     buttons.push({ label: 'Changeover', onClick: function () {
         openComposerPicker(flag.has_mapped ? flag.mapped_style_id : 0);
     } });
-    // Update CATID: the live part joins the style the changeover set. Shown
-    // only when no other style runs that part (the Edge refuses it then).
+    // Update CATID: the live part joins the style the changeover set, shown
+    // when no other style runs that part (the Edge refuses it then).
     if (flag.can_update_catid) buttons.push(clearFlagButton(pid, 'Update CATID', 'confirm'));
     buttons.push(clearFlagButton(pid, 'Dismiss', 'dismiss'));
     showAlert('postcutover', 'red', flag.message, buttons);
@@ -578,22 +511,16 @@ setLoadView(loadView);
 setReleaseRefs({ renderModal, modalOpening, closeModalFrom, loadView });
 
 // ─── SSE ───
-//
-// The station takes its events from the shared bus (shared/bus.js onSSE):
-// one EventSource for every type, reconnecting after 1 s and doubling to 10 s,
+// The station takes its events from the shared bus (shared/bus.js onSSE): one
+// EventSource for every type, reconnecting after 1 s and doubling to 10 s,
 // back to 1 s on each connect, and reloading the kiosk when a connect or a
 // heartbeat names a new build (setSSEReloadOnBuild). Every type is subscribed
-// here, before the bus's first connect, so the stream opens once (the bus
-// reopens it when a type is added after connect). Pinned by
-// operator-refresh.test.js.
-//
-// The stream names this station (the Edge marks its screen online on connect
-// and on every heartbeat: the Processes page's "online"), asks only for the
-// types below (the Edge honours ?topics=), and is treated as dead after 75 s
-// with no frame (two and a half heartbeats).
-//
-// Each event refreshes this station only when it names something the station
-// draws (onEvent, eventConcerns); a toast shows only there.
+// here, before the bus's first connect, so the stream opens once. The stream
+// names this station (the Edge marks its screen online on connect and on every
+// heartbeat), asks only for the types below (?topics=), and is treated as dead
+// after 75 s with no frame (streamWatchdogMs). An event refreshes this station
+// only when it names something the station draws (onEvent, eventConcerns).
+// PIN: TestJSUnits/operator-refresh.test.js
 
 setSSEReloadOnBuild(true);
 setSSEQuery({ station: stationID });
@@ -647,8 +574,8 @@ onSSE('connected', function () {
 });
 // The stream dropped, or its watchdog found it silent: the sign says the
 // server is not answering until it is back (the bus reconnects by itself),
-// and the notice's banner says when the Edge last answered (S5, ruling 4: the
-// station shows this banner and no new-build one; it reloads on a new build).
+// and the notice's banner says when the Edge last answered. The station shows
+// this banner and no new-build one: it reloads on a new build.
 onSSE('disconnected', function () {
     streamChanged(false);
     showLostConnectionBanner('edge', sseStatus().lastFrameAt);
@@ -656,7 +583,7 @@ onSSE('disconnected', function () {
 // A frame the server queued never arrived (the heartbeat's number is ahead of
 // the last one seen): fetch what it would have said.
 onSSE('stream-gap', function () { scheduleRefresh(); });
-// A failed fetch is tried again on the server's heartbeat, and only then.
+// A failed fetch is tried again on the server's heartbeat, and not otherwise.
 onSSE('heartbeat', function () { if (!fetchOK) scheduleRefresh(); });
 // A screen that comes back into view fetches: a browser may have throttled or
 // frozen the tab while it was hidden.
@@ -671,13 +598,12 @@ loadView();
 // Re-layout on resize (orientation change, window resize).
 window.addEventListener('resize', function() { if (getView()) renderGrid(); });
 
-// THE MINUTE TICK. The time-relative words (the node grid's ETA pills, an open
-// node modal's waiting line) are computed at render from the held view. They
-// used to move only because the view churned every 15 s; an unchanged view now
-// answers 304 and draws nothing, so this redraws them once a minute from the
-// held view and fetches nothing. On the board (every tile a loader's) the band
-// diff keeps every band: it draws no relative time. Pinned by
-// operator-refresh.test.js.
+// The minute tick: the time-relative words (the node grid's ETA pills, an open
+// node modal's waiting line) are computed at render from the held view, and an
+// unchanged view answers 304 and draws nothing, so this redraws them once a
+// minute from the held view and fetches nothing. On the board (every tile a
+// loader's) the band diff keeps every band: it draws no relative time.
+// PIN: TestJSUnits/operator-refresh.test.js
 const minuteMs = 60000;
 setInterval(function () {
     if (!getView()) return;

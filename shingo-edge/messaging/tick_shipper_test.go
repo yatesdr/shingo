@@ -11,6 +11,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 	"shingoedge/store/counters"
 )
@@ -33,22 +34,14 @@ type shipRig struct {
 func newShipRig(t *testing.T) *shipRig {
 	t.Helper()
 	db, qc, err := store.OpenCounting(filepath.Join(t.TempDir(), "ship.db"))
-	if err != nil {
-		t.Fatalf("OpenCounting: %v", err)
-	}
+	testutil.MustNoErr(t, err, "OpenCounting")
 	t.Cleanup(func() { db.Close() })
 	proc, err := db.CreateProcess("PROC-A", "", "", "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	sty, err := db.CreateStyle("STYLE-A", "", proc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	rpID, err := db.CreateReportingPoint("logix", "Cell_A_Count", sty)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return &shipRig{t: t, db: db, qc: qc, rpID: rpID, proc: proc, sty: sty}
 }
 
@@ -98,20 +91,14 @@ func (r *shipRig) shipper() *TickShipper {
 func decodeTicks(t *testing.T, b []byte) (*protocol.Envelope, protocol.ProductionTicks) {
 	t.Helper()
 	var env protocol.Envelope
-	if err := json.Unmarshal(b, &env); err != nil {
-		t.Fatalf("decode envelope: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(b, &env), "decode envelope")
 	var data protocol.Data
-	if err := env.DecodePayload(&data); err != nil {
-		t.Fatalf("decode data: %v", err)
-	}
+	testutil.MustNoErr(t, env.DecodePayload(&data), "decode data")
 	if data.Subject != protocol.SubjectProductionTicks {
 		t.Fatalf("subject = %q, want %q", data.Subject, protocol.SubjectProductionTicks)
 	}
 	var body protocol.ProductionTicks
-	if err := json.Unmarshal(data.Body, &body); err != nil {
-		t.Fatalf("decode body: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(data.Body, &body), "decode body")
 	return &env, body
 }
 
@@ -129,9 +116,7 @@ func TestTickShipper_OneMessagePerPass(t *testing.T) {
 	r.tick(6, 1, "", t0.Add(3*time.Second), 0)               // filtered: no style
 	id2 := r.tick(900, 894, "jump", t0.Add(4*time.Second), r.sty)
 
-	if err := s.ShipPending(); err != nil {
-		t.Fatalf("ShipPending: %v", err)
-	}
+	testutil.MustNoErr(t, s.ShipPending(), "ShipPending")
 	msgs := r.messages()
 	if len(msgs) != 1 {
 		t.Fatalf("messages = %d, want 1", len(msgs))
@@ -183,9 +168,7 @@ func TestTickShipper_CursorMovesOnlyOnSuccess(t *testing.T) {
 		t.Fatalf("cursor moved to %d on a failed publish", s.Cursor())
 	}
 	r.setFail(nil)
-	if err := s.ShipPending(); err != nil {
-		t.Fatalf("ShipPending: %v", err)
-	}
+	testutil.MustNoErr(t, s.ShipPending(), "ShipPending")
 	if s.Cursor() != id {
 		t.Errorf("cursor = %d, want %d", s.Cursor(), id)
 	}
@@ -209,9 +192,7 @@ func TestTickShipper_PagesUntilCaughtUp(t *testing.T) {
 	for i := 0; i < 1201; i++ {
 		last = r.tick(int64(i+1), 1, "", t0.Add(time.Duration(i)*time.Second), r.sty)
 	}
-	if err := s.ShipPending(); err != nil {
-		t.Fatalf("ShipPending: %v", err)
-	}
+	testutil.MustNoErr(t, s.ShipPending(), "ShipPending")
 	msgs := r.messages()
 	if len(msgs) != 3 {
 		t.Fatalf("messages = %d, want 3 pages (500, 500, 201)", len(msgs))
@@ -237,16 +218,12 @@ func TestTickShipper_StatementBudget(t *testing.T) {
 	r.tick(2, 1, "", clock.Now().UTC(), r.sty)
 
 	r.qc.Reset()
-	if err := s.ShipPending(); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, s.ShipPending(), "")
 	if got := r.qc.Count(); got != 1 {
 		t.Errorf("ShipPending with 2 rows = %d statements, want 1 (one range read, no write)", got)
 	}
 	r.qc.Reset()
-	if err := s.ShipPending(); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, s.ShipPending(), "")
 	if got := r.qc.Count(); got != 1 {
 		t.Errorf("ShipPending caught up = %d statements, want 1", got)
 	}
@@ -280,9 +257,7 @@ func TestTickShipper_FirstBootStartsAfterTheOutboxEra(t *testing.T) {
 		}
 	}
 	var oldMax int64
-	if err := r.db.QueryRow(`SELECT MAX(id) FROM counter_snapshots`).Scan(&oldMax); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, r.db.QueryRow(`SELECT MAX(id) FROM counter_snapshots`).Scan(&oldMax), "")
 	newID := r.tick(4, 1, "", clock.Now().UTC(), r.sty)
 
 	s := r.shipper()
@@ -292,9 +267,7 @@ func TestTickShipper_FirstBootStartsAfterTheOutboxEra(t *testing.T) {
 	if id, ok, err := r.db.ProductionTickCursor(); err != nil || !ok || id != oldMax {
 		t.Errorf("initial cursor not persisted: %d/%v/%v", id, ok, err)
 	}
-	if err := s.ShipPending(); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, s.ShipPending(), "")
 	if msgs := r.messages(); len(msgs) != 1 {
 		t.Fatalf("messages = %d, want 1", len(msgs))
 	} else if _, body := decodeTicks(t, msgs[0]); len(body.Ticks) != 1 || body.Ticks[0].EdgeSnapshotID != newID {
@@ -350,9 +323,7 @@ func TestTickShipper_Lag(t *testing.T) {
 	r.tick(0, 1, "", now.Add(-80*time.Second), 0) // not shippable: no style
 	r.tick(2, 1, "", now.Add(-10*time.Second), r.sty)
 	p, age, err := s.Lag()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if p != 2 {
 		t.Errorf("pending = %d, want 2", p)
 	}

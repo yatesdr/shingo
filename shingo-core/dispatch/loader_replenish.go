@@ -17,22 +17,13 @@ import (
 	"shingocore/store/orders"
 )
 
-// loader_replenish.go — Core originating a loader's replenishment itself.
-//
-// THIS IS THE LIVE ORIGINATION PATH. Core notices a loop is below threshold and
-// works out how many carriers and which windows and creates the orders, all on
-// this side. The Edge's half was deleted, not left dormant — the receiver, the
-// sizing arithmetic and the park-and-replay machinery are gone.
-//
-// The split they replaced is why the loader over-ordered on 2026-07-31: Core
-// decided a loop was low, the Edge decided how much that meant, and the two
-// halves counted different things while only one of them could see the plant.
-//
-// The callers are the threshold monitor (engine/threshold_monitor.go,
-// fireSignalCached: the threshold origin) and the loader ask's door
-// (www/doors.go: the loader retrieve ask, a person's or a release's). Each
-// states its origin (ReplenishOrigin). It is the third of the loader triad,
-// alongside loader_source.go and loader_place.go.
+// Core originates a loader's replenishment itself: it notices a loop below
+// threshold, works out how many carriers and which windows, and creates the
+// orders, all on this side; the Edge sizes nothing. The callers are the
+// threshold monitor (ThresholdMonitor.fireSignalCached, the threshold origin)
+// and the loader ask's door (www/doors.go, a person's ask or a release's), each
+// stating its origin (ReplenishOrigin). loader_place.go and
+// binresolver/loader_source.go are the rest of the loader's dispatch.
 
 // ReplenishOrigin is why a loader is being asked to take carriers, stated by the
 // caller. It decides how the ask is sized and what it subtracts.
@@ -47,11 +38,10 @@ const (
 	// subtracts the asking episode's live orders.
 	ReplenishByOperator ReplenishOrigin = "operator"
 	// ReplenishBySideCycle: a release offered an unloader its parts (the side
-	// cycle's full-in, U1; ReplenishRequest.Payloads, decided in order). Sized
-	// as asked (one each); it has no episode, so each part subtracts its own live
-	// orders across the loader's windows and stops for a bin of it standing on a
-	// target window (orders.ReadPartAtLoader).
-	// An automatic ask at a loader a person drives, so it is not refused there.
+	// cycle's full-in; ReplenishRequest.Payloads, decided in order). Sized as asked
+	// (one each); it has no episode, so each part subtracts its own live orders
+	// across the loader's windows and stops for a bin of it standing on a target
+	// window (ReadPartAtLoader). An automatic ask a person's loader still takes.
 	ReplenishBySideCycle ReplenishOrigin = "side_cycle"
 )
 
@@ -161,23 +151,15 @@ type LoaderReplenishConfig struct {
 	// operator-driven. An operator-driven loader refuses the threshold origin —
 	// see ReplenishLoader.
 	Replenishment string
-	// InboundSource is where the carriers are retrieved FROM (a loader's empties,
-	// an unloader's fulls), and it is the only answer to that question. Blank
-	// means the loader is fed directly — by press, forklift or reach truck — and
-	// Core creates no carrier pull for it unless an ask names its own source
-	// (ReplenishRequest.SourceNode) or has Core search the plant (AnySource).
-	//
-	// WHAT A DRY SOURCE DOES FOR AN EMPTY, because this is the property a reader
-	// usually comes here for: the order is created and the finder scopes its
-	// search to the named group; finding nothing, it PARKS under "finder-group-empty" (or
-	// "finder-no-empty-of-type" when a mix names the type) and does NOT widen to
-	// anywhere else. The wait releases when a carrier lands in the group. So the
-	// order is not lost and the robot is not sent anywhere wrong — the loader
-	// waits, visibly, with the group named as the thing it is waiting on.
-	//
-	// That no-widen behaviour belongs to the finder's scoped search, not to this
-	// field. Naming a different group here changes where the robot drives; it
-	// does not change what happens when that group runs dry.
+	// InboundSource is where the carriers are retrieved from (a loader's
+	// empties, an unloader's fulls), and the only answer to that question. Blank
+	// means the loader is fed directly (press, forklift or reach truck) and Core
+	// creates no carrier pull for it unless an ask names its own source
+	// (ReplenishRequest.SourceNode) or has Core search the plant (AnySource). An
+	// empty's order whose source group is dry parks under the finder's scoped
+	// cause (finder-group-empty, or finder-no-empty-of-type for a mix) and does not
+	// widen; the wait releases when a carrier lands in the group. That no-widen
+	// rule is the finder's, not this field's.
 	InboundSource string
 }
 
@@ -232,27 +214,15 @@ func (d *Dispatcher) episodeOutstanding(originID string) (int, error) {
 }
 
 // subtracted is what an ask subtracts from its want, by origin, or why it
-// orders nothing at all.
-//
-// THRESHOLD AND OPERATOR subtract the episode's live orders (episodeOutstanding).
-// An unattributed request (no episode) gets no such bound, and that is stated
-// rather than defaulted: without an episode there is no way to tell this
-// request's outstanding orders from anyone else's, and guessing would mean
-// suppressing a legitimate ask on someone else's evidence.
-//
-// SIDE CYCLE has no episode by construction (a release offered the part;
-// nobody's demand asked), so it asks the loader instead, in one statement
-// (orders.ReadPartAtLoader): the part's live orders of this intent across every
-// window of the loader are subtracted, and a bin of the part standing on a
-// target window stops the ask. Without the subtraction a shared multi-window
-// unloader takes a full per release where the Edge took one; without the stop,
-// a full the operator has not processed yet is joined by another. Both are the
-// Edge's U1 rules (unloaderPullsCovered, unloaderHasUsableFullPresent), pinned
-// by the consume vectors (TestConsumeVectors_Core).
-//
-// Every read fails CLOSED — the same posture as the capacity gate one step
-// down, and for the same reason: if what is coming cannot be read, creating
-// more is exactly the failure the read exists to prevent.
+// orders nothing at all. The threshold and operator origins subtract the
+// episode's live orders (episodeOutstanding); an unattributed request has no
+// such bound, since nothing tells its outstanding orders from anyone else's.
+// The side cycle has no episode, so it asks the loader in one statement
+// (ReadPartAtLoader): the part's live orders of this intent across the
+// loader's windows are subtracted, and a bin of the part standing on a target
+// window stops the ask, as the Edge's unloaderPullsCovered does. Every read
+// fails closed: what cannot be read as coming is not created again.
+// PIN: TestConsumeVectors_Core
 func (d *Dispatcher) subtracted(req ReplenishRequest, cfg LoaderReplenishConfig, in loaders.DeliveryTargetsInput, intent string) (int, string) {
 	if req.Origin != ReplenishBySideCycle {
 		n, err := d.episodeOutstanding(req.OriginID)
@@ -296,49 +266,17 @@ func outstandingOwner(o ReplenishOrigin) string {
 	return "this demand"
 }
 
-// ReplenishLoader decides and creates a loader's replenishment orders.
-//
-// The order of the decision is deliberate and each step exists because skipping
-// it caused a real failure:
-//
-//  1. SIZE the ask. For the threshold origin, from the reading: what the loop
-//     needs, rounded up to whole carriers, with a broken (negative) reading
-//     sized from zero. For a person's ask or a release's full-in, as asked.
-//  2. SUBTRACT WHAT IS ALREADY COMING. The episode's own live orders are
-//     carriers already coming; asking again for the same ones is how a dry
-//     market turned into 241 duplicate orders (see below). A release has no
-//     episode, and subtracts its part's live orders at the loader instead
-//     (subtracted).
-//  3. RESOLVE the windows. Which nodes may take a carrier and how many may be
-//     inbound at once — the never-2N budget.
-//  4. BOUND the ask by the windows. want = min(sizing, free windows). The sizing
-//     answer alone is what over-ordered: it says what the loop needs with no idea
-//     how many places there are to put it.
-//  5. CHECK EACH WINDOW at decision time, and skip the blocked ones by name.
-//
-// One order per window, never two at the same window: a window holds one
-// physical carrier.
-//
-// STEP 2 IS THE CONTRACT THE EDGE USED TO HOLD, and losing it in the cutover is
-// the whole of Springfield 2026-08-03. The Edge's seam sized against
-// `CurrentUOP + inFlight*capacity` — it projected the orders it had already
-// created into the total and asked for the remainder. Core replaced that with a
-// per-window capacity check whose in-flight count cannot see an order that has
-// been created but has not yet been able to source: it counts orders holding a
-// claimed bin (orders.InFlightForDropoffSQL), and such an order holds none.
-// A loader whose empty market was dry accumulated 241 identical queued
-// retrieve_empty orders at one window, roughly one a minute, because to that
-// check every one of them was the first.
-//
-// Carriers, not UOP, but the same arithmetic: BinsToReachThreshold already
-// converts the reading into whole carriers, and an outstanding order IS one
-// carrier. Subtracting them there is the same projection stated in the unit the
-// decision is actually made in.
-//
-// It returns an error only when something genuinely went wrong — a failed write,
-// a loader that could not be admitted. "Nothing to do" comes back as a result
-// with an empty Created and a reason, because a caller that treats quiet as
-// failure will log alarms all shift.
+// ReplenishLoader decides and creates a loader's replenishment orders, in this
+// order: size the ask (the threshold origin from the reading, whole carriers,
+// a negative reading sized from zero; a person's ask or a release's full-in
+// as asked); subtract what is already coming (subtracted); resolve the windows
+// and bound the ask by them, want = min(sizing, free windows); check each
+// window at decision time and skip the blocked ones by name. One order per
+// window: a window holds one physical carrier. The capacity check alone cannot
+// see an order created but not yet sourced (it counts claimed bins), so the
+// subtraction stops a dry market being asked again every pass. Nothing to do
+// is a result with a reason, not an error.
+// PIN: TestReplenishLoader_DoesNotReAskForWhatThisDemandAlreadyOrdered
 func (d *Dispatcher) ReplenishLoader(req ReplenishRequest, cfg LoaderReplenishConfig) (ReplenishResult, error) {
 	res := ReplenishResult{HeldBy: map[string]string{}}
 
@@ -367,18 +305,11 @@ func (d *Dispatcher) ReplenishLoader(req ReplenishRequest, cfg LoaderReplenishCo
 		return res, nil
 	}
 
-	// AN OPERATOR-DRIVEN LOADER IS NOT REPLENISHED BY THRESHOLD.
-	//
-	// The combination that reaches here is legal and derivable: a produce loader
-	// set to operator replenishment with a leftover threshold on one of its
-	// payloads. Core's registry derivation keeps that threshold (it only zeroes
-	// the consume case), and the loader-config validation refuses only
-	// consume+threshold, so the monitor fires at such a loader. Without this, a
-	// signal nobody acts on would become robot-delivered carriers arriving at a
-	// loader whose whole configuration says a person stages it. A person asking
-	// (the operator origin) is answered, and so is a release's full-in (the
-	// side-cycle origin): Core stores every unloader as operator-driven, and the
-	// U1 is an automatic ask a person's loader still takes.
+	// An operator-driven loader is not replenished by threshold: a produce loader
+	// set to operator replenishment can keep a leftover threshold, and the monitor
+	// fires at it. A person's ask and a release's full-in are answered (Core
+	// stores every unloader as operator-driven, and the full-in is an automatic
+	// ask a person's loader still takes).
 	if cfg.Replenishment == loaders.ReplenishmentOperator && req.Origin == ReplenishByThreshold {
 		res.Skipped = "loader is operator-driven: a person stages it, so no carriers are ordered automatically"
 		d.dbg("loader_replenish loader=%d payload=%s: operator-driven, not replenishing", req.LoaderID, req.PayloadCode)
@@ -418,18 +349,11 @@ func (d *Dispatcher) ReplenishLoader(req ReplenishRequest, cfg LoaderReplenishCo
 	}
 	res.Want = want
 
-	// ONE DECISION AT A TIME PER LOADER. What is coming is read, the windows
-	// are chosen and the orders are inserted under the loader's lock, so a
-	// second ask for the same loader reads the first one's orders: without it,
-	// two asks at once each read every window free and each insert at every
-	// one (TestPortedBudget_OneDecisionAtATimePerLoader). The ask consumer
-	// answering one ask at a time and the threshold monitor never reaching a
-	// consume loader are not what holds it. Keyed by loader, so a slow decision
-	// at one loader never stalls another.
-	//
-	// The acquires run after the lock is let go: each takes the scan lock and
-	// may dispatch, and the decision is whole once the rows exist (the next
-	// decision counts them, sourced or not).
+	// One decision at a time per loader: what is coming is read, the windows
+	// chosen and the orders inserted under the loader's lock, so a second ask
+	// reads the first one's orders (TestPortedBudget_OneDecisionAtATimePerLoader).
+	// The acquires run after the lock is let go: each takes the scan lock and may
+	// dispatch, and the next decision counts the rows, sourced or not.
 	mu := d.loaderLock(req.LoaderID)
 	mu.Lock()
 	var err error
@@ -446,8 +370,7 @@ func (d *Dispatcher) ReplenishLoader(req ReplenishRequest, cfg LoaderReplenishCo
 }
 
 // loaderLock is one loader's decision lock (ReplenishLoader, DrainLoader),
-// made on first use. lockorder.LoaderBudget: the lock the Edge held around the
-// same count and create (withLoaderBudget), moved here with the decision.
+// made on first use; its rank is lockorder.LoaderBudget.
 func (d *Dispatcher) loaderLock(loaderID int64) *lockcheck.Mutex[lockorder.LoaderBudget] {
 	m, _ := d.loaderLocks.LoadOrStore(loaderID, &lockcheck.Mutex[lockorder.LoaderBudget]{})
 	return m.(*lockcheck.Mutex[lockorder.LoaderBudget])
@@ -597,13 +520,10 @@ func (d *Dispatcher) replenishLocked(req ReplenishRequest, cfg LoaderReplenishCo
 	return nil
 }
 
-// admitReplenishOrder builds and admits one carrier pull.
-//
-// It goes through AdmitCoreAsk — admission, the same body wire-originated
-// orders go through, and the one builder — rather than writing a row itself, so
-// a Core-originated order gets the same reference checks, the same
-// synthetic-destination resolution, and the same insert. A second writer here is
-// exactly the drift the order-writer consolidation removed one layer down.
+// admitReplenishOrder builds and admits one carrier pull through
+// AdmitCoreAsk, the admission body wire-originated orders go through, so a
+// Core-originated order gets the same reference checks, synthetic-destination
+// resolution and insert rather than a second writer.
 func (d *Dispatcher) admitReplenishOrder(req ReplenishRequest, t loaders.Target, intent string) (*orders.Order, error) {
 	prefix := "core-l1-"
 	if intent == SourceIntentFull {
@@ -626,15 +546,11 @@ func (d *Dispatcher) admitReplenishOrder(req ReplenishRequest, t loaders.Target,
 	return order, nil
 }
 
-// CoreAskSpec is one Core-authored carrier pull: everything that differs between
-// the two things Core asks for on its own initiative.
-//
-// TWO CALLERS, ONE DOOR. The loader replenishment loop (a loader's empties, an
-// unloader's fulls) and the kanban level keeper (empties) both mint
-// carrier pulls nobody on the Edge requested. What
-// they share — the order shape, the admit, the projection, the origin-class rule
-// — is everything except the fields below, and a second copy of that body is
-// exactly the drift the order-writer consolidation removed one layer down.
+// CoreAskSpec is one Core-authored carrier pull: what differs between the two
+// things Core asks for on its own initiative, the loader replenishment loop (a
+// loader's empties, an unloader's fulls) and the kanban level keeper (empties).
+// The order shape, the admit, the projection and the origin-class rule are
+// AdmitCoreAsk's, one body for both.
 type CoreAskSpec struct {
 	// UUIDPrefix marks where the order came from, readably, without a join.
 	// Edge-authored UUIDs are bare; Core's say so at a glance and in a log line.
@@ -706,14 +622,9 @@ func (d *Dispatcher) AdmitCoreAsk(spec CoreAskSpec) (*orders.Order, error) {
 		OriginID:    spec.OriginID,
 		OriginClass: spec.OriginClass,
 	}
-	// Origin class, stated rather than defaulted. An order carrying an episode id
-	// IS attached by definition, and leaving the class blank would stamp every
-	// Core-originated ask as an orphan — turning the demand-grain bucket that
-	// exists to find lost attributions into a bucket containing nothing but
-	// correctly-attributed orders.
-	//
-	// A caller that supplies neither is genuinely unattributed, and orphan is the
-	// honest reading rather than a guess that keeps the bucket quiet.
+	// Origin class, stated rather than defaulted: an order carrying an episode id
+	// is attached, and blank would stamp every Core ask an orphan. A caller that
+	// supplies neither is unattributed, and orphan is the honest reading.
 	if order.OriginClass == "" {
 		if order.OriginID != "" {
 			order.OriginClass = protocol.OriginClassAttached
@@ -721,13 +632,10 @@ func (d *Dispatcher) AdmitCoreAsk(spec CoreAskSpec) (*orders.Order, error) {
 			order.OriginClass = protocol.OriginClassOrphan
 		}
 	}
-	// Issued after admission's checks, HOLDING ITS WINDOW (Need.Window): the
-	// window it chose is the ask's delivery, held as a pending slot row in the
-	// issue's own transaction, so a window another order holds refuses the ask
-	// with nothing written (ErrWindowTaken) and an ask born after it chooses
-	// another. No pick rides the row: the scanner picks the carrier, as it
-	// always has for a Core ask. The station is projected the order below, so
-	// it has a row for it.
+	// Issued after admission's checks, holding its window (Need.Window) as a
+	// pending slot row in the issue's transaction: a window another order holds
+	// refuses the ask with nothing written (ErrWindowTaken). No pick rides the
+	// row; the scanner picks the carrier.
 	if lerr := d.lifecycle.admit(order, nil, func() error {
 		window, err := d.db.GetNodeByDotName(order.DeliveryNode)
 		if err != nil {
@@ -755,21 +663,13 @@ func (d *Dispatcher) AdmitCoreAsk(spec CoreAskSpec) (*orders.Order, error) {
 		}
 		return nil, fmt.Errorf("%s: %s", lerr.Code, lerr.Detail)
 	}
-	// Received at its issue, as an Edge request is (CreateInboundOrder), with Core's
-	// own values: the part and the window. Without it a Core ask reached the
-	// bins feed only at dispatch, so a watched window showed nothing inbound
-	// while its ask queued. Pinned by TestPinCoreAsk_TheAskIsReceivedAtBirth.
+	// Received at its issue, as an Edge request is (CreateInboundOrder), with
+	// Core's own values, so a watched window shows the ask inbound while it
+	// queues. PIN: TestPinCoreAsk_TheAskIsReceivedAtBirth
 	d.emitter.EmitOrderReceived(order.ID, order.EdgeUUID, order.Requester(), spec.OrderType, spec.PayloadCode, order.DeliveryNode)
-	// THE case the projection exists for. Nobody on the Edge asked for this
-	// order, so nobody there has a row for it; without the projection the
-	// operator watches a robot arrive at a window with nothing on the board to
-	// say why.
-	//
-	// AN EMPTY IS PROJECTED GENERIC. The station's row for a Core empty has
-	// never carried the part (the empty is untagged until the loader fills it),
-	// so the projection leaves it off: the part is Core's bookkeeping. A FULL
-	// carries its part, as the Edge's own full-in row always has: the carrier
-	// is the part.
+	// Projected, because nobody on the Edge asked for this order. An empty is
+	// projected generic (the part is Core's bookkeeping until the loader fills
+	// it); a full carries its part, as the Edge's own full-in row does.
 	projected := *order
 	if SourcesEmpty(intent) {
 		projected.PayloadCode = ""
@@ -779,8 +679,9 @@ func (d *Dispatcher) AdmitCoreAsk(spec CoreAskSpec) (*orders.Order, error) {
 }
 
 // AcquireCoreAsk asks for an admitted Core ask's whole hand, once: it
-// dispatches, or parks with its cause and its station is told. Separate from AdmitCoreAsk because the loader loop acquires per window
-// inside its own loop and wants the admit failure and the acquire distinguishable.
+// dispatches, or parks with its cause and its station is told. It is apart
+// from AdmitCoreAsk so the loader loop, acquiring per window, can tell the
+// admit's failure from the acquire's.
 func (d *Dispatcher) AcquireCoreAsk(order *orders.Order) {
 	d.acquireCoreAsk(order)
 }

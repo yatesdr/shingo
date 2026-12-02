@@ -6,44 +6,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// door.go — a door's birth, its apply and its one acquire are one unit.
-//
-// ── WHY ───────────────────────────────────────────────────────────────────
-//
-// Every order is issued `pending` (v4 §2.6), and `pending` is in the scanner's
-// population. A wire order's row exists before its door has finished with it:
-// the door writes remaining_uop and the resolved destination after the INSERT,
-// and a buried source's dig is planned from the pick the door made before it.
-// A periodic pass landing in that window would acquire a half-applied order — a
-// move with no remaining_uop, a robot sent to a group's name, a dispatch racing
-// the dig. So the door holds the scanner's lock across all of it (RULINGS-C1-P0
-// F1). Zero statements; only the lock's scope moved.
-//
-// The lock goes when an issued row is a whole row. C2b moved the dig's pivot into
-// the hand; the plan facts did not move into the issue's transaction. The wire
-// door still writes remaining_uop, a group's resolved child, the payload code
-// and the park's cause after its INSERT; complex intake its sibling back-link
-// and park. A door whose row IS whole at its INSERT holds no lock: the bin move
-// (engine.CreateBinMove) and the Core ask (AcquireCoreAsk) ask for their one
-// acquire through AcquireOne, and the carried-bin recovery, its robot pinned in
-// the row, dispatches in its own call (HandHeld).
-//
-// ── WHAT A DOOR DOES INSIDE IT ────────────────────────────────────────────
-//
-// Issue, apply, then one acquire (acquireBorn). An order the acquire dispatches
-// is told by the dispatch's own messages; one it parks is `queued` with its
-// cause on the row, and its station is told once, with that cause, by the
-// scanner's park. A door that parks by itself, because its decision was already
-// a wait, tells the same way (parkBorn). A door asks for no scan pass: it would
-// be a second pass where the door's own acquire is the one.
-//
-// NOTHING UNDER THIS LOCK MAY TAKE IT AGAIN. It is a plain mutex: a door, an
-// acquire or a pass that reaches Door, AcquireOne or RunOnce on its own
-// goroutine waits for itself, and Core hears no Edge and starts no order until
-// it is restarted (carry-edge2, 2026-10-11). The bus runs subscribers on the
-// emitting goroutine, so a subscriber that acquires, or creates an order that is
-// then acquired, hands that work to the engine's after-queue (engine/after.go).
-// Test and sim builds fail on a re-entry with both stacks (protocol/lockcheck).
+// A door's birth, its apply and its one acquire are one unit, under the
+// scanner's lock: a wire order's row exists before its door has written
+// remaining_uop, a group's resolved child, the payload code and the park's
+// cause, and a pass landing between would acquire a half-applied order. A door
+// whose row is whole at its INSERT holds no lock (the bin move and the Core ask
+// use AcquireOne; the carried-bin recovery dispatches through HandHeld). Inside:
+// issue, apply, then one acquire (acquireBorn), or a park (parkBorn) when the
+// decision was already a wait; a door asks for no scan pass. Nothing under the
+// lock may take it again: a subscriber that would acquire hands that work to
+// the engine's after-queue (engine/after.go); test builds fail on a re-entry.
 
 // Acquirer is the fulfillment scanner as a door sees it: the engine wires it
 // (SetAcquirer). An interface because the scanner's package imports this one.

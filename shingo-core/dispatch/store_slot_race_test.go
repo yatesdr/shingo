@@ -15,10 +15,9 @@ import (
 )
 
 // mkStoreOrder creates a queued order pointed at destName, carrying the literal
-// type "store". The type is incidental: the slot race under test is driven by
-// the destination being a STOR node. It stays a literal rather than becoming a
-// constant because "store" is no longer a kind of order — it was the bin
-// resolver's direction argument, and it now has its own type.
+// type "store". The type is incidental: the slot race is driven by the destination
+// being a STOR node. "store" is the bin resolver's direction argument, not a kind
+// of order, so it stays a literal.
 func mkStoreOrder(t *testing.T, db *store.DB, uuid, payload, destName string) *orders.Order {
 	t.Helper()
 	o := &orders.Order{
@@ -29,11 +28,10 @@ func mkStoreOrder(t *testing.T, db *store.DB, uuid, payload, destName string) *o
 	return o
 }
 
-// TestStoreDestinationSlot_ExactlyOneWins pins the #115/#117 fix: two store
-// orders that resolve the SAME destination slot can no longer both claim it.
-// The first wins the atomic reserve→confirm; the second gets an error and its
-// caller requeues (polite wait), keeping its bin. Once the winner's slot frees,
-// the loser can secure it on a later attempt — it never terminal-failed.
+// TestStoreDestinationSlot_ExactlyOneWins pins that two store orders resolving the
+// same destination slot cannot both claim it: the first wins the atomic
+// reserve→confirm; the second gets an error and its caller requeues, keeping its
+// bin, and secures the slot on a later attempt once it frees.
 func TestStoreDestinationSlot_ExactlyOneWins(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

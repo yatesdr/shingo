@@ -22,6 +22,7 @@ import (
 
 	"shingo/protocol/clock"
 	"shingo/protocol/liveness"
+	"shingo/protocol/testutil"
 	"shingocore/fulfillment"
 	"shingocore/store/orders"
 )
@@ -172,8 +173,8 @@ func (r *scanRig) neverAlarms(w *liveness.Watch, window time.Duration, when stri
 	}
 }
 
-// N triggers during a pass make one more pass. RED at 6bd55616, where each
-// trigger spawned a pass of its own beside the rerun inside that pass: N+2.
+// N triggers during a pass make one more pass, not a pass each beside the
+// rerun inside that pass (N+2).
 func TestScanWorker_NTriggersDuringAPassMakeOneMorePass(t *testing.T) {
 	t.Parallel()
 	for _, n := range []int{1, 10, 100} {
@@ -196,8 +197,8 @@ func TestScanWorker_NTriggersDuringAPassMakeOneMorePass(t *testing.T) {
 
 // What waits on the scan lock from the inbound reader waits at most two
 // passes, whatever was triggered before it: an order door and the clear-home
-// ask (Door), and the refill of a loader-retrieve ask (AcquireOne). RED at
-// 6bd55616, where each waited behind every triggered pass (102).
+// ask (Door), and the refill of a loader-retrieve ask (AcquireOne), not behind
+// every triggered pass.
 func TestScanWorker_AReaderWaitsAtMostTwoPasses(t *testing.T) {
 	t.Parallel()
 	const n, passTime = 100, 20 * time.Millisecond
@@ -290,8 +291,8 @@ func TestScanWorker_ATriggersPassSeesItsEmittersWrite(t *testing.T) {
 }
 
 // A stopped worker raises the alarm, with the scan lock free: what ran the
-// passes is gone, and the probe on the lock still turns over. RED at 6bd55616,
-// where a dead safety sweep was seen by nothing.
+// passes is gone, and the probe on the lock still turns over, so a dead safety
+// sweep is seen.
 func TestScanWorker_AStoppedWorkerRaisesTheAlarm(t *testing.T) {
 	t.Parallel()
 	const interval = 100 * time.Millisecond
@@ -323,8 +324,7 @@ func TestScanWorker_AStoppedWorkerRaisesTheAlarm(t *testing.T) {
 }
 
 // A pass running past the interval says so, with how long it has run, and does
-// not read as a stopped worker however many triggers wait behind it. RED at
-// 6bd55616, where nothing timed a pass.
+// not read as a stopped worker however many triggers wait behind it.
 func TestScanWorker_APassRunningLongSaysHowLong(t *testing.T) {
 	t.Parallel()
 	const interval = 100 * time.Millisecond
@@ -405,7 +405,7 @@ func TestScanWorker_NeitherAlarmWhenTheWorkerIsWell(t *testing.T) {
 // its interval, and neither an idle worker nor a pass that is shorter than the
 // interval on the wall reads as stuck.
 //
-// Not parallel: it swaps the process default clock.
+// serial: it swaps the process default clock (clock.SetDefault), which every engine's loops read
 func TestScanWorker_TheAlarmIgnoresTheSimClocksSpeed(t *testing.T) {
 	prev := clock.Default()
 	clock.SetDefault(clock.NewRunningClock(100))
@@ -449,10 +449,9 @@ func TestScanWorker_APanicInAPassKillsTheProcess(t *testing.T) {
 		time.Sleep(5 * time.Second)
 		return // still alive: the parent fails
 	}
+	t.Parallel()
 	exe, err := os.Executable()
-	if err != nil {
-		t.Fatalf("the path of this test binary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the path of this test binary")
 	for _, by := range []string{"trigger", "timer", "boot"} {
 		t.Run(by, func(t *testing.T) {
 			cmd := exec.Command(exe, "-test.run=^TestScanWorker_APanicInAPassKillsTheProcess$", "-test.timeout=60s")
@@ -467,9 +466,9 @@ func TestScanWorker_APanicInAPassKillsTheProcess(t *testing.T) {
 
 // Stop is clean: it returns when the running pass or boot scan has ended, so
 // none reads a closed database; no pass starts after it; and it leaves no
-// scanner goroutine. RED at 6bd55616, where Stop closed a channel and returned.
+// scanner goroutine: closing a channel and returning is not a Stop.
 //
-// Not parallel: it reads the stack of every goroutine.
+// serial: it reads the stack of every goroutine, where a parallel test's scanner would read as one this Stop left
 func TestScanWorker_StopIsClean(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -528,8 +527,7 @@ func TestScanWorker_StopIsClean(t *testing.T) {
 // Stop joins the after-queue: the work in hand finishes before Stop returns, so
 // none runs on a closed database, and none queued behind it starts. Work that
 // waits for the scan lock under a running pass is no deadlock: Stop holds no
-// lock, the pass ends, the work takes the lock and ends. RED at 6bd55616, where
-// Stop closed the channel of the queue and returned.
+// lock, the pass ends, the work takes the lock and ends.
 func TestAfterQueue_StopWaitsForTheWorkInHand(t *testing.T) {
 	t.Parallel()
 	r := newScanRig(t, time.Hour, false)
@@ -585,11 +583,9 @@ func TestEngineStop_GivesUpAtTheBound(t *testing.T) {
 	t.Cleanup(func() { close(out) })
 	go r.e.fulfillment.Door(func() { close(in); <-out })
 	r.await(in, "hung holder of the scan lock")
-	r.e.stage2.wg.Add(1)
-	go func() { // a window pull, waiting to acquire
-		defer r.e.stage2.wg.Done()
+	r.e.stage2.spawn(func() { // a window pull, waiting to acquire
 		r.e.fulfillment.Door(func() {})
-	}()
+	})
 
 	go r.e.after.run(r.e.stopChan)
 	inHand := make(chan struct{})

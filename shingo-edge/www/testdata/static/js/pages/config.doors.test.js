@@ -1,21 +1,15 @@
-// config.doors.test.js — what the Edge Configuration page (static/js/pages/
-// config.js) says when its own buttons' requests are answered: a refusal, no
-// answer, and a lapsed session. Run by TestConfigPageDoorsJS
-// (config_page_doors_test.go). Exit 0 on pass, 1 on any failure.
+// config.doors.test.js, a case of TestJSUnits: what the Edge Configuration
+// page (static/js/pages/config.js) says when its buttons' requests meet a
+// refusal, no answer, or a lapsed session. The page runs unmodified in the
+// helper pins' realm (shared/testdata/helper-pins-harness/world.js), its DOM
+// the elements of templates/config.html it reads and writes. A LAPSED SESSION
+// IS NOT A SAVE: the admin routes' 303 to /login (router.go) lands fetch on
+// the login page, which the HTTP door (shared/http.js) reads as {ok:false,
+// status:401}, putting "Signed out" and its Sign-in link on the notice; the
+// page's own line says only that the act failed.
 //
-// The page runs unmodified in the helper pins' realm (shared/testdata/
-// helper-pins-harness/world.js): one tab with its own DOM, fake clock, fetch
-// and module instances, the Edge hub, the layer and the notice included. The
-// DOM is the elements of templates/config.html the page reads at load and the
-// ones these buttons write to, with the template's ids.
-//
-// A LAPSED SESSION IS NOT A SAVE. The Edge's admin routes answer a caller
-// with no session with a 303 to /login (router.go), fetch follows it, and the
-// page gets the login page, 200 text/html. utils.js's apiResult read that as
-// ok, so Back up now said "Backed up." while nothing was backed up. The HTTP
-// door (shared/http.js) reads it as {ok:false, status:401}, puts "Signed out"
-// with its Sign-in link on the notice and says so (shown: true); the page's
-// own line then says only that it failed.
+// Scar: utils.js's apiResult read the login page as ok, so Back up now said
+// "Backed up." while nothing was backed up.
 
 'use strict';
 

@@ -8,16 +8,15 @@ import (
 )
 
 // FaultLine is the rendered fault sentence for one order, in the pieces a
-// template needs. Core's board, the order modal, the robots page and the Edge
-// board all build their markup from this, so the four cannot drift into saying
-// different things about the same order.
+// template needs. Core's orders board and order modal and the Edge's orders
+// page build their markup from it, and the Edge's station view takes its Sentence,
+// so they cannot drift into saying different things about the same order.
 //
-// It carries BOTH wordings — the under-threshold one and the over-threshold one
-// — because the page outlives the render. A faulted order sits on a board for
-// minutes; the server decides which wording is correct at render time, and the
-// browser swaps to the other one when the clock crosses the threshold the
-// server also sent. Neither end owns the rule twice: the server owns the
-// threshold and the words, the client owns only the comparison.
+// It carries both wordings, under and over the threshold, because a faulted
+// order sits on a board for minutes: the server picks the wording correct at
+// render time, and the browser swaps to the other when its clock crosses the
+// threshold the server also sent. The server owns the threshold and the words;
+// the client owns the comparison.
 type FaultLine struct {
 	// Under and Over are the two sentences: "Replanning", and "Fault" with the
 	// fleet's reason when there is one.
@@ -73,19 +72,16 @@ func (f FaultLine) Sentence() string {
 	return f.Under
 }
 
-// HTML renders the line as the markup every fault surface uses. Returned as a
-// string; callers wrap it in their own template.HTML, since protocol must not
-// depend on html/template's type just to hand back a fragment.
+// HTML renders the line as the orders pages' markup, escaping each interpolated
+// value: VendorDesc is fleet-supplied text that reaches it unmodified, the one
+// string here an attacker could influence. It returns a string that callers
+// wrap in their own template.HTML, so protocol needs no html/template type.
 //
 // The markup is the contract shared/clock.js installLiveDurations reads:
 // data-since ticks the elapsed, data-until counts down to the give-up, and
 // data-notice-after tells the client when to swap the word beside them. The
-// grace countdown carries data-notice-only-over because it is noise beside a
-// 14-second replan and the point beside a three-minute fault.
-//
-// Every interpolated value is escaped. VendorDesc is fleet-supplied text that
-// reaches this function unmodified by design, so it is the one string here an
-// attacker could influence.
+// grace countdown carries data-notice-only-over: noise beside a 14-second
+// replan, the point beside a three-minute fault.
 func (f FaultLine) HTML() string {
 	var b strings.Builder
 	b.WriteString(`<span data-notice-word data-notice-under="`)

@@ -6,9 +6,10 @@ import (
 	"shingocore/domain"
 )
 
-// TestProcessLabels: one rule for every board's Process column. An order
-// serves the process of its line node, else of where it delivers, else of
-// where it picks up; a node shared by two processes names both.
+// TestProcessLabels: one rule for every board's Process column. An order with
+// a line node serves that node's process, or none the mirror knows; one with
+// no line node serves where it delivers, else where it picks up; a node shared
+// by two processes names both.
 func TestProcessLabels(t *testing.T) {
 	t.Parallel()
 	p := processLabels{
@@ -31,6 +32,10 @@ func TestProcessLabels(t *testing.T) {
 		{"loader refill, no line node", domain.Order{SourceNode: "AMR Supermarket", DeliveryNode: "SMN_015"}, "Bin Loader"},
 		{"shared node", domain.Order{DeliveryNode: "SMN_001"}, "SNF3 / SNF4"},
 		{"supermarket to supermarket", domain.Order{SourceNode: "SMN_005", DeliveryNode: "SMN_008"}, ""},
+		// A line node no process names is a press the mirror does not know, not
+		// a reason to name whoever owns the drop: that guess named the wrong
+		// press on a changeover's evacuation to a window two presses share.
+		{"line node no process names, dropping at another's seat", domain.Order{ProcessNode: "PLN_X", SourceNode: "PLN_X", DeliveryNode: "SMN_015"}, ""},
 	} {
 		if got := p.order(&tc.o); got != tc.want {
 			t.Errorf("%s: process %q, want %q", tc.name, got, tc.want)

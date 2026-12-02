@@ -6,14 +6,14 @@
 // its own echo from someone else's change by looking at it. It can count: a
 // successful verb makes Core emit a known number of bin-update events for that
 // bin, and the page drops exactly that many. Anything beyond the count is a
-// real update and costs the one history-free read, as every update did before.
+// real update and costs the one history-free read.
 
 // ECHOES is how many bin-update events a successful verb emits for its bin,
 // read off the emit sites in www/bin_actions.go: every verb emits once
 // (emitBinUpdate, or binMove's own Emit), except add_note, which goes through
 // BinService.AddNote and emits nothing. A refused verb returns before its
-// emit, so a refusal emits none. If a handler there gains or loses an emit,
-// this table must follow it.
+// emit, so a refusal emits none. PIN: TestPinBins_ActionEveryVerb (the table
+// against what each handler emits)
 export var ECHOES = {
   activate: 1,
   flag: 1,

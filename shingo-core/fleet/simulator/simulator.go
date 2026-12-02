@@ -1,11 +1,9 @@
-// Package simulator provides an in-memory fleet.Backend for testing.
-//
-// The simulator stores every order and block the dispatcher sends it, so tests
-// can inspect exactly what would have been sent to the real fleet vendor. Tests
-// can also drive simulated state transitions (CREATED → RUNNING → FINISHED, etc.)
-// to exercise the full order lifecycle without real robots or an RDS server.
-//
-// Usage:
+// Package simulator is an in-memory fleet.Backend. It keeps every order and
+// block Core sends it, so a test can read what a real fleet would have been
+// sent, and it drives orders through the vendor's states (CREATED, RUNNING,
+// WAITING, FINISHED, FAILED, STOPPED) with no robot or RDS server. Under
+// -tags sim its Driver advances them on a clock: that is Core's sim mode
+// (cmd/shingocore's newSimBackend).
 //
 //	sim := simulator.New()
 //	d := dispatch.NewDispatcher(db, sim, emitter, "core", "dispatch", nil)
@@ -35,17 +33,16 @@ type simulatedOrder struct {
 	state         string // vendor state: CREATED, RUNNING, WAITING, FINISHED, FAILED, STOPPED
 	priority      int
 	complete      bool // false for staged orders until ReleaseOrder
-	// robotGroup is the SEER robot-dispatch group the order asked for — which
-	// robots are eligible to take it. The simulator does not act on it (it has
-	// one notional robot), but it is recorded because it is a CAPABILITY: the
-	// wrong group is a 600 kg robot sent for a 1500 kg load. Recorded so that
-	// can be asserted rather than assumed. Read via RobotGroupFor.
+	// robotGroup is the SEER robot-dispatch group the order asked for: which
+	// robots may take it. The simulator does not act on it, but records it
+	// because it is a capability (the wrong group is a 600 kg robot sent for a
+	// 1500 kg load), so a test can assert it. Read via RobotGroupFor.
 	robotGroup string
-	// vehicle is the robot the order was PINNED to (CreateOrderRequest.Vehicle),
-	// or "" for any robot. The sim driver honours it — a pinned order waits for
-	// that robot rather than taking whichever is free — because the cancel-return
-	// path pins its order to the robot carrying the bin, and a return driven by
-	// some other robot would be a robot unloading a deck it does not have.
+	// vehicle is the robot the order was pinned to (CreateOrderRequest.Vehicle),
+	// or "" for any robot. The driver honours it: a pinned order waits for that
+	// robot rather than taking a free one, because a carried-bin return is
+	// pinned to the robot carrying the bin (dispatch's pinnedVehicleFor), and no
+	// other robot can unload that deck.
 	vehicle string
 	// assigned is the robot the order was last driven with
 	// (DriveStateWithRobot), the simulator's answer to which robot holds it
@@ -54,7 +51,7 @@ type simulatedOrder struct {
 	blocks   []simulatedBlock
 	// terminalAt is when the order first entered a terminal state
 	// (FINISHED/STOPPED/FAILED); zero until then. The driver's eviction
-	// sweep (T2.3) deletes terminal orders older than a retention window.
+	// sweep deletes terminal orders older than a retention window.
 	terminalAt time.Time
 	// awaitingNextWait is set when a release appends blocks and leaves the
 	// order open: the robot has been sent on to its next wait. A real fleet
@@ -82,15 +79,14 @@ type SimulatorBackend struct {
 	mu       lockcheck.RWMutex[lockorder.Simulator]
 	orders   map[string]*simulatedOrder // vendorOrderID → order
 	orderSeq []string                   // creation order
-	// settled is the tombstone set: every vendorOrderID this backend once held
-	// and then evicted after it reached a terminal state. It exists so that a
-	// map miss can answer WHICH miss it is — an order that settled and was
-	// reaped (moot, idempotent) versus an order this backend has never issued
-	// (a lie somewhere upstream). Without it the two are the same absence, and
-	// the second one reads as success. IDs are never re-minted (F1), so a
-	// tombstone can never be shadowed by a later order.
+	// settled is the tombstone set: every vendorOrderID this backend held and
+	// evicted after it reached a terminal state. It lets a map miss say which
+	// miss it is: an order that settled and was reaped (moot) or one this
+	// backend never issued (ReleaseOrder's error). A minted ID is never reused
+	// (PIN: TestOrderIDsAreMonotonicAndNeverReused), so a later order should
+	// not shadow a tombstone.
 	settled  map[string]struct{}
-	seq      atomic.Int64 // monotonic order-ID source (F1: IDs are never reused, so eviction is safe)
+	seq      atomic.Int64 // monotonic order-ID source: a minted ID is never reused, so eviction is safe
 	opts     Options
 	clk      clock.Clock           // stamps terminalAt + (via driver) times transitions
 	emitter  fleet.TrackerEmitter  // set by InitTracker
@@ -140,10 +136,10 @@ func (s *SimulatorBackend) stampTerminalLocked(o *simulatedOrder, newState strin
 }
 
 // EvictTerminalBefore removes every order that entered a terminal state before
-// the cutoff and returns the count removed. Called by the driver's tick (T2.3)
-// so the in-memory order map doesn't grow without bound during long soaks.
-// Safe only because IDs come from the monotonic counter (F1): a deleted ID can
-// never be re-minted, so a future order can't collide with an evicted one.
+// the cutoff, leaving its tombstone, and returns the count removed. The
+// driver's step calls it so the order map stays bounded over a long run. A
+// minted ID is never reused (PIN: TestOrderIDsAreMonotonicAndNeverReused), so
+// a later order cannot collide with an evicted one.
 func (s *SimulatorBackend) EvictTerminalBefore(cutoff time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -156,9 +152,8 @@ func (s *SimulatorBackend) EvictTerminalBefore(cutoff time.Time) int {
 		}
 		if !o.terminalAt.IsZero() && o.terminalAt.Before(cutoff) {
 			delete(s.orders, id)
-			// Leave the tombstone behind. A release that arrives after this
-			// point is moot rather than impossible, and only this record can
-			// say so — see ReleaseOrder.
+			// The tombstone lets a later release read as moot, not as never
+			// issued (ReleaseOrder).
 			s.settled[id] = struct{}{}
 			evicted++
 			continue
@@ -171,12 +166,11 @@ func (s *SimulatorBackend) EvictTerminalBefore(cutoff time.Time) int {
 
 // --- fleet.Backend implementation ---
 
-// CreateOrder is the single fleet create primitive (fleet.Backend). It stores an
-// order with the request's blocks; req.Complete selects the lifecycle — true =
-// the order completes once its blocks finish (no-wait, single-shot, the former
-// transport shape); false = staged, with blocks appended later via ReleaseOrder
-// (the former staged shape). Models both so the docker race suite exercises the
-// same lifecycle split real SEER sees.
+// CreateOrder is fleet.Backend's create. It stores the order with the
+// request's blocks; req.Complete picks the lifecycle: true finishes the order
+// once its blocks finish, false stages it, with blocks appended later by
+// ReleaseOrder, the same split a SEER fleet sees. An empty req.OrderID gets a
+// minted sim-N. WithCreateFailure, or SetCreateFails in a sim build, refuses.
 func (s *SimulatorBackend) CreateOrder(req fleet.CreateOrderRequest) (fleet.TransportOrderResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -211,23 +205,17 @@ func (s *SimulatorBackend) CreateOrder(req fleet.CreateOrderRequest) (fleet.Tran
 	return fleet.TransportOrderResult{VendorOrderID: vendorID}, nil
 }
 
-// ReleaseOrder appends additional blocks to a staged order. When complete is
-// true the order is marked finished; when false it stays staged so the robot
-// can dwell at the next wait point (multi-wait complex orders).
+// ReleaseOrder appends blocks to a staged order. complete=true lets the order
+// finish once they do; false keeps it staged, so the robot dwells at its next
+// wait (a multi-wait complex order).
 //
-// ── A MAP MISS IS TWO DIFFERENT FACTS AND THEY GET DIFFERENT ANSWERS ──────
-//
-// Until §R.98 this returned nil for every miss, which made "I never issued this
-// mission" indistinguishable from "that mission settled and I reaped it". The
-// first is a lie about the plant and it cost the program a whole measured
-// window: Core restarted mid-run, this in-process fleet forgot its three
-// in-flight missions, and every subsequent append to them was ACKNOWLEDGED.
-// Core's correct error arm (dig_dwell.go, which keeps the source-lane hold when
-// an append fails) exists and had never once fired.
-//
-// A real RDS is a separate durable process. It can be missing a mission Core
-// believes in — but it says so; it does not accept work for it. So: settled and
-// evicted stays idempotent nil, and never-issued is an error.
+// A miss is answered by what it is, as a real RDS, a separate durable process,
+// answers it. An order that settled (terminal, or evicted with its tombstone)
+// takes the release as moot: nil. An ID this backend never issued is an error:
+// there is no mission to append to, and the caller must not record an append
+// that did not happen.
+// PIN: TestReleaseOrderRefusesAfterTheBackendForgets
+// PIN: TestReleaseOrderSettledAndEvictedStaysIdempotent
 func (s *SimulatorBackend) ReleaseOrder(vendorOrderID string, blocks []fleet.OrderBlock, complete bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -235,25 +223,15 @@ func (s *SimulatorBackend) ReleaseOrder(vendorOrderID string, blocks []fleet.Ord
 	order, ok := s.orders[vendorOrderID]
 	if !ok {
 		if _, wasSettled := s.settled[vendorOrderID]; wasSettled {
-			// Idempotent: the order already settled (FINISHED/STOPPED/FAILED) and was reaped
-			// by the eviction sweep before this release arrived — typically a complex order
-			// the fault model (fail_rate) FAILED mid-flight while Core's auto-release was in flight for
-			// it. Its terminal status already reached Core (DriveState fired before eviction),
-			// so the release is moot. No-op instead of erroring: a hard error cascades a
-			// spurious fleet_failed that fails the order a SECOND time on the Edge — the source
-			// of the "not found for release" noise. A real fleet tolerates an idempotent
-			// release of a settled order.
+			// Settled and evicted, typically a complex order the fault model
+			// failed while Core's release was on its way. Its terminal status
+			// already reached Core, so the release is moot.
 			return nil
 		}
-		// NEVER ISSUED. Nothing this backend has ever held carried this ID, so
-		// there is no mission to append to and no robot that will drive the
-		// blocks. Say so: the caller must not advance its durable witness on an
-		// append that did not happen.
 		return fmt.Errorf("simulator: order %s was never issued by this backend (no mission to release)", vendorOrderID)
 	}
 	if isEvictableTerminal(order.state) {
-		// Same moot case, order still in the map (not yet evicted): it already reached a
-		// terminal state, so released blocks can't apply. No-op.
+		// The same moot case before eviction: terminal, so the blocks cannot apply.
 		return nil
 	}
 	for _, b := range blocks {
@@ -300,7 +278,7 @@ func (s *SimulatorBackend) SetOrderPriority(vendorOrderID string, priority int) 
 	return fmt.Errorf("simulator: order %s not found", vendorOrderID)
 }
 
-// Ping always succeeds.
+// Ping returns nil.
 func (s *SimulatorBackend) Ping() error {
 	return nil
 }
@@ -309,10 +287,9 @@ func (s *SimulatorBackend) Ping() error {
 func (s *SimulatorBackend) Name() string { return "Simulator" }
 
 // RobotGroupFor returns the robot-dispatch group an order was created with, and
-// whether the order is known. Test-facing: the simulator has one notional robot
-// and does not act on the group, so this exists to make the group ASSERTABLE —
-// it is a capability constraint (which robots may take the job), and the whole
-// point of getting it right is invisible without a way to read it back.
+// whether the order is known. Test-facing: the simulator does not act on the
+// group, and this makes it assertable. The group is a capability (which robots
+// may take the job), and getting it right is invisible without a read-back.
 func (s *SimulatorBackend) RobotGroupFor(vendorOrderID string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -330,8 +307,8 @@ func (s *SimulatorBackend) MapState(vendorState string) string {
 }
 
 // IsTerminalState is rds.OrderState.IsTerminal: FINISHED and STOPPED. Not
-// FAILED — that maps to faulted, which Core treats as a non-terminal grace
-// state. (This comment used to list FAILED; the code never did.)
+// FAILED: that maps to faulted, which Core treats as a non-terminal grace
+// state.
 func (s *SimulatorBackend) IsTerminalState(vendorState string) bool {
 	return rds.OrderState(vendorState).IsTerminal()
 }
@@ -367,9 +344,9 @@ func (s *SimulatorBackend) InitTracker(emitter fleet.TrackerEmitter, resolver fl
 }
 
 // SetPositionGate installs the one-bin-per-node occupancy model (fleet.PositionGated).
-// Without it the driver completes every block on a timer and will "deliver" onto an
-// occupied node — physically impossible in a plant, and it makes Core evict a good
-// bin as a stale ghost. Nil gate = old timer-only behaviour (what unit tests use).
+// Without it the driver completes every block on a timer and can "deliver" onto an
+// occupied node, which no plant robot can do and which makes Core evict a good bin
+// as a stale ghost. A nil gate is the timer alone, what unit tests use.
 func (s *SimulatorBackend) SetPositionGate(g fleet.PositionGate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -377,8 +354,8 @@ func (s *SimulatorBackend) SetPositionGate(g fleet.PositionGate) {
 }
 
 // PositionGate returns the installed gate, or nil when no occupancy model is
-// wired (unit tests, non-engine callers) — the driver then falls back to the old
-// timer-only behaviour.
+// wired (unit tests, non-engine callers); the driver then completes blocks on
+// its timer alone.
 func (s *SimulatorBackend) PositionGate() fleet.PositionGate {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -402,5 +379,3 @@ func (t *simTracker) Untrack(vendorOrderID string) {}
 func (t *simTracker) ActiveCount() int             { return 0 }
 func (t *simTracker) Start()                       {}
 func (t *simTracker) Stop()                        {}
-
-// --- Convenience: expose protocol.Envelope for tests ---

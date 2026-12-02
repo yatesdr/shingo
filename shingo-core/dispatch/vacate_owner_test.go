@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // vacate_owner_test.go — who owns a wait, asked in one place (coreOwnsWait).
@@ -131,11 +132,11 @@ func TestWidenStopsAtAStationOrVacateWait(t *testing.T) {
 	}
 }
 
-// TestOnlyCoreOwnsWaitReadsTheHeldStamp: ownership is decided in one function
-// (ruled 2026-10-18). A held vacate stamp is the only part of plan.Vacate that
-// speaks to ownership, so its readers in this package are pinned by name: the
-// owner function itself and the hold's own machinery, which writes the stamp
-// and releases it. Any other file reading HeldAt is a second owner question.
+// TestOnlyCoreOwnsWaitReadsTheHeldStamp: ownership is decided in one function.
+// A held vacate stamp is the only part of plan.Vacate that speaks to
+// ownership, so its readers in this package are pinned by name: the owner
+// function itself and the hold's own machinery, which writes the stamp and
+// releases it. Any other file reading HeldAt is a second owner question.
 func TestOnlyCoreOwnsWaitReadsTheHeldStamp(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]bool{
@@ -143,9 +144,7 @@ func TestOnlyCoreOwnsWaitReadsTheHeldStamp(t *testing.T) {
 		"vacate_hold.go": true, // writes HeldAt and TurnHeldAt at the tap (markHeld), and releases what it held
 	}
 	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	// The table turn's held mark on a wait (plan.Step.TurnHeldAt) is the same
 	// kind of fact and has the same readers.
 	read := regexp.MustCompile(`\.(Turn)?HeldAt\b`)

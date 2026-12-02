@@ -7,28 +7,22 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
-// Edge v4 (orders_pending_intent) and the order-row intent doors.
-
-// Exactly-once: take-twice returns false the second time, a stale expected
-// value never takes, and of N racers on one intent exactly one wins.
+// TestPendingIntentTakeIsExactlyOnce pins the order row's pending_intent take:
+// a stale expected value takes nothing, a second take returns false, and of N
+// racers on one intent exactly one wins.
 func TestPendingIntentTakeIsExactlyOnce(t *testing.T) {
 	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "take.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 	id, err := db.CreateOrder("take-uuid", protocol.OrderTypeMove, nil, false, 1, "D", "", "S", protocol.Height{}, true, "P", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 
 	const intent = `{"kind":"pullback","node_id":7}`
-	if err := db.SetOrderPendingIntent(id, intent); err != nil {
-		t.Fatalf("set: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetOrderPendingIntent(id, intent), "set")
 	if got, err := db.GetOrderPendingIntent(id); err != nil || got != intent {
 		t.Fatalf("get = (%q, %v), want (%q, nil)", got, err, intent)
 	}
@@ -46,9 +40,7 @@ func TestPendingIntentTakeIsExactlyOnce(t *testing.T) {
 	}
 
 	// Race.
-	if err := db.SetOrderPendingIntent(id, intent); err != nil {
-		t.Fatalf("re-arm: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetOrderPendingIntent(id, intent), "re-arm")
 	const racers = 8
 	var wins atomic.Int32
 	var wg sync.WaitGroup

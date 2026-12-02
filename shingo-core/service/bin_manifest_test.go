@@ -121,9 +121,7 @@ func TestBinManifestService_ClearForReuse(t *testing.T) {
 
 	// Verify cleared state
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin after clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin after clear")
 	if got.PayloadCode != "" {
 		t.Errorf("PayloadCode = %q, want empty", got.PayloadCode)
 	}
@@ -162,19 +160,11 @@ func TestBinManifestService_ClearForReuse_MakesVisibleToFindEmpty(t *testing.T) 
 
 	// Now FindEmptyCompatibleBin should find it
 	found, err := db.FindEmptyCompatibleBin(sd.Payload.Code, "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-	if err != nil {
-		t.Fatalf("FindEmptyCompatibleBin after clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindEmptyCompatibleBin after clear")
 	if found.ID != bin.ID {
 		t.Errorf("found bin %d, want %d", found.ID, bin.ID)
 	}
 }
-
-// (Item 14 D8: TestBinManifestService_SyncUOP_PreservesManifest deleted
-// alongside the SyncUOP function it exercised. Production has zero
-// callers — partial-consumption sync goes through ApplyBinUOPDelta in
-// the post-bin-as-truth flow. SyncUOPAndClaim covers the
-// claim-with-uop case directly.)
 
 func TestBinManifestService_ClearForReuse_SetsBinTypeID(t *testing.T) {
 	t.Parallel()
@@ -190,18 +180,12 @@ func TestBinManifestService_ClearForReuse_SetsBinTypeID(t *testing.T) {
 	origTypeID := bin.BinTypeID
 
 	before, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin pre-clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin pre-clear")
 	newEpoch, err := svc.ClearForReuse(bin.ID, &dunnage.ID, protocol.DeclaredByLifecycle)
-	if err != nil {
-		t.Fatalf("ClearForReuse with binTypeID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ClearForReuse with binTypeID")
 
 	after, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin post-clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin post-clear")
 	if after.PayloadCode != "" {
 		t.Errorf("PayloadCode = %q, want empty (manifest not cleared)", after.PayloadCode)
 	}
@@ -245,9 +229,7 @@ func TestBinManifestService_ClearForReuse_NilLeavesTypeUnchanged(t *testing.T) {
 	}
 
 	after, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin post-clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin post-clear")
 	if after.BinTypeID != wantTypeID {
 		t.Errorf("BinTypeID = %d, want %d (nil must leave type unchanged)", after.BinTypeID, wantTypeID)
 	}
@@ -406,14 +388,10 @@ func TestBinManifestService_ClaimForDispatch_ZeroClearsManifest(t *testing.T) {
 	}
 }
 
-// TestBinManifestService_ClaimForDispatch_NegativeClearsManifest pins the
-// audit-the-class fix shipped with the bin-18 underflow remediation. The
-// branch is unreachable from today's callers (complex_dispatch passes nil),
-// but a future Edge build that threads RemainingUOP at intake — as the
-// comment at complex_dispatch.go:248-252 anticipates — would inherit the
-// <= 0 semantics. SME-lock washout: a captured count that exceeded the
-// tracked count produces a depleted bin, not a partial one; ClearAndClaim
-// is the right branch.
+// TestBinManifestService_ClaimForDispatch_NegativeClearsManifest pins that a
+// remainingUOP below zero takes the clear branch, as zero does: a captured
+// count above the tracked one is a depleted bin, not a partial one. The arm is
+// claimUnderReservationTx's, which ConfirmClaimTx shares.
 func TestBinManifestService_ClaimForDispatch_NegativeClearsManifest(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -529,12 +507,10 @@ func TestBinManifestService_Confirm(t *testing.T) {
 	}
 }
 
-// TestBinManifestService_RecordProducedBin_AtomicCountAndConfirm pins the
-// manifest atomicity fix: RecordProducedBin sets the manifest AND confirms it in
-// one transaction, so a produce finalize never leaves a counted-but-unconfirmed
-// bin (invisible to threshold replenishment — manifest_confirmed gates drain/retrieve sources).
-// The count, the
-// confirm, and both audit rows land together.
+// TestBinManifestService_RecordProducedBin_AtomicCountAndConfirm pins that
+// RecordProducedBin sets the manifest and confirms it in one transaction: the
+// count, the confirm and both audit rows land together, so a produce finalize
+// leaves no counted but unconfirmed bin, which no source finder takes.
 func TestBinManifestService_RecordProducedBin_AtomicCountAndConfirm(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -636,13 +612,10 @@ func TestBinManifestService_ClearAndClaim_FailsIfLocked(t *testing.T) {
 	}
 }
 
-// TestBinManifestService_ClaimForDispatch_ConcurrentRace verifies that when N
-// goroutines race ClaimForDispatch on the same bin with adversarial remainingUOP
-// values (mix of ClearAndClaim, SyncUOPAndClaim, and plain ClaimBin), exactly
-// one wins and the bin ends up in the correct state for that winner's operation.
-//
-// N=5 exercises three distinct claim operations concurrently — a more adversarial
-// surface than the original N=2 (ClearAndClaim vs SyncUOPAndClaim only).
+// TestBinManifestService_ClaimForDispatch_ConcurrentRace pins that when five
+// goroutines race ClaimForDispatch on one bin with remainingUOP values that
+// take all three claim arms, exactly one wins and the bin ends in the state
+// that winner's arm writes.
 func TestBinManifestService_ClaimForDispatch_ConcurrentRace(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -759,8 +732,8 @@ func TestBinManifestService_ClaimForDispatch_ConcurrentRace(t *testing.T) {
 
 // claimBinForTest claims a bin for an order so SyncOrClearForReleased's
 // already-claimed precondition is met. Delegates to testdb.ClaimBinForTest,
-// which reserves-then-claims (Acquire -> ClaimBin -> Confirm) as the demoted-CAS
-// guard now requires — the same sequence ClaimForDispatch runs at dispatch time.
+// which reserves-then-claims (Acquire -> ClaimBin -> Confirm) as the claim's
+// guard requires, the sequence ClaimForDispatch fuses.
 func claimBinForTest(t *testing.T, db *store.DB, binID, orderID int64) {
 	t.Helper()
 	testdb.ClaimBinForTest(t, db, binID, orderID)
@@ -894,20 +867,12 @@ func payloadWithDistinctPart(t *testing.T, db *store.DB, tag string) (*payloads.
 	return p, part
 }
 
-// TestBinManifestService_SyncOrClearForReleased_NoTemplatePreservesManifest is
-// the guard on the "we could not answer" branch of the reconstruction.
-//
-// The payload has no template lines, so there is no part list to write. The
-// prior manifest is preserved rather than replaced with an empty one, and the
-// distinction is not cosmetic: an empty manifest makes BuildMovementTransactions
-// return before it counts anything, so the bin books NOTHING to CMS and looks
-// exactly like a bin that crossed no boundary — the silent loss this whole
-// commit exists to close, re-created by its own fix.
-//
-// It is also the regression test for a Postgres subtlety that produced exactly
-// that outcome: jsonb_agg over zero rows is NULL, but jsonb_build_object around
-// it is not, so the COALESCE guarding this branch did nothing until a HAVING
-// was added.
+// TestBinManifestService_SyncOrClearForReleased_NoTemplatePreservesManifest
+// pins the branch with no part list to write: a payload with no template lines
+// keeps the prior manifest rather than an empty one, since an empty manifest
+// makes BuildMovementTransactions book nothing to CMS. It also pins the HAVING:
+// jsonb_agg over zero rows is NULL, but jsonb_build_object around it is not,
+// so without it the COALESCE does nothing.
 func TestBinManifestService_SyncOrClearForReleased_NoTemplatePreservesManifest(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -931,9 +896,7 @@ func TestBinManifestService_SyncOrClearForReleased_NoTemplatePreservesManifest(t
 		t.Fatal("Manifest = nil; the prior manifest must be preserved, not cleared")
 	}
 	parsed, err := got.ParseManifest()
-	if err != nil {
-		t.Fatalf("parse manifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse manifest")
 	if len(parsed.Items) != 1 {
 		t.Fatalf("manifest items = %d, want 1 (the prior list, preserved). An empty manifest "+
 			"here is a bin that books nothing to CMS and reports as having crossed nothing.",
@@ -945,16 +908,22 @@ func TestBinManifestService_SyncOrClearForReleased_NoTemplatePreservesManifest(t
 	}
 }
 
+// TestBinManifestService_SyncOrClearForReleased_PositiveSyncsUOP pins that a
+// partial release syncs the count, keeps the claim and rewrites the manifest
+// to the template's part numbers, not the payload code.
+//
+// Scar: the partial release wrote the payload code as the manifest line, and
+// for a kit the code matches no payload_manifest.part_number, so every
+// partial-release bin booked nothing to the ledger for a real move. A fixture
+// whose code and part number were the same string let it pass for months.
 func TestBinManifestService_SyncOrClearForReleased_PositiveSyncsUOP(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	sd := testdb.SetupStandardData(t, db)
 	svc := NewBinManifestService(db, EpochAnnounce{})
 
-	// A payload whose CODE and whose template PART NUMBER are different
-	// strings. The reconstruction writes part numbers, and a fixture that
-	// spells the two identifiers the same is satisfied by either — which is
-	// how a manifest full of payload codes passed this test for months.
+	// The payload's code and its template part number differ, so the test can
+	// tell which one the reconstruction writes.
 	pay, wantPart := payloadWithDistinctPart(t, db, "SOC-POS")
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-SOC-POS", pay.Code, 100)
 	order := createTestOrder(t, db, sd.LineNode.ID)
@@ -970,17 +939,14 @@ func TestBinManifestService_SyncOrClearForReleased_PositiveSyncsUOP(t *testing.T
 	if got.PayloadCode != bin.PayloadCode {
 		t.Errorf("PayloadCode = %q, want %q (preserved)", got.PayloadCode, bin.PayloadCode)
 	}
-	// Post-#15: the manifest is reconstructed (not preserved unchanged) so its
-	// PART LIST matches the released payload. The list comes from the payload
-	// template, because catid is matched against payload_manifest.part_number
-	// by everything that counts a bin.
+	// The manifest is rewritten so its part list matches the released payload's
+	// template: everything that counts a bin matches catid against
+	// payload_manifest.part_number.
 	if got.Manifest == nil {
 		t.Fatal("Manifest = nil; want a reconstructed manifest")
 	}
 	parsed, err := got.ParseManifest()
-	if err != nil {
-		t.Fatalf("parse manifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse manifest")
 	if len(parsed.Items) != 1 {
 		t.Fatalf("manifest items = %d, want 1 (the template has one line)", len(parsed.Items))
 	}
@@ -989,9 +955,7 @@ func TestBinManifestService_SyncOrClearForReleased_PositiveSyncsUOP(t *testing.T
 			"code here matches no part number, so the bin books nothing to CMS.",
 			parsed.Items[0].PartNumber, wantPart)
 	}
-	// The line carries no count of its own — that is what uop_remaining, just
-	// asserted above, is for. A second copy here is the staleness the old
-	// `qty` key was: nothing rewrote it as the bin drained.
+	// The line carries no count: uop_remaining, asserted above, is the count.
 	if strings.Contains(*got.Manifest, `"qty"`) {
 		t.Errorf("reconstructed manifest carries a qty key: %s", *got.Manifest)
 	}
@@ -1000,11 +964,10 @@ func TestBinManifestService_SyncOrClearForReleased_PositiveSyncsUOP(t *testing.T
 	}
 }
 
-// TestBinManifestService_SyncOrClearForReleased_PreservesLoadedAt is the D8
-// invariant: SEND PARTIAL BACK (the remainingUOP>0 branch) must NOT re-stamp
-// loaded_at. The dedicated-loader ranker's "a kept partial is the oldest bin of X
-// and re-consumes itself" property depends on this — a loaded_at=NOW() here would
-// silently invert the ranker (the partial would become the newest, never drained).
+// TestBinManifestService_SyncOrClearForReleased_PreservesLoadedAt pins that
+// SEND PARTIAL BACK (remainingUOP > 0) does not re-stamp loaded_at: the
+// dedicated loader's ranker relies on a kept partial being the oldest bin of
+// its part, and a NOW() here would make it the newest, never drained.
 func TestBinManifestService_SyncOrClearForReleased_PreservesLoadedAt(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1098,8 +1061,7 @@ func TestBinManifestService_SyncOrClearForReleased_LockedRejected(t *testing.T) 
 
 // TestBinManifestService_SyncOrClearForReleased_ActorOnAuditRow verifies
 // that the caller's actor identity lands on the audit row, and that an
-// empty actor falls back to "system" for consistency with other bin
-// audits (ApplyComplexPlan, etc.).
+// empty actor falls back to "system", as the other release writers do.
 func TestBinManifestService_SyncOrClearForReleased_ActorOnAuditRow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1125,9 +1087,7 @@ func TestBinManifestService_SyncOrClearForReleased_ActorOnAuditRow(t *testing.T)
 		WHERE entity_type='bin' AND action='released_empty' AND entity_id IN ($1, $2)
 		ORDER BY id`,
 		binNamed.ID, binSystem.ID)
-	if err != nil {
-		t.Fatalf("query audit_log: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query audit_log")
 	defer rows.Close()
 	seen := map[int64]string{}
 	for rows.Next() {
@@ -1171,13 +1131,9 @@ func TestBinManifestService_SyncOrClearForReleased_IdempotentRetry(t *testing.T)
 	}
 }
 
-// TestBinManifestService_SetFromTemplate pins the Item 19 audit-
-// completeness contract: the SetFromTemplate wrapper resolves a
-// payload template AND writes the bin via SetForProduction, which
-// audits via bin_uop_ledger. Pre-Item-19 the dispatch ingest path
-// and the operator load-payload action called the lower-level
-// *store.DB.SetBinManifestFromTemplate (since removed), which bypassed audit; Item
-// 10's UI surface made the audit-bypass a real gap.
+// TestBinManifestService_SetFromTemplate pins that SetFromTemplate resolves a
+// payload template and writes the bin through SetForProduction, which leaves a
+// bin_uop_ledger row, so a template load is audited.
 func TestBinManifestService_SetFromTemplate(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1202,10 +1158,8 @@ func TestBinManifestService_SetFromTemplate(t *testing.T) {
 
 	// Audit row must exist with op=set_for_production.
 	var auditCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
-		WHERE bin_id=$1 AND op='set_for_production'`, bin.ID).Scan(&auditCount); err != nil {
-		t.Fatalf("read audit: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
+		WHERE bin_id=$1 AND op='set_for_production'`, bin.ID).Scan(&auditCount), "read audit")
 	if auditCount != 1 {
 		t.Errorf("set_for_production audit rows = %d, want 1 (Item 19: SetFromTemplate must audit)",
 			auditCount)
@@ -1221,9 +1175,7 @@ func TestBinManifestService_SetFromTemplate(t *testing.T) {
 		t.Errorf("UOPRemaining after override = %d, want 50", got2.UOPRemaining)
 	}
 
-	// Explicit ZERO is a real declaration ("labeled but empty"), not a
-	// fall-back-to-capacity sentinel (HK 2026-07-16: the int-zero sentinel
-	// forced hand-labeled empties to phantom full-capacity counts).
+	// An explicit 0 is a declaration ("labeled but empty"), not the standard pack.
 	zero := 0
 	if _, err := svc.SetFromTemplate(bin.ID, sd.Payload.Code, &zero, protocol.DeclaredByLifecycle); err != nil {
 		t.Fatalf("SetFromTemplate explicit zero: %v", err)
@@ -1256,10 +1208,8 @@ func TestRegression_ReleaseUnderpack_BinClearsToZero(t *testing.T) {
 	claimBinForTest(t, db, bin.ID, order.ID)
 
 	zero := 0
-	if err := svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
-		protocol.DispositionReleaseUnderpack, "operator-x"); err != nil {
-		t.Fatalf("SyncOrClearForReleased underpack: %v", err)
-	}
+	testutil.MustNoErr(t, svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
+		protocol.DispositionReleaseUnderpack, "operator-x"), "SyncOrClearForReleased underpack")
 
 	got, _ := db.GetBin(bin.ID)
 	if got.PayloadCode != "" {
@@ -1276,17 +1226,11 @@ func TestRegression_ReleaseUnderpack_BinClearsToZero(t *testing.T) {
 	}
 }
 
-// TestRegression_ReleaseUnderpack_AuditRecordsMissingDelta pins the
-// audit-row contract: op=released_underpack, before_uop = the bin's
-// pre-release count (the system's expected count == "suggested"),
-// after_uop = 0. The gap (before_uop - after_uop) is the missing-
-// inventory delta forensics will trend.
-//
-// Without the distinct op tag the missing-inventory pattern would
-// be indistinguishable from the system-and-operator-agreed-empty
-// case (RELEASE EMPTY at runtime=0). Forensics need to be able to
-// query for op=released_underpack and find every "labeled bin
-// short-counted by N" event.
+// TestRegression_ReleaseUnderpack_AuditRecordsMissingDelta pins the ledger
+// row: op released_underpack, before_uop the bin's pre-release count (the
+// suggested count), after_uop 0, so before_uop - after_uop is the missing
+// inventory. Without the distinct op the short count would read as a RELEASE
+// EMPTY that system and operator agreed on.
 func TestRegression_ReleaseUnderpack_AuditRecordsMissingDelta(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1299,10 +1243,8 @@ func TestRegression_ReleaseUnderpack_AuditRecordsMissingDelta(t *testing.T) {
 	claimBinForTest(t, db, bin.ID, order.ID)
 
 	zero := 0
-	if err := svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
-		protocol.DispositionReleaseUnderpack, "operator-y"); err != nil {
-		t.Fatalf("SyncOrClearForReleased underpack: %v", err)
-	}
+	testutil.MustNoErr(t, svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
+		protocol.DispositionReleaseUnderpack, "operator-y"), "SyncOrClearForReleased underpack")
 
 	// The audit row must use OpReleasedUnderpack so a forensics
 	// query can target underpack events specifically.
@@ -1312,11 +1254,9 @@ func TestRegression_ReleaseUnderpack_AuditRecordsMissingDelta(t *testing.T) {
 		afterUOP  int
 		actor     string
 	)
-	if err := db.QueryRow(`SELECT op, before_uop, after_uop, actor
+	testutil.MustNoErr(t, db.QueryRow(`SELECT op, before_uop, after_uop, actor
 		FROM bin_uop_ledger WHERE bin_id=$1 AND op=$2`,
-		bin.ID, audit.OpReleasedUnderpack).Scan(&op, &beforeUOP, &afterUOP, &actor); err != nil {
-		t.Fatalf("read released_underpack audit row: %v", err)
-	}
+		bin.ID, audit.OpReleasedUnderpack).Scan(&op, &beforeUOP, &afterUOP, &actor), "read released_underpack audit row")
 	if beforeUOP != expectedAtClick {
 		t.Errorf("before_uop = %d, want %d (system's expected count at click time)",
 			beforeUOP, expectedAtClick)
@@ -1336,19 +1276,17 @@ func TestRegression_ReleaseUnderpack_AuditRecordsMissingDelta(t *testing.T) {
 	// And NO released_empty audit row should exist for this bin —
 	// underpack is its own thing, not an extra event.
 	var emptyCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
-		WHERE bin_id=$1 AND op=$2`, bin.ID, audit.OpReleasedEmpty).Scan(&emptyCount); err != nil {
-		t.Fatalf("count released_empty rows: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
+		WHERE bin_id=$1 AND op=$2`, bin.ID, audit.OpReleasedEmpty).Scan(&emptyCount), "count released_empty rows")
 	if emptyCount != 0 {
 		t.Errorf("released_empty rows = %d, want 0 (underpack must not also write released_empty)",
 			emptyCount)
 	}
 }
 
-// TestRegression_ReleaseUnderpack_ManifestClears is the focused
-// manifest-side pin: payload_code, manifest, manifest_confirmed,
-// loaded_at all reset on underpack release (same as RELEASE EMPTY).
+// TestRegression_ReleaseUnderpack_ManifestClears pins the manifest side:
+// payload_code, manifest, manifest_confirmed and loaded_at all reset on an
+// underpack release (as on RELEASE EMPTY).
 // Companion to the bin-clears test above; this one targets the
 // fields the empty-bin-pool query reads.
 func TestRegression_ReleaseUnderpack_ManifestClears(t *testing.T) {
@@ -1370,10 +1308,8 @@ func TestRegression_ReleaseUnderpack_ManifestClears(t *testing.T) {
 	}
 
 	zero := 0
-	if err := svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
-		protocol.DispositionReleaseUnderpack, "operator-z"); err != nil {
-		t.Fatalf("SyncOrClearForReleased underpack: %v", err)
-	}
+	testutil.MustNoErr(t, svc.SyncOrClearForReleased(bin.ID, order.ID, &zero,
+		protocol.DispositionReleaseUnderpack, "operator-z"), "SyncOrClearForReleased underpack")
 
 	got, _ := db.GetBin(bin.ID)
 	if got.PayloadCode != "" {
@@ -1415,7 +1351,7 @@ func ledgerTrail(t *testing.T, db *store.DB, binID int64) []string {
 // the declaration (release_declared_full 131 -> 132, the declarer as actor) in
 // the one transaction that also confirms the manifest, and the bin leaves at
 // 132. The stamp is not a boundary: one set_for_production bump, one boundary
-// row. Verify-red at the base: recordProduced takes no declaration.
+// row.
 func TestRecordProducedBin_DeclaredFullStampsInOneTx(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

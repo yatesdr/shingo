@@ -8,19 +8,12 @@ import (
 )
 
 // deliberatelyNotWritten lists every orders column that Create does NOT bind,
-// each with the reason it is somebody else's to write.
-//
-// This list is the point of the test. A column missing from the INSERT is not
-// automatically a bug — most of these are genuinely owned by a later transition
-// — but a column missing from the INSERT *and* from this list is a column
-// somebody forgot, and that is exactly how queue_reason came to be assigned in
-// complex intake and silently dropped on the floor for as long as anyone can
-// tell. The cost of adding an entry here is one line and one sentence; the cost
-// of the alternative was a column that read blank in production and an
-// investigation to find out why.
-//
-// Adding a column to the orders DDL therefore forces a decision: write it at
-// creation, or say here who writes it instead.
+// each with the reason it is somebody else's to write. A column missing from
+// the INSERT is not by itself a bug (most of these are owned by a later
+// transition), but one missing from the INSERT and from this list is a column
+// somebody forgot: queue_reason was assigned in complex intake and dropped
+// unwritten, reading blank in production. So a column added to the orders DDL
+// forces a decision: write it at creation, or say here who writes it.
 var deliberatelyNotWritten = map[string]string{
 	"id":              "serial primary key, assigned by RETURNING id",
 	"vendor_order_id": "fleet identifier, minted at dispatch (dispatcher.go)",
@@ -31,7 +24,7 @@ var deliberatelyNotWritten = map[string]string{
 	"steps_done":      "born 0 by DEFAULT; only the block subscriber advances it (AdvanceStepsDone)",
 	"block_actions":   "born '{}' by DEFAULT; written as blocks are sent, by the create's vendor write and ClaimAppend",
 	"queue_reason":    "owned by the transition that queues, via SetOrderQueueDetail",
-	"queue_code":      "same; read back at lifecycle.go:291 to build the history reason",
+	"queue_code":      "same; read back by LifecycleService.historyReason (dispatch/lifecycle.go) to build the history reason",
 	"queue_cause":     "same",
 	"remaining_uop":   "operator-declared release correction, carried to the bin claim",
 	"orphan_aged_at":  "stamped by the orphan sweep long after creation; an order is never born aged",
@@ -59,8 +52,8 @@ var deliberatelyNotWritten = map[string]string{
 // is either written by Create or listed in deliberatelyNotWritten with a reason.
 //
 // It reads the two sources as text rather than querying a database, so it runs
-// in the plain gate with no container: the committed schema snapshot (the
-// columns a fresh boot ships, store/schema/schema.snapshot.sql) and the INSERT
+// in the plain gate with no container: the committed baseline (the columns a
+// new database is born with, store/schema/baseline.sql) and the INSERT
 // in this package, the literal string that ships. It read the baseline DDL
 // constant until the squash at v184; that constant was the table's shape at
 // the baseline, not what shipped, and so it kept bin_id, which v174 dropped,
@@ -106,21 +99,21 @@ func TestWriter_CoversEveryOrdersColumn(t *testing.T) {
 }
 
 // ordersDDLColumns returns the column names of the orders table the committed
-// snapshot ships, in the snapshot's order.
+// baseline creates, in the baseline's order.
 func ordersDDLColumns(t *testing.T) []string {
 	t.Helper()
-	const snapshotPath = "../schema/schema.snapshot.sql"
-	b, err := os.ReadFile(snapshotPath)
+	const baselinePath = "../schema/baseline.sql"
+	b, err := os.ReadFile(baselinePath)
 	if err != nil {
-		t.Fatalf("read %s: %v", snapshotPath, err)
+		t.Fatalf("read %s: %v", baselinePath, err)
 	}
 	_, rest, found := strings.Cut(strings.ReplaceAll(string(b), "\r\n", "\n"), "CREATE TABLE public.orders (\n")
 	if !found {
-		t.Fatalf("no CREATE TABLE public.orders in %s — did the table move, or pg_dump's form change?", snapshotPath)
+		t.Fatalf("no CREATE TABLE public.orders in %s — did the table move, or pg_dump's form change?", baselinePath)
 	}
 	body, _, found := strings.Cut(rest, "\n);")
 	if !found {
-		t.Fatalf("unterminated CREATE TABLE for orders in %s", snapshotPath)
+		t.Fatalf("unterminated CREATE TABLE for orders in %s", baselinePath)
 	}
 
 	var cols []string

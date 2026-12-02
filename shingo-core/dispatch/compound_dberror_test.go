@@ -10,11 +10,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// R04-1: a real DB error from GetNextChildOrder (not sql.ErrNoRows) must be
-// surfaced, not collapsed into the "no more pending children" completion path —
-// which would prematurely complete/fail/resume the parent and unlock the lane
-// while child reshuffle steps are still queued (the 2026-05-27 three-robots-in-
-// one-corridor failure class).
+// TestAdvanceCompoundOrder_SurfacesDBError pins that a real DB error from
+// GetNextChildOrder (not sql.ErrNoRows) is surfaced, not collapsed into the "no
+// more pending children" path, which would complete, fail or resume the parent and
+// unlock the lane while child steps are still queued.
 func TestAdvanceCompoundOrder_SurfacesDBError(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -44,11 +43,9 @@ func TestAdvanceCompoundOrder_SurfacesDBError(t *testing.T) {
 	}
 	testutil.MustNoErr(t, db.CreateOrder(pendingChild), "create pending child")
 
-	// Break the next-pending-child query so GetNextChildOrder returns a real DB
-	// error rather than sql.ErrNoRows. GetNextChildOrder is the FIRST read in
-	// AdvanceCompoundOrder, so it fails before anything else runs and this test
-	// never reaches the chapter-close half. The unreadable-child-list case that
-	// lives there is pinned separately, by
+	// Break the next-pending-child query so GetNextChildOrder, the first read in
+	// AdvanceCompoundOrder, returns a real DB error rather than sql.ErrNoRows; the
+	// chapter-close half is pinned by
 	// TestAdvanceCompoundChapterEnd_UnreadableChildListDoesNotComplete.
 	_, err := db.DB.Exec(`ALTER TABLE orders RENAME COLUMN status TO status_renamed`)
 	testutil.MustNoErr(t, err, "rename status column")
@@ -58,23 +55,17 @@ func TestAdvanceCompoundOrder_SurfacesDBError(t *testing.T) {
 	}
 }
 
-// The chapter-close twin of the test above. AdvanceCompoundOrder fails closed
-// when its next-pending-child read errors; advanceCompoundChapterEnd used to
-// log and carry on when ITS child-list read errored, which is strictly worse,
-// because that is the half that completes the parent and releases its lanes.
+// TestAdvanceCompoundChapterEnd_UnreadableChildListDoesNotComplete pins that
+// advanceCompoundChapterEnd fails closed when its child-list read errors. Every
+// gate downstream reads an unreadable list as empty (digWasDissolved(nil) is
+// false, hasFailedOrCancelled stays false, allTerminal keeps its `true`), so
+// carrying on reaches the completion fork and releases the parent's lanes with
+// legs possibly still flying. It calls advanceCompoundChapterEnd directly: both
+// reads share one SelectCols on one table, so a break reaching the second fails
+// the first and the parent never enters the chapter-close half.
 //
-// An unreadable list is not an empty one, but every gate downstream reads it
-// that way: digWasDissolved(nil) is false, hasFailedOrCancelled stays false
-// over an empty set, and allTerminal keeps its `true` initialiser because the
-// loop never runs. Execution fell past the stopped-short arm and the in-flight
-// guard to the completion fork, confirming or resuming the parent and releasing
-// its held lanes with legs potentially still flying — the 2026-05-27
-// three-robots-in-one-corridor failure class.
-//
-// This calls advanceCompoundChapterEnd directly rather than through
-// AdvanceCompoundOrder because both reads run off the same SelectCols against
-// the same table: any break that reaches the second one also fails the first,
-// and the parent would never enter the chapter-close half at all.
+// Scar: three robots ended up in one corridor when a parent was completed and its
+// lane released with legs still flying.
 func TestAdvanceCompoundChapterEnd_UnreadableChildListDoesNotComplete(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

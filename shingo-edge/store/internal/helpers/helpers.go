@@ -1,15 +1,9 @@
-// Package helpers holds shared low-level utilities used by every edge
-// store sub-package. It lives under store/internal/ so its visibility
-// is bounded to packages under shingoedge/store/... (Go's internal/
-// rule).
-//
-// Mirrors the shingocore/store/internal/helpers pattern introduced in
-// Phase 5a of the architecture plan. Edge-specific twist: the SQLite
-// schema stores timestamps as strings ("2006-01-02 15:04:05"), so the
-// helpers here include ScanTime / ScanTimePtr in addition to SQL
-// parameter utilities. The TimeLayout constant is re-exported so
-// sub-packages and top-level cross-aggregate code format timestamps the
-// same way when they need to pass a computed cutoff back into SQLite.
+// Package helpers holds low-level utilities shared by the Edge store's
+// sub-packages, under store/internal so Go's internal rule bounds it to
+// shingoedge/store/.... It mirrors shingocore/store/internal/helpers; the Edge
+// adds ScanTime and ScanTimePtr because its SQLite schema stores timestamps as
+// text, and TimeLayout so a computed cutoff is formatted as the schema stores
+// it.
 package helpers
 
 import (
@@ -32,24 +26,13 @@ type RowScanner interface {
 	Err() error
 }
 
-// ScanTime parses a SQLite-formatted UTC timestamp. Returns zero time
-// on parse error (matches the previous edge-store behaviour: scan
-// helpers never fail on bad timestamp strings, they produce a zero
-// time that the caller is expected to handle).
-//
-// IT ACCEPTS RFC3339 TOO, and that is a fix rather than generosity.
-// TimeLayout is what most of this schema stores, but several columns are
-// deliberately written as RFC3339Nano — demand_origins_open.opened_at,
-// supply_refusals, style_node_claims.below_reorder_since — and each of
-// those grew its own local time.Parse beside its own writer. The moment
-// one such column is read through a GENERIC scan helper instead, the
-// mismatch is silent: ParseInLocation fails, the zero time is returned,
-// and the caller sees a column that is set in the database as unset in
-// Go. That is exactly what happened to below_reorder_since, whose reader
-// is scanNodeClaim: the falling edge was stamped on every tick and never
-// once cleared, because the rising-edge branch only clears a flag it can
-// see. Widening the parse costs one failed attempt on the uncommon
-// layout and removes the whole failure mode.
+// ScanTime parses a SQLite-formatted UTC timestamp, and returns the zero time
+// on a parse error: scan helpers do not fail on a bad timestamp string, the
+// caller handles the zero time. It accepts RFC3339 too: several columns are
+// written as RFC3339Nano (demand_origins_open.opened_at, supply_refusals,
+// style_node_claims.below_reorder_since), and one read through a generic scan
+// helper would otherwise come back unset while the database holds it.
+// PIN: TestScanTimeAcceptsBothLayouts
 func ScanTime(s string) time.Time {
 	if t, err := time.ParseInLocation(TimeLayout, s, time.UTC); err == nil {
 		return t

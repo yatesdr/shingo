@@ -5,11 +5,18 @@ import (
 	"time"
 
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 )
 
-// The env anchor becomes BOTH epoch and anchorWall, which is what makes
-// BuildSimClock pick SimSyncedRunning — no wall clamp, so the multiplier is
-// genuinely sustained, and a shared origin, so two processes agree.
+// The env anchor wins over the config pair and becomes BOTH epoch and
+// anchorWall, which is what makes BuildSimClock pick SimSyncedRunning — no wall
+// clamp, so the multiplier is genuinely sustained, and a shared origin, so two
+// processes agree.
+//
+// Scar: the dev configs once carried a hardcoded epoch and anchor. Eight weeks
+// on, the sim ran two months ahead of wall at 2×, every elapsed reading on the
+// rig rendered 0, and a 10×-to-2× speed edit moved simulated time 439 days
+// backwards, past every row already written.
 func TestResolveAnchor_EnvBecomesEpochAndAnchorAndSelectsSyncedRunning(t *testing.T) {
 	t.Setenv(clock.AnchorEnv, "2026-09-06T14:00:00Z")
 
@@ -17,9 +24,7 @@ func TestResolveAnchor_EnvBecomesEpochAndAnchorAndSelectsSyncedRunning(t *testin
 	// of the stale literal this replaces.
 	stale := time.Date(2026, 7, 12, 2, 30, 0, 0, time.UTC)
 	epoch, anchor, src, err := clock.ResolveAnchor(stale, stale)
-	if err != nil {
-		t.Fatalf("ResolveAnchor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveAnchor")
 	if src != clock.AnchorEnv {
 		t.Errorf("source = %q, want %q", src, clock.AnchorEnv)
 	}
@@ -39,9 +44,7 @@ func TestResolveAnchor_EnvBecomesEpochAndAnchorAndSelectsSyncedRunning(t *testin
 func TestResolveAnchor_TwoProcessesAgreeDespiteBootSkew(t *testing.T) {
 	t.Setenv(clock.AnchorEnv, "2026-09-06T14:00:00Z")
 	epoch, anchor, _, err := clock.ResolveAnchor(time.Time{}, time.Time{})
-	if err != nil {
-		t.Fatalf("ResolveAnchor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveAnchor")
 	a, _ := clock.BuildSimClock(epoch, anchor, 10, 0)
 	time.Sleep(20 * time.Millisecond) // stand in for boot skew
 	b, _ := clock.BuildSimClock(epoch, anchor, 10, 0)
@@ -65,9 +68,7 @@ func TestResolveAnchor_UnsetLeavesTheConfigAlone(t *testing.T) {
 	epoch := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	anchor := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	gotE, gotA, src, err := clock.ResolveAnchor(epoch, anchor)
-	if err != nil {
-		t.Fatalf("ResolveAnchor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveAnchor")
 	if src != "config" || !gotE.Equal(epoch) || !gotA.Equal(anchor) {
 		t.Fatalf("got (%s, %s, %s), want the config pair back unchanged", gotE, gotA, src)
 	}
@@ -92,7 +93,7 @@ func TestResolveAnchor_MalformedIsRefused(t *testing.T) {
 func TestFixedOriginDriftsAndAFreshAnchorDoesNot(t *testing.T) {
 	const speed = 2.0
 	origin := time.Date(2026, 7, 12, 2, 30, 0, 0, time.UTC)
-	elapsed := 56 * 24 * time.Hour // the literal's age on 2026-09-06
+	elapsed := 56 * 24 * time.Hour // the age the stale literal reached
 	wallNow := origin.Add(elapsed)
 
 	// sim_now = epoch + speed x (wallNow - anchor)

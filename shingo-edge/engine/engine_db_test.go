@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"shingoedge/plc"
 	"strings"
 	"sync"
@@ -108,6 +109,123 @@ func TestEngine_UptimeAndStop(t *testing.T) {
 	}
 }
 
+// heldLink is the robot feed's link with a Stop held until let go: the feed's
+// loop closes its link as it leaves at Stop, so the loop is held there.
+type heldLink struct {
+	fakeEphemeralLink
+	stopping, release chan struct{}
+	said, gone        sync.Once
+}
+
+func (l *heldLink) Stop() {
+	l.said.Do(func() { close(l.stopping) })
+	<-l.release
+	l.fakeEphemeralLink.Stop()
+}
+
+// letGo releases the held Stop; any number of calls.
+func (l *heldLink) letGo() { l.gone.Do(func() { close(l.release) }) }
+
+// TestEngineStop_WaitsForTheLoopsStartLaunched: Stop returns only once the
+// goroutines Start launched have left. The robot feed's loop is held where it
+// leaves, closing the feed's link as a stop does, and Stop does not return
+// while it is.
+//
+// Scar: Stop closed the stop channel, joined the PLC poll, wrote the no-cart
+// stretches and returned, waiting for no other loop.
+func TestEngineStop_WaitsForTheLoopsStartLaunched(t *testing.T) {
+	t.Parallel()
+	const topic = "shingo.ephemeral.test"
+	eng := New(Config{AppConfig: &config.Config{StationUID: "edge.a",
+		Messaging: config.MessagingConfig{EphemeralTopic: topic}}, DB: testEngineDB(t)})
+	link := &heldLink{stopping: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(link.letGo)
+	eng.SetEphemeralLink(link)
+	eng.Start()
+	eng.OfferEphemeralTopic(topic)
+	eventually(t, "the feed's link opened", func() bool {
+		starts, _, _ := link.state()
+		return len(starts) == 1
+	})
+	stopped := make(chan struct{})
+	go func() {
+		eng.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-link.stopping:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the robot feed's loop did not close its link at Stop")
+	}
+	select {
+	case <-stopped:
+		t.Fatal("Stop returned while the robot feed's loop was still closing its link")
+	case <-time.After(100 * time.Millisecond):
+	}
+	link.letGo()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Stop did not return once the loop had left")
+	}
+}
+
+// TestEngineStop_OneDeadlineOverEveryWait: Stop's limit covers its waits: a
+// goroutine on the engine's group that never leaves holds Stop for the limit
+// and no longer (engineStopLimit).
+func TestEngineStop_OneDeadlineOverEveryWait(t *testing.T) {
+	t.Parallel()
+	eng := newCoverageEngine(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	eng.loops.spawn(func() { <-release })
+	done := make(chan struct{})
+	go func() {
+		eng.stopBounded(100 * time.Millisecond)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop was still waiting on a wedged goroutine long after its limit")
+	}
+}
+
+// TestEngineStop_WaitsForAnInboundHandler: a Stop begun while a message from
+// Core is being handled (Inbound) returns only once the handler has, and a
+// message taken after Stop is still handled, outside the wait.
+func TestEngineStop_WaitsForAnInboundHandler(t *testing.T) {
+	t.Parallel()
+	eng := newCoverageEngine(t)
+	in, out := make(chan struct{}), make(chan struct{})
+	go eng.Inbound(func() {
+		close(in)
+		<-out
+	})
+	<-in
+	stopped := make(chan struct{})
+	go func() {
+		eng.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		t.Fatal("Stop returned while an inbound handler was running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(out)
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Stop did not return once the handler had")
+	}
+	handled := false
+	eng.Inbound(func() { handled = true })
+	if !handled {
+		t.Error("a message taken after Stop was not handled")
+	}
+}
+
 // ── Core node sync ──────────────────────────────────────────────────
 
 func TestEngine_SetCoreNodesEmitsEvent(t *testing.T) {
@@ -152,13 +270,15 @@ func TestEngine_SetCoreNodesEmitsEvent(t *testing.T) {
 func TestEngine_RequestNodeSync(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
-	// No fn set → no-op, no panic.
-	eng.RequestNodeSync()
+	// No fn set → nothing asked, and the caller is told so.
+	if err := eng.RequestNodeSync(); err != errSyncNotWired {
+		t.Errorf("unwired RequestNodeSync err = %v, want errSyncNotWired", err)
+	}
 
 	called := 0
-	eng.SetNodeSyncFunc(func() { called++ })
-	eng.RequestNodeSync()
-	eng.RequestNodeSync()
+	eng.SetNodeSyncFunc(func() error { called++; return nil })
+	testutil.MustNoErr(t, eng.RequestNodeSync(), "RequestNodeSync")
+	testutil.MustNoErr(t, eng.RequestNodeSync(), "RequestNodeSync")
 	if called != 2 {
 		t.Errorf("nodeSyncFn called %d times, want 2", called)
 	}
@@ -167,11 +287,13 @@ func TestEngine_RequestNodeSync(t *testing.T) {
 func TestEngine_RequestCatalogSync(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
-	eng.RequestCatalogSync() // no fn set — no-op
+	if err := eng.RequestCatalogSync(); err != errSyncNotWired { // no fn set
+		t.Errorf("unwired RequestCatalogSync err = %v, want errSyncNotWired", err)
+	}
 
 	called := 0
-	eng.SetCatalogSyncFunc(func() { called++ })
-	eng.RequestCatalogSync()
+	eng.SetCatalogSyncFunc(func() error { called++; return nil })
+	testutil.MustNoErr(t, eng.RequestCatalogSync(), "RequestCatalogSync")
 	if called != 1 {
 		t.Errorf("catalogSyncFn called %d times, want 1", called)
 	}
@@ -219,6 +341,108 @@ func TestEngine_ReconnectKafka(t *testing.T) {
 	}
 }
 
+// TestEngine_HooksAreSetAndReadOnTwoGoroutines: the composition root
+// (cmd/shingoedge main.go) sets each hook after Start, and a web handler, the
+// heartbeater or an engine loop reads it on another goroutine, so each is
+// stored as heartbeatBodyFn is, in a sync/atomic type. Each hook gets two
+// checks: the field's type by reflection, which fails with or without the race
+// detector, and a setter and a reader on two goroutines, which fail only under
+// it (CI's docker-race job, .github/workflows/edge.yml, or by hand with -race
+// -tags lockcheck -run TestEngine_HooksAreSetAndReadOnTwoGoroutines).
+//
+// Not parallel: the detector fails every test running when it reports.
+func TestEngine_HooksAreSetAndReadOnTwoGoroutines(t *testing.T) {
+	hooks := []struct {
+		field string
+		set   func(e *Engine)
+		read  func(e *Engine)
+	}{
+		// The control: atomic before this pin was written.
+		{"heartbeatBodyFn",
+			func(e *Engine) { e.SetHeartbeatBodyFunc(func() *protocol.EdgeHeartbeat { return nil }) },
+			func(e *Engine) { _ = e.HeartbeatBody() }},
+		{"kafkaReconnFn",
+			func(e *Engine) { e.SetKafkaReconnectFunc(func() error { return nil }) },
+			func(e *Engine) { _ = e.ReconnectKafka() }},
+		{"nodeSyncFn",
+			func(e *Engine) { e.SetNodeSyncFunc(func() error { return nil }) },
+			func(e *Engine) { e.RequestNodeSync() }},
+		{"catalogSyncFn",
+			func(e *Engine) { e.SetCatalogSyncFunc(func() error { return nil }) },
+			func(e *Engine) { e.RequestCatalogSync() }},
+		{"sendFn",
+			func(e *Engine) { e.SetSendFunc(func(*protocol.Envelope) error { return nil }) },
+			func(e *Engine) { _ = e.SendEnvelope(&protocol.Envelope{}) }},
+		{"plantClaimsFn",
+			func(e *Engine) { e.SetPlantClaimsFunc(func(int64) {}) },
+			func(e *Engine) { e.publishPlantClaims(1) }},
+		{"kafkaConnFn",
+			func(e *Engine) { e.SetKafkaConnFunc(func() bool { return true }) },
+			func(e *Engine) { _ = e.KafkaConnected() }},
+		{"kafkaLastPublishFn",
+			func(e *Engine) {
+				e.SetKafkaLastPublishFunc(func() (bool, time.Time, bool) { return true, time.Time{}, true })
+			},
+			func(e *Engine) { _, _, _ = e.KafkaLastPublish() }},
+		{"productionTickLagFn",
+			func(e *Engine) { e.SetProductionTickLagFunc(func() (int64, int64, error) { return 0, 0, nil }) },
+			func(e *Engine) {
+				if _, _, err := e.ProductionTickLag(); err != nil {
+					return // the read raced the setter; its value is not the pin's question
+				}
+			}},
+	}
+	engineType := reflect.TypeOf((*Engine)(nil)).Elem()
+	for _, h := range hooks {
+		t.Run(h.field, func(t *testing.T) {
+			f, ok := engineType.FieldByName(h.field)
+			if !ok {
+				t.Fatalf("Engine has no field %s: this pin lost its input; name the field that replaced it", h.field)
+			}
+			if f.Type.PkgPath() != "sync/atomic" {
+				t.Errorf("Engine.%s is a plain %s: store it in a sync/atomic type and read it with Load, as heartbeatBodyFn is; "+
+					"main.go sets it while another goroutine may read it", h.field, f.Type)
+			}
+			const passes = 200
+			e := &Engine{}
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < passes; i++ {
+					h.set(e)
+				}
+			}()
+			go func() {
+				defer wg.Done()
+				for i := 0; i < passes; i++ {
+					h.read(e)
+				}
+			}()
+			wg.Wait()
+		})
+	}
+}
+
+// TestEngine_TheDeltaSinkIsStoredAsTheHooksAre: main.go sets inventoryDelta
+// (SetInventoryDeltaSink, the UOP mutator) after Start, while goroutines Start
+// began (the PLC poll, the lineside reporter, the event handlers) may read it,
+// so it is stored as the hooks above are, in a sync/atomic type, and read
+// through one accessor, deltaSink; the type is the check, by reflection. uop's
+// archtests that name the sink's methods (TestArch_CarrierLeavesThroughOneVerb,
+// TestArch_NoDirectRecordBinOrRecordBucket) name them with no receiver, so
+// they hold for a call through deltaSink.
+func TestEngine_TheDeltaSinkIsStoredAsTheHooksAre(t *testing.T) {
+	f, ok := reflect.TypeOf((*Engine)(nil)).Elem().FieldByName("inventoryDelta")
+	if !ok {
+		t.Fatal("Engine has no field inventoryDelta: this pin lost its input; name the field that replaced it")
+	}
+	if f.Type.PkgPath() != "sync/atomic" {
+		t.Errorf("Engine.inventoryDelta is a plain %s: store it in a sync/atomic type, as the hooks above are; "+
+			"main.go sets it after Start, while Start's goroutines may read it", f.Type)
+	}
+}
+
 // ── HandlePayloadCatalog ────────────────────────────────────────────
 
 func TestEngine_HandlePayloadCatalog_UpsertsAndPrunes(t *testing.T) {
@@ -238,9 +462,7 @@ func TestEngine_HandlePayloadCatalog_UpsertsAndPrunes(t *testing.T) {
 	eng.HandlePayloadCatalog(entries)
 
 	list, err := eng.db.ListPayloadCatalog()
-	if err != nil {
-		t.Fatalf("list catalog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list catalog")
 	// Expect exactly the two fresh entries; stale row 99 should be pruned.
 	byCode := map[string]*catalog.CatalogEntry{}
 	for _, e := range list {
@@ -271,9 +493,7 @@ func TestEngine_HandlePayloadCatalog_EmptyIsSafe(t *testing.T) {
 	// wiping the whole catalog when Core returns an empty response in error.)
 	eng.HandlePayloadCatalog(nil)
 	list, err := eng.db.ListPayloadCatalog()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(list) != 3 {
 		t.Errorf("empty-catalog safety: want 3 entries preserved, got %d", len(list))
 	}
@@ -359,7 +579,7 @@ func TestOrderEmitter_AllEvents(t *testing.T) {
 	nodeID := int64(42)
 	em.EmitOrderCreated(1, "uuid-1", "complex", nil, &nodeID)
 	em.EmitOrderStatusChanged(1, "uuid-1", "complex", "planning", "dispatched", "eta", nil, &nodeID)
-	em.EmitOrderCompleted(1, "uuid-1", "complex", nil, &nodeID)
+	em.EmitOrderCompleted(1, "uuid-1", "complex", nil, &nodeID, "")
 	em.EmitOrderFailed(1, "uuid-1", "complex", "no_bin", "timeout")
 
 	if _, ok := received[EventOrderCreated]; !ok {
@@ -390,8 +610,8 @@ func TestCoreSyncService_StartupReconcileAsksOnlyForOrders(t *testing.T) {
 	eng := newCoverageEngine(t)
 	nodeSyncCalls := 0
 	catalogSyncCalls := 0
-	eng.SetNodeSyncFunc(func() { nodeSyncCalls++ })
-	eng.SetCatalogSyncFunc(func() { catalogSyncCalls++ })
+	eng.SetNodeSyncFunc(func() error { nodeSyncCalls++; return nil })
+	eng.SetCatalogSyncFunc(func() error { catalogSyncCalls++; return nil })
 	// No sendFn configured → RequestOrderStatusSync returns error.
 	err := eng.coreSync.StartupReconcile()
 	if err == nil || !strings.Contains(err.Error(), "send function not configured") {
@@ -412,14 +632,10 @@ func TestCoreSyncService_RequestOrderStatusSync_NoSendFn(t *testing.T) {
 }
 
 // TestCoreSyncService_RequestOrderStatusSync_NoActiveOrders: an Edge with
-// nothing to ask about STILL asks.
-//
-// This used to assert the opposite, on the reasonable-looking grounds that there
-// was nothing to reconcile. That became exactly backwards once Core started
-// authoring orders: an Edge with no orders is the one most likely to be missing
-// one. A fresh install, a wiped database, or a plant that dropped every
-// projection would ask nothing, Core would never get the chance to answer with
-// the orders it holds for that station, and the hole would never close.
+// nothing to ask about still asks. Core authors orders, so an Edge with no
+// orders is the one most likely to be missing one: a fresh install, a wiped
+// database or a plant that dropped every projection would otherwise never let
+// Core answer with the orders it holds for that station.
 func TestCoreSyncService_RequestOrderStatusSync_NoActiveOrders(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
@@ -521,9 +737,7 @@ func TestReconciliationService_Summary(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
 	summary, err := eng.Reconciliation().Summary()
-	if err != nil {
-		t.Fatalf("Summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Summary")
 	if summary == nil {
 		t.Fatal("summary is nil")
 	}
@@ -540,9 +754,7 @@ func TestReconciliationService_ListAnomaliesEmpty(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
 	anomalies, err := eng.Reconciliation().ListAnomalies()
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	if len(anomalies) != 0 {
 		t.Errorf("fresh DB should have no anomalies, got %d", len(anomalies))
 	}
@@ -554,17 +766,13 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 	db := eng.db
 	// Seed an outbox row + bump retries above MaxOutboxRetries to dead-letter it.
 	id, err := db.EnqueueOutbox([]byte(`{"msg":1}`), "test")
-	if err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
+	testutil.MustNoErr(t, err, "enqueue")
 	for i := 0; i < store.MaxOutboxRetries; i++ {
 		testutil.MustNoErr(t, db.IncrementOutboxRetries(id), "increment")
 	}
 
 	dead, err := eng.Reconciliation().ListDeadLetterOutbox(10)
-	if err != nil {
-		t.Fatalf("ListDeadLetterOutbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListDeadLetterOutbox")
 	if len(dead) != 1 || dead[0].ID != id {
 		t.Fatalf("dead-letter list = %+v, want [%d]", dead, id)
 	}
@@ -572,9 +780,7 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 	// Requeue clears retries so the row is no longer dead-lettered.
 	testutil.MustNoErr(t, eng.Reconciliation().RequeueOutbox(id), "RequeueOutbox")
 	dead2, err := eng.Reconciliation().ListDeadLetterOutbox(10)
-	if err != nil {
-		t.Fatalf("ListDeadLetterOutbox after requeue: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListDeadLetterOutbox after requeue")
 	if len(dead2) != 0 {
 		t.Errorf("after requeue, dead-letter list should be empty, got %d rows", len(dead2))
 	}

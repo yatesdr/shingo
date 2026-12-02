@@ -141,11 +141,11 @@ func (c rpCell) lastAppend() (string, bool) {
 	return blockShape(last.Blocks), last.Complete
 }
 
-// TestRepoint_AnEmptySentToItsKanbanDropsTheMarketsLaneWait is the STOP A shape:
-// an empty released off a supported line, its planned drop a market slot behind
-// the market lane's wait, goes to the kanban, which has no lanes. The rest of
-// the route is planned again: no lane wait is left in front of the kanban's
-// slot, and the release sends the lift and the set-down, sealed.
+// TestRepoint_AnEmptySentToItsKanbanDropsTheMarketsLaneWait: an empty released
+// off a supported line, its planned drop a market slot behind the market lane's
+// wait, goes to the kanban, which has no lanes. The rest of the route is
+// planned again: no lane wait is left in front of the kanban's slot, and the
+// release sends the lift and the set-down, sealed.
 func TestRepoint_AnEmptySentToItsKanbanDropsTheMarketsLaneWait(t *testing.T) {
 	t.Parallel()
 	db0 := "RPA"
@@ -344,17 +344,25 @@ func TestRepoint_APlanningRepointReachesTheCreate(t *testing.T) {
 			t.Errorf("the create sets the contained part down at %q, want a slot of the containment area", got)
 		}
 	})
-	t.Run("a loader's return parked at its buffer", func(t *testing.T) {
+	// A tool change's leg (the Edge's buildToolingEvacSteps): the line's cart
+	// set down on its home before the wait, so that set-down goes in the
+	// create. Its home holds a cart nobody lifts, so the park sends it to the
+	// buffer.
+	t.Run("a loader's set-down parked at its buffer", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
-		home, buffer, outbound, _ := parkFixture(t, db)
+		home, buffer, _, _ := parkFixture(t, db)
 		d, backend := newTestDispatcherWithResolver(t, db)
-		makeLoaderBin(t, db, "PART-X", home.ID, "park-create-bin", 4, time.Now().UTC())
-		makeInFlightTo(t, db, "park-create-restock", home.Name)
-		prSubmitLeg(d, "park-create", "", "PART-X", "", prPick(home.Name), prDrop(outbound.Name))
+		line, stage := prNode(t, db, "PARK-CREATE-LINE"), prNode(t, db, "PARK-CREATE-STAGE")
+		now := time.Now().UTC()
+		makeLoaderBin(t, db, "PART-X", home.ID, "park-create-home", 10, now)
+		makeLoaderBin(t, db, "PART-X", line.ID, "park-create-bin", 4, now)
+		makeLoaderBin(t, db, "PART-X", stage.ID, "park-create-next", 10, now)
+		prSubmitLeg(d, "park-create", "", "PART-X", line.Name, prPick(line.Name), prDrop(home.Name),
+			prPick(stage.Name), prWait(stage.Name), prDrop(line.Name))
 		prScanPass(t, d, db, "park-create")
 		if got := createdUnload(backend); got != buffer.Name {
-			t.Errorf("the create sets the return down at %q, want the buffer %s it was parked at", got, buffer.Name)
+			t.Errorf("the create sets the line's cart down at %q, want the buffer %s it was parked at", got, buffer.Name)
 		}
 	})
 }
@@ -378,7 +386,7 @@ func TestByContents_ACarrierBroughtBackToItsPositionHasNotLeft(t *testing.T) {
 	if !ok {
 		t.Fatalf("steps: %s", o.StepsJSON)
 	}
-	if _, _, st := c.d.reserveComplexSources(o, steps); st.done {
+	if _, _, st := c.d.reserveComplexSources(o, steps, c.d.db); st.done {
 		t.Fatalf("the reserve stopped: %v", st.err)
 	}
 	got, _ := decodeSteps(prReload(t, c.db, o.ID).StepsJSON)

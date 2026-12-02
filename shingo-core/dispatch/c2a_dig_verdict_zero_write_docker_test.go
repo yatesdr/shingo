@@ -16,13 +16,12 @@ import (
 	"shingocore/store"
 )
 
-// THE DIG VERDICT WRITES NOTHING (C2a A.1). plan.DigFits is the planner's part
-// that answers "does this dig fit": the owed count and the shuffle walk it is
-// handed. The golden's zero-write judge sees it on the three door cases that
-// plan a dig, each with room and nothing owed. This runs it where the answer
-// turns: four digs started and owing their blockers, a fifth asked against a
-// pool they have spent, against a statement-counting store, and judges every
-// statement issued inside each call, four fitting and one short.
+// TestC2aPin_TheDigVerdictWritesNothing pins that plan.DigFits, the planner's
+// "does this dig fit" (the owed count and the shuffle walk it is handed), writes
+// nothing where the answer turns: four digs started and owing their blockers, a
+// fifth asked against the pool they have spent, against a statement-counting
+// store that judges every statement issued inside each call, four fitting and one
+// short. The golden's zero-write judge covers the three door cases that plan a dig.
 //
 // Not parallel: the observer is process-wide (see vacated_zero_write).
 func TestC2aPin_TheDigVerdictWritesNothing(t *testing.T) {

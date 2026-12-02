@@ -6,20 +6,9 @@ import (
 	"shingo/protocol"
 )
 
-// handlers_process_nodes_guard_test.go — a minted core_node_name is a claim
-// about Core's plant, and the claim is now checked.
-//
-// process_nodes.core_node_name is free text on this side: an operator types it
-// into a config form and Edge stores it. A name that matches nothing on Core is
-// accepted happily and discovered much later — as an order that will not
-// dispatch, a UOP adjustment that lands nowhere, or a claim configured against a
-// slot that does not exist. The link between the two node families is
-// GUARDED, NOT CONSTRAINED, and it cannot be constrained: they live in different
-// databases in different services.
-//
-// Core's node set already arrives roughly every two minutes and Edge keeps it in
-// engine.CoreNodes(), where it has been display-only. Reading it at the mint
-// sites is the entire available remedy.
+// handlers_process_nodes_guard_test.go — coreNodeNameIsUnknown, the check of a
+// core node name written on this Edge against Core's node set (its doc says
+// why the link is guarded, not constrained).
 
 // TestMintGuard_RefusesANameCoreDoesNotHave is the guard.
 func TestMintGuard_RefusesANameCoreDoesNotHave(t *testing.T) {
@@ -70,18 +59,14 @@ func TestMintGuard_AcceptsAGroupChildByItsBareName(t *testing.T) {
 	}
 }
 
-// TestMintGuard_EmptyCoreListDoesNotRefuse is the one that matters most, and it
-// is the batch's standing rule applied to a guard: A CHECK MUST KNOW WHETHER IT
-// HAD THE INPUT TO CHECK.
+// TestMintGuard_EmptyCoreListDoesNotRefuse: a check must know whether it had
+// the input to check. An empty node set is not evidence that a name is wrong:
+// it means Core has not been heard from (a fresh Edge, a restart, a Kafka
+// gap), which is when somebody is most likely configuring nodes, and a refusal
+// would blame the operator's spelling for a wire problem.
 //
-// An empty node set is not evidence that a name is wrong. It means Core has not
-// been heard from — a fresh Edge, a restart, a Kafka gap — and that is exactly
-// when somebody is most likely to be configuring nodes. Refusing on it would
-// brick setup, and it would do so with a message blaming the operator's
-// spelling for a wire problem.
-//
-// MUTATION (verified): drop the len(known) == 0 arm and this fails — every
-// configuration write on an Edge that has not yet heard from Core is refused.
+// MUTATION: drop the len(known) == 0 arm and this fails — every configuration
+// write on an Edge that has not yet heard from Core is refused.
 func TestMintGuard_EmptyCoreListDoesNotRefuse(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHandlers(t)

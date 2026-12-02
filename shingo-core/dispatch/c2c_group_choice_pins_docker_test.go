@@ -18,28 +18,16 @@ import (
 	"shingocore/store/reservations"
 )
 
-// c2c_group_choice_pins_docker_test.go — C2c (Lane C): the oracle chooses a
-// drop across the whole node group at every release. Pins P1 and P2 of
-// DESIGN-C2c §9, written before the source (2026-10-10).
+// The release chooses a drop across the whole node group: the plan targets the
+// group; the drop is chosen by the group's configured store algorithm, hard
+// rules first and no scoring; the gate is keyed by group; room is a group
+// count; the stop is the group's waiting spot. A plan's hold on its pencilled
+// slot is a pending slot row tagged reserved_by='groupRoom', and commitment
+// wins over rank on a staged robot's paper.
 //
-// The rule (BRIEF-unification-C2c Lane C, owner's ruling of 2026-10-08 §2): the
-// plan targets the group; the drop is chosen across the group by its configured
-// store algorithm, hard rules first and no scoring; the gate is keyed by group;
-// room is a group count; the stop is the group's waiting spot. The orc's
-// rulings 1-7 bound it; D13 settles the forks P0 found (F1 no schema change,
-// the paper is a pending slot row tagged reserved_by='groupRoom'; F2
-// commitment wins over rank on a staged robot's paper).
-//
-// THE FIXTURE is one group G with two lanes, A and B, under the group's own
-// waiting spot (testdb.MarkGroup: "<group>-WAIT"; no lane carries a legacy
-// gate point, as on every rig fixture, DESIGN-C2c §4). A swap stands at that
-// spot with its interior drop pencilled in lane A and stamped with G, the way
-// intake writes a group drop. Each pin then runs ONE gate pass and reads where
-// the drop went.
-//
-// THE GATE PASS IS THE BASE'S LANE-KEYED ENTRY (EvaluateLaneReleases on the
-// lane the wait names). C2c re-keys it to the group (§6.3); c2cGatePass is the
-// one place to convert, and every pin in the c2c_* files follows it.
+// The fixture is one group G with two lanes, A and B, under G's own waiting
+// spot (testdb.MarkGroup); a swap at that spot has its interior drop pencilled
+// in lane A and stamped with G. Each pin runs one gate pass and reads the drop.
 
 // c2cGroup is G: two lanes of slots, [0] the mouth, deeper as the index grows.
 type c2cGroup struct {
@@ -80,8 +68,7 @@ func c2cTwoLaneGroup(t *testing.T, db *store.DB, prefix string, depthA, depthB i
 
 // c2cSwapPlan is a coordinated swap: the press's full to a drop pencilled at
 // pencil (stamped with G), then a carrier from fetchAt, then press2. The lane
-// wait names lane A, as the base's splice writes it. A later step in lane A
-// carries no wait of its own: the splice reads it as still inside.
+// wait names lane A; a later step in lane A carries no wait of its own.
 func c2cSwapPlan(g c2cGroup, press, pencil, fetchAt, press2 string, fetchEmpty bool) []resolvedStep {
 	return []resolvedStep{
 		{Action: protocol.ActionWait, Node: press, WaitKind: WaitKindStation},
@@ -93,10 +80,9 @@ func c2cSwapPlan(g c2cGroup, press, pencil, fetchAt, press2 string, fetchEmpty b
 	}
 }
 
-// c2cAtSpot stages the swap AT G's waiting spot: dispatched (a vendor order),
-// staged, and indexed at the lane wait (wait index 1: the station wait is 0).
-// It is the committed robot of the model ("dispatched and waiting at this
-// lane's group's spot", D13 F5). priority ranks it by DemandRank.
+// c2cAtSpot stages the swap at G's waiting spot: dispatched (a vendor order),
+// staged, and indexed at the lane wait (wait index 1: the station wait is 0),
+// the committed robot of the model. priority ranks it by DemandRank.
 func c2cAtSpot(t *testing.T, db *store.DB, uuid, payload string, priority int, steps []resolvedStep) *orders.Order {
 	t.Helper()
 	planJSON, err := json.Marshal(steps)
@@ -126,17 +112,16 @@ func c2cAtSpot(t *testing.T, db *store.DB, uuid, payload string, priority int, s
 	return o
 }
 
-// c2cPaper writes the plan's hold on its pencilled slot the way D13 F1 rules it:
-// one PENDING slot row tagged reserved_by='groupRoom'. The column is free text,
-// so the base accepts the row; at the base it is an ordinary pending slot row.
+// c2cPaper writes the plan's hold on its pencilled slot: one pending slot row
+// tagged reserved_by='groupRoom'.
 func c2cPaper(t *testing.T, db *store.DB, orderID int64, slot *nodes.Node) {
 	t.Helper()
 	testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, orderID, slot.ID, "groupRoom"),
 		"pencil the paper on "+slot.Name)
 }
 
-// c2cGatePass is one gate pass over G's waiters. See the file comment: the
-// base's entry is per lane, and every waiter here waits on lane A.
+// c2cGatePass is one gate pass over G's waiters: EvaluateLaneReleases on lane A
+// runs the pass of A's group.
 func c2cGatePass(d *Dispatcher, g c2cGroup) {
 	d.EvaluateLaneReleases(g.laneA.ID)
 }
@@ -185,19 +170,13 @@ func c2cSlotRowsIn(t *testing.T, db *store.DB, orderID, laneID int64) int {
 	return n
 }
 
-// TestC2cPin_OrderTwoSixtySixsShapePassesAtTheGroupsSpot is P1 (a), order 266's
-// shape (packed, 297290ba..b6880b5d): the drop is pencilled at A's mouth, in
-// front of the empty the same swap fetches next from A1. Ruling 1's hard rule
-// "never bury the order's own later pickup" sets A aside before the group's
-// algorithm runs, so the drop lands in B; the later pickup in A keeps a lane
-// wait of its own (ruling 6: a re-aimed mid-trip drop still gates its later
-// lane entries); the delivery stays the press.
-//
-// AT THE BASE: GREEN, by the widen arm (widenDropoffToGroup from
-// rebindGatedDropoff's self-wall branch) — it is the C2b pin
-// TestC2bPin_AMidTripDropThatWouldWallItsOwnPickupIsWidened re-built on the
-// group's spot. The arm's deletion is P1 (b), TestC2cPin_OneChooserNoWidenArm,
-// which is the red half: this one has to stay green when the arm goes.
+// TestC2cPin_OrderTwoSixtySixsShapePassesAtTheGroupsSpot: the drop is pencilled
+// at A's mouth, in front of the empty the same swap fetches next from A1. The
+// hard rule "never bury the order's own later pickup" sets A aside before the
+// group's algorithm runs, so the drop lands in B; the later pickup in A keeps a
+// lane wait of its own; the delivery stays the press. It is
+// TestC2bPin_AMidTripDropThatWouldWallItsOwnPickupIsWidened built on the
+// group's spot; TestC2cPin_OneChooserNoWidenArm holds that no widen arm exists.
 func TestC2cPin_OrderTwoSixtySixsShapePassesAtTheGroupsSpot(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -243,19 +222,12 @@ func TestC2cPin_OrderTwoSixtySixsShapePassesAtTheGroupsSpot(t *testing.T) {
 	}
 }
 
-// TestC2cPin_TheReleaseChoosesAcrossTheGroupNotInsideThePencilledLane is P1's
-// plan-time twin. Nothing is wrong with lane A: its deepest slot A1 is free,
-// reachable and walls nothing, and the plan pencilled it. But B holds a bin of
-// the same payload, and the group's algorithm is like-kind (LKND, the default;
-// candidateBetter: hasMatch first), so asked across G it answers B's mouth.
-// Ruling 1 ("one spelling ... called at acquiring and at release") and the
-// rule ("the oracle chooses the drop across the whole node group at every
-// release"): the release answers what the group answers, and the pencil is
-// paper, not a destination (ruling 2; D13 F1).
-//
-// RED AT BASE, by reading: rebindGatedDropoff asks FindStoreSlotInLaneExcluding
-// on lane A only, gets A1 (the slot it already holds), and releases into A with
-// no writes. B is never asked unless A has nowhere.
+// TestC2cPin_TheReleaseChoosesAcrossTheGroupNotInsideThePencilledLane: nothing
+// is wrong with lane A (its deepest slot A1 is free, reachable, walls nothing,
+// and the plan pencilled it), but B holds a bin of the same payload and the
+// group's algorithm is like-kind (the default; hasMatch ranks first), so asked
+// across G it answers B's mouth. The release answers what the group answers:
+// the pencil is paper, not a destination.
 func TestC2cPin_TheReleaseChoosesAcrossTheGroupNotInsideThePencilledLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -288,22 +260,14 @@ func TestC2cPin_TheReleaseChoosesAcrossTheGroupNotInsideThePencilledLane(t *test
 	}
 }
 
-// TestC2cPin_ADropPlannedOnAFullLaneLandsInASiblingWithNoWait is P2. The drop
-// is pencilled at A1; before the release, A's only free slot is walled by an
-// UNCLAIMED bin set down at A's mouth, so a dig would help. B is empty.
-// Ruling 1's hard rule "reachable" makes A1 no candidate at all, so the group's
-// algorithm answers B, and ruling 3 ("a refused mouth is the next candidate,
-// not a wait, while the group has one"): released into B on this pass, with no
-// queue cause, the wait index advanced, and no dig summoned. Heal first holds
-// only for a group with no candidate (D13 F3, DESIGN-C2c §7.3.4).
-//
-// RED AT BASE, by reading: rebindGatedDropoff finds nothing in A,
-// acceptanceDigNeeded answers "a dig would help" (A0's bin is unclaimed, A1 is
-// empty, nobody is inside A), the release refuses under
-// gate-rebind-unavailable, and the pass summons the swap's own dig out of A.
-// It inverts TestWiden_ADigThatWouldHelpIsPreferredToWidening, which D13 F3
-// converts with this source into
-// TestWiden_ADigIsSummonedOnlyWhenNoLaneOfTheGroupCanTakeTheDrop.
+// TestC2cPin_ADropPlannedOnAFullLaneLandsInASiblingWithNoWait: the drop is
+// pencilled at A1; before the release, A's only free slot is walled by an
+// unclaimed bin at A's mouth, so a dig would help, and B is empty. "Reachable"
+// makes A1 no candidate, and a refused lane is the next candidate, not a wait,
+// while the group has one: released into B on this pass, with no queue cause,
+// the wait index advanced, and no dig summoned. Heal first holds only for a
+// group with no candidate
+// (TestWiden_ADigIsSummonedOnlyWhenNoLaneOfTheGroupCanTakeTheDrop).
 func TestC2cPin_ADropPlannedOnAFullLaneLandsInASiblingWithNoWait(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -349,8 +313,8 @@ func TestC2cPin_ADropPlannedOnAFullLaneLandsInASiblingWithNoWait(t *testing.T) {
 	}
 }
 
-// ── RULINGS-C2c-run-through §3.2 (2026-10-10 evening): a plain store into a
-// group is a group drop; a flat child of a laned group is a candidate ──────
+// A plain store into a group is a group drop; a flat child of a laned group is
+// a candidate.
 
 // c2cPlainStore is a station's plain move of the full at press into dest —
 // with no origin class given, a demand-side order, so Core, not a person,
@@ -412,20 +376,13 @@ func c2cLastDrop(steps []resolvedStep) (int, resolvedStep) {
 	return -1, resolvedStep{}
 }
 
-// TestC2cPin_APlainStoreIntoAGroupIsAGroupDrop is the owner's ruling (19:57,
-// "why wouldnt they all pick across a group?") as the orc wrote it: a plain
-// store into a group is a group drop. Its plan keeps the group it chose from,
-// its slot is paper until the release (the hand does not confirm it), and its
-// release is the group's pass, like a complex drop's.
-//
-// The store is aimed at G. Like-kind puts it in A (A holds the payload), so
-// acquiring settles A's mouth. Then both lanes hold another robot, and the
-// store reaches G's spot and waits. B's robot leaves; the group's pass releases
-// the store into B, though A — the lane it was pencilled in — is still taken.
-//
-// RED AT BASE (56a702c6): the plain plan carries no group (D25 F6, "plain
-// stores stay in their lane"): its slot row is an ordinary reserveSlot row,
-// the hand confirms it at dispatch, and the release asks lane A only.
+// TestC2cPin_APlainStoreIntoAGroupIsAGroupDrop: a plain store into a group is a
+// group drop: its plan keeps the group it chose from, its slot is paper until
+// the release (the hand does not confirm it), and its release is the group's
+// pass. The store is aimed at G; like-kind puts it in A (A holds the payload).
+// Then both lanes hold another robot and the store waits at G's spot. B's robot
+// leaves and the group's pass releases the store into B, though A, the lane it
+// was pencilled in, is still taken.
 func TestC2cPin_APlainStoreIntoAGroupIsAGroupDrop(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -494,10 +451,10 @@ func TestC2cPin_APlainStoreIntoAGroupIsAGroupDrop(t *testing.T) {
 	}
 }
 
-// TestC2cPin_APersonNamedPlainStoreStaysInItsLane is the control the ruling
-// keeps unchanged: a slot a person named (a no-demand order naming the slot) is
-// lane-scoped. A is taken and B is empty; the person's store waits in A, its
-// slot confirmed at dispatch as it always was. GREEN AT BASE AND AFTER.
+// TestC2cPin_APersonNamedPlainStoreStaysInItsLane is the control: a slot a
+// person named (a no-demand order naming the slot) is lane-scoped. A is taken
+// and B is empty; the person's store waits in A, its slot confirmed at
+// dispatch.
 func TestC2cPin_APersonNamedPlainStoreStaysInItsLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -531,14 +488,10 @@ func TestC2cPin_APersonNamedPlainStoreStaysInItsLane(t *testing.T) {
 	}
 }
 
-// TestC2cPin_AFlatChildOfALanedGroupIsACandidateAtRelease: "the chooser
-// considers every child of the group" (RULINGS-C2c-run-through §3.2). G has
-// lanes A and B and one flat child F. The swap waits at G's spot pencilled in
-// A; A holds another robot, B is full, F is free. The release takes F.
-//
-// RED AT BASE (56a702c6): the release passed a flat child over ("A FLAT CHILD
-// OF A LANED GROUP is passed over: the robot stands at a lane's wait"), so the
-// swap waited lane-occupied with F empty.
+// TestC2cPin_AFlatChildOfALanedGroupIsACandidateAtRelease: the chooser
+// considers every child of the group. G has lanes A and B and one flat child
+// F; the swap waits at G's spot pencilled in A; A holds another robot, B is
+// full, F is free. The release takes F.
 func TestC2cPin_AFlatChildOfALanedGroupIsACandidateAtRelease(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -579,24 +532,16 @@ func TestC2cPin_AFlatChildOfALanedGroupIsACandidateAtRelease(t *testing.T) {
 	}
 }
 
-// TestC2cPin_ARefusedOccupancyAtTheAppendGivesTheSlotBack is the occupancy pin
-// the orc asked for (RULINGS-C2c-run-through §3.2): lane occupancy is taken at
-// the tail append, not in the release transaction, so the append's occupancy
-// can be refused AFTER the release transaction took the chosen slot as armor.
-// The order must not strand: it ends released into the lane, or back to
-// waiting with a cause and its slot given back.
+// TestC2cPin_ARefusedOccupancyAtTheAppendGivesTheSlotBack: lane occupancy is
+// taken at the tail append, not in the release transaction, so the append can
+// be refused after the release took the chosen slot as armor. The order does
+// not strand: it is back at G's spot with a cause, holding its slot as paper
+// again (no hard claim, its row pending), and the next pass releases it. The
+// refusal is real: a trigger on this test's database refuses the swap's
+// occupancy row.
 //
-// The refusal is real, not simulated: a trigger on this test's database
-// refuses the occupancy row for the swap (the take's INSERT fails, as a
-// database refusing it would). The release then appends nothing, and the swap
-// must be back at G's spot with a cause, holding its slot as PAPER again (no
-// hard claim, its row pending), so neither a stranger nor its own next pass
-// meets an armor nobody is driving to. With the trigger gone, the next pass
-// releases it.
-//
-// RED AT BASE (56a702c6): the release transaction's armor stayed after the
-// refused append — claimed_by set and the row confirmed on a slot no robot was
-// driving to — until a later pass happened to re-choose the same slot.
+// Scar: the release's armor once stayed after a refused append, a claimed and
+// confirmed slot no robot was driving to, until a pass re-chose the same slot.
 func TestC2cPin_ARefusedOccupancyAtTheAppendGivesTheSlotBack(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

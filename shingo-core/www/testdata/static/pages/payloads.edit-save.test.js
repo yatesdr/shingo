@@ -1,6 +1,6 @@
 // Unit tests for the payloads page's edit save (payloads.js submitPLEdit). Run
-// under plain Node via the Go wrapper payloads_edit_save_wrapper_test.go. Exit
-// 0 on pass, 1 on any assertion failure.
+// under plain Node by TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any
+// assertion failure.
 //
 // The bug these exist to prevent: the edit form loads a payload's carrier
 // types and manifest after it opens, and a save sent before those loads
@@ -154,7 +154,6 @@ function load(gets) {
         UOP_WORD: COUNT.UOP_WORD,
         hideModal() {},
         showModal() {},
-        removeParentElement() {},
         delegateActions() {},
         encodeURIComponent,
         JSON, Promise, Error, parseInt, isNaN,

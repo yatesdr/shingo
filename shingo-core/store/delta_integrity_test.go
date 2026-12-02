@@ -47,19 +47,11 @@ func seedBinWithUOP(t *testing.T, db *store.DB, label, payload string, uop int) 
 	return b.ID
 }
 
-// THE F1 RULE, and it is the whole reason this panel is worth building:
-// payload_rebound_with_inventory IS NOT A DROP.
-//
-// The applier rebinds the bin's payload and then APPLIES the delta — its own
-// comment says "counting CONTINUES (the tote's unit total stays correct), and
-// the bin is anomaly-flagged for a later cycle count of the mixed contents".
-// It sits in the discrepancy ledger because it is worth seeing, not because
-// units went missing.
-//
-// Summing it into UOP lost would inflate the figure and corrupt the exact
-// comparison the panel exists to make: a payload reading -443 beside ~443 UOP
-// of genuinely dropped count. So it contributes to mixed_contents and ZERO to
-// uop_lost, and it carries no UOP total of its own anywhere.
+// payload_rebound_with_inventory is not a drop: the applier rebinds the payload
+// and then applies the delta, flagging the bin for a cycle count of the mixed
+// contents. Summed into UOP lost it would corrupt the comparison the panel
+// makes (a payload at -443 beside ~443 UOP truly dropped), so it counts toward
+// mixed_contents and zero toward uop_lost.
 func TestDeltaIntegrity_ReboundIsNotALoss(t *testing.T) {
 	db := testdb.Open(t)
 	base := time.Now().UTC().Add(-2 * time.Hour)

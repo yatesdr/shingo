@@ -7,27 +7,18 @@ import (
 	"shingocore/store/reservations"
 )
 
-// group_resolver_dig_divert_test.go — a store never picks a lane a dig owns.
+// group_resolver_dig_divert_test.go: a store does not pick a lane a dig owns.
+// Admission would refuse it anyway, but a refusal at admission parks the order
+// for the whole excavation while a sibling lane stands empty; choosing the
+// sibling at selection costs nothing. ListChildNodesUnlocked, the candidate
+// read, drops dig-held lanes in SQL, and these tests pin that the store paths
+// use it (the retrieve side's pin is TestFIFO_SkipsLockedLanes).
 //
-// Admission refuses that store anyway, which is the safety net and is not in
-// question. The point of diverting at SELECTION is that a refusal at admission is
-// a PARK: the order sits out the whole excavation, which is minutes, while a
-// sibling lane stood empty the entire time. Choosing the sibling costs nothing
-// and the order never waits at all.
-//
-// The mechanism is ListChildNodesUnlocked — the candidate read itself filters
-// dig-held lanes in SQL, so a locked lane is never a candidate rather than being
-// one every scan loop has to remember to skip. These tests pin that the STORE
-// paths use it. The retrieve side has had its own coverage since the filter
-// landed (TestFIFO_SkipsLockedLanes); the store side had none, which is the half
-// that parks a robot behind an excavation.
-//
-// MUTATION for all three (verified): change resolveStoreLKND and
-// resolveStoreDPTH to call ListChildNodes instead of ListChildNodesUnlocked. The
-// divert tests go red — the store picks the dig's lane and would park behind it.
+// MUTATION: storeCandidatesLKND and resolveStoreDPTH calling ListChildNodes
+// instead of ListChildNodesUnlocked turns the divert tests red.
 
-// TestDigDivert_StoreSkipsALockedLane is the case the ruling is about: a lane is
-// being dug, a sibling is free, and the store must not wait.
+// TestDigDivert_StoreSkipsALockedLane is the case itself: a lane is being dug,
+// a sibling is free, and the store does not wait.
 //
 // Both algorithms, because they scan differently — LKND builds a candidate set
 // and ranks it, DPTH returns the first lane that answers — and a candidate read

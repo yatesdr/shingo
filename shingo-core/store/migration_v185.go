@@ -13,44 +13,18 @@ import (
 	"shingocore/store/schema"
 )
 
-// v185 — the clean column model (the data-model attack, round 2; the build's
-// END-STATE: the renames table, the A9 rulings, the move rules).
-//
-// A column holds a station uid if and only if it is named station_uid or ends
-// _station_uid; Core's three actors (core-operator, core-direct, core-test)
-// leave the station columns for requested_by; an RDS map name is rds_station;
-// the outbox's addressee is dst_station; the columns and tables with no reader
-// go.
-//
-// Most of it is data, and down walks the same data backwards: the renames,
-// relabels, adds, column and table drops and constraints are rows of v185Ops,
-// the partition children's index names follow v185PartitionTokens, and the
-// row moves are v185Moves. Each row is undone by construction (a rename named
-// back, an add dropped) or by the inverse written beside it (a move's down, a
-// drop's restore: TestV185_EveryOpHasItsInverse). Five pieces are written by
-// hand instead: the edge_registry.station_id drop and its restore (refilled
-// from station_uid), the partial uid index the total UNIQUE replaces and its
-// restore, the JSON guard around the moves, the comments (comments.sql, and
-// v185CommentsOff for down), and the registry fold, up only: down does not
-// undo it, and what it changed is among down's named losses (v185Down).
-//
-// ONE TRANSACTION, in this order (the runner's, runOne):
-//  1. SET LOCAL statement_timeout = 0: the moves can outrun the DSN's 30 s cap
-//     at plant volume; the 3 s lock_timeout stays.
-//  2. LOCK TABLE on every table it touches, ACCESS EXCLUSIVE, before anything
-//     else: a reader holding one makes it fail on the lock (55P03) before a
-//     single row moves, and the next boot tries again (1 and 2 are v185Begin;
-//     TestV185_AHeldReaderStopsUpAndDown).
-//  3. Renames, adds and the drops no move reads.
-//  4. The data moves (v185Moves), the registry fold among them.
-//  5. The drop a move read (edge_registry.station_id), then the CHECKs and the
-//     total UNIQUE on edge_registry.station_uid.
-//  6. store/schema/comments.sql, the rationale under the end-state names.
-//
-// IDEMPOTENT, because the runner re-runs a migration whose verify fails: each
-// rename runs only while its old name is there, each add and drop is IF [NOT]
-// EXISTS, each move's WHERE excludes the rows it has already moved, and each
-// constraint is added only while absent.
+// v185 is the clean column model: a column holds a station uid iff it is named
+// station_uid or ends _station_uid; Core's actors move to requested_by; an RDS
+// map name is rds_station; the outbox's addressee is dst_station; columns and
+// tables with no reader go. Most of it is data (v185Ops, v185PartitionTokens,
+// v185Moves), each row undone by construction or by the inverse beside it; the
+// edge_registry.station_id drop, the uid index swap, the JSON guard, the
+// comments and the registry fold (up only, a named loss of v185Down) are by hand.
+// One transaction (v185Begin first: statement_timeout off, then every table
+// locked ACCESS EXCLUSIVE so a held reader fails it with 55P03 before a row
+// moves), and idempotent, since the runner re-runs a migration whose verify fails.
+// PIN: TestV185_EveryOpHasItsInverse
+// PIN: TestV185_AHeldReaderStopsUpAndDown
 
 // v185Actors are the three Core actors: the order senders that are not a
 // station (www's manual, direct and test doors).
@@ -502,19 +476,14 @@ func v185Relabel1(tx *sql.Tx, table, from, to string, constraint bool) error {
 	return v185Exec(tx, "rename index "+from, fmt.Sprintf(`ALTER INDEX %s RENAME TO %s`, from, to))
 }
 
-// v185RelabelChildren renames each index of the partitions of parent, in
-// schema public (a same-named table in another schema is not Core's, as for
-// the schema predicates), that carries the name Postgres gave it for its
-// columns, with colNow in them read as colBefore, to the name Postgres gives
-// it for its columns as they are now.
-// Up calls it after the column rename (colNow station_uid, colBefore cell_id),
-// down after the rename back: so a renamed child index is named as a partition
-// created after the rename would be, truncation included, and down restores
-// the name exactly. A child index named by hand is left alone, and so is one
-// on expressions only (no column to be named for: string_agg is NULL, read as
-// the empty list). Names go into ALTER INDEX quoted and schema-qualified, so
-// a child named in mixed case, or made in another schema, is found
-// (TestV185_PartitionIndexRenameTakesAnyChild).
+// v185RelabelChildren renames each index of parent's partitions in schema
+// public that carries the name Postgres gave it for its columns (colNow read as
+// colBefore) to the name Postgres gives it for its columns now. Up calls it
+// after the column rename, down after the rename back, so a child index is named
+// as a partition made after the rename would be, truncation included. One named
+// by hand, or on expressions only, is left alone; names go into ALTER INDEX
+// quoted and schema-qualified, so mixed case is found.
+// PIN: TestV185_PartitionIndexRenameTakesAnyChild
 func v185RelabelChildren(tx *sql.Tx, parent, colNow, colBefore string) error {
 	rows, err := tx.Query(`SELECT icn.nspname, ic.relname, c.relname,
 		       COALESCE((SELECT string_agg(a.attname, '_' ORDER BY k.ord)
@@ -662,17 +631,13 @@ func v185LogReaddressed(tx *sql.Tx) error {
 	return rows.Err()
 }
 
-// v185Verify is v185's post-condition, and only the part a re-run of
-// v185Up restores: every column rename, add and drop, and every dropped table.
-// The runner re-runs a migration whose verify fails on every boot, and a
-// re-run takes ACCESS EXCLUSIVE on every table v185 touches; one that cannot
-// repair what failed would do that forever. A missing index or constraint
-// name (a hand-dropped index, say) is the boot's drift report's to name, not
-// this verify's (TestV185_AHandDroppedIndexIsDriftNotARerun). Catalog reads
-// only.
-//
-// A rename holds, too, when its table is gone: a later migration dropped it
-// (v189, cell_config), and a re-run of v185Up could not bring it back anyway.
+// v185Verify is v185's post-condition, only the part a re-run of v185Up
+// restores: every column rename, add and drop, and every dropped table. A
+// re-run takes ACCESS EXCLUSIVE on every table v185 touches, so one that cannot
+// repair what failed would repeat every boot; a missing index or constraint is
+// the drift report's to name. A rename holds when its table is gone (v189
+// dropped cell_config). Catalog reads only.
+// PIN: TestV185_AHandDroppedIndexIsDriftNotARerun
 func v185Verify(q schema.Querier) bool {
 	ok := true
 	for _, r := range v185Ops.renames {
@@ -691,21 +656,15 @@ func v185Verify(q schema.Querier) bool {
 	return ok && schema.ColumnAbsent(q, "edge_registry", "station_id")
 }
 
-// v185Down is v185's down step (MigrateDown runs it, and deletes row 185 in
-// the same transaction). It puts the v184 shape back, from v185Ops, v185Moves
-// and comments.sql and the hand-written pieces the header names: the comments
-// up applied removed, the constraints dropped, every rename back, every move
-// inverted, the added columns dropped, the dropped columns and tables
-// restored as v184 declared them (every default, NOT NULL, key and sequence;
-// edge_registry.station_id filled from station_uid). Under SET LOCAL
-// statement_timeout = 0 and every table's lock first, as up (v185Begin).
-//
-// What does not come back: the rows the registry fold deleted (logged by up),
-// the values of the dropped columns (they come back as their defaults; no
-// writer wrote them), audit_log.new_value's original spelling (jsonb
-// re-serialises it), the uid the fold gave a blank row, a station_id that was
-// not its row's uid (it comes back as the uid), and a partition index name
-// set by hand.
+// v185Down is v185's down step (MigrateDown deletes row 185 with it). It puts
+// the v184 shape back from v185Ops, v185Moves, comments.sql and the hand-written
+// pieces: comments removed, constraints dropped, renames back, moves inverted,
+// adds dropped, drops restored as v184 declared them. Under v185Begin, as up.
+// What does not come back: rows the registry fold deleted (up logs them), the
+// dropped columns' values (back as defaults; no writer wrote them),
+// audit_log.new_value's spelling (jsonb re-serialises it), the uid the fold gave
+// a blank row, a station_id that was not its row's uid, and a partition index
+// name set by hand.
 func v185Down(tx *sql.Tx) error {
 	if err := v185Begin(tx); err != nil {
 		return err

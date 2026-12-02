@@ -5,9 +5,9 @@ import (
 	"fmt"
 )
 
-// node_claimants.go — a physical node as more than one station names it (owner
-// ruling 2026-11-22: flagged, never refused). Groups and other synthetic nodes
-// are shareable and are in neither read.
+// node_claimants.go — a physical node as more than one station names it, which
+// is flagged, not refused. Groups and other synthetic nodes are shareable and
+// are in neither read.
 
 // claimedNodesSQL is the physical nodes each station claims, one row a claim
 // as (node, station, claim): a claim's own position and its paired ones, under
@@ -15,7 +15,7 @@ import (
 const claimedNodesSQL = `SELECT n.name AS node, ps.station_uid AS station, true AS claim
 	  FROM style_claims sc
 	  JOIN process_styles ps ON ps.process_id = sc.process_id AND ps.style_id = sc.style_id
-	 CROSS JOIN LATERAL (VALUES (sc.core_node_name), (sc.paired_core_node), (sc.second_paired_core_node)) v(name)
+	 CROSS JOIN LATERAL (VALUES (sc.core_node_name), (sc.paired_core_node)) v(name)
 	  JOIN nodes n ON n.name = v.name AND NOT n.is_synthetic
 	 WHERE ps.station_uid IS NOT NULL`
 

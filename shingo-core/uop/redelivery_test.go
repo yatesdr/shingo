@@ -16,15 +16,14 @@ import (
 )
 
 // redelivery_test.go — a redelivered count message is judged a duplicate
-// BEFORE the stale-epoch guard sees it (lead ruling, lane C's redelivery table).
+// before the stale-epoch guard sees it.
 //
 // A capture_reduction that takes a bin to <= 0 clears it, and the clear bumps
 // the bin's generation. The same message delivered again carries the old
-// generation, so a stale-epoch check that runs first records it as a stale
-// drop: a permanent exception, a ledger row, the anomaly flag and an epoch
-// refresh, for a message whose count already landed. Once Core commits after
-// handling (lane C, S2), a redelivery after a crash is expected, so this would
-// be routine.
+// generation, so a stale-epoch check that ran first would record it as a stale
+// drop (a permanent exception, a ledger row, the anomaly flag and an epoch
+// refresh) for a message whose count already landed. Core commits after
+// handling, so a redelivery after a crash is expected.
 
 func staleRows(t *testing.T, db *store.DB, binID int64) (ledger, exceptions int) {
 	t.Helper()

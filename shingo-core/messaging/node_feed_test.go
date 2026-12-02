@@ -6,6 +6,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"shingocore/service"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
+	"shingocore/store/nodes"
 	"shingocore/store/payloads"
 )
 
@@ -52,9 +54,10 @@ func heartbeatFrom(svc *CoreDataService, resp *feedsPinResponder, station string
 	return ack, sends
 }
 
-// An Edge holding nothing gets one node list (with geometry) and one catalog,
-// each carrying the digest the ack answers; the next heartbeat quoting those
-// digests back gets the ack and nothing else.
+// TestNodeFeed_SendsWhatDiffersThenNothing pins that an Edge holding nothing
+// gets one node list (with geometry) and one catalog, each carrying the digest
+// the ack answers, and that the next heartbeat quoting those digests back gets
+// the ack and nothing else.
 func TestNodeFeed_SendsWhatDiffersThenNothing(t *testing.T) {
 	t.Parallel()
 	svc, resp := nodeFeedSetup(t)
@@ -105,11 +108,13 @@ func TestNodeFeed_SendsWhatDiffersThenNothing(t *testing.T) {
 	}
 }
 
-// The map is deleted on Core while the Edge holds it: one node list carries
-// SceneRevisionNone and no geometry, the Edge holds that, and from then on the
-// scene converges — no further send, no flag. Before, Core's revision of an
-// empty scene was one no Edge could hold, so it resent every guard window and
-// flagged the station.
+// TestNodeFeed_MapDeletedOneSendThenConverged pins that a map deleted on Core
+// while the Edge holds it costs one node list, carrying SceneRevisionNone and
+// no geometry; the Edge holds that, and the scene converges with no further
+// send and no flag.
+//
+// Scar: Core's revision of an empty scene was one no Edge could hold, so it
+// resent every guard window and flagged the station.
 func TestNodeFeed_MapDeletedOneSendThenConverged(t *testing.T) {
 	t.Parallel()
 	svc, resp := nodeFeedSetup(t)
@@ -151,8 +156,9 @@ func TestNodeFeed_MapDeletedOneSendThenConverged(t *testing.T) {
 	}
 }
 
-// Nodes differ, scene held: the node list goes with the scene's names and no
-// geometry, the request path's rule with the revision taken from the heartbeat.
+// TestNodeFeed_NodesDifferSceneHeld pins that with the nodes differing and the
+// scene held, the node list goes with the scene's names and no geometry: the
+// request path's rule, with the revision taken from the heartbeat.
 func TestNodeFeed_NodesDifferSceneHeld(t *testing.T) {
 	t.Parallel()
 	svc, resp := nodeFeedSetup(t)
@@ -173,8 +179,9 @@ func TestNodeFeed_NodesDifferSceneHeld(t *testing.T) {
 	}
 }
 
-// The reply path and the feed path digest the same value: what a node-list
-// request answers is what the heartbeat's ack quotes.
+// TestNodeFeed_ReplyDigestIsTheFeedDigest pins that the reply path and the
+// feed path digest the same value: what a node-list request answers is what
+// the heartbeat's ack quotes.
 func TestNodeFeed_ReplyDigestIsTheFeedDigest(t *testing.T) {
 	t.Parallel()
 	svc, resp := nodeFeedSetup(t)
@@ -194,14 +201,15 @@ func TestNodeFeed_ReplyDigestIsTheFeedDigest(t *testing.T) {
 	}
 }
 
-// TestNodeFeed_AReAskedListIsNotSentBack: a write that changes a station's
-// node list and drops no memo (a group deleted or reparented, which Core
-// announces with NodeStructureChanged) makes the Edge re-ask the list and
-// hold the fresh answer's digest. The heartbeats that followed inside the
-// memo's life compared that digest with the build from before the write and
-// sent the old list back, which the Edge applied, undoing the change until
-// the memo aged out. A re-ask forgets the station's memo, so the next
-// heartbeat compares against a build as new as the answer and sends nothing.
+// TestNodeFeed_AReAskedListIsNotSentBack pins that a re-ask forgets the
+// station's memo: after a write that changes the station's node list and drops
+// no memo (a group deleted or reparented, which Core announces with
+// NodeStructureChanged), the Edge re-asks and holds the answer's digest, and
+// the heartbeats inside the memo's life are sent nothing.
+//
+// Scar: those heartbeats compared the answer's digest with the build from
+// before the write and sent the old list back, which the Edge applied,
+// undoing the change until the memo aged out.
 func TestNodeFeed_AReAskedListIsNotSentBack(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -259,7 +267,7 @@ func TestNodeFeed_AReAskedListIsNotSentBack(t *testing.T) {
 //     none is pushed);
 //   - a write that calls no hook (the store's own writer, which cmd/seeddev
 //     uses) leaves the memo's build from before the edit, and the reply drops
-//     it (HandleCatalogPayloadsRequest). Before it did, the heartbeat sent the
+//     it (HandleCatalogPayloadsRequest), so the heartbeat does not send the
 //     memo's catalog from before the edit back over the answer.
 //
 // Neither case touches the memo; the test reads it, to show it was warm.
@@ -343,9 +351,8 @@ func TestNodeFeed_ACatalogReplyAfterAnEdit(t *testing.T) {
 // scene it holds, and the reply carries the new scene with its geometry. The
 // next heartbeat, quoting the reply's digests inside the station memo's life,
 // is sent nothing and the ack quotes the reply's scene: the reply forgets the
-// station's scene memo as well as its node-list memo. Before it did, Core sent
-// the node list with the memo's old revision and old geometry, and the Edge
-// applied it until the memo aged out. The node half is
+// station's scene memo as well as its node-list memo, else Core would send the
+// memo's old revision and old geometry back. The node half is
 // TestNodeFeed_AReAskedListIsNotSentBack. Nothing here touches the memo.
 func TestNodeFeed_ASceneChangeThenAReAskIsNotSentTheOldScene(t *testing.T) {
 	t.Parallel()
@@ -423,10 +430,11 @@ func lm9X(nl *protocol.NodeListResponse) float64 {
 // its rows and inserts them afresh, with new ids and synced_at = now) keeps
 // the scene's revision, which hashes what the rows say (scene.Revision), and
 // the next heartbeat that builds the scene feed for an Edge holding that scene
-// sends nothing. Before, the revision hashed each row's (id, synced_at), so
-// every sync was a new scene and every Edge was sent its whole geometry again.
-// The pure rule is pinned beside the function
+// sends nothing. The pure rule is pinned beside the function
 // (TestRevision_IsAFunctionOfTheContentOnly).
+//
+// Scar: the revision hashed each row's (id, synced_at), so every sync was a
+// new scene and every Edge was sent its whole geometry again.
 func TestNodeFeed_TheSameSceneReSyncedIsNotSentAgain(t *testing.T) {
 	t.Parallel()
 	svc, resp := nodeFeedSetup(t)
@@ -460,8 +468,9 @@ func TestNodeFeed_TheSameSceneReSyncedIsNotSentAgain(t *testing.T) {
 	}
 }
 
-// The feed path is strict: a failed read leaves the key out of the ack and
-// sends nothing, where the reply path still answers with what it could read.
+// TestNodeFeed_FailedReadLeavesTheKeyOut pins that the feed path is strict: a
+// failed read leaves the key out of the ack and sends nothing, where the reply
+// path still answers with what it could read.
 func TestNodeFeed_FailedReadLeavesTheKeyOut(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -483,12 +492,12 @@ func TestNodeFeed_FailedReadLeavesTheKeyOut(t *testing.T) {
 	}
 }
 
-// A loader that names an Edge goes down with that Edge's display name, filled
-// before the digest: picking another Edge moves the digest, and so does
-// renaming the one picked. An Edge with no display name sends none (the Edge
-// falls back to the uid). The feed path fails on a failed registry read; a
-// reply still answers, with the uid and no names. A build whose loaders name
-// no Edge does not read the registry at all.
+// TestNodeFeed_LoaderNamesItsEdge pins that a loader that names an Edge goes
+// down with that Edge's display name, filled before the digest: picking
+// another Edge moves the digest, and so does renaming the one picked. An Edge
+// with no display name sends none (the Edge falls back to the uid). The feed
+// path fails on a failed registry read; a reply still answers, with the uid
+// and no names. A build whose loaders name no Edge does not read the registry.
 func TestNodeFeed_LoaderNamesItsEdge(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -571,6 +580,10 @@ func TestNodeFeed_LoaderNamesItsEdge(t *testing.T) {
 // heartbeats name the catalog alone is pushed the catalog alone, as its compare
 // would send. An Edge Core never sent anything is not pushed; its next
 // heartbeat compares against a build made after the write and is sent both.
+//
+// Scar: a door that left the memos let a heartbeat inside a memo's life compare
+// against the build from before the write, so an Edge was sent the catalog from
+// before it, and its sync deleted the floor part its own answer had landed.
 func TestFeedsChanged_PushesWhatTheWriteChanged(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -675,6 +688,155 @@ func settleFeedPushes(t *testing.T, svc *CoreDataService) {
 			t.Fatal("change door pushes still armed or running after 5 s")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// heldNodeLists records the node lists given an Edge, sent or replied, in the
+// order they are enqueued, and holds the next one on its way when asked
+// (holdNext): after its build has read and before it is enqueued, where a
+// push's goroutine can be descheduled (heldSends is the bins feed's).
+type heldNodeLists struct {
+	mu      sync.Mutex
+	hold    chan struct{} // the held send waits for it to close
+	holding chan struct{} // closed once a send is held
+	given   []*protocol.NodeListResponse
+}
+
+func (r *heldNodeLists) dbg(string, ...any) {}
+func (r *heldNodeLists) replyData(_ *protocol.Envelope, subject string, v any) {
+	r.give(subject, v)
+}
+func (r *heldNodeLists) sendData(subject, _ string, v any) { r.give(subject, v) }
+
+func (r *heldNodeLists) give(subject string, v any) {
+	if subject != protocol.SubjectNodeListResponse {
+		return
+	}
+	r.mu.Lock()
+	hold, holding := r.hold, r.holding
+	r.hold, r.holding = nil, nil
+	r.mu.Unlock()
+	if hold != nil {
+		close(holding)
+		<-hold
+	}
+	r.mu.Lock()
+	r.given = append(r.given, v.(*protocol.NodeListResponse))
+	r.mu.Unlock()
+}
+
+// holdNext holds the next node list on its way: holding closes once it is
+// held, and release lets it go.
+func (r *heldNodeLists) holdNext() (holding <-chan struct{}, release func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hold := make(chan struct{})
+	r.hold, r.holding = hold, make(chan struct{})
+	return r.holding, func() { close(hold) }
+}
+
+func (r *heldNodeLists) lists() []*protocol.NodeListResponse {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]*protocol.NodeListResponse(nil), r.given...)
+}
+
+// TestFeedsPush_AnEdgeIsGivenItsNodeListsInTheOrderTheyWereRead pins that an
+// Edge is given its node lists in the order Core read them, so a push that
+// builds, then enqueues, never lands after a newer list (startNow); the
+// catalog's push is the same body (pushFeeds), and the bins feed's is
+// TestBinsPush_AnEdgeIsSentItsSnapshotsInTheOrderTheyWereRead. The second list
+// here is each one that can come while a push is on its way: the push a door
+// armed (the rig's flush, or a second timer on a build that outlasts
+// feedPushDelay), the heartbeat's compare, and the station's own ask; the last
+// two after a write that reached no door, once the memo has gone (a door's
+// write arms a push behind them, which would heal the order).
+func TestFeedsPush_AnEdgeIsGivenItsNodeListsInTheOrderTheyWereRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// second gives the Edge a node list while the first push is held. It
+		// returns once that list is enqueued or has been put behind the first.
+		second func(t *testing.T, svc *CoreDataService, resp *heldNodeLists)
+	}{
+		{"the push a door armed", func(t *testing.T, svc *CoreDataService, resp *heldNodeLists) {
+			svc.FeedsChanged([]string{"edge.test"})
+			svc.feeds.mu.Lock()
+			armed := len(svc.feeds.pending) > 0
+			svc.feeds.mu.Unlock()
+			if !armed {
+				return // put behind the push on its way
+			}
+			go svc.FlushPushes() // the rig's flush, beside the first push's own timer
+			deadline := time.Now().Add(10 * time.Second)
+			for len(resp.lists()) < 2 {
+				if time.Now().After(deadline) {
+					t.Fatal("the push the door armed was taken by the flush and sent nothing in 10 s")
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}},
+		{"the heartbeat's compare", func(t *testing.T, svc *CoreDataService, _ *heldNodeLists) {
+			svc.feeds.dropStation("edge.test", protocol.FeedNodes) // the memo has gone
+			svc.HandleEdgeHeartbeat(feedsPinEnv("edge.test"), &protocol.EdgeHeartbeat{
+				Feeds: map[string]string{protocol.FeedNodes: "a copy Core no longer holds"}})
+		}},
+		{"the station's own ask", func(t *testing.T, svc *CoreDataService, _ *heldNodeLists) {
+			svc.HandleNodeListRequest(feedsPinEnv("edge.test"), &protocol.NodeListRequest{})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			_, err := db.EnrollEdge("edge.test", "")
+			testutil.MustNoErr(t, err, "enroll")
+			seedFeedsPinNodes(t, db)
+			resp := &heldNodeLists{}
+			svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
+			svc.feeds.pushDelay = time.Hour // no timer fires: every push here is one the test starts
+			svc.HandleEdgeHeartbeat(feedsPinEnv("edge.test"), &protocol.EdgeHeartbeat{
+				Feeds: map[string]string{protocol.FeedNodes: ""}}) // the Edge holds a copy, and Core a send record
+			if n := len(resp.lists()); n != 1 {
+				t.Fatalf("the Edge holding nothing was given %d node lists, want one", n)
+			}
+			assign := func(name string) {
+				t.Helper()
+				n := &nodes.Node{Name: name, Enabled: true}
+				testutil.MustNoErr(t, db.CreateNode(n), "create "+name)
+				testutil.MustNoErr(t, db.AssignNodeToStation(n.ID, "edge.test"), "assign "+name)
+			}
+
+			assign("LN-10") // the first change, through its door
+			svc.FeedsChanged([]string{"edge.test"})
+			if armed := svc.feeds.takeArmed(); !slices.Equal(armed, []string{"edge.test"}) {
+				t.Fatalf("the door armed pushes for %v, want edge.test's", armed)
+			}
+			holding, release := resp.holdNext()
+			first := make(chan struct{})
+			go func() { // as its timer runs it
+				defer close(first)
+				svc.pushFeeds("edge.test", svc.feeds.pushStarted("edge.test"))
+			}()
+			<-holding
+			assign("LN-11") // the second, after the first read
+			tc.second(t, svc, resp)
+			release()
+			<-first
+			svc.FlushPushes()
+
+			want, err := svc.buildNodeList("edge.test", true)
+			testutil.MustNoErr(t, err, "Core's node list now")
+			given := resp.lists()
+			order := make([]string, len(given))
+			for i, l := range given {
+				order[i] = l.Digest[:10]
+			}
+			if last := given[len(given)-1]; last.Digest != want.Digest {
+				t.Errorf("edge.test was last given node list %s, read before LN-11 was assigned; Core's now is %s "+
+					"(given, in order: %v): a send that read first went last, and the Edge keeps it",
+					last.Digest[:10], want.Digest[:10], order)
+			}
+		})
 	}
 }
 

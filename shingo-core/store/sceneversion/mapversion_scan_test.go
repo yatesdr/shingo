@@ -14,9 +14,8 @@ import (
 	"shingocore/store/sceneversion"
 )
 
-// mapversion_scan_test.go — which map versions keep their laser scan
-// (memory close-out addendum C, 2026-09-24). scan_cloud_gz is 90-92% of
-// scene_map_versions at both plants and nothing reads it.
+// Which map versions keep their laser scan. scan_cloud_gz is most of
+// scene_map_versions' bytes and nothing reads it.
 
 func smap(name, tag string) []byte {
 	return []byte(fmt.Sprintf(`{"header":{"mapName":%q,"resolution":0.02,"version":%q},`+
@@ -52,10 +51,10 @@ func hasCloud(t *testing.T, db *store.DB, name string) map[string]bool {
 	return out
 }
 
-// A SUPERSEDED VERSION KEEPS ITS MAP BUT NOT ITS LASER SCAN. A is superseded
-// by B and loses scan_cloud_gz, keeping its row and body_gz; B, the current
-// version, keeps its scan; a retired map name's single open row keeps its own.
-// Inverts the pin that every version kept its scan.
+// TestMapScan_SupersededVersionLosesOnlyItsScan: a superseded version keeps its
+// map but not its laser scan. A is superseded by B and loses scan_cloud_gz,
+// keeping its row and body_gz; B, the current version, keeps its scan; a
+// retired map name's single open row keeps its own.
 func TestMapScan_SupersededVersionLosesOnlyItsScan(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -78,9 +77,9 @@ func TestMapScan_SupersededVersionLosesOnlyItsScan(t *testing.T) {
 	}
 }
 
-// AN EDIT BACK GETS ITS SCAN BACK. A, then B, then A again: A is current once
-// more, and the current version holds its scan, taken again from the bytes the
-// robot just sent. B is superseded and loses its own.
+// TestMapScan_EditedBackVersionGetsItsScanBack: A, then B, then A again leaves
+// A current once more, holding its scan taken again from the bytes the robot
+// just sent; B is superseded and loses its own.
 func TestMapScan_EditedBackVersionGetsItsScanBack(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

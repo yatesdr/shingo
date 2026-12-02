@@ -1,73 +1,43 @@
 package engine
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
-	"shingoedge/orders"
 	"shingoedge/store/processes"
 )
 
 // The Edge's part of produce partials: it authors the route, carries the
 // operator's count and pick, and decides nothing about a carrier's contents.
 
-// TestProducePartials_ManualEmptySendsTheOperatorsCount: on an uncurtained
-// node the manual empty is the Material page's move, and the count the
-// operator typed rides it as the move's remaining count — Core reads it at
-// the claim and chooses the drop from it. Today an uncurtained node with
-// outbound staging took a complex shape that carried no count at all.
-func TestProducePartials_ManualEmptySendsTheOperatorsCount(t *testing.T) {
+// TestProducePartials_TheMaterialPageSendsALineCountedAtNothing: the Material
+// page's RELEASE with no count typed carries the line's own count on the move
+// (commitMaterial reads the cache), and a produce line counted at nothing sends
+// 0, not no count. Core clears and claims a carrier released at 0, and gives
+// one released with no count a plain claim that keeps whatever its row held
+// (claimUnderReservationTx).
+func TestProducePartials_TheMaterialPageSendsALineCountedAtNothing(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID := seedPhase3SwapScenario(t, db)
+	_, nodeID, _, claimID := seedProduceNode(t, db, protocol.SwapModeTwoRobot)
+	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, &claimID, 0), "the line counted at nothing")
+	bin := int64(77)
+	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, &bin), "the seat holds the line's carrier")
 	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	task = testutil.Must(t, task, err, "node task")
-	leg, err := db.GetOrder(*task.OldMaterialReleaseOrderID)
-	leg = testutil.Must(t, leg, err, "release leg")
-	db.UpdateOrderStatus(leg.ID, string(orders.StatusSubmitted))
-	db.UpdateOrderStatus(leg.ID, string(orders.StatusFailed))
-	emitOrderFailed(eng, leg.ID, leg.UUID, leg.OrderType, "swap failed")
 
-	empty, err := eng.EvacuateNode(processID, nodeID, 9)
-	if err != nil {
-		t.Fatalf("manual empty: %v", err)
+	release, err := eng.ReleaseNodeEmpty(nodeID)
+	if err != nil || release == nil {
+		t.Fatalf("the Material page's RELEASE: %v", err)
 	}
-	if empty.OrderType != orders.TypeMove {
-		t.Fatalf("the manual empty is a %s, want the Material page's move", empty.OrderType)
+	moves := sentMoves(t, db)["PRODUCE-NODE"]
+	if len(moves) != 1 || moves[0].OrderUUID != release.UUID {
+		t.Fatalf("%d moves from PRODUCE-NODE in the outbox, want the RELEASE's one", len(moves))
 	}
-	msgs, err := db.ListPendingOutbox(500)
-	if err != nil {
-		t.Fatalf("outbox: %v", err)
-	}
-	var sent *protocol.OrderRequest
-	for _, m := range msgs {
-		if m.MsgType != protocol.TypeOrderRequest {
-			continue
-		}
-		var env protocol.Envelope
-		if err := json.Unmarshal(m.Payload, &env); err != nil {
-			t.Fatalf("envelope: %v", err)
-		}
-		var req protocol.OrderRequest
-		if err := env.DecodePayload(&req); err != nil {
-			t.Fatalf("order request: %v", err)
-		}
-		if req.OrderUUID == empty.UUID {
-			sent = &req
-		}
-	}
-	if sent == nil {
-		t.Fatal("the manual empty's request never reached the outbox")
-	}
-	if sent.RemainingUOP == nil || *sent.RemainingUOP != 9 {
-		t.Errorf("the move carries remaining %v, want the operator's 9", sent.RemainingUOP)
+	if moves[0].RemainingUOP == nil || *moves[0].RemainingUOP != 0 {
+		t.Errorf("the move carries remaining %v, want the line's 0", moves[0].RemainingUOP)
 	}
 }
 
@@ -98,10 +68,6 @@ func TestProducePartials_ThePickNamesTheFetch(t *testing.T) {
 		{"index press, Robot 2 refills", func(c *processes.NodeClaim) {
 			c.SwapMode, c.PairedCoreNode, c.RefillBy = protocol.SwapModeTwoRobotPressIndex, "PP-BACK", protocol.RefillByIndexRobot
 		}, "PP-MKT"},
-		{"three-position index press, Robot 2 refills", func(c *processes.NodeClaim) {
-			c.SwapMode, c.PairedCoreNode, c.SecondPairedCoreNode = protocol.SwapModeTwoRobotPressIndex, "PP-BACK", "PP-THIRD"
-			c.RefillBy = protocol.RefillByIndexRobot
-		}, "PP-MKT"},
 		{"two robot from its spot", func(c *processes.NodeClaim) {
 			c.SwapMode, c.KeepStagedNode = protocol.SwapModeTwoRobot, "PP-SPOT"
 		}, "PP-SPOT"},
@@ -114,7 +80,7 @@ func TestProducePartials_ThePickNamesTheFetch(t *testing.T) {
 		}
 		testutil.MustNoErr(t, nameRefillBin(d, &claim, 42), c.name)
 		named := 0
-		for _, steps := range [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB} {
+		for _, steps := range [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)} {
 			for _, s := range steps {
 				if s.BinID == 0 {
 					continue
@@ -140,7 +106,7 @@ func TestProducePartials_ThePickNamesTheFetch(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "fetches no carrier") {
 		t.Errorf("sequential: the pick = %v, want a refusal naming that the swap fetches no carrier", err)
 	}
-	for _, steps := range [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB} {
+	for _, steps := range [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)} {
 		for _, s := range steps {
 			if s.BinID != 0 {
 				t.Errorf("sequential: a refused pick named bin %d on %+v", s.BinID, s)
@@ -187,17 +153,13 @@ func TestProducePartials_AReturnedPartialCountsFromItsCount(t *testing.T) {
 	db := testEngineDB(t)
 	_, nodeID, _, _ := seedProduceNode(t, db, "")
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "node")
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 	eng.HandleBinLanded(protocol.BinLanded{BinID: 77, CoreNodeName: node.CoreNodeName, Count: 22, Epoch: 3,
 		PayloadCode: "WIDGET-A", PayloadKnown: true, PlacedSeq: 1})
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "runtime")
 	if rt.ActiveBinID == nil || *rt.ActiveBinID != 77 || rt.RemainingUOPCached != 22 {
 		t.Errorf("after the landing the seat holds bin %v counting %d, want bin 77 counting its 22",
 			rt.ActiveBinID, rt.RemainingUOPCached)

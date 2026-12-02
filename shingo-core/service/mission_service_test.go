@@ -44,9 +44,7 @@ func TestMissionService_Telemetry_RoundTripsRow(t *testing.T) {
 	seed := seedMission(t, db, 101, "STN-A", "R1", "FINISHED")
 
 	got, err := svc.Telemetry(101)
-	if err != nil {
-		t.Fatalf("Telemetry: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Telemetry")
 	if got.OrderID != seed.OrderID || got.StationUID != "STN-A" || got.RobotID != "R1" {
 		t.Errorf("Telemetry = %+v, want order=%d station=STN-A robot=R1", got, seed.OrderID)
 	}
@@ -82,9 +80,7 @@ func TestMissionService_ListEvents_ReturnsInserted(t *testing.T) {
 	testutil.MustNoErr(t, db.InsertMissionEvent(other), "InsertMissionEvent (other)")
 
 	events, err := svc.ListEvents(55)
-	if err != nil {
-		t.Fatalf("ListEvents: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListEvents")
 	if len(events) != 2 {
 		t.Fatalf("len(events) = %d, want 2", len(events))
 	}
@@ -106,18 +102,14 @@ func TestMissionService_List_CountsMatchFilter(t *testing.T) {
 
 	// No filter — 3 rows.
 	rows, total, err := svc.List(telemetry.Filter{})
-	if err != nil {
-		t.Fatalf("List (all): %v", err)
-	}
+	testutil.MustNoErr(t, err, "List (all)")
 	if total != 3 || len(rows) != 3 {
 		t.Errorf("all: total=%d rows=%d, want 3/3", total, len(rows))
 	}
 
 	// Station filter — 2 rows at STN-A.
 	rows, total, err = svc.List(telemetry.Filter{StationID: "STN-A"})
-	if err != nil {
-		t.Fatalf("List (station): %v", err)
-	}
+	testutil.MustNoErr(t, err, "List (station)")
 	if total != 2 || len(rows) != 2 {
 		t.Errorf("STN-A: total=%d rows=%d, want 2/2", total, len(rows))
 	}
@@ -134,9 +126,7 @@ func TestMissionService_Stats_CountsCompletionsAndFailures(t *testing.T) {
 	seedMission(t, db, 304, "STN-S", "R", "STOPPED")
 
 	s, err := svc.Stats(telemetry.Filter{StationID: "STN-S"})
-	if err != nil {
-		t.Fatalf("Stats: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Stats")
 	if s.TotalMissions != 4 {
 		t.Errorf("TotalMissions = %d, want 4", s.TotalMissions)
 	}

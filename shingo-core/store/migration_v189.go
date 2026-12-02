@@ -7,23 +7,13 @@ import (
 	"shingocore/store/schema"
 )
 
-// v189 — cell_config dropped. A cell is always the catalog cell an Edge
-// reported (edge_cells, service.deriveCellConfig).
-//
-// Its one writer was POST /api/cells, which nothing sent once /admin/cells
-// was retired; the override branches that read it go with this commit, and
-// the cells every surface shows read the same with no row as before
-// (TestCellsAPI_CatalogCellWithNoConfigRow). Down recreates the table as v185
-// left it, empty (the pre-deploy read counts its rows:
-// SELECT count(*) FROM cell_config).
-//
-// v185 renames two of its columns and applies a comment to one: v185Verify
-// takes a renamed column's table being gone as the rename holding, and v185Up
-// applies no comment to an object whose table is gone (v185CommentsFor), so a
-// re-run of v185 on a database v189 has passed through neither loops nor
-// fails.
-//
-// One transaction (the runner's). Idempotent (DROP TABLE IF EXISTS).
+// v189 drops cell_config: a cell is the catalog cell an Edge reported
+// (edge_cells, service.deriveCellConfig), and the table had no sender left
+// (TestCellsAPI_CatalogCellWithNoConfigRow). Down recreates it as v185 left it,
+// empty (the pre-deploy read counts its rows). v185 renames two of its columns
+// and comments one: v185Verify reads a renamed column's absent table as the
+// rename holding, and v185CommentsFor skips it, so a re-run of v185 after v189
+// neither loops nor fails. One transaction. Idempotent (DROP TABLE IF EXISTS).
 
 // v189CellConfigRestore is cell_config as v185 left it: v185's names, its key,
 // its index; the comment is v185's own (comments.sql).

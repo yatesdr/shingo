@@ -4,15 +4,17 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestSceneEdge_JSONNamesTheMapReads pins the wire names on /api/map/edges.
 //
-// dashboard-map.js reads ctrl1_x/ctrl1_y/ctrl2_x/ctrl2_y off each edge and
-// draws a cubic when all four are finite. Renaming a tag here is a silent
-// break: the map keeps rendering, every lane comes out straight again, and no
-// Go test and no browser error says so. That is the failure this whole change
-// exists to undo, so the names get pinned rather than assumed.
+// The map's scene read (static/components/scene-rows.js) takes
+// ctrl1_x/ctrl1_y/ctrl2_x/ctrl2_y off each edge and draws a cubic when all
+// four are numbers. Renaming a tag here is a silent break: the map keeps
+// rendering, every lane comes out straight, and no Go test and no browser
+// error says so.
 func TestSceneEdge_JSONNamesTheMapReads(t *testing.T) {
 	t.Parallel()
 
@@ -23,13 +25,9 @@ func TestSceneEdge_JSONNamesTheMapReads(t *testing.T) {
 		Ctrl1X: &c1x, Ctrl1Y: &c1y, Ctrl2X: &c2x, Ctrl2Y: &c2y,
 	}
 	b, err := json.Marshal(curved)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var got map[string]any
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(b, &got), "unmarshal")
 	for name, want := range map[string]float64{
 		"ctrl1_x": c1x, "ctrl1_y": c1y, "ctrl2_x": c2x, "ctrl2_y": c2y,
 	} {
@@ -51,9 +49,7 @@ func TestSceneEdge_JSONNamesTheMapReads(t *testing.T) {
 		FromX:        -0.544, FromY: 11.787, ToX: 0.886, ToY: 11.807,
 	}
 	sb, err := json.Marshal(straight)
-	if err != nil {
-		t.Fatalf("marshal straight: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal straight")
 	for _, name := range []string{"ctrl1_x", "ctrl1_y", "ctrl2_x", "ctrl2_y"} {
 		if strings.Contains(string(sb), name) {
 			t.Errorf("straight aisle emitted %s; want the key omitted: %s", name, sb)

@@ -1,24 +1,12 @@
-// A keep-staged cell recovering by itself after a cancelled changeover, end to
-// end across the two modules.
-//
-// The cell runs style A with an A spare on its spot. A changeover to B (a
-// different part, carrier and market) starts and is cancelled at one moment of
-// the spot's handover: before A's spare leaves, after it leaves, while B's
-// refill flies, after B's spare lands, while B's refill digs it out of a lane,
-// with the changeover's own swap robots waiting at the cell, and, on a
-// single-robot cell, with the line's bin parked on outbound staging by the
-// changeover's leg. Then nobody touches anything: the fleet carries what it
-// was given, Core's scanner passes, messages flow. After that an operator
-// REQUEST for A must run a normal A swap (or fill a line the cancel left empty)
-// to the end, the level keeper's next ask must run the fast swap from a
-// standing A spare, and at the end there is one A spare on the spot or coming,
-// nothing of B in flight, nothing waiting, no lane held and every B bin back in
-// B's market.
-//
-// Core is the real engine behind its real HTTP router with the fleet simulator
-// as its fleet (startKeepStagedCore); Edge is the real engine; the Bus carries
-// the orders between them. Robots are driven through the simulator's vendor
-// states, the operator through Edge's own release and confirm entry points.
+// A keep-staged cell recovering by itself after a cancelled changeover. The
+// cell runs style A with an A spare on its spot; a changeover to B (another
+// part, carrier and market) is cancelled at one moment of the spot's handover,
+// then nobody touches anything. After that an operator REQUEST for A must run
+// a normal A swap (or fill a line the cancel left empty), the level keeper's
+// next ask must run the fast swap from a standing A spare, and at the end one
+// A spare is on the spot or coming, nothing of B is in flight or waiting, no
+// lane is held and every B bin is back in B's market. Core's real engine on
+// the fleet simulator and the Edge's real engine talk over the Bus.
 //
 //go:build docker
 
@@ -35,21 +23,17 @@ import (
 	"shingo/integration/harness"
 	"shingo/protocol"
 	"shingo/protocol/clock"
-	"shingo/protocol/debuglog"
-	"shingo/protocol/router"
 
 	coreconfig "shingocore/config"
 	"shingocore/dispatch"
 	coreengine "shingocore/engine"
-	coremessaging "shingocore/messaging"
-	"shingocore/service"
+	corestore "shingocore/store"
 	corebins "shingocore/store/bins"
 	corenodes "shingocore/store/nodes"
 	coreorders "shingocore/store/orders"
 	corepayloads "shingocore/store/payloads"
 	coreplantclaims "shingocore/store/plantclaims"
 	coreharness "shingocore/testharness"
-	"shingocore/www"
 
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
@@ -105,6 +89,10 @@ const (
 	ksrPartC  = "KSR-PC"   // the blocker in B's lane (case e)
 	ksrDeck   = "KSR-DECK" // a press's paired position (plain press cells)
 	ksrPair   = "KSR-PAIR" // a sequential line's partner position (pair cells)
+
+	// home cells: each part's pinned home on the cell's loader.
+	ksrHomeA = "KSR-HOME-A1"
+	ksrHomeB = "KSR-HOME-B1"
 )
 
 // ksrCell is one keep-staged cell, Core and Edge, on style A with an A spare
@@ -112,8 +100,11 @@ const (
 // market, so "a B bin" is a bin of B's carrier type and "B's source" is B's
 // market.
 type ksrCell struct {
-	t         *testing.T
-	core      kscCore
+	t    *testing.T
+	core kscCore
+	// side is Core's composition around core's engine (testharness.NewCore),
+	// made once: a plant's Core runs on while its Edge restarts.
+	side      *coreharness.Core
 	edge      *edgeharness.Edge
 	bus       *harness.Bus
 	kick      *kickTicker
@@ -158,8 +149,8 @@ type ksrDig struct {
 }
 
 // startKsrCoreOnDeck is startKeepStagedCore with a fleet that lists robots and
-// their decks (deckFleet): the real engine, router and simulator, and a robot
-// report the scenario sets.
+// their decks (deckFleet): the real engine and simulator, and a robot report
+// the scenario sets.
 func startKsrCoreOnDeck(t *testing.T, fl *deckFleet) kscCore {
 	t.Helper()
 	db := coreharness.OpenDB(t)
@@ -168,13 +159,7 @@ func startKsrCoreOnDeck(t *testing.T, fl *deckFleet) kscCore {
 	eng := coreengine.New(coreengine.Config{AppConfig: cfg, DB: db, Fleet: fl, LogFunc: t.Logf})
 	eng.Start()
 	t.Cleanup(eng.Stop)
-	dbg, err := debuglog.New(64, nil)
-	mustNil(t, err, "debuglog")
-	doors := www.NewDoors(eng)
-	_, stop, err := www.NewRouter(eng, doors, dbg)
-	mustNil(t, err, "core router")
-	t.Cleanup(stop)
-	return kscCore{eng: eng, sim: fl.SimulatorBackend, doors: doors}
+	return kscCore{eng: eng, sim: fl.SimulatorBackend}
 }
 
 type ksrOpts struct {
@@ -215,10 +200,39 @@ type ksrOpts struct {
 	// inbound staging of every mode, and a two-robot or single-robot supply
 	// stages its carrier there.
 	bareSpot bool
+	// counted: the Edge's draws, its production ticks and its claims reach
+	// Core over the wire, as the CATID cell routes them (w6Cell.wireBus).
+	counted bool
 	// dropB: style B claims nothing at the line, so a changeover to B drops
 	// it (its bin goes and nothing replaces it), and A's claim marks the line
 	// for a tool change, so the cutover waits for the line to be clear.
 	dropB bool
+	// loopA: A's outbound destination is A's market, the place its inbound
+	// source fetches from, so a swap's removal takes the line's bin back where
+	// the refill comes from; and the market holds an A bin on every slot but
+	// freeA of them.
+	loopA bool
+	freeA int
+	// home: each style's inbound source and outbound destination is its part's
+	// pinned home on one dedicated-positions loader (KSR-LOADER, produce,
+	// operator-driven): KSR-HOME-A1 holding a full of A unless bareHomeA, and
+	// KSR-HOME-B1 a full of B. The markets stand unused. extraHomesA more homes
+	// pinned to A's part (KSR-HOME-A2...) stand empty; buffers is the loader's
+	// buffer slots (KSR-BUF-1...), the first heldBuffers of them holding an empty
+	// of A's carrier.
+	home        bool
+	bareHomeA   bool
+	extraHomesA int
+	buffers     int
+	heldBuffers int
+	// stagedAtHome (with home): each claim's inbound staging is its part's home
+	// too, and it names no outbound staging: a two-robot swap with no staging
+	// hop, its supply waiting at the home's full.
+	stagedAtHome bool
+	// nodeList: Core answers the Edge's node-list request, and the cell asks
+	// once after it registers, as a booting Edge does, so the Edge holds Core's
+	// node list (its names, groups and loaders).
+	nodeList bool
 }
 
 func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
@@ -317,8 +331,42 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 		// own: the swap indexes it forward and refills the deck behind it.
 		stock("KSR-A-DECK", ksrPartA, c.typeA, deck)
 	}
-	for i := 0; i < 4 && !o.dryA; i++ {
+	stockedA := 4
+	if o.loopA {
+		stockedA = len(slotsA) - o.freeA
+	}
+	for i := 0; i < stockedA && !o.dryA; i++ {
 		stock(fmt.Sprintf("KSR-A%d", i+1), ksrPartA, c.typeA, slotsA[i])
+	}
+	if o.home {
+		// The loader's members are stations with no parent, as a plant's
+		// positions are; a buffer pins no part.
+		loader, err := coreDB.CreateLoader(corestore.Loader{Name: "KSR-LOADER", Role: string(protocol.ClaimRoleProduce),
+			Layout: protocol.LoaderLayoutDedicatedPositions, Replenishment: protocol.LoaderReplenishmentOperator})
+		mustNil(t, err, "the loader")
+		member := func(name, part, kind string) *corenodes.Node {
+			n := node(&corenodes.Node{Name: name})
+			mustNil(t, coreDB.UpsertLoaderHome(corestore.LoaderHome{LoaderID: loader, PositionNodeID: n.ID,
+				PayloadCode: part, Kind: kind}), "loader member "+name)
+			return n
+		}
+		homeA := member(ksrHomeA, ksrPartA, protocol.LoaderHomeKindHome)
+		for i := 2; i <= 1+o.extraHomesA; i++ {
+			member(fmt.Sprintf("KSR-HOME-A%d", i), ksrPartA, protocol.LoaderHomeKindHome)
+		}
+		homeB := member(ksrHomeB, ksrPartB, protocol.LoaderHomeKindHome)
+		for i := 1; i <= o.buffers; i++ {
+			buf := member(fmt.Sprintf("KSR-BUF-%d", i), "", protocol.LoaderHomeKindBuffer)
+			if i <= o.heldBuffers {
+				empty := &corebins.Bin{BinTypeID: c.typeA.ID, Label: fmt.Sprintf("KSR-BUF-EMPTY-%d", i), NodeID: &buf.ID,
+					Status: "available"}
+				mustNil(t, coreDB.CreateBin(empty), "an empty in "+buf.Name)
+			}
+		}
+		if !o.bareHomeA {
+			stock("KSR-HOME-A-FULL", ksrPartA, c.typeA, homeA)
+		}
+		stock("KSR-HOME-B-FULL", ksrPartB, c.typeB, homeB)
 	}
 	if o.buriedB {
 		// B's market is one lane two deep: the blocker (another part, B's
@@ -425,20 +473,26 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 			if o.dropB && pos == ksrLine {
 				in.ChangeoverEvacNodes = domain.Ptr([]string{ksrLine})
 			}
-			if !o.plain {
-				// The spot is the keep-staged node. On the two staging modes it is
-				// also the inbound staging, the robot waiting under the spare; the
-				// other two have no staging hop, so it is a node of its own.
-				in.KeepStagedNode = domain.Ptr(ksrSpot)
-				if s.mode == protocol.SwapModeSequential || s.mode == protocol.SwapModeTwoRobotPressIndex {
-					in.InboundStaging = ""
+			if o.loopA && s.style == c.styleA {
+				in.OutboundDestination = ksrMktA
+			}
+			if o.home {
+				in.InboundSource, in.OutboundDestination = ksrHomeA, ksrHomeA
+				if s.style == c.styleB {
+					in.InboundSource, in.OutboundDestination = ksrHomeB, ksrHomeB
 				}
-				// A sequential cell here, unless pair, is one position with no partner, as the
-				// sequential line scenarios run it. Its changeover leg is not
-				// planned (the planner asks for the partner and leaves the line to
-				// the operator), so its rows prove the spot's own decisions at the
-				// start and the cancel, and the recovery after; the leg fetching
-				// from the spot is pinned in the Edge's changeover tests.
+				if o.stagedAtHome {
+					in.InboundStaging, in.OutboundStaging = in.InboundSource, ""
+				}
+			}
+			if !o.plain {
+				// The spot is the keep-staged node, and the claim's inbound staging
+				// in every mode (claimrules.KeptSpotRefused): the two staging modes
+				// wait under the spare there; the other two fetch from it.
+				in.KeepStagedNode = domain.Ptr(ksrSpot)
+				// A sequential cell, unless pair, is a one-node line: its changeover
+				// is one leg at the line that waits, lifts, drops at the outbound
+				// and fetches its carrier from the spot.
 			}
 			if s.mode == protocol.SwapModeTwoRobotPressIndex {
 				in.PairedCoreNode = ksrDeck
@@ -469,43 +523,45 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 		mustNil(t, edge.DB.SetActivePull(c.pairID, false), "KSR-PAIR stands by")
 	}
 
-	coreHandler := coremessaging.NewCoreHandler(coreDB, nil, "core", "shingo.dispatch", c.core.eng.Dispatcher())
-	coreIngestor := protocol.NewIngestor(nil)
-	coreRouter := router.New[string]()
-	router.Register(coreRouter, protocol.TypeOrderRequest, coreHandler.HandleOrderRequest)
-	router.Register(coreRouter, protocol.TypeComplexOrderRequest, coreHandler.HandleComplexOrderRequest)
-	router.Register(coreRouter, protocol.TypeOrderCancel, coreHandler.HandleOrderCancel)
-	router.Register(coreRouter, protocol.TypeOrderReceipt, coreHandler.HandleOrderReceipt)
-	router.Register(coreRouter, protocol.TypeOrderRelease, coreHandler.HandleOrderRelease)
-	// A produce release ships its count as an ingest, as the plant's router
-	// takes it (cmd/shingocore/routers.go).
-	router.Register(coreRouter, protocol.TypeOrderIngest, coreHandler.HandleOrderIngest)
-	dataSvc := coremessaging.NewCoreDataService(coreDB, coreHandler, service.EpochAnnounce{
-		Topic: "shingo.dispatch", CoreStation: "core",
-	})
-	subjects := router.NewSubject()
-	// The Edge registers as a plant's does, so Core addresses it by the schema
-	// version it reports (service/bin_landing.go: a landing, not the legacy
-	// Bound).
-	router.RegisterSubject(subjects, protocol.SubjectEdgeRegister, dataSvc.HandleEdgeRegister)
-	if o.buriedB || o.mirror {
+	// Core's tables as main builds them, less what this cell leaves out: the
+	// redirect, every subject but these (its Edge also sends demand origins,
+	// never routed here) and every hook but the bins feed's (FeedHooks: the
+	// Edge's bins come on Core's own feed).
+	routes := []string{
+		protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel, protocol.TypeOrderReceipt,
+		protocol.TypeOrderRelease,
+		// A produce release ships its count as an ingest, as the plant's router
+		// takes it (cmd/shingocore/routers.go).
+		protocol.TypeOrderIngest,
+		// The Edge registers as a plant's does, so Core addresses it by the
+		// schema version it reports (service/bin_landing.go: a landing, not the
+		// legacy Bound).
+		protocol.SubjectEdgeRegister,
+		protocol.SubjectEdgeAsk,
+	}
+	if o.buriedB || o.mirror || o.counted {
 		// The Edge's claims reach Core's mirror as in the plant: the publisher's
 		// report over the wire. The cancel-return policy reads that mirror.
-		router.RegisterSubject(subjects, protocol.SubjectPlantClaims, dataSvc.HandlePlantClaims)
+		routes = append(routes, protocol.SubjectPlantClaims)
 	}
-	router.Register(coreRouter, protocol.TypeData, func(env *protocol.Envelope, p *protocol.Data) {
-		subjects.Dispatch(env, p)
-	})
-	askKinds := registerAsks(subjects, coreDB, c.core.doors, coreHandler)
-	coreIngestor.Dispatch = func(env *protocol.Envelope) { coreRouter.Dispatch(env, env.Type) }
+	if o.counted {
+		routes = append(routes, protocol.SubjectBinUOPDelta, protocol.SubjectProductionTicks)
+	}
+	routes = append(routes, protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat)
+	if o.nodeList {
+		routes = append(routes, protocol.SubjectNodeListRequest)
+	}
+	coreSide := coreharness.NewCore(t, c.core.eng, coreharness.RoutesOnly(routes...), coreharness.HooksOnly(coreharness.FeedHooks...))
+	c.side = coreSide
 	c.bus = harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edge.Ingestor},
-		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreIngestor},
+		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor},
 	)
-	push := harness.StartBinsPush(t, coreDB, edge.Engine, 20*time.Millisecond)
-	c.bus.SetBinsPush(push)
-	push.AnswerAsks(askKinds)
+	harness.StartBinsFeed(t, c.bus, coreSide.Data, edge)
 	c.registerEdge()
+	if o.nodeList {
+		c.askNodeList()
+	}
 	if o.buriedB || o.mirror {
 		mustNil(t, edgemessaging.NewPlantClaimsPublisher(edge.DB, "edge.test", 0).PublishChanged(c.processID),
 			"publish plant claims")
@@ -559,9 +615,9 @@ func (c *ksrCell) breached() int {
 // a settle is only as good as it. Each settle pays it once: a recovery cell
 // settles about seventy times (69 in consume/two_robot/a), so at 10ms the
 // windows are under a second of a cell's several; the rest of a settle is the
-// pumps and the bins push after each (harness.BinsPush). A message the window
-// misses is not lost; the next tick pumps it, and the waits on an outcome go
-// through eventually.
+// pumps and Core's bins pushes after each (harness.BinsFeed). A message the
+// window misses is not lost; the next tick pumps it, and the waits on an
+// outcome go through eventually.
 func (c *ksrCell) settle() {
 	for i := 0; i < 40; i++ {
 		if c.bus.PumpAll() == 0 {
@@ -581,28 +637,49 @@ func (c *ksrCell) tick() {
 	c.settle()
 }
 
-// ksrPasses is eventually's budget in the cell's own passes: five times the
-// most any of the package's waits has needed (11, a changeover).
+// ksrPasses is the waits' budget in the cell's own passes (ticks): five times
+// the most any of the package's waits has needed (11, a changeover).
 const ksrPasses = 60
 
-// eventually ticks until ok holds. It gives up only when BOTH of its budgets
-// are spent, because the cell waits on two kinds of thing:
+// eventually waits until ok, a read of the world that changes nothing, holds:
+// it settles the bus and checks before its first tick (the conditions read
+// Core's row for an order the Edge has just made, which a check before any
+// pump fails to find), then ticks until ok holds. It gives up only when both
+// budgets are spent, as the cell waits on two kinds of thing:
 //
-//   - What the cell moves itself. Each pass pumps the bus, runs the scan and
-//     steps the fleet, so a changeover takes the same passes however slow the
-//     host: 11 alone and 11 beside a fanned-out `gate.sh full`, in each of the
-//     package's 834 waits traced. Only the pass got slower, ~0.1 s alone to
-//     1.7 s, and a 15 s deadline alone failed them: it measured the host.
-//     So: at least ksrPasses passes.
-//   - What runs on a real timer: Core's 2 s robot poll ("Core's robot poll
-//     reads the dig robot's deck loaded"). There a fast host needs MORE
-//     passes, and a count alone would fail a fast machine. So: at least 15 s.
-//
-// The poll is short so a met condition is seen at once.
+//   - What the cell moves itself: each pass pumps the bus and runs the scan, so
+//     a changeover takes the same passes however slow the host (11 alone and 11
+//     beside a fanned-out gate, while a pass slowed from ~0.1 s to 1.7 s and a
+//     15 s deadline failed). So: at least ksrPasses passes.
+//   - What runs on a real timer: Core's 2 s robot poll. There a fast host needs
+//     more passes, and a count alone would fail it. So: at least 15 s.
 func (c *ksrCell) eventually(what string, ok func() bool) {
+	c.t.Helper()
+	c.wait(what, false, ok)
+}
+
+// driveUntil is eventually for an ok that moves the world itself (it steps
+// the fleet, drives an order or confirms a delivery): it ticks BEFORE each
+// check, so the drive always follows a pump and a scan. Checking first would
+// move the first drive ahead of them and change the order the cell's orders
+// move in.
+func (c *ksrCell) driveUntil(what string, ok func() bool) {
+	c.t.Helper()
+	c.wait(what, true, ok)
+}
+
+// wait is eventually and driveUntil: tickFirst is driveUntil's order. Its pass
+// count is ticks, so a check that held after the first settle is 0 passes.
+func (c *ksrCell) wait(what string, tickFirst bool, ok func() bool) {
 	c.t.Helper()
 	start := time.Now()
 	pass := 0
+	if !tickFirst {
+		c.settle()
+		if ok() {
+			return
+		}
+	}
 	for {
 		pass++
 		c.tick()
@@ -986,7 +1063,7 @@ func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast 
 			fast = false
 		}
 	}
-	c.eventually(label+": the swap's legs with the fleet", func() bool {
+	c.driveUntil(label+": the swap's legs with the fleet", func() bool {
 		c.fleetStep()
 		for _, l := range legs {
 			if c.coreOf(l).VendorOrderID == "" {
@@ -1023,7 +1100,7 @@ func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast 
 	for _, l := range legs {
 		c.drive(c.coreOf(l), "RUNNING", "FINISHED")
 	}
-	c.eventually(label+": the legs delivered and confirmed", func() bool {
+	c.driveUntil(label+": the legs delivered and confirmed", func() bool {
 		done := true
 		for _, l := range legs {
 			if c.edgeRow(l.ID).Status == protocol.StatusDelivered {
@@ -1053,7 +1130,7 @@ func (c *ksrCell) seqCycle(label string, removal domain.Order) {
 	c.seqAtTheLine(label, removal)
 	backfill := c.seqRelease(label, removal)
 	c.drive(c.coreOf(removal), "RUNNING", "FINISHED")
-	c.eventually(label+": the removal and the backfill delivered and confirmed", func() bool {
+	c.driveUntil(label+": the removal and the backfill delivered and confirmed", func() bool {
 		c.fleetStep()
 		if co := c.coreOf(backfill); co.VendorOrderID != "" {
 			switch c.vendorState(co.VendorOrderID) {
@@ -1101,7 +1178,7 @@ func (c *ksrCell) fill(label string, trigger func()) {
 		c.t.Fatalf("%s: %d deliveries to the line, want 1", label, len(to))
 	}
 	d := to[0]
-	c.eventually(label+": the delivery landed and confirmed", func() bool {
+	c.driveUntil(label+": the delivery landed and confirmed", func() bool {
 		c.fleetStep()
 		if c.edgeRow(d.ID).Status == protocol.StatusDelivered {
 			mustNil(c.t, c.edge.Engine.OrderManager().ConfirmDelivery(d.ID, 1), "confirm")
@@ -1302,12 +1379,21 @@ type ksrMoment struct {
 	claimC bool
 	// singleRobot: the moment exists only in the single-robot changeover leg.
 	singleRobot bool
+	// staging: the moment exists only in the two staging modes (ksrStaging),
+	// where the changeover legs hold at the spot, their inbound staging.
+	staging bool
+	// swapRobots: the moment exists only where the changeover sends a leg that
+	// works the line (swapLegs).
+	swapRobots bool
 	// lineEmpty: the cancel leaves the line without a bin, so the operator's
 	// REQUEST is answered by a plain delivery to the line, not a swap: a full on
 	// a consume cell, an empty on a produce cell.
 	lineEmpty bool
 	// afterCancel runs once the cancel is in, before the cell is left alone.
 	afterCancel func(c *ksrCell)
+	// leftAlone runs once the cell has been left alone after the cancel,
+	// before the operator's REQUEST.
+	leftAlone func(c *ksrCell, co ksrCO)
 }
 
 var ksrMoments = []ksrMoment{
@@ -1319,35 +1405,39 @@ var ksrMoments = []ksrMoment{
 			c.notReached("A's spare is not on the spot")
 		}
 	}},
-	{name: "b", what: "after A's spare left, before B is dispatched to the spot", at: func(c *ksrCell, co ksrCO) {
-		// The spot freeing (a bin-moved event) kicks Core's fulfillment scanner
-		// on its own goroutine, which dispatches what waits for the spot. There
-		// is no pause between the two to cancel in. So the moment is taken as the
-		// station sees it: the robot lifts the spare (its pickup block completes
-		// and Core moves the bin to transit) and the cancel follows at once,
-		// before any message from Core reaches Edge, while Edge still holds
-		// every order bringing B as not yet with the fleet. Where no leg parks on
-		// the spot there is usually no such order at all: the keeper has not been
-		// told of the lift, unless the bins push has already landed it, and then
-		// its refill is still Edge's own (keepSpotsOnBinsChange).
-		ret := c.coreOf(co.returns[0])
-		if ret.VendorOrderID == "" {
-			c.notReached("A's spare's return never went to the fleet")
-		}
-		c.drive(ret, "RUNNING")
-		if !c.liftAt(ret, ksrSpot, false) || c.spareOnSpot() != nil {
-			c.notReached("the return's robot lifted A's spare but Core still has it on the spot")
-		}
-		for _, r := range c.bringingB(co) {
-			if s := c.edgeRow(r.ID).Status; protocol.ChangeoverStartActionFor(s) != protocol.ChangeoverStartCancel {
-				c.notReached(fmt.Sprintf("order %d bringing B reads %s at Edge: already with the fleet", r.ID, s))
+	{name: "b", what: "after A's spare left, before B is dispatched to the spot", at: ksrSpareLifted,
+		leftAlone: func(c *ksrCell, co ksrCO) {
+			// The two staging modes: the changeover legs hold at the spot, their
+			// inbound staging, so they wait for it and the cancel races Core's
+			// dispatch of them (cancelPath). Here the race is left to itself.
+			if ksrStaging(c.mode) {
+				c.cancelPath(co)
 			}
-			if o := c.coreOf(r); o.VendorOrderID != "" {
-				c.t.Logf("moment b: Core's scanner had already handed order %d bringing B to the fleet (%s, no robot yet)",
-					r.ID, c.vendorState(o.VendorOrderID))
+		}},
+	{name: "b-dispatched", what: "after A's spare left and Core dispatched the changeover's legs, before Edge hears of it",
+		staging: true, at: func(c *ksrCell, co ksrCO) {
+			ksrSpareLifted(c, co)
+			// The race's other side, on purpose: Core's scanner passes before the
+			// cancel, as the pass the lift started does when it wins, and hands the
+			// legs waiting for the spot to the fleet. Nothing is pumped, so Edge
+			// still holds every order bringing B as not yet with the fleet (checked
+			// below) and cancels them as it would in moment b.
+			c.core.eng.RunFulfillmentScan()
+			for _, l := range co.legs {
+				if c.coreOf(l).VendorOrderID == "" {
+					c.notReached(fmt.Sprintf("Core's scan after the lift left leg %d with no vendor order", l.ID))
+				}
 			}
-		}
-	}},
+			for _, r := range c.bringingB(co) {
+				if s := c.edgeRow(r.ID).Status; protocol.ChangeoverStartActionFor(s) != protocol.ChangeoverStartCancel {
+					c.notReached(fmt.Sprintf("order %d bringing B reads %s at Edge: Edge heard of the dispatch", r.ID, s))
+				}
+			}
+		}, leftAlone: func(c *ksrCell, co ksrCO) {
+			if p := c.cancelPath(co); p != ksrCancelledDispatched {
+				c.t.Errorf("the legs Core dispatched before the cancel took the path %q, want %q", p, ksrCancelledDispatched)
+			}
+		}},
 	{name: "c", what: "while B is in flight to the spot", at: func(c *ksrCell, co ksrCO) {
 		c.spareLeaves(co)
 		_, r := c.bFlying(co)
@@ -1368,11 +1458,14 @@ var ksrMoments = []ksrMoment{
 	{name: "e", what: "while B's fetch is a dig", buriedB: true, claimC: true, at: ksrDigMoment},
 	{name: "e-held", what: "while B's fetch is a dig, its blocker's part named by no claim", buriedB: true,
 		at: ksrDigMoment},
-	{name: "f", what: "with the changeover's swap robots at their waits", at: func(c *ksrCell, co ksrCO) {
+	{name: "f", what: "with the changeover's swap robots at their waits", swapRobots: true, at: func(c *ksrCell, co ksrCO) {
 		c.spareLeaves(co)
 		c.landOnSpot(c.bFlying(co))
 		legs := c.swapLegs(co)
-		c.eventually("the changeover's legs with the fleet", func() bool {
+		if len(legs) == 0 {
+			c.notReached("the changeover sent no leg that works the line: no swap robot to wait")
+		}
+		c.driveUntil("the changeover's legs with the fleet", func() bool {
 			c.fleetStep()
 			for _, l := range legs {
 				if c.coreOf(l).VendorOrderID == "" {
@@ -1404,8 +1497,104 @@ var ksrMoments = []ksrMoment{
 		afterCancel: func(c *ksrCell) { c.takeLineBinOff() }},
 }
 
+// ksrSpareLifted is moments b and b-dispatched up to their cancel. The spot
+// freeing kicks Core's fulfillment scanner on its own goroutine, which
+// dispatches what waits for the spot, with no pause between to cancel in. So
+// the moment is taken as the station sees it: the robot lifts the spare and
+// the cancel follows at once, before any message from Core reaches the Edge,
+// while the Edge holds every order bringing B as not yet with the fleet. Where
+// no leg parks on the spot there should be no such order: no pump has run
+// since the lift, so no snapshot has told the keeper of it (Core's push for
+// the lift waits for the end of a pump, harness.BinsFeed).
+func ksrSpareLifted(c *ksrCell, co ksrCO) {
+	ret := c.coreOf(co.returns[0])
+	if ret.VendorOrderID == "" {
+		c.notReached("A's spare's return never went to the fleet")
+	}
+	c.drive(ret, "RUNNING")
+	if !c.liftAt(ret, ksrSpot, false) || c.spareOnSpot() != nil {
+		c.notReached("the return's robot lifted A's spare but Core still has it on the spot")
+	}
+	for _, r := range c.bringingB(co) {
+		if s := c.edgeRow(r.ID).Status; protocol.ChangeoverStartActionFor(s) != protocol.ChangeoverStartCancel {
+			c.notReached(fmt.Sprintf("order %d bringing B reads %s at Edge: already with the fleet", r.ID, s))
+		}
+		if o := c.coreOf(r); o.VendorOrderID != "" {
+			c.t.Logf("moment b: Core's scanner had already handed order %d bringing B to the fleet (%s, no robot yet)",
+				r.ID, c.vendorState(o.VendorOrderID))
+		}
+	}
+}
+
+// ksrStaging is the two staging modes, where the changeover legs hold at the
+// spot (every mode's inbound staging, but sequential and the press have no
+// staging hop) and a moment-b cancel races Core's dispatch of them.
+func ksrStaging(m protocol.SwapMode) bool {
+	return m == protocol.SwapModeTwoRobot || m == protocol.SwapModeSingleRobot
+}
+
+// The two paths a moment-b cancel takes at Core in the two staging modes. The
+// lift frees the spot, and the bin's update starts a fulfillment scan on a
+// goroutine of Core's own (triggerFulfillment, shingo-core/engine/wiring.go)
+// that dispatches the legs waiting for the spot; the cancel reaches Core at the
+// cell's next pump. Either may come first and both are legal: the legs are
+// cancelled while still queued, or the cancel stops their vendor order at the
+// fleet. Moment b leaves the race to itself, and it nearly always goes the
+// first way (queued in 15 or 16 of 16 runs per cell); nothing short of Core's
+// code holds the scan back, so moment b-dispatched forces the second: a scan
+// run before the cancel hands the legs to the fleet first.
+const (
+	ksrCancelledQueued     = "cancelled while queued at Core"
+	ksrCancelledDispatched = "cancelled after Core dispatched it"
+)
+
+// cancelPath names the path the cancel took at Core for the changeover's legs,
+// once the cell has been left alone after it, and asserts that path's own end
+// state: each leg cancelled at Core and at Edge, and either no vendor order
+// (queued) or its vendor order stopped at the fleet (dispatched). The legs
+// should take one path together: Core holds a two-robot changeover's legs to go
+// to the fleet together (its queue reason: "the two legs go together"), and a
+// pair that went two ways fails here. It returns the path.
+func (c *ksrCell) cancelPath(co ksrCO) string {
+	c.t.Helper()
+	if len(co.legs) == 0 {
+		c.notReached("the changeover made no legs for the cancel to race")
+	}
+	path := ""
+	for _, l := range co.legs {
+		o := c.coreOf(l)
+		p := ksrCancelledQueued
+		if o.VendorOrderID != "" {
+			p = ksrCancelledDispatched
+		}
+		switch {
+		case path == "":
+			path = p
+		case p != path:
+			c.t.Errorf("the changeover's legs took two paths at the cancel: leg %d %s, another %s", l.ID, p, path)
+		}
+		if o.Status != protocol.StatusCancelled {
+			c.t.Errorf("%s: leg %d reads %s at Core, want cancelled", p, l.ID, o.Status)
+		}
+		if e := c.edgeRow(l.ID); e.Status != protocol.StatusCancelled {
+			c.t.Errorf("%s: leg %d reads %s at Edge, want cancelled", p, l.ID, e.Status)
+		}
+		if st := c.vendorState(o.VendorOrderID); p == ksrCancelledDispatched && st != "STOPPED" {
+			c.t.Errorf("%s: leg %d's vendor order reads %q at the fleet, want STOPPED", p, l.ID, st)
+		}
+	}
+	c.t.Logf("moment b: the changeover's %d leg(s) %s", len(co.legs), path)
+	return path
+}
+
 // takeLineBinOff is a person lifting the line's bin off by hand and setting it
 // down in the outbound destination: Core then reports the line bare.
+//
+// A store write, not Core's hand move (moveByHand): case h lifts the bin
+// while an order is dispatched on it, which the hand move refuses ("bin is
+// committed to order 1", BinService's orphaned-order guard, as Move's). So
+// Core is told of this move by no door, and the bins go to the Edge as a
+// fixture write's do (Bus.PushBins).
 func (c *ksrCell) takeLineBinOff() {
 	c.t.Helper()
 	coreDB := c.core.eng.DB()
@@ -1418,6 +1607,27 @@ func (c *ksrCell) takeLineBinOff() {
 			mustNil(c.t, coreDB.MoveBinClearingStaging(b.ID, slot.ID, true), "take "+b.Label+" off the line")
 		}
 	}
+	c.bus.PushBins()
+}
+
+// moveByHand is a person moving a bin on Core's bins page, as www binMove
+// moves it: BinService.MoveByHand (the move, with the landing at the new node
+// and the Released at the old in its transaction), then the bus's
+// EventBinUpdated (moved), which the engine's subscribers and the bins feed
+// hear. The page's audit row and stranded-note reset are left out.
+func (c *ksrCell) moveByHand(b *corebins.Bin, to int64, what string) {
+	c.t.Helper()
+	eng := c.core.eng
+	_, err := eng.BinService().MoveByHand(b, to)
+	mustNil(c.t, err, what)
+	var from int64
+	if b.NodeID != nil {
+		from = *b.NodeID
+	}
+	eng.EventBus().Emit(coreengine.Event{Type: coreengine.EventBinUpdated, Payload: coreengine.BinUpdatedEvent{
+		BinID: b.ID, NodeID: to, Action: coreengine.BinActionMoved, PayloadCode: b.PayloadCode,
+		FromNodeID: from, ToNodeID: to,
+	}})
 }
 
 // ksrParkedMoment runs the single-robot changeover leg past its park: the
@@ -1431,7 +1641,7 @@ func ksrParkedMoment(c *ksrCell, co ksrCO) {
 		c.notReached(fmt.Sprintf("the single-robot changeover made %d swap legs, want 1", len(swaps)))
 	}
 	leg := swaps[0]
-	c.eventually("the changeover's leg with the fleet", func() bool {
+	c.driveUntil("the changeover's leg with the fleet", func() bool {
 		c.fleetStep()
 		return c.coreOf(leg).VendorOrderID != ""
 	})
@@ -1649,17 +1859,17 @@ func (c *ksrCell) assertRecovered() {
 // ── the table ───────────────────────────────────────────────────────────────
 
 // ksrDigOnTheSpotsRefill reports whether a buried B is dug by the keeper's
-// refill of the spot, which is the dig moment e cancels at. Only the sequential
-// and the produce press cells have it. In the two staging modes the spot is the
-// inbound staging, so B reaches it on the changeover's own leg (since
-// 2026-10-16 the start orders no refill), and that leg's fetch is not a
-// refill's dig: a produce leg's Empty pickup never digs, and a consume leg digs
-// through its own intake. A consume press changing carrier type sends each
-// position its own leg from B's market, which Core judges by the order's
-// payload and digs ahead of the spot's refill.
+// refill of the spot, the dig moment e cancels at. Only the produce press cell
+// has it. In the two staging modes B reaches the spot on the changeover's own
+// leg (the start orders no refill), and a leg's fetch is no refill's dig: a
+// produce leg's Empty pickup does not dig, and a consume leg digs through its
+// own intake. A consume press changing carrier type sends each position its
+// own leg from B's market, dug ahead of the spot's refill. The one-position
+// sequential cell's leg fetches from the spot, and with no right spare there
+// Core sources B for the leg itself, so the spot's refill waits behind it.
 func ksrDigOnTheSpotsRefill(role protocol.ClaimRole, mode protocol.SwapMode) bool {
 	switch mode {
-	case protocol.SwapModeTwoRobot, protocol.SwapModeSingleRobot:
+	case protocol.SwapModeTwoRobot, protocol.SwapModeSingleRobot, protocol.SwapModeSequential:
 		return false
 	case protocol.SwapModeTwoRobotPressIndex:
 		return role == protocol.ClaimRoleProduce
@@ -1668,14 +1878,14 @@ func ksrDigOnTheSpotsRefill(role protocol.ClaimRole, mode protocol.SwapMode) boo
 }
 
 // TestScenario_KeepStagedRecovery_AfterCancelledChangeover cancels a
-// changeover from A to B at each moment of the keep-staged spot's handover and
-// then leaves the cell alone. It must come back by itself: an operator REQUEST
-// for A runs a normal A swap to the end, the level keeper's next ask runs the
-// fast swap from a standing A spare, and nothing of B is left anywhere but B's
-// market.
-// THE SUBTESTS RUN IN PARALLEL, and the test beside the package's others: each
-// cell builds its own Core, Edge, databases and reconciler clock (kickClock),
-// so no two share anything but the Postgres server.
+// changeover from A to B at each moment of the keep-staged spot's handover
+// (ksrMoments) and then leaves the cell alone; it must come back by itself, to
+// the end state the file's header names. Each subtest builds its own Core,
+// Edge, databases and reconciler clock (kickClock), so they run in parallel,
+// sharing only the Postgres server.
+// cost: 56 leaves, a cell and a moment each, each its own Core, Edge and databases driven through a
+// changeover, its cancel and two A cycles, some of its waits on Core's 2 s robot poll (ksrCell.eventually).
+// The recovery is choreography across Core and Edge, which neither module's own tests can drive.
 func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 	t.Parallel()
 	type cell struct {
@@ -1699,6 +1909,9 @@ func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 			if m.singleRobot && cl.mode != protocol.SwapModeSingleRobot {
 				continue
 			}
+			if m.staging && !ksrStaging(cl.mode) {
+				continue // no staging hop in this mode, so no dispatch for the cancel to race
+			}
 			if m.buriedB && !ksrDigOnTheSpotsRefill(cl.role, cl.mode) {
 				continue // the moment does not exist in this cell: see ksrDigOnTheSpotsRefill
 			}
@@ -1707,9 +1920,19 @@ func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 				started := time.Now()
 				defer func() { t.Logf("case %s ran %s", m.name, time.Since(started).Round(time.Second)) }()
 				c := newKsrCell(t, ksrOpts{role: cl.role, mode: cl.mode, buriedB: m.buriedB, claimC: m.claimC})
+				// The cell's rows are logged when the leaf fails, and only then: a
+				// passing leaf's log is dropped (go test without -v), so a dump on
+				// the green path is reads nobody sees. reached names the last
+				// checkpoint the leaf passed.
+				reached := "the changeover start"
+				t.Cleanup(func() {
+					if t.Failed() {
+						c.dump("the leaf failed after: " + reached)
+					}
+				})
 				co := c.startChangeover()
 				m.at(c, co)
-				c.dump("at the cancel: " + m.what)
+				reached = "at the cancel: " + m.what
 				mustNil(t, c.edge.Engine.CancelProcessChangeover(c.processID), "cancel")
 				if m.buriedB {
 					c.caseEStore()
@@ -1720,7 +1943,10 @@ func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 
 				// Nobody touches anything.
 				c.quiet()
-				c.dump("the cell left alone after the cancel")
+				reached = "the cell left alone after the cancel"
+				if m.leftAlone != nil {
+					m.leftAlone(c, co)
+				}
 
 				// 1. The operator asks for A: a normal swap, to the end; on a line
 				// the cancel left empty, the delivery that fills it.
@@ -1750,7 +1976,7 @@ func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 					t.Errorf("the spare %s that stood on the spot is not at %s after the fast swap", spare.Label, wantAt)
 				}
 				c.quiet()
-				c.dump("the end")
+				reached = "the end"
 				// 3. The end state.
 				c.assertRecovered()
 				if m.buriedB {
@@ -1844,11 +2070,11 @@ func (c *ksrCell) assertNoTerminalReservations(when string) {
 }
 
 // caseEStore follows the cancel while B's refill is a dig whose first leg is
-// carrying the blocker. Owner, 2026-10-03: "the robot still continues storing
-// the blocker and that's it." The cascade ends the dig parent and every leg that
-// has not lifted; the carrying leg stores the blocker where its dwell puts it;
-// no return is ordered for it, whether or not a claim names its part (e and
-// e-held alike). The cancel-return serves every other lift.
+// carrying the blocker: the robot goes on storing the blocker, and that is
+// all. The cascade ends the dig parent and every leg that has not lifted; the
+// carrying leg stores the blocker where its dwell puts it; no return is
+// ordered for it, whether or not a claim names its part (e and e-held alike).
+// The cancel-return serves every other lift.
 func (c *ksrCell) caseEStore() {
 	c.t.Helper()
 	d := c.dig
@@ -1886,7 +2112,7 @@ func (c *ksrCell) caseEStore() {
 	// 2. The carrying leg stores the blocker: Core gives it somewhere to go and
 	// the fleet carries it there.
 	var leg *coreorders.Order
-	c.eventually("the carrying leg stores the blocker", func() bool {
+	c.driveUntil("the carrying leg stores the blocker", func() bool {
 		c.fleetStep()
 		leg = c.mustOrder(d.child.ID)
 		return protocol.IsTerminal(leg.Status) || leg.Status == protocol.StatusDelivered
@@ -1922,7 +2148,7 @@ func (c *ksrCell) caseEStore() {
 }
 
 // registerEdge sends the Edge's edge.register with the schema version its
-// migrations left, the message a plant's heartbeater sends at startup
+// migrations left, the message the Edge's heartbeater sends at startup
 // (messaging.Heartbeater), over the cell's bus.
 func (c *ksrCell) registerEdge() {
 	c.t.Helper()
@@ -1934,4 +2160,18 @@ func (c *ksrCell) registerEdge() {
 	mustNil(c.t, err, "encode edge.register")
 	_, err = c.edge.DB.EnqueueOutbox(raw, protocol.SubjectEdgeRegister)
 	mustNil(c.t, err, "send edge.register")
+}
+
+// askNodeList is the Edge asking Core for its node list, as the heartbeater
+// does at boot (sendNodeListRequest); the reply lands at the next settle.
+func (c *ksrCell) askNodeList() {
+	c.t.Helper()
+	env, err := protocol.NewDataEnvelope(protocol.SubjectNodeListRequest,
+		protocol.Address{Role: protocol.RoleEdge, Station: "edge.test"}, protocol.Address{Role: protocol.RoleCore},
+		&protocol.NodeListRequest{})
+	mustNil(c.t, err, "node list request")
+	raw, err := env.Encode()
+	mustNil(c.t, err, "encode node list request")
+	_, err = c.edge.DB.EnqueueOutbox(raw, protocol.SubjectNodeListRequest)
+	mustNil(c.t, err, "send node list request")
 }

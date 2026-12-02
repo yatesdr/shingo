@@ -1,6 +1,6 @@
-// The common positions through a changeover (decision 41): the request guards
-// refuse by position, so a position whose part both styles run is supplied
-// while a changeover stands open.
+// The common positions through a changeover: the request guards refuse by
+// position, so a position whose part both styles run is supplied while a
+// changeover stands open.
 //
 //go:build docker
 
@@ -8,12 +8,15 @@ package scenarios
 
 import (
 	"errors"
-	"strings"
 	"testing"
-	"time"
 
 	edgeengine "shingoedge/engine"
 )
+
+// autoCompleted is the triggered_by of a changeover the monitor completed on a
+// green gate (shingo-edge/engine triggeredAutoCATID). Asserted exactly:
+// "auto-catid-forced", a completion past a red gate, is another outcome.
+const autoCompleted = "auto-catid"
 
 // TestPinChangeover_ACommonPositionIsResuppliedWhileOpen: a changeover RUN ->
 // ALT is open, its mirror legs landed, the PLC still on RUN's part. The
@@ -22,8 +25,10 @@ import (
 // swaps land before the cutover, or after it (held at their waits while the
 // program changes and the monitor forces the cutover onto the moved pointer);
 // either way each binds, the counts continue on it, and every ledger is
-// exact. Before, the request guard refused every RUN request while the
-// changeover was open, and a common position that ran out got no cart.
+// exact.
+//
+// Scar: the request guard refused every request of the old style while a
+// changeover stood open, so a common position that ran out got no cart.
 func TestPinChangeover_ACommonPositionIsResuppliedWhileOpen(t *testing.T) {
 	t.Parallel()
 	for _, when := range []string{"before the cutover", "after the cutover"} {
@@ -31,7 +36,7 @@ func TestPinChangeover_ACommonPositionIsResuppliedWhileOpen(t *testing.T) {
 			t.Parallel()
 			// Every claim's level at 30: ten counts bring a cart to it. The line
 			// fills w6Depth loads deep before its first count.
-			c := newW6Cell(t, w6Opts{reorder: 30})
+			c := newW6Cell(t, w6Opts{reorder: 30, window: w6ShortWindow})
 			c.cycle(14)
 			after := c.startChangeover(c.alt)
 			c.carryAll("the changeover's legs", after, nil)
@@ -82,11 +87,11 @@ func TestPinChangeover_ACommonPositionIsResuppliedWhileOpen(t *testing.T) {
 			}
 			run := c.counted()
 			c.cycle(w6Depth + 4) // ALT refills the line and its first parts are counted
-			c.waitFor("the changeover completed by the monitor", declareWindow+10*time.Second, func() bool {
+			c.waitFor("the changeover completed by the monitor", c.declared(), func() bool {
 				return c.open() == nil
 			})
 			co := c.changeovers()[0]
-			if co.ToStyleID != c.alt || c.active() != c.alt || !strings.HasPrefix(co.TriggeredBy, "auto-catid") {
+			if co.ToStyleID != c.alt || c.active() != c.alt || co.TriggeredBy != autoCompleted {
 				c.dump(when)
 				t.Fatalf("changeover #%d %s by %q to %d, want completed by the monitor on ALT", co.ID, co.State, co.TriggeredBy,
 					co.ToStyleID)

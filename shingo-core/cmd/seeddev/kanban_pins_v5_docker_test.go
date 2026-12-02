@@ -15,13 +15,12 @@ import (
 	"shingocore/domain"
 )
 
-// kanban_pins_v5_docker_test.go — the family's acceptance on the rig's plant file: the
-// walks cart by cart, the raid, the budgets at each state, and the CLEAR's family. Taken
-// before the shape changes. Predictions: PINS.md, "BRIEF v5".
-//
-// THE WALK'S LEGS ARE PLAIN MOVES, as this harness's are: a position's old cart filled and
-// moved to the unloader, then a retrieve of the new type off K. It is the counts and who
-// fills which gap that are pinned here; the stack runs the complex legs.
+// The kanban family's acceptance on the rig's plant file: the walks cart by
+// cart, the raid, and the CLEAR's family; the budgets at each state are
+// TestKanbanRig_WalkCounts'. The walk's legs are plain moves, as this
+// harness's are (a position's old cart filled and moved to the unloader, then
+// a retrieve of the new type off K): these tests hold the counts and who fills
+// which gap, and the stack runs the complex legs.
 
 var pinPositions = []string{"PLN_021", "PLN_022", "PLN_023", "PLN_024"}
 
@@ -175,7 +174,7 @@ func (r *kanbanRig) inK(when string, small, big, totes, c32 int) {
 	}
 }
 
-// TestKanbanPin_TheWalkSmall32Big is the owner's walk: steady on small, START small to
+// TestKanbanPin_TheWalkSmall32Big is the walk: steady on small, START small to
 // 32x30, steady, START 32x30 to big. Found equals the pool at every sample, the mix is held,
 // and step 4 ends S2 B2 T2 C6 with no floaters.
 func TestKanbanPin_TheWalkSmall32Big(t *testing.T) {
@@ -197,13 +196,21 @@ func TestKanbanPin_TheWalkSmall32Big(t *testing.T) {
 	r.inK("step 4", 2, 2, 2, 6)
 }
 
-// TestKanbanPin_TheWalkAllBigsToSmall is the owner's literal case: all ten of the family
+// TestKanbanPin_TheWalkAllBigsToSmall is the all-big case: all ten of the family
 // dressed big. 8 re-types: the line's 4 at the windows on their way back, K's 4 through the
 // arm.
+//
+// Its first step is also the raid on a change: START small to big with KP-SM stocked. Big is
+// short 4 inside a whole family, which is the arm's: an ask outside would end the loop at
+// found 14.
 func TestKanbanPin_TheWalkAllBigsToSmall(t *testing.T) {
 	t.Parallel()
 	r := newKanbanRig(t)
+	stock := r.stockSM()
 	r.change("small to big", "KP-BIG", rigBig)
+	r.smUnchanged("small to big", stock)
+	r.foundIsPool("small to big")
+	r.inK("small to big", 2, 2, 2, 6)
 	r.reType(rigBig, "PKB_001", "PKB_002", "PKB_005", "PKB_006", "PKB_007", "PKB_008", "PKB_009", "PKB_010")
 	r.tick()
 	r.inK("all bigs", 0, 6, 0, 6)
@@ -283,18 +290,6 @@ func TestKanbanPin_TheRaidSteady(t *testing.T) {
 	}
 }
 
-// TestKanbanPin_TheRaidOnAChange: START small to big with KP-SM stocked. Big is short 4 inside
-// a whole family, which is the arm's: an ask outside would end the loop at found 14.
-func TestKanbanPin_TheRaidOnAChange(t *testing.T) {
-	t.Parallel()
-	r := newKanbanRig(t)
-	stock := r.stockSM()
-	r.change("small to big", "KP-BIG", rigBig)
-	r.smUnchanged("small to big", stock)
-	r.foundIsPool("small to big")
-	r.inK("small to big", 2, 2, 2, 6)
-}
-
 // TestKanbanPin_TheArmLeavesWindowsForTheEvacs: at START the line's four carts have no leg
 // yet and K stands full of what it could re-type. The arm must not take the windows those
 // four need: with every free window spoken for it sends one, and only so a change that
@@ -312,7 +307,7 @@ func TestKanbanPin_TheArmLeavesWindowsForTheEvacs(t *testing.T) {
 
 // TestKanbanPin_ClaimedOnEveryRigState: a type's cover is the positions the effective style
 // puts on the line. On every rig state it is 4 for the running type and 0 for the rest, read
-// beside DISTINCT positions in the claims, before the typed cover goes.
+// beside DISTINCT positions in the claims.
 func TestKanbanPin_ClaimedOnEveryRigState(t *testing.T) {
 	t.Parallel()
 	r := newKanbanRig(t)
@@ -340,48 +335,13 @@ func TestKanbanPin_ClaimedOnEveryRigState(t *testing.T) {
 	}
 }
 
-// statements at each state, read after the tick has settled.
-func (r *kanbanRig) inBudget(when string) {
-	r.t.Helper()
-	r.countTick()
-	if got := r.countTick(); len(got) > 4 {
-		r.t.Errorf("%s: tick = %d statements, budget 4\n%s", when, len(got), testutil.StatementBreakdown(got))
-	}
-	if got := r.countBuild(); len(got) > 10 {
-		r.t.Errorf("%s: build = %d statements, budget 10\n%s", when, len(got), testutil.StatementBreakdown(got))
-	}
-}
-
-// TestKanbanPin_TheBudgetsAtEachState: tick at most 4, build at most 10, door at most 8, on
-// the rig's plant at steady, after a START, at the door of a cart into K.
-func TestKanbanPin_TheBudgetsAtEachState(t *testing.T) {
-	t.Parallel()
-	r := newKanbanRig(t)
-	r.inBudget("steady small")
-	s := rigSides[0]
-	r.leave(s)
-	w := r.standing()[0]
-	lit := r.lit()[w].BinType
-	cart := r.clear(w, lit)
-	door, o := r.countDoor(w, cart)
-	t.Logf("BUDGET door %d: %s to %s (%q)", len(door), o.Status, o.DeliveryNode, o.QueueCause)
-	if len(door) > 8 {
-		t.Errorf("the door = %d statements, budget 8\n%s", len(door), testutil.StatementBreakdown(door))
-	}
-	r.fly()
-	r.refill(s)
-	r.fly()
-	r.openChangeover("KP-32")
-	r.inBudget("changeover small to 32x30")
-}
-
 // clearStatements counts the CLEAR's door.
 func (r *kanbanRig) clearStatements(window, as string) []string {
 	r.t.Helper()
 	cart := r.cartAt(window)
 	raw, err := json.Marshal(protocol.BinClearRequest{NodeName: window, BinID: cart, BinTypeCode: as})
 	testutil.MustNoErr(r.t, err, "the CLEAR")
-	r.settled()
+	r.still()
 	r.counter.Reset()
 	if res := r.doors.AskBinClear(rigStation, raw); res.Status != http.StatusOK {
 		r.t.Fatalf("CLEAR at %s refused (%d): %s", window, res.Status, res.Sentence)

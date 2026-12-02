@@ -68,6 +68,10 @@ func TestReplayedPickup_SingleBinFallbackAsksWhereTheBinIs(t *testing.T) {
 // completes at storage for an order whose bin is recorded on the line. The
 // bin does not move, last_lift_at stays unwritten, EventBinEnteredTransit is
 // not emitted, and the refusal is logged naming the bin and both nodes.
+//
+// Scar: on the demo plant a re-pickup at inbound staging resolved to the spent
+// carrier parked at outbound staging, put it on the line with its own count,
+// and wedged the cell.
 func TestPickupBlock_FallbackDoesNotLiftABinRecordedElsewhere(t *testing.T) {
 	t.Parallel()
 	db, storage, line, bin, o := r10Fixture(t, "SYN-FL")

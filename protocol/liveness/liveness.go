@@ -1,17 +1,14 @@
-// Package liveness tells a frozen loop from a quiet one, in the plant build.
+// Package liveness tells a frozen loop from a quiet one.
 //
 // A loop marks the start and the end of each turn of work (Enter, Leave). A
-// loop waiting for work is idle and never alarms: an inbound consumer blocked
-// on an empty topic is quiet, not frozen. A loop that entered a turn and has
-// not left it for the limit has stopped turning over: the watch logs one entry
-// with every goroutine's stack and reports it until the loop leaves, then logs
-// that it recovered. Alarm only; nothing is restarted.
-//
-// A failure no turn can show (a loop that takes no turn at all) is registered
-// as a Condition, which judges itself and brings its own words.
-//
-// Wall time throughout: the sim's clock runs ahead, and a freeze is a real-time
-// fact. Each mark is one atomic store; the watch reads them every 5 s.
+// loop waiting for work is idle and does not alarm: an inbound consumer blocked
+// on an empty topic is quiet, not frozen. A loop inside one turn past Limit has
+// stopped turning over: the watch logs one entry with every goroutine's stack,
+// Frozen reports it until the loop leaves, then the watch logs that it
+// recovered. Alarm only; nothing is restarted. A failure no turn can show (a
+// loop that takes no turn) is a Condition, which judges itself in its own words.
+// Wall time throughout: the sim's clock runs ahead, and a freeze is real time.
+// PIN: TestAQuietLoopNeverAlarms, TestALoopInsideOneTurnPastTheLimitAlarmsOnceWithTheDump
 package liveness
 
 import (

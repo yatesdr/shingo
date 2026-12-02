@@ -1,59 +1,45 @@
-// processes-desktop.js — the Edge Processes page: P0 (the list) and D1 (Flows).
+// processes-desktop.js: the Edge Processes page, the process list and a
+// process's Setup, Styles and Settings tabs.
 //
-// Ported from desktop/REFERENCE-press400-desktop-U9-2026-09-10.html against
-// SPEC-desktop-ux-2026-09-10.md. Sizes, copy, order and colours are theirs.
+// The draft is composer-model.js, the model the station HMI runs, its cells
+// checked against Go's domain.Collapse; the picture is operator-flow.js's
+// renderFlowPicture, which the station draws read-only and its composer edits.
+// Nothing here should re-implement either. PIN: TestComposerModelCharacterization
 //
-// ONE THING, TWO SCREENS (SPEC §0.1). The draft is composer-model.js — the same
-// pure model the station HMI runs, characterization-tested against Go's own
-// Collapse — and the picture is renderFlowPicture, the same function U4 opens
-// read-only and U8 edits. Nothing here re-implements either. An engineer and an
-// operator looking at one part are looking at one flow, and that is only true
-// while there is one model and one drawing behind both.
-//
-// THE DESKTOP VERB IS SAVE (SPEC §0.5). The flow editor never calls
-// changeover/start; the one start on this page is the health strip's, the
-// changeover a wrong part offers (catidStartChangeover).
+// The flow editor's verb is Save. The page's one changeover/start is the one
+// a wrong-part health item offers (catidStartChangeover).
 
 import { esc } from '/static/shared/esc.js';
 import { typedNote } from '/static/shared/count-words.js';
 import { uopRatio } from '/static/shared/count.js';
 import { formatClock, formatTime } from '/static/shared/clock.js';
-// THE ONE OVERLAY STACK (style guide §10). Every sheet, popover and question
-// this page puts up is an entry on it — see pageSheet, showSheet and showPop.
+// One overlay stack (docs/ui-style-guide/10-modals.md): every sheet, popover
+// and question this page puts up is a layer.js entry (pageSheet, showSheet,
+// showPop).
 import { openLayer, closeLayer, layerDepth, openSheet, showModal, confirm as layerConfirm } from '/static/shared/layer.js';
-// THE ONE HTTP DOOR (style guide §17). Every request this page sends goes
-// through send: it never throws, it answers {ok, status, body, error,
-// fieldErrors} with status 0 when nothing answered and 401 for a lapsed
-// session (ruling 3), and it puts a failure on the notice once. The page
-// still says a refusal where it is about (a sheet's status line, the bar).
-//
-// WHICH CALLS KEEP THE NOTICE. Every write, and every read whose refusal
-// the page draws itself (a sheet's status line, the bar, an apply row, the
-// Settings and Recipes refusal lines), passes NO_NOTICE: the refusal is said
-// once, where it is about, and the stale 409 the apply loop retries is not
-// put up as a failure. A 401 goes on the notice whatever the call said (only
-// the notice has Sign in), and the page draws nothing more for it (said).
-// The re-reads on a timer pass NO_NOTICE too (the ten-second rail and health
-// strip, Setup's five-second wait for a screen, startSetupPoll): a dead Edge
-// is the lost-connection banner's to say (brief S5), not a toast per tick. A read
-// the page draws no reason for keeps the notice, which is then its one place.
-//
-// `cache: 'no-store'` went with the bare fetches: the Edge's JSON answers
-// carry no validator (writeJSON sets none), so the browser never held one.
+// One HTTP door (docs/ui-style-guide/17-javascript-primitives.md): every
+// request goes through http.js's send, which does not throw and puts a failure
+// on the notice once. Every write, and every read whose refusal the page draws
+// itself (a sheet's status line, the bar, an apply row, the Settings and
+// Recipes refusal lines), passes NO_NOTICE, so a refusal is said once where it
+// is about and the apply loop's retried 409 is not a failure; so do the timed
+// re-reads (refreshRail, the health counts, startSetupPoll), whose dead Edge
+// is the lost-connection banner's to say. A 401 goes on the notice whatever
+// the call asked. A read the page draws no reason for keeps the notice.
 import { send } from '/static/shared/http.js';
 import { toast } from '/static/shared/notice.js';
-// THE PICKERS ARE THE SHARED ADAPTERS' (style guide §34): every node and part
-// picker on this page draws from the page's one node list and one part list,
-// each field with its own rule (pickerInit, drawPicker).
+// The pickers are the shared adapters' (docs/ui-style-guide/34-picker.md):
+// every node and part picker on this page draws from the page's one node list
+// and one part list, each field with its own rule (pickerInit, drawPicker).
 import { mountPicker, nodePicker, nodeRows, nodeSource } from '/static/shared/node-picker.js';
 import { partPicker, partSource } from '/static/shared/part-picker.js';
 import { createSetPick } from '/static/shared/set-pick.js';
 
-// THE COMPOSER STACK IS A PROCESS'S, NOT THE LIST'S (slice 5): the flow
-// picture, Settings' page shell and its exception lists, and the classic
-// scripts and stylesheets in processes.html's <template>s. loadStack brings
-// them once, before the first openProcess, and they stay; the list's cold
-// load is 12 requests fewer. These names are bound when it lands.
+// The composer stack is a process's, not the list's: the flow picture,
+// Settings' page shell and its exception lists, and the classic scripts and
+// stylesheets in processes.html's <template>s. loadStack brings them once,
+// before the first openProcess, and they stay, so the list's cold load asks
+// for none of them. These names are bound when it lands.
 let renderFlowPicture, pictureRows, relationPlacement, sentencesFromModel, moduleOf;
 // sceneRoute is the key-route walk's route model (routeOver); it waits with the
 // stack because only a style opened needs it, and the list's cold load stays
@@ -102,15 +88,15 @@ function loadStack() {
 const NO_NOTICE = { notice: false };
 
 const M = () => window.ComposerModel;
-// Every request body this page sends is built in desktop-bodies.js, so a
-// handler test can post exactly what the page posts. See that file's header.
+// B is desktop-bodies.js: the bodies of the page's row writes, which a handler
+// test posts to the real router (see its header). A write of a field or two
+// (a switch, an impact read, a screen's positions) builds its body inline.
 const B = () => window.DesktopBodies;
 
-// A PAGE THAT THROWS RENDERS THE SHELL AND PHOTOGRAPHS AS A PLAUSIBLE SHOT.
-// composer-render.js has published its error like this since U8, and the
-// desktop did not — so a broken Presets tab reported as "the page rendered
-// without class=pd-modal — the shot is of some other screen", which names the
-// symptom and hides the cause. The shots harness reads this attribute.
+// An uncaught error or rejection is written to body's data-pd-error, as
+// composer-render.js publishes its own (data-composer-error): a page that
+// throws still renders its shell, and the shots harness reads the attribute
+// to name the cause.
 window.addEventListener('error', e => {
     try {
         document.body.dataset.pdError =
@@ -140,15 +126,15 @@ const S = {
     previewTimer: null,
     previewAbort: null,
     selected: null,      // the selected position, shared by the picture and the table
-    picRows: {},         // node -> 'front' | 'back' | '', from pictureRows (never claim kind)
+    picRows: {},         // node -> 'front' | 'back' | '', from pictureRows (not the claim's kind)
     openAs: '',          // the one dim cell currently drawn as a chip, because it was clicked
     setAdds: {},         // Set for this style's rows added this visit, not given their value yet
     showFree: false,     // the picture and the POSITIONS line draw the free positions too
-    routing: null,       // D3's rows — every one, the disabled backfills included
+    routing: null,       // the routing set's rows, the disabled backfills included
     routingError: '',    // the server's refusal, by name
     routingWarning: '',  // what the last removal orphans, by name
-    graph: null,         // the travel graph, built once per map
-    settings: null,      // D5's draft; nothing is written until Save settings
+    graph: null,         // nothing reads or writes it
+    settings: null,      // Settings' draft; nothing is written until Save settings
     settingsError: '',
     nameTaken: '',        // the name Settings › Line was refused as another process's (nameTaken)
     settingsNotice: '',   // a success, which is not a refusal and is not drawn as one
@@ -156,7 +142,7 @@ const S = {
     flowSaved: null,     // {styleID, at}: the last Save style, which the bar names until the next edit
     sheet: null,         // the open sheet: {handle} (its layer entry), and {run} for the apply modal's own OK
     menuFrom: null,      // the control the open popover menu hangs off: a sheet a row opens returns focus there
-    presets: null,       // D6's read: {view, error, expanded}
+    presets: null,       // the recipes' read (loadPresets): {view, error, expanded}
     papply: null,        // the apply modal: {id, rows:{styleID:{ticked,diff,cells,fingerprint,…}}, running}
     coreNodes: null,     // Core's node list as the Edge sent it (NODES' rows), null until read
     pickers: {},         // every open node picker, by key — see pickerInit
@@ -195,8 +181,8 @@ function boot() {
     S.groups = read('processGroups');
     S.styles = read('styles');
     S.stations = read('stations');
-    // StationNodeMap and LoaderBoardGaps are already on the page for the
-    // template's own use; D4 reads them there rather than asking again.
+    // The station-node map and the loader gaps are on the page data already;
+    // the page reads them there rather than asking again.
     S.stationNodes = readObj('stationNodes');
     S.loaderGaps = read('loaderGaps');
     S.processID = Number(el.dataset.activeProcessId || 0);
@@ -205,19 +191,17 @@ function boot() {
     const q = new URLSearchParams(window.location.search);
     if (!q.get('process')) S.processID = 0;
 
-    // THE FLOWS TAB IS APP-SHAPED (owner ruling Q6): the site nav stays, and
-    // everything under it is one viewport-tall app — the rail and the main
-    // column scroll inside it and the bottom bar pins to the column's foot.
-    // The class goes on <body> because the shell it has to reshape (body >
-    // nav + main.container + footer) is the header template's, and a rule
-    // scoped to this page's own root cannot reach a parent.
+    // The Flows tab is app-shaped: under the site nav, one viewport-tall app
+    // whose rail and main column scroll inside it. The class goes on <body>
+    // because the shell it reshapes (nav, main.container, footer) is the
+    // header template's, which a rule scoped to the page's root cannot reach.
     document.body.classList.add('pd-body');
 
     root().addEventListener('click', onClick);
-    // A RECIPE GROUP'S CARD IS HOVERED, NOT CLICKED, to see it on the picture
-    // (the mock's tab 1), and its name is typed. Both bubble to the root like
-    // the clicks do; neither redraws the tab, because a redraw under the
-    // pointer takes an open popover with it.
+    // A recipe group's card is hovered, not clicked, to show it on the
+    // picture, and its name is typed. Both bubble to the root like the clicks;
+    // neither redraws the tab (onGroupHover redraws the picture), since a
+    // redraw under the pointer takes an open popover with it.
     root().addEventListener('mouseover', e => onGroupHover(e, true));
     root().addEventListener('mouseout', e => onGroupHover(e, false));
     root().addEventListener('input', onGroupName);
@@ -259,9 +243,9 @@ function boot() {
     }
 }
 
-// ── P0 · the list ────────────────────────────────────────────────────────────
-// Built from what the page already carries. The columns are counts and names
-// over data the handler read for other reasons, so the list costs no request.
+// ── the list ─────────────────────────────────────────────────────────────────
+// Built from what the page already carries, the health counts apart
+// (refreshCatidHealth).
 function groupName(id) {
     const g = S.groups.find(g => g.id === id);
     return g ? g.name : '';
@@ -282,7 +266,7 @@ function drawList() {
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(p);
     }
-    // Ungrouped last (SPEC P0).
+    // Ungrouped last.
     const names = [...groups.keys()].filter(n => n !== 'Ungrouped').sort();
     if (groups.has('Ungrouped')) names.push('Ungrouped');
 
@@ -290,28 +274,17 @@ function drawList() {
         const st = stationsOf(p.id);
         const run = runningStyle(p);
         const counting = !!(p.counter_plc_name && p.counter_enabled);
-        // THE STATE IS DERIVED, NOT ANNOUNCED. production_state is a store
-        // column the page only ever read to split Running/Idle, and both of
-        // those are already derivable from the style pointers the list row
-        // carries: a target set and not yet active is the changeover, the
-        // active style is the running part, and neither means anything is
-        // being made. The word says what is true; the ok tone marks only a
-        // part being made, so a changeover stays untoned (it is neither a
-        // success nor an alert). ONE STATE COLUMN (F19): a Running column
-        // beside it said the running style's name a second time. The style
-        // name is typed by an engineer, so it is escaped; the row is one line
-        // (.pd-proctbl), and the column is as wide as its longest state (see
-        // cols below).
+        // The state is derived from the style pointers, not production_state:
+        // a target set and not yet active is a changeover, else the active
+        // style is the running part. The running tone marks a part being made,
+        // not a changeover. The name is an engineer's, so it is escaped.
         const changing = !!(p.target_style_id && p.target_style_id !== p.active_style_id);
         const running = !changing && !!run;
         const state = changing ? 'Changing over'
             : (run ? 'Running <span class="pd-statename" title="' + esc(run.name) + '">' + esc(run.name) + '</span>'
                 : 'No part running');
-        // EVERY STYLE IS SEARCHABLE, not only the running one: the cells show
-        // one style name at most, so a part that is not running could never
-        // be found by name. The names are already on the page. So is every
-        // screen's name, which the row no longer prints under the process's
-        // (one line per row, F19): the search box still finds a station.
+        // Every style's name is searchable, not the running one's alone, and so
+        // is every screen's name, which the one-line row does not print.
         const hay = stylesOf(p.id).map(s => s.name).concat(st.map(s => s.name)).join(' · ');
         return '<tr data-open="' + p.id + '" data-hay="' + esc(hay) + '">' +
             '<td class="pn"><b>' + esc(p.name) + '</b><span id="pd-h-' + p.id + '">' + healthCount(p.id) + '</span></td>' +
@@ -333,15 +306,8 @@ function drawList() {
                 : '<span class="pd-dim">off</span>') + '</td>' +
             '<td class="num">' + st.length + '</td>' +
             '<td><span class="pd-state' + (running ? ' running' : '') + '">' + state + '</span></td>' +
-            // A ROW THAT OPENS SOMETHING SAYS SO. The whole row has been
-            // clickable since P0 was written and nothing on screen said it,
-            // so "how do I get to a process" was a fair question with no
-            // answer visible on the page that lists them. The two doors are
-            // the two things an engineer comes here to do — work a flow, or
-            // change what the process is — and each fact has exactly one
-            // editor: a process's name and group on Settings › Line, its
-            // positions under Screens and positions, its routing set and part
-            // set beside them.
+            // The row opens the process; its two buttons say where: Styles to
+            // work a flow, Settings to change what the process is.
             '<td class="pd-acts">' +
             '<button class="pd-dimlink" data-act="open-flows" data-process="' + p.id + '">Styles</button>' +
             '<button class="pd-dimlink" data-act="open-settings" data-process="' + p.id + '">Settings</button>' +
@@ -359,19 +325,13 @@ function drawList() {
     const head = '<thead><tr><th>Process</th><th>Group</th><th class="num">Styles</th>' +
         '<th>HMI setup</th><th>Counter</th><th>Curtain</th><th class="num">Screens</th><th>State' + sizer + '</th>' +
         '<th></th></tr></thead>';
-    // THE STATE COLUMN HAS NO WIDTH OF ITS OWN. Its name is whole and on one
-    // line, so the column has to grow to it; under a fixed layout with an 8%
-    // <col> it never did, and a LOADER-*-RUN name ran into the actions column.
-    // The table lays out by content (.pd-proctbl), the other columns keep
-    // their shares as hints and give way, and the state takes the rest (8%,
-    // what "No part running" needs) or its longest name, whichever is more.
-    // The shares sum to 85 so that rest exists (the Running column's 19%
-    // went to the process name, the counter and the state).
+    // The state column has no width of its own: the table lays out by content
+    // (.pd-proctbl), the other columns' shares (summing to 85) are hints that
+    // give way, and the state takes the rest or its longest name, whichever is
+    // more. PIN: TestProcessListStateColumnSizesToTheName
     const cols = '<colgroup><col style="width:20%"><col style="width:9%"><col style="width:6%">' +
         '<col style="width:8%"><col style="width:15%"><col style="width:9%"><col style="width:6%"><col>' +
         '<col style="width:12%"></colgroup>';
-    // P0 is a table and gets the page, with the same 24 px gutter every other
-    // block on this page has.
 
 
     let body = '';
@@ -393,16 +353,13 @@ function drawList() {
     refreshCatidHealth();
 }
 
-// THE LIST CARRIES ONE COUNT PER PROCESS, NOT A STRIP (S4: the strip buried
-// the list at a plant). The count is the process's red and amber items, toned
-// by its worst (catid-health.js countHTML); an info item adds nothing. The
-// summary carries the counts, so a refresh of the list is ONE request
-// (/api/catid-health) and no process's items are read until it is opened: they
-// and their verbs are on its Settings tab (healthSection). Advisory: a failed
-// read leaves the counts as they were. Refetched on the page's 10 s refresh
-// while the list is showing. On a process's Settings tab it re-reads that
-// process's items instead (the health rows, and the slots row's words), so a
-// verb run from there redraws there.
+// refreshCatidHealth redraws the list's one health count per process (its red
+// and amber items, toned by the worst: catid-health.js countHTML) from one
+// read of /api/catid-health; a process's items are read when it is opened, on
+// its Settings tab (healthSection). A failed read leaves the counts as they
+// were. The page's 10 s timer calls it while the list shows. On a process's
+// Settings tab it re-reads that process's items instead and redraws the tab,
+// so a verb run from there redraws there.
 async function refreshCatidHealth() {
     if (S.processID && S.tab === 'settings') {
         await loadCatidItems();
@@ -427,9 +384,9 @@ function healthCount(pid) {
     return h && row ? h.countHTML(row) : '';
 }
 
-// The strip's verbs. Each asks first, in the page's one sheet, and the sheet
+// The health items' verbs. Each asks first, in the page's one sheet, which
 // shows the Edge's refusal (a CATID another style runs, a cart of another
-// part) where it says it.
+// part) in place (sheetSubmit).
 function catidPin(pid, styleID, catid, name) {
     pageSheet('Pin CATID ' + catid + ' to ' + (name || 'style ' + styleID) + '?',
         'the style\'s CATIDs become its set plus this one.', '',
@@ -437,11 +394,8 @@ function catidPin(pid, styleID, catid, name) {
             { catid: catid, evidence: 'the health strip' }, refreshCatidHealth));
 }
 
-// catidRepoint is the slot item's click: the process counts on the slot the
-// PLC counts on, through the counter edit (refused while a changeover is
-// open); its part identity follows to that slot's CATID.
-// openCatidPinPick is the strip's "Pin to a style…": the shared picker over
-// the styles the item carries; a pick asks, as Pin to <suggestion> does.
+// openCatidPinPick is a health item's "Pin to a style…": the shared picker
+// over the styles the item carries; a pick asks, as Pin to <suggestion> does.
 function openCatidPinPick(btn) {
     const pop = $('pd-stpop');
     if (!pop) return;
@@ -453,6 +407,9 @@ function openCatidPinPick(btn) {
     }, { head: 'Pin CATID ' + esc(btn.dataset.catid) + ' to', placeholder: 'find a style' });
 }
 
+// catidRepoint is the slot item's click: the process counts on the slot the
+// PLC counts on, through the counter edit (refused while a changeover is
+// open); its part identity follows to that slot's CATID.
 function catidRepoint(pid, tag) {
     pageSheet('Count ' + tag + '?',
         'the process counts on this slot from its next read, and its part identity follows to that slot’s CATID.', '',
@@ -494,10 +451,9 @@ async function catidCharge(holdID) {
 }
 
 // catidStartChangeover is the wrong-part item's one tap: the PLC changed parts
-// with no changeover open, and the strip offers the changeover to the style
+// with no changeover open, and the item offers the changeover to the style
 // that runs the part. The tap starts it through the start verb, as the
-// changeover page does; the changeover orders its legs and the CATID monitor
-// completes it. A refusal is shown in the sheet, by name.
+// changeover page does. A refusal is shown in the sheet, by name.
 async function catidStartChangeover(pid, styleID, name) {
     const out = await send('POST', '/api/processes/' + pid + '/changeover/start',
         { to_style_id: Number(styleID), called_by: 'engineer', notes: 'from the health strip: the PLC is on its part' }, NO_NOTICE);
@@ -515,17 +471,15 @@ function catidWriteOff(holdID) {
 
 function filterList(text) {
     const needle = String(text || '').trim().toLowerCase();
-    // THE HEADINGS GO WITH THEIR ROWS. Only the <tr>s were hidden, so a group
-    // whose every process was filtered out still drew its name and its
-    // pre-filter count — "Presses · 6 processes" over nothing.
+    // A group's heading goes with its rows: a group whose every process is
+    // filtered out hides, and its count is of the rows shown.
     for (const tbl of root().querySelectorAll('.pd-tbl')) {
         const grp = tbl.previousElementSibling;
         if (grp && grp.classList.contains('pd-lgrp')) grp.dataset.forTable = '1';
     }
     for (const tr of root().querySelectorAll('.pd-tbl tbody tr')) {
-        // THE ACTIONS CELL IS NOT SEARCHABLE TEXT. Every row carries the words
-        // "Flows" and "Settings" now, and a row's own buttons matching the
-        // search box would mean typing either word selects the whole table.
+        // The actions cell is not searched: every row's buttons say Styles and
+        // Settings, which would match every row.
         const cells = [...tr.children].filter(td => !td.classList.contains('pd-acts'));
         const hay = (cells.map(td => td.textContent).join(' ') + ' ' + (tr.dataset.hay || '')).toLowerCase();
         tr.hidden = !!needle && hay.indexOf(needle) < 0;
@@ -550,43 +504,33 @@ function searchBox(id, placeholder) {
 }
 
 // ── the app bar ──────────────────────────────────────────────────────────────
-// R3: the gate is a READ-ONLY status here and is set in Settings. A switch on
-// the app bar would be the same decision in two places, which is the thing this
-// page exists to stop.
+// The HMI setup gate is a read-only line here, set in Settings: one decision,
+// one place.
 function appbar() {
     const p = process();
     const on = !!(p && p.flow_composer_enabled);
     const tab = (id, label, extra) =>
         '<button class="' + (S.tab === id ? 'on' : '') + (extra || '') + '" data-tab="' + id + '">' + label + '</button>';
-    // THE WAY BACK IS A CONTROL, NOT A BREADCRUMB. It was a --text-muted link
-    // reading "Processes" before a › and the process name, and an engineer who
-    // had opened a process could not find their way back to the list — the one
-    // word that returns them was drawn in the same value as the separator
-    // beside it. Same ruling as the positions footer and the station card's
-    // chips: if it is the way out, it looks like a button.
-    // A SCREEN NAMED AFTER ITS PROCESS IS NOT SAID TWICE. Add process names
-    // the screen after the process when its box is left blank, so every new
-    // process read "Weld Cell 13 · Weld Cell 13".
+    // The way back is a button (‹ All processes), not a breadcrumb. A screen
+    // named after its process is not said twice: Add process names the screen
+    // after the process when its box is left blank.
     const screen = p && stationsOf(p.id)[0];
     return '<div class="pd-app">' +
         '<div class="pd-crumb"><button class="pd-back" data-act="list">‹ All processes</button>' +
         '<b>' + esc(p ? p.name : '') +
         (screen && screen.name !== p.name ? ' · ' + esc(screen.name) : '') + '</b></div>' +
-        // NO ROUTING TAB. The routing set is REVIEWED, and review is Settings'
-        // job — it sits there beside the gate it is the precondition for
-        // (owner ruling 2026-09-16). Creation is the Add-process sheet's.
-        // SETUP IS FIRST, AND ONLY WHILE THE PROCESS CANNOT RUN (U2).
+        // No routing tab: the routing set is reviewed on Settings, beside the
+        // gate it is the precondition for, and created by Add process. Setup
+        // comes first while needsSetup holds; a process whose boards Core runs
+        // has no Styles tab.
         '<div class="pd-tabs">' + (needsSetup() ? tab('setup', 'Setup') : '') + (coreBoards(p) ? '' : tab('flows', 'Styles')) +
-        // NO RECIPES TAB (F36): recipes are HMI setup's, and sit beside it
-        // on Settings (hmiRecipes); #tab=presets and #tab=recipes land there.
+        // No recipes tab: recipes are HMI setup's and sit beside it on
+        // Settings (hmiRecipes); #tab=presets and #tab=recipes land there.
         tab('settings', 'Settings') + '</div>' +
         '<div class="pd-spacer"></div>' +
-        // THE GATE IS A SENTENCE, NOT A BADGE, AND THE SETTINGS LINK WAS THE
-        // TABS' OWN DOOR DRAWN TWICE: a pill shape claims "status chip" for a
-        // thing that never changes here (the gate is set in Settings), and the
-        // link beside it opened the tab one glance to the left. The gate stays
-        // read-only; the words carry the state, so no border and no tone.
-        // A Core loader's process has no styles to pick from: no gate line.
+        // The gate is a sentence, not a badge: it does not change here (it is
+        // set in Settings), so no border and no tone. A process whose boards
+        // Core runs has no styles to pick from, so no gate line.
         (S.tab === 'setup' && S.setupEnd !== S.processID ? '<button class="pd-dimlink pd-skip" data-act="setup-skip">Skip setup, use Settings</button>'
             : setupHidden() ? '<button class="pd-dimlink pd-skip" data-act="setup-show">Show setup</button>' : '') +
         (coreBoards(p) || S.tab === 'setup' ? '' : '<div class="pd-gate">' +
@@ -595,35 +539,18 @@ function appbar() {
 }
 
 // ── Setup · a short path to a first line ─────────────────────────────────────
-//
-// FOR SOMEONE MAKING THEIR FIRST LINE, AND SKIPPABLE (owner, 2026-11-15: "walk
-// someone through quickly and easily to just get a basic line going then they
-// can come back later and do advanced setup ... but make it skippable if a
-// more advanced person is there"). Three steps, each done where it is shown:
-//   1. Nodes and part: the Add process sheet answers it; Change… opens that
-//      sheet again, filled in.
+// For someone making their first line, and skippable. Three steps, each done
+// where it is shown:
+//   1. Nodes and part: the Add process sheet; Change… opens it again, filled in.
 //   2. First style: a part on each position and one way they all swap, filled
 //      from the routing set, saved through the Styles tab's own save.
-//   3. Run it: the screen Add made, opened. "they should leave with having an
-//      operator screen they can click to start a swap on."
-// No step lands on Settings. Beside them, the line so far and what can wait.
-//
-// SETUP IS FINISHED WHEN THE LINE CAN RUN AND ITS SCREEN HAS BEEN OPENED
-// (owner, 2026-11-15: "some lines might not have changeovers ... basically
-// when operator screen is opened"), not at the first changeover. Opened is the
-// screen's own seen fact, last_seen_at, which its event stream writes when it
-// connects (StationService.Touch). The tab then says the line is set up, and
-// goes once the engineer leaves it.
-//
-// SKIP IS THIS BROWSER'S, per process (setupSkipped). It hides the tab and
-// opens Settings; while the process still cannot run, a small "Show setup"
-// brings it back. A loader's or unloader's process has no Setup: Core runs
-// its board.
-//
-// EVERYTHING HERE IS READ OFF WHAT THE PAGE HOLDS: the composer read, the
-// routing rows when Settings has read them, the screens and the process row.
-// Run it alone re-reads the screens, every 5 s, while it waits for one to be
-// opened.
+//   3. Run it: the screen Add made, opened.
+// Setup is finished when the line can run and its screen has been opened (the
+// screen's last_seen_at, written when its event stream connects:
+// StationService.Touch); the tab then says so and goes once the engineer
+// leaves it. Skip is this browser's, per process (setupSkipped). A process
+// whose boards Core runs has no Setup. The steps read what the page holds;
+// Run it alone re-reads the screens, every SETUP_POLL_MS, while it waits.
 const SETUP_POLL_MS = 5000;
 
 // setupFacts is what the steps are drawn from.
@@ -680,16 +607,16 @@ function setupHidden() {
 
 // coreBoards: Core runs this process's boards (process.core_boards: every
 // position is a Core loader's window). Its page is Line, its screens and a
-// pointer to Core: no Setup, no Styles, no flow picture (owner, 2026-11-14).
+// pointer to Core: no Setup, no Styles, no flow picture.
 function coreBoards(p) { return !!(p && p.core_boards); }
 
-// hmiSetupFacts is HMI setup's value and its action (F36): one of HMI setup
+// hmiSetupFacts is HMI setup's value and its action, one line for the switch
 // and its recipes, so a switch with no recipe behind it says so and offers one.
 function hmiSetupFacts() {
     const p = process() || {};
     const n = (S.composer && S.composer.presets || []).length;
     // On Settings the switch is a draft until Save: the row beside it reads
-    // the draft, so switching it on with no recipe says so at once (F36).
+    // the draft, so switching it on with no recipe says so at once.
     const on = S.tab === 'settings' && S.settings ? !!S.settings.flow_composer_enabled : !!p.flow_composer_enabled;
     return {
         value: (on ? 'on' : 'off') + ' · ' + (n ? n + ' recipe' + (n === 1 ? '' : 's') : 'no recipe yet'),
@@ -879,59 +806,31 @@ async function setupGo(act) {
 }
 
 // ── Setup · First style ──────────────────────────────────────────────────────
-//
-// ONE POSITION AT A TIME (owner, 2026-11-15: "id like to go position by
-// position in the setup helper then mark green when its done"). The left is
-// the line's positions as a checklist: done (a green tick, its part and its
-// swap), the one open now, and the rest to do; a row opens its position, a
-// done one too, to change it. "+ Add a position" puts a free node on the line
-// and its screen, and "Take <position> off this line" takes one off, both
-// through Settings' positions write (savePositions, screensDraft), asked
-// about first as Settings asks. The middle is the open position: its part,
-// consume or produce, its swap (it starts as the position before it), and
-// what was picked for it from the routing set, each a dropdown of that role's
-// box, only what its swap uses. "Done · next position" ticks it; "Not in this
-// style" leaves it free. Save style is live once every position is done or
-// left free.
-//
-// The name starts as the first part's and takes any text, as the New style
-// sheet's one-off name does: POST /api/styles takes any name, and the only
-// rule is the store's, one live style per name in a process. A name somebody
-// chose is kept; a part-code name follows the first position's part.
-//
-// A part is on one position (the composer's rule, setPart): a part another
-// position has moves here, and that position is not done any more. A
-// position not opened yet runs as the one before it does, until it is opened:
-// then its own copy is changed. A swap that requires staging is filled as the
-// Styles tab fills a new row (addFreeAs): inbound staging the Staging box's
-// first name, outbound staging the next, or the first again when the box
-// holds one; one the swap may use starts empty.
-//
-// It is the Styles tab's draft (S.model), previewed and saved by the Styles
-// tab's own doors (flow/preview, saveFlow): no second writer. A changed name
-// is the style's rename (PUT /api/styles/{id}), written first.
-//
-// A press's back positions are never rows: they are a swap's partner, and the
-// model pairs them (ensurePartner).
+// One position at a time: the left is the line's positions as a checklist
+// (done, open now, to do; a row opens its position), the middle is the open
+// position: its part, consume or produce, its swap, and each pick its swap
+// uses from the routing set. "Done · next position" ticks it, "Not in this
+// style" leaves it free, and Save style is live once every position is one or
+// the other. The draft is the Styles tab's (S.model), previewed and saved by
+// that tab's own doors (flow/preview, saveFlow); a changed name is the
+// style's rename (PUT /api/styles/{id}), written first (saveFirstStyle).
 
 const FIRST_ROLES = [['consume', 'Consume'], ['produce', 'Produce']];
 
 // FIRST_PICKS is what the step fills in, in the order it is said: the cell
 // key, the claim field, its word, its role's colour, the routing box its
-// choices come from, and the model's action with its argument.
-//
-// THE PARTNER (round 5): Index Swap and Sequential A/B need a Paired core
-// node (flowspec Required), and without one the step dead-ended on a line
-// whose map marks no back position. It is offered only where flowspec
-// requires it, from the Styles table's own list (partnerChoices); it starts
-// as the model pairs a new row, the map's free back position (addPosition).
-// The second paired node is never Required (flowspec's Index Swap row leaves
-// it Used), so it is not offered here.
+// choices come from, and the model's action with its argument. The partner is
+// offered where the swap uses it (Index Swap requires a Paired core node;
+// Sequential A/B may name one, and with none is a one-node line), from the
+// Styles table's list (partnerChoices), starting as the model pairs a new row
+// (ensurePartner).
 const FIRST_PICKS = [
     { key: 'paired', field: 'paired_core_node', label: '', role: 'positions', box: 'partner', act: 'setPartner', arg: 'partner' },
     { key: 'source', field: 'inbound_source', label: 'Comes from', role: 'inbound', box: 'source', act: 'setSource', arg: 'source' },
     { key: 'staging', field: 'inbound_staging', label: 'Inbound staging', role: 'staging', box: 'staging', act: 'setStaging', arg: 'staging' },
     { key: 'parkOld', field: 'outbound_staging', label: 'Outbound staging', role: 'staging', box: 'staging', act: 'setParkOld', arg: 'staging' },
+    // An Index Swap's paired position's hold pick, its word flowspec's.
+    { key: 'pairedStaging', field: 'changeover_paired_staging', label: '', role: 'staging', box: 'staging', act: 'setPairedStaging', arg: 'staging' },
     { key: 'dest', field: 'outbound_destination', label: 'Goes to', role: 'outbound', box: 'destination', act: 'setDest', arg: 'dest' },
 ];
 
@@ -940,6 +839,8 @@ function firstStyleTarget() {
     return (S.composer.styles || []).find(st => !M().styleFacts(st).claim_count) || null;
 }
 
+// firstStyleRows is the checklist's rows: the cell's positions but its back
+// ones, which are a swap's partner the model pairs (ensurePartner).
 function firstStyleRows() {
     return ((S.composer.cell || {}).positions || []).filter(p => p.kind !== 'back').map(p => p.core_node_name);
 }
@@ -1009,8 +910,8 @@ function openFirstPosition(n) {
 }
 
 // firstChoices is a pick's choices at position n: the partner's from the
-// Styles table's list, the rest their routing box's names, in order. A
-// staging spot is never one of this process's positions.
+// Styles table's list, the rest their routing box's names, in order, a
+// staging spot that is one of this process's positions left out.
 function firstChoices(p, n) {
     if (p.box === 'partner') return partnerChoices(n);
     return (S.composer.routing || []).filter(r => r.role === p.box && r.enabled !== false &&
@@ -1027,15 +928,31 @@ function firstUse(state, role, mode, p) {
 }
 
 // firstValue is what a pick holds at position n: its chosen value, else the
-// default (the box's first; a required outbound staging the next one).
+// default (the box's first; a required outbound staging the next one). A
+// 2‑Robot Swap's staging defaults to NO_STAGING (blank) from a one-node
+// source, else to the box's first. A 1‑Robot Swap's two (stagingPair): the
+// box's first and next; with fewer than two, NO_STAGING, not a refused pair.
 function firstValue(state, n, p) {
     const e = firstEff(n);
     if (e.picks[p.key] !== undefined) return e.picks[p.key];
     if (p.box === 'partner') return ((state.cells || {})[n] || {}).paired || '';
     const choices = firstChoices(p, n);
     if (p.box !== 'staging') return choices[0] || '';
+    // A HOLD PICK STARTS AT ITS SOURCE (AT_SOURCE), as a stored claim with
+    // none reads: nothing is picked for a tool change until the plant picks it.
+    if (p.key === 'pairedStaging' || M().pickNone({ mode: e.mode }, p.key) === M().AT_SOURCE) return '';
+    if (M().stagingPair(e.mode)) return choices.length < 2 ? '' : choices[p.key === 'parkOld' ? 1 : 0];
+    if (p.key === 'staging' && M().pickNone({ mode: e.mode }, 'staging') === M().NO_STAGING) {
+        return oneNode(firstValue(state, n, FIRST_PICKS[1])) ? '' : choices[0] || '';
+    }
     if (firstUse(state, e.role, e.mode, p) !== 'required') return '';
     return (p.key === 'parkOld' ? choices[1] || choices[0] : choices[0]) || '';
+}
+
+// firstHolds is what pick p runs with at n: the draft's, or as it would.
+function firstHolds(n, p) {
+    const cell = S.model.cells[n];
+    return (cell && cell.on ? cell[p.key] : firstValue(S.model, n, p)) || '';
 }
 
 // buildFirstStyle is the step's draft as the composer's own actions on the
@@ -1132,25 +1049,36 @@ function firstPositionHTML(n, rows) {
     const part = d.parts[n];
     const roleSeg = '<div class="pd-seg">' + FIRST_ROLES.map(r => '<button class="' + (e.role === r[0] ? 'on' : '') +
         '" data-act="fs-role" data-role="' + r[0] + '">' + esc(r[1]) + '</button>').join('') + '</div>';
+    // The position's own Sequential A/B with no partner draws its card's
+    // one-slot glyph: the shape it runs is one node.
+    const one = e.mode === 'sequential' && !firstValue(S.model, n, FIRST_PICKS[0]);
     const cards = order.map(m => '<button class="pd-fsmode' + (e.mode === m ? ' on' : '') + '" data-act="fs-mode" data-mode="' + esc(m) + '">' +
-        gl(m, 26, {}) + '<span><b>' + esc(labels[m]) + '</b><small>' + esc(MODE_WORDS[m]) + '</small></span></button>').join('');
-    // A STAGING PICK ONLY WHERE THE SWAP READS IT. flowspec marks staging
-    // `used` on Index Swap and Sequential A/B for a tool change, which holds
-    // the incoming carrier there (changeover_tooling.go); their steady swap
-    // never reads it (the work list beside shows no stop there), and First
-    // style marks no tool change. The Styles table keeps both.
+        gl(m, 26, { one: one && m === 'sequential' }) + '<span><b>' + esc(labels[m]) + '</b><small>' + esc(MODE_WORDS[m]) + '</small></span></button>').join('');
+    // A staging pick shows where the swap itself reads it (stagingRead): a
+    // 1‑Robot Swap's two and a 2‑Robot Swap's inbound, whose none is
+    // NO_STAGING. Hold picks are the Advanced sheet's and other outbound
+    // staging the carry-over's, which First style does not set. The partner
+    // pick shows wherever the swap takes one (none is NO_PARTNER).
+    const said = new Set();
     const picks = FIRST_PICKS.map(p => [p, firstUse(S.model, e.role, e.mode, p)])
-        .filter(x => x[1] && ((x[0].box !== 'staging' && x[0].box !== 'partner') || x[1] === 'required')).map(x => {
+        .filter(x => x[1] && (x[0].box !== 'staging' || M().stagingRead(e.mode, x[0].field) === 'swap')).map(x => {
         const p = x[0];
-        // What the position runs with, in the draft or (a position with no
-        // part yet, not in the draft) as it would. No colour on the box: the
-        // bar says what is missing.
-        const cell = S.model.cells[n];
-        const value = (cell && cell.on ? cell[p.key] : firstValue(S.model, n, p)) || '';
-        const shown = value || (x[1] === 'required' ? (firstChoices(p, n).length ? 'pick one'
-            : p.box === 'partner' ? 'no other position on this line' : 'none in the ' + boxWord(p.box) + ' box') : 'none');
-        // The partner pick's one line: a back's part, and where it went.
-        const note = p.box === 'partner' ? firstBackNote(n) : '';
+        // No colour on the box: the bar says what is missing.
+        const value = firstHolds(n, p);
+        const none = M().pickNone({ mode: e.mode }, p.key) || 'none';
+        // A 1‑Robot Swap's blank beside a set staging is the bar's refusal.
+        const half = p.box === 'staging' && M().stagingPair(e.mode) && !value && (firstHolds(n, FIRST_PICKS[2]) || firstHolds(n, FIRST_PICKS[3]));
+        const shown = value || (half ? 'pick one' : x[1] === 'required' ? (firstChoices(p, n).length ? 'pick one'
+            : p.box === 'partner' ? 'no other position on this line' : 'none in the ' + boxWord(p.box) + ' box') : none);
+        // THE LINE UNDER THE PICK: a back's part and where it went, else what
+        // the pick makes the robots do (pickNote, the Styles table's words),
+        // once for a 1‑Robot Swap's two stagings.
+        const pick = { mode: e.mode, source: firstHolds(n, FIRST_PICKS[1]),
+            staging: firstHolds(n, FIRST_PICKS[2]), parkOld: firstHolds(n, FIRST_PICKS[3]) };
+        pick[p.key] = value;
+        const line = (p.box === 'partner' ? firstBackNote(n) : '') || pickNoteAt(pick, p.key);
+        const note = said.has(line) ? '' : line;
+        said.add(line);
         return '<div class="pd-fsfield"><span class="pd-fsflbl"><i class="setpick-dot" data-role="' + p.role + '"></i>' + esc(p.label || W(p.field)) + '</span>' +
             '<button class="pd-sel" data-act="fs-pick" data-pick="' + p.key + '">' +
             '<span class="t">' + esc(shown) + '</span><i class="car"></i></button></div>' +
@@ -1166,8 +1094,8 @@ function firstPositionHTML(n, rows) {
         '<div class="pd-fsfield"><span class="pd-fsflbl">Consume or produce</span>' + roleSeg + '</div>' +
         '<div class="pd-fsblock"><span class="pd-fsflbl">Swap</span><div class="pd-fsmodes">' + cards + '</div></div>' +
         (picks ? '<div class="pd-fsblock"><span class="pd-fsflbl">Picked for you</span>' + picks + '</div>' : '') +
-        // THE BAR ON ITS OWN LINE, THE BUTTONS ONE ROW UNDER IT: beside the
-        // buttons, "2 to fix" and its sentence had a column a word wide.
+        // The bar has its own line and the buttons a row under it, so the
+        // bar's sentence has the width.
         '<div class="pd-fsfoot"><div id="pd-bar" class="pd-fsbar">' + firstStyleBar() + '</div><div class="pd-fsacts">' +
         '<button class="pd-btn" data-act="fs-out">Not in this style</button>' +
         '<button class="pd-btn" data-act="fs-back">Back</button>' +
@@ -1209,24 +1137,52 @@ function firstSaveWords() {
     return '';
 }
 
-// firstStyleBar is the step's one line: ready, with its orders, or the first
-// thing to fix, in the Styles bar's own words (composer-model bar).
+// firstStyleBar is the step's one line: ready, with its orders and the
+// server's warnings as the Styles bar's note, or the first thing to fix, in
+// the Styles bar's own words (composer-model bar).
+// PIN: TestProcessSetupPagePins (cold-start.js pinFirstStyleNote)
 function firstStyleBar() {
     if (!Object.keys(S.firstStyle.parts).some(n => S.firstStyle.parts[n] && !S.firstStyle.out[n])) {
         return '<span class="pd-dim">Give a position a part to make the style.</span>';
     }
     const b = M().bar(S.model);
     const pv = S.model.preview || {};
-    if (b.tone === 'blocked') return '<i class="pd-cnt warn"><i></i></i><b>' + esc(b.heading) + '</b> <span class="pd-dim">' + esc(b.detail || '') + '</span>';
+    // One box with the dot first in it: the bar is a flex row that centres
+    // its children, so a dot of its own sits halfway down the lines after it.
+    if (b.tone === 'blocked') {
+        return '<span><i class="pd-cnt warn"><i></i></i> <b>' + esc(b.heading) + '</b> <span class="pd-dim">' + esc(b.detail || '') +
+            setupWarnHTML() + '</span></span>';
+    }
     if (!pv.fingerprint) return '<span class="pd-dim">Checking…</span>';
     const n = Object.keys(S.model.cells).filter(k => S.model.cells[k].on).length;
-    return '<i class="pd-cnt ok"><i></i></i>Ready: ' + esc(nOf(n, 'position')) +
-        (typeof pv.orderCount === 'number' ? ', ' + esc(nOf(pv.orderCount, 'order')) : '') + '.';
+    // The server's warnings are the note after the line, as on the Styles
+    // bar, in one box (a flex row would make a column of each); the setup
+    // check's are setupWarnHTML's. Left out: the composer's own (a fresh
+    // draft's shared staging is this step's default), the no-partner warning
+    // and a 1‑Robot Swap's No staging, each said under its pick.
+    // PIN: TestProcessSetupPagePins (cold-start.js pinFirstStyleNote)
+    const partner = FIRST_PICKS.find(p => p.box === 'partner').field;
+    const bare = f => {
+        const c = S.model.cells[f.node] || {};
+        return f.field === 'inbound_staging' && M().stagingPair(c.mode) && !c.staging && !c.parkOld;
+    };
+    const notes = M().findings(S.model).filter(f => f.severity === 'warning' && !f.local && f.field !== partner &&
+        !bare(f) && f.check !== M().SETUP_CHECK).map(f => f.message);
+    return '<span><i class="pd-cnt ok"><i></i></i> Ready: ' + esc(nOf(n, 'position')) +
+        (typeof pv.orderCount === 'number' ? ', ' + esc(nOf(pv.orderCount, 'order')) : '') + '.' +
+        (notes.length ? ' <span class="pd-dim">· note: ' + esc(notes.join('; ')) + '</span>' : '') + setupWarnHTML() + '</span>';
+}
+
+// setupWarnHTML is the setup check's note in the bar's warning style, the
+// amber mark of a state that needs someone (.pd-cnt.warn): each swap waits
+// for a person.
+function setupWarnHTML() {
+    return M().setupNotes(S.model).map(m => ' <span class="pd-cnt warn"><i></i>' + esc(m) + '</span>').join('');
 }
 
 function firstStyleReady() {
     const d = S.firstStyle;
-    return !!S.model && !!(S.model.preview || {}).fingerprint && M().bar(S.model).tone !== 'blocked' &&
+    return !!S.model && !!(S.model.preview || {}).fingerprint && !M().saveRefusals(S.model).length &&
         Object.keys(d.parts).some(n => d.parts[n] && !d.out[n]) && !!String(d.name || '').trim() && !firstToGo().length;
 }
 
@@ -1318,7 +1274,8 @@ async function openFirstAddPart(btn) {
 }
 
 // openFirstPick is one of the open position's picks: its routing box's names,
-// and "none" for a field its swap may go without.
+// and none for a field its swap may go without (NO_PARTNER, NO_STAGING, as on
+// the Styles table). A 1‑Robot Swap's NO_STAGING blanks both, from either.
 function openFirstPick(btn) {
     const pop = $('pd-pop');
     const d = S.firstStyle;
@@ -1327,36 +1284,40 @@ function openFirstPick(btn) {
     if (!pop || !d || !p || !n || !S.model) return;
     const e = firstEff(n);
     const use = firstUse(S.model, e.role, e.mode, p);
-    const rows = (use === 'used' ? [{ value: '-', label: 'none' }] : []).concat(firstChoices(p, n).map(x => ({ value: x, label: x })));
+    const none = M().pickNone({ mode: e.mode }, p.key) || 'none';
+    const rows = (use === 'used' ? [{ value: '-', label: none }] : [])
+        .concat(firstChoices(p, n).map(x => ({ value: x, label: x })));
     openRowPicker(pop, btn, rows, v => {
         d.own[n].picks[p.key] = v === '-' ? '' : v;
+        if (v === '-' && p.box === 'staging' && M().stagingPair(e.mode)) {
+            for (const q of FIRST_PICKS) if (q.box === 'staging') d.own[n].picks[q.key] = '';
+        }
         // Its own pick: a copy pairing wrote is n's own now (firstRows).
         if (p.box === 'partner') { delete d.paired[n]; firstPartnered(n, v === '-' ? '' : v); }
         firstStyleChanged();
     }, {
-        selected: firstValue(S.model, n, p) || '-', placeholder: 'find a name', head: esc(p.label || W(p.field)),
+        // A 1‑Robot Swap's blank beside a set staging is not No staging.
+        selected: firstValue(S.model, n, p) || (p.box === 'staging' && M().stagingPair(e.mode) &&
+            FIRST_PICKS.some(q => q.box === 'staging' && firstValue(S.model, n, q)) ? '' : '-'),
+        placeholder: 'find a name', head: esc(p.label || W(p.field)),
         empty: p.box === 'partner' ? 'No other position on this line to pair with.'
             : 'The ' + boxWord(p.box) + ' box is empty. Add one with Change… on step 1.',
     });
 }
 
 // firstPartnered is what picking v as position n's partner does to the
-// checklist, where v is one of its rows. AN INDEX PRESS'S BACK IS NOT A ROW OF
-// ITS OWN: its bin is the press's (Robot 2 indexes it forward), so v leaves
-// the checklist as "back of n". A SEQUENTIAL PARTNER IS ITS OWN LINE, paired
-// back by pairPartner (firstRows): v starts as n's swap with n as its partner,
-// unless it is done, and the partner n had before is unpaired.
-//
-// A BACK'S PART IS NEVER DROPPED SILENTLY (round 10). A press's back takes no
-// part of its own, so the part v had moves to the next position with none
-// (firstPartFor), and the pick says so in one line (firstBackNote); with no
-// such position it is on none, and the line says that. backPart remembers
-// where it went, so the part comes back with v's row (firstBacksKept).
+// checklist, where v is one of its rows. An index press's back is not a row of
+// its own (its bin is the press's), so v leaves the checklist as "back of n";
+// a Sequential partner is its own line, paired back by pairPartner
+// (firstRows). A back takes no part of its own, so the part v had moves to the
+// next position with none (firstPartFor) and the pick says so
+// (firstBackNote); backPart remembers where it went, so the part comes back
+// with v's row (firstBacksKept).
 function firstPartnered(n, v) {
     const d = S.firstStyle;
     pairPartner(firstRows(), n);
     if (!v || firstStyleRows().indexOf(v) < 0 || firstEff(n).mode !== 'two_robot_press_index') return;
-    // The press's back before this one is released FIRST (round 11), so the
+    // The press's back before this one is released FIRST, so the
     // place its part had moved to is free again for v's part; released after,
     // v's part went to no position with that place standing empty.
     for (const old of Object.keys(d.backOf)) {
@@ -1413,14 +1374,12 @@ function firstRows() {
     };
 }
 
-// setFirstMode is the open position's swap card. A PARTNER KEPT THROUGH THE
-// CHANGE IS PAIRED AS IF PICKED (round 10): the pick stays the position's own
-// across swaps, so a row chosen under Index Swap is paired back on Sequential
-// A/B, and one chosen under Sequential A/B is the press's back on Index Swap.
-// Before, only an explicit pick did either, so a kept partner was left
-// unpaired, or was a row of its own and the press's back at once. A swap that
-// takes no partner unpairs the one n had (round 11, pairPartner); the pick is
-// still kept, and a swap that takes one pairs it again.
+// setFirstMode is the open position's swap card. A partner kept through the
+// change is paired as if picked: the pick stays the position's own across
+// swaps, so a row chosen under Index Swap is paired back on Sequential A/B,
+// and one chosen under Sequential A/B is the press's back on Index Swap. A
+// swap that takes no partner unpairs the one n had; the pick is kept, and a
+// swap that takes one pairs it again.
 function setFirstMode(mode) {
     const d = S.firstStyle;
     const n = d.cur;
@@ -1429,6 +1388,11 @@ function setFirstMode(mode) {
     delete d.paired[n];
     firstPartnered(n, d.own[n].picks.paired || '');
     firstStyleChanged();
+    // NO_STAGING is the default from a one-node source (firstValue), which
+    // Core's node list says: read once, then the draft again. Not a 1‑Robot's.
+    if (M().pickNone({ mode: mode }, 'staging') === M().NO_STAGING && !M().stagingPair(mode) && !S.coreNodes) {
+        void loadCoreNodes().then(() => { if (S.firstStyle === d && S.coreNodes) firstStyleChanged(); });
+    }
 }
 
 // firstPartFor is the position a back's part moves to: the next one to do
@@ -1515,10 +1479,10 @@ function firstNext(from) {
     firstStyleChanged();
 }
 
-// openFirstAddPosition is "+ Add a position": the free nodes (a node held
-// by another process, in this process's routing set or a group is not
-// offered). The pick goes on the line and its screen through Settings'
-// positions write, and opens as the position after the last one.
+// openFirstAddPosition is "+ Add a position": the nodes not on this line, a
+// group left out; one held by another process or in this process's routing
+// set is greyed with why. The pick goes on the line and its screen through
+// Settings' positions write, and opens as the position after the last one.
 function openFirstAddPosition(btn) {
     const pop = $('pd-pop');
     if (!pop || !S.firstStyle) return;
@@ -1622,8 +1586,7 @@ function openFirstTable() {
 }
 
 // openSettingsAt opens Settings scrolled to the section whose heading starts
-// with `heading` — the words of the brief's sections, which Settings' own
-// headings carry.
+// with `heading`.
 async function openSettingsAt(heading) {
     S.tab = 'settings';
     // What the last write saved is said on Settings' own notice line.
@@ -1634,7 +1597,7 @@ async function openSettingsAt(heading) {
     if (h && h.scrollIntoView) h.scrollIntoView({ block: 'start' });
 }
 
-// ── D1 · Flows ───────────────────────────────────────────────────────────────
+// ── Flows ────────────────────────────────────────────────────────────────────
 async function openProcess(id) {
     try {
         await loadStack();
@@ -1658,13 +1621,9 @@ async function openProcess(id) {
     // The part set is this process's too, and the popover writes it through.
     S.partSet = null;
     S.partPop = null;
-    // AND SO DOES THE SETTINGS DRAFT. openSettings is `S.settings ||
-    // settingsDraft()`, so a draft left behind was shown against the process
-    // just opened — its name, description, PLC, tag, counter and group, with
-    // the bar already claiming "Unsaved changes" on a process nobody had
-    // touched. Saving that renamed THIS process to the last one and took its
-    // counter config and group with it, because the PUT writes every field it
-    // decodes. Found by the audit; the door the tab click uses never reset it.
+    // And so does the Settings draft: openSettings opens `S.settings ||
+    // settingsDraft()`, and a draft left behind would show, and save, the last
+    // process's fields over this one (the PUT writes every field it decodes).
     S.settings = null;
     S.settingsError = '';
     S.nameTaken = '';
@@ -1677,10 +1636,8 @@ async function openProcess(id) {
         return;
     }
     takeComposer(res.body);
-    // S.stationNodes covers only the process the PAGE was loaded for, and this
-    // is a single-page app — so every process reached by a click had an empty
-    // map, and D4 drew "nothing claimed" against every HMI that had claims.
-    // Read them for the process being opened.
+    // The page data's station-node map is the loaded process's alone: read the
+    // map for the process being opened.
     await refreshProcessStationNodes();
     const p = process();
     const h = hashOpts();
@@ -1702,18 +1659,15 @@ async function openProcess(id) {
             CSS.escape(h.part) + '"]');
         if (chip) await openPartPop(chip, h.part);
     }
-    // A PROCESS THAT CANNOT RUN YET OPENS ON SETUP, unless the link names
-    // another tab or a style.
+    // A process that needs Setup opens on it, unless the link names another
+    // tab or a style.
     if (h.tab === 'setup' || (!h.tab && !h.style && !h.newstyle && needsSetup())) { S.tab = 'setup'; drawSetup(); }
     else if (h.tab === 'screens') await openSettingsAt(coreBoards(p) ? 'Screens' : 'Positions and routing');
     else if (h.tab === 'presets' || h.tab === 'recipes') {
         await openPresets();
-        // #tab=presets;preset=<id> opens the recipes (beside HMI setup on
-        // Settings) with that row's member list
-        // expanded, and `;apply=<id>` with its apply modal open on the first
-        // part that would change. Same convention as `;adv=` above and for the
-        // same reason: the shots harness cannot drive a mouse, and a state only
-        // a mouse can reach is a state no shot checks.
+        // ;preset=<id> expands that recipe's member list, ;apply=<id> opens its
+        // apply modal and ;tick=<style> ticks a row: one-shots for the shots
+        // harness, which cannot drive a mouse.
         if (h.preset) {
             S.presets.expanded = Number(h.preset);
             drawPresets();
@@ -1722,10 +1676,9 @@ async function openProcess(id) {
             openPresetApply(Number(h.apply));
             if (h.tick) await tickApplyRow(Number(h.tick));
         }
-        // ;recipe=<id> opens that recipe as a draft, the rail row's click;
-        // ;groups=1 then presses Set up groups, ;focus=<group> hovers a group,
-        // ;row=<node> clicks a spot's row (recipe groups) — every state of
-        // the engineer's editor a shot of the mock's tab 1 has to reach.
+        // ;recipe=<id> opens that recipe as a draft (the rail row's click);
+        // ;groups=1 then presses Set up groups, ;focus=<group> hovers a group
+        // and ;row=<node> clicks a spot's row.
         if (h.recipe) openRecipeAt(h);
     }
     else if (h.tab === 'settings') {
@@ -1765,10 +1718,9 @@ async function openProcessAt(id, tab) {
     syncHash();
 }
 
-// #style=<id>;tab=settings opens a particular flow or another tab on load. It
-// is how the shots harness photographs a state without driving a mouse, the
-// same convention U8's composer states use, and it deep-links a review comment
-// to the exact place being argued about.
+// hashOpts reads the address's one-shots (#style=<id>;tab=settings opens a
+// flow or another tab on load): how the shots harness reaches a state without
+// driving a mouse, and a link lands on the exact place being argued about.
 function hashOpts() {
     const out = {};
     for (const part of String(window.location.hash || '').replace(/^#/, '').split(';')) {
@@ -1778,25 +1730,21 @@ function hashOpts() {
     return out;
 }
 
-// AND THE URL FOLLOWS THE STATE, not the other way round. hashOpts reads once
-// at boot; every navigation then restates where it landed, in the same
-// vocabulary the templates mint (?process=) and this page reads (#style=,
-// #tab=) — so a reload, a bookmark made after three clicks, or a link pasted
-// out of the address bar lands on the same state. replaceState mints no
-// history entries, so back and forward stay the browser's, not this page's.
-// The boot-only one-shots (#part=, ;preset=, ;apply=, ;tick=,
-// ;recipe= with ;groups= ;focus= ;row=, #newstyle= with ;sel=, and the
-// list's #add=1) are
-// consumed once and never re-minted: they exist so the shots harness can
-// reach a state without driving a mouse, and re-writing them would pin every
-// later click to a deep link nobody asked for.
+// syncHash makes the address follow the state: hashOpts reads once at boot,
+// and every navigation restates where it landed (?process=, #style=, #tab=),
+// so a reload, a bookmark or a pasted link lands on the same state.
+// replaceState mints no history entries, so back and forward stay the
+// browser's. The boot one-shots (#part=, ;preset=, ;apply=, ;tick=, ;recipe=
+// with ;groups= ;focus= ;row=, #newstyle= with ;sel=, the list's #add=1) are
+// not written back: they would pin every later click to a deep link nobody
+// asked for.
 function syncHash() {
     if (!window.history || !window.history.replaceState) return;
     if (!S.processID) {
         // The list owns no state: the bare path, so a reload stays a list.
         // (An empty URL would be a no-op and leave the last process's deep
-        // link in the bar.) pathname is the page's own and always present in
-        // a browser; the fallback only spares the stub.
+        // link in the bar.) pathname is the page's own and present in a
+        // browser; the fallback spares the stub.
         window.history.replaceState({}, '', window.location.pathname || '/processes');
         return;
     }
@@ -1809,18 +1757,12 @@ function syncHash() {
     window.history.replaceState({}, '', url);
 }
 
-// A NIL GO SLICE MARSHALS TO null, NOT []. ComposerData.Styles has no
-// omitempty, so a process with no parts — which is exactly the state an Add
-// process lands in — answers `"styles": null`, and `S.composer.styles[0]` on
-// that is the page throwing on the first screen after a create. Half the reads
-// on this page already wrote `|| []` by hand; the other half indexed straight
-// in, and which half a field fell into was down to who wrote it.
-//
-// So the read is normalised ONCE, here, and the page may then index. The two
-// nested lists inside Cell get the same treatment for the same reason.
-//
-// THE MAP IS KEPT WHEN THE READ SAYS IT IS THE ONE HELD (map_same): the read
-// quoted its revision (composerURL), and the server left it off.
+// takeComposer keeps the composer read, normalised once so the page may
+// index it: a nil Go slice marshals to null and ComposerData.Styles has no
+// omitempty, so a process with no parts (where Add process lands) answers
+// "styles": null; the lists inside Cell get the same. The map is kept when
+// the read says it is the one held (map_same): the read quoted its revision
+// (composerURL), and the server left it off.
 function takeComposer(data) {
     if (data && data.map_same && S.heldMap) data.map = S.heldMap;
     S.heldMap = (data && data.map) || null;
@@ -1844,13 +1786,9 @@ function composerURL(id) {
 }
 
 // composerStyle is one style of the open process, with the two derivable
-// summaries filled in.
-//
-// THE DESKTOP NEVER HAS THEM FROM THE SERVER. `parts` and `claim_nodes` ride
-// the picker scope, which is the station VIEW's block — this page reads the
-// composer block alone, which carries the cells instead. styleFacts is the one
-// derivation both surfaces use; without it `applyBlocker` reads every style as
-// "no parts placed" and the Flows model opens with an empty part list.
+// summaries filled in (styleFacts): `parts` and `claim_nodes` ride the station
+// view's picker scope, and this page reads the composer block alone, which
+// carries the cells instead.
 function composerStyle(id) {
     const st = S.composer.styles.find(s => s.id === id) || null;
     return st ? Object.assign({}, st, M().styleFacts(st)) : null;
@@ -1864,10 +1802,9 @@ function routeOver(map) {
     return map ? (from, to) => sceneRoute(map, from, to) : null;
 }
 
-// ONE INIT, EVERY STYLE THIS PAGE OPENS. D1 edits one style and the Presets
-// tab's apply modal previews many, and a second init would be a second answer
-// to "what is this style's flow" — which is the thing the shared model exists
-// to prevent.
+// initModel is the one composer-model init for every style this page opens:
+// the Styles tab edits one and the apply modal previews many, and a second
+// init would be a second answer to what a style's flow is.
 function initModel(st, opts) {
     const cell = S.composer.cell;
     return M().init({
@@ -1876,9 +1813,8 @@ function initModel(st, opts) {
         shape: !!(opts && opts.shape),
         styleId: st.id,
         styleName: st.name,
-        // station_id is what keeps a row's move and pair inside its own
-        // screen (positionChoices; B4: dropping it offered an unloader's
-        // window to every press row).
+        // station_id keeps a row's move and pair inside its own screen
+        // (positionChoices).
         positions: (cell.positions || []).map(p => ({
             core_node_name: p.core_node_name, kind: p.kind, sequence: p.sequence, station_id: p.station_id || 0,
         })),
@@ -1888,8 +1824,8 @@ function initModel(st, opts) {
         // drawing a heading over nothing.
         routingOff: S.composer.routing_off || {},
         // The key-route walk's route model: shared/scene-net.js over this
-        // process's ComposerMap as this style opens (lead decision D9). No
-        // map, no model, and the picker says why (pickerEmptyWord).
+        // process's ComposerMap as this style opens. No map, no model, and the
+        // picker says why (pickerEmptyWord).
         route: routeOver(S.composer.map),
         claims: st.claims || [],
         parts: (st.parts || []).map(p => p.payload_code || p),
@@ -1901,7 +1837,10 @@ function initModel(st, opts) {
         lastRun: st.last_run || null,
         flowspec: window.FLOWSPEC || null,
         groups: cell.groups || {},
-        processClaims: S.composer.styles.reduce((all, x) => all.concat(x.claims || []), []),
+        // Every style of the process with its claims: the role sources read
+        // their claims, and a marked position's Tool change row the styles a
+        // tool change may bring in (markedHolds).
+        processStyles: S.composer.styles.map(x => ({ id: x.id, name: x.name, claims: x.claims || [] })),
         // What Set for this style reads. Read-only in the model: the draft's
         // own copy appears on a cell only once a setting is edited.
         advanced: st.advanced || {},
@@ -1909,17 +1848,15 @@ function initModel(st, opts) {
 }
 
 function selectStyle(id) {
-    // Opening a style leaves any shape draft: the draft is never saved by
-    // navigating, only by naming it.
+    // Opening a style leaves any shape draft unsaved: a draft is saved by
+    // naming it.
     S.shapeDraft = null;
     S.setAdds = {};
     const st = composerStyle(id);
     if (!st) {
-        // NO SUCH STYLE, so no draft — and the last process's draft has to go
-        // with it. openProcess clears the graph and the routing set for the
-        // same reason; leaving the model behind drew one press's positions
-        // under another press's name, which only became reachable once a
-        // process could be created with no parts at all.
+        // No such style, so no draft, and the last process's draft goes with
+        // it (as openProcess clears the routing set): a model left behind
+        // draws one press's positions under another's name.
         S.styleID = 0;
         S.model = null;
         S.baseline = '';
@@ -1955,16 +1892,10 @@ function drawFlows() {
     drawAdvSheet();
 }
 
-// reportDesktopFit publishes D1's geometry for the shots harness, the way U8's
-// reportPanelFit publishes the position panel's (composer-render.js).
-//
-// WHY MEASURED AND NOT ASSERTED IN CSS. Both of the things this round fixed
-// were invisible to every test and plausible in a screenshot: a table whose
-// last three columns are off the right edge still renders, and a bottom bar
-// below the fold still exists in the DOM. Only the rendered geometry says
-// which one you are looking at, and only a browser can produce it.
-//
-// Published on the body, read by composer_shots_test.go's checkDesktopFits.
+// reportDesktopFit publishes the Styles tab's geometry on the body for the
+// shots harness (composer_shots_test.go's checkDesktopFits). Measured, not
+// asserted in CSS: a table whose last columns are off the right edge and a
+// bar below the fold both render, and only a browser's geometry says which.
 function reportDesktopFit() {
     const tbl = root().querySelector('#pd-postbl table');
     const box = $('pd-postbl');
@@ -1988,7 +1919,7 @@ function reportDesktopFit() {
     const inColumn = y => Math.round(y - cb.top + col.scrollTop);
     const fit = {
         viewport: [Math.round(document.documentElement.clientWidth), Math.round(document.documentElement.clientHeight)],
-        // T1: the table fits its box. Equal, not "close": one pixel of overflow
+        // The table fits its box. Equal, not "close": one pixel of overflow
         // is a column an engineer cannot see.
         tableScrollW: Math.round(tbl.scrollWidth),
         tableClientW: Math.round(box.clientWidth),
@@ -2007,15 +1938,13 @@ function reportDesktopFit() {
         colClientH: Math.round(col.clientHeight),
         scrollerScrollH: Math.round(box.scrollHeight),
         scrollerClientH: Math.round(box.clientHeight),
-        // THE PICTURE IS DRAWN 1:1, and this is how that is checked now.
-        //
-        // The property is a RELATION, not a constant: the viewBox equals the
-        // svg's rendered size, whatever the picture's own height made it — a
-        // picture laid out at one size and fitted by preserveAspectRatio into
-        // another is the bug, and it scales cards and type together.
+        // The picture is drawn 1:1: the viewBox equals the svg's rendered
+        // size, whatever its height made it; a picture laid out at one size
+        // and fitted into another scales cards and type together.
         picW: Math.round(svgRect.width),
         picH: Math.round(svgRect.height),
-        // AND IT IS NEVER CLIPPED: the frame is at least the svg's height.
+        // The frame is at least the svg's height: the picture is not clipped.
+        // PIN: TestDesktopPictureIsNeverClipped
         picFrameH: Math.round(pic.clientHeight),
         viewBox: (svgEl || { getAttribute: () => '' }).getAttribute('viewBox') || '',
         hasAdd: !!add,
@@ -2026,10 +1955,9 @@ function reportDesktopFit() {
         fit.addTop = Math.round(ab.top);
         fit.addBottom = Math.round(ab.bottom);
     }
-    // HOW MANY POSITION ROWS ARE ON SCREEN AS THE PAGE OPENS, measured rather
-    // than divided by an assumed row height: rows wholly between the headings
-    // and the bar. `.pd-postbl td` says 32 px and a rendered row is taller —
-    // the chips inside it are 26-28 and carry their own padding.
+    // How many position rows are on screen as the page opens: the rows wholly
+    // between the headings and the bar, measured rather than divided by a row
+    // height, since a rendered row is taller than its cell's CSS height.
     const head = root().querySelector('#pd-poshead thead');
     const rows = root().querySelectorAll('#pd-postbl tbody tr[data-row]');
     if (head && rows.length) {
@@ -2066,7 +1994,7 @@ function styleRow(st, isRunning) {
 // engineer builds a recipe here — open one to change it, or + New recipe —
 // and the styles under it are what the floor changes over to.
 //
-// A RECIPE IS OPTIONAL (owner ruling 5), so Recipes and + New recipe are not
+// A RECIPE IS OPTIONAL, so Recipes and + New recipe are not
 // drawn until the process has one: the first is made beside HMI setup
 // (hmiRecipes), or from a saved style's Save as recipe….
 function rail() {
@@ -2109,12 +2037,9 @@ function recipeRow(r) {
 
 // openRecipe puts a saved recipe in the positions table as a draft. Saving it
 // under the same name makes its next version; the styles minted from the old
-// one keep it as their provenance.
-//
-// A RECIPE THAT HAS GROUPS OPENS WITH ITS CARDS, as the desktop read carries
-// them — a group's settings included, so a re-save keeps them (SYNTH-round2 row
-// 4). One that has none opens without, and stays v0's until an engineer
-// presses Set up groups (row 5: never generated).
+// one keep it as their provenance. A recipe with groups opens with its cards
+// as the read carries them, a group's settings included, so a re-save keeps
+// them; one with none opens without until an engineer presses Set up groups.
 function openRecipe(id) {
     const r = (S.composer.presets || []).find(x => String(x.id) === String(id));
     if (!r) return;
@@ -2124,16 +2049,13 @@ function openRecipe(id) {
     });
 }
 
-// + New recipe opens an empty recipe draft at once (owner, 2026-10-26: start
-// with a fresh recipe and let them build from there). Its mode is picked at
-// its first row, by the chooser an empty style uses (addFreePosition); each
-// row takes what any added row takes, the routing set's defaults included.
-// Nothing is stored until it is named.
-//
-// THE COMPOSER IS READ AGAIN FIRST. A row's defaults, and the sentence beside
-// a field the routing set cannot fill (routing_gaps), come from it, and the
-// page holds the one it opened with: a destination added in Settings since
-// would not reach the row. One composer read per click.
+// openNewRecipe is + New recipe: an empty recipe draft at once. Its mode is
+// picked at its first row by the chooser an empty style uses
+// (addFreePosition), and each row takes what any added row takes, the routing
+// set's defaults included; nothing is stored until it is named. The composer
+// is read again first: a row's defaults and the sentence beside a field the
+// routing set cannot fill (routing_gaps) come from it, and a destination added
+// in Settings since the page's read would not reach the row.
 async function openNewRecipe() {
     // A failed read opens the draft on the routing set the page holds.
     const res = await send('GET', composerURL(S.processID));
@@ -2149,7 +2071,7 @@ async function openNewRecipe() {
 async function refreshRail() {
     if (!S.processID || S.tab !== 'flows' || document.hidden) return;
     // The lists only: the full read carries the press picture and the whole
-    // plant map, which this poll never draws.
+    // plant map, which this poll does not draw.
     const res = await send('GET', '/api/processes/' + S.processID + '/composer/lists', undefined, NO_NOTICE);
     const data = res.ok ? res.body : null;
     if (!data || S.tab !== 'flows') return;
@@ -2187,12 +2109,10 @@ function bindRailSearch() {
 // adapter the station uses, from the same place, over the folded cell.
 function cellFromModel() { return M().pictureCells(S.model, foldedCell(draftCell(), S.model)); }
 
-// foldedCell is the cell the picture draws. FREE POSITIONS FOLD (owner,
-// 2026-11-14, as the Stop 1 render drew it): the positions the style uses
-// and the ones its rows name (partners, staging), and the rest behind "N more
-// positions on this process are free · show them" (freeLine). On a 23-position
-// press running one position that was 21 empty boxes. A flow that uses
-// nothing yet draws them all: there is nothing to fold to.
+// foldedCell is the cell the picture draws. Free positions fold: the picture
+// draws the positions the style uses and the ones its rows name (partners,
+// staging: usedPositions), and the rest wait behind freeLine's "show them". A
+// flow that uses nothing yet draws them all.
 function foldedCell(base, model) {
     if (S.showFree || !model) return base;
     const used = usedPositions(model);
@@ -2213,7 +2133,7 @@ function freeLine() {
 }
 
 // draftCell is the cell a draft is drawn over: the process's whole cell, or —
-// in a recipe draft — the recipe's own station's (SYNTH round 2 row 23).
+// in a recipe draft — the recipe's own station's.
 //
 // A RECIPE IS ONE STATION'S. The composer read's cell is process-wide, so a
 // press whose process also holds an unloader station carries that station's
@@ -2241,22 +2161,13 @@ function stationCellOf(heads) {
     });
 }
 
-// pictureOpts is how this page asks for the picture: by relation when the
-// process has a recipe — the floor sets this cell up, so the engineer sees the
-// picture the floor sees — or the page is drawing one (a recipe is a
-// changeover's by definition), and otherwise as the scope gate decides.
-//
-// A DRAFT WITH GROUPS HOLDS ITS GRID BY THEIR PAIRS (the lead's D11): an
-// on-deck spot is laid out by every spot its groups let it feed, not by the
-// ★ cell alone, and the pairs come from the groups, never from the focus, so
-// hovering never re-flows the grid. At Press 6 PLN_005 feeds PLN_006 and
-// PLN_010, which stand in two rows, so it takes the middle one, as the mock
-// draws it. With no groups the picture's own claims decide, as before.
-// deskSentences is the picture's card words on the desktop (F27, R3): a pair's
-// card says its field's name over "for <row>", as the staging cards and the
-// table's heading do, where the model's words, the HMI's, say "on deck for"
-// on a press index and "paired with" on a sequential.
-function deskSentences(sentences) {
+// deskSentences is the picture's card words on the desktop: a pair's card
+// says its field's name over "for <row>", as the staging cards and the
+// table's heading do, where the model's (the HMI's) say "on deck for" on a
+// press index and "paired with" on a sequential. A NO_STAGING row's card says
+// "waits at" in the model's own words (CARDLINE).
+function deskSentences(model, relation) {
+    const sentences = sentencesFromModel(model, relation);
     if (!sentences || !sentences.cardLines) return sentences;
     const word = M().fieldLabel(S.model || { flowspec: window.FLOWSPEC || null }, 'paired_core_node');
     for (const n of Object.keys(sentences.cardLines)) {
@@ -2267,6 +2178,13 @@ function deskSentences(sentences) {
     return sentences;
 }
 
+// pictureOpts is how this page asks for the picture: by relation when the
+// process has a recipe (the floor sets this cell up, so the engineer sees the
+// picture the floor sees) or the page is drawing one, else as the scope gate
+// decides. A draft with groups holds its grid by their pairs (groupPairs): an
+// on-deck spot is laid out by every spot its groups let it feed, not by the ★
+// cell alone, and the pairs come from the groups, not the focus, so hovering
+// does not re-flow the grid.
 function pictureOpts() {
     const o = (((S.composer && S.composer.presets) || []).length || S.shapeDraft) ? { relation: true } : {};
     const pairs = groupPairs();
@@ -2277,28 +2195,21 @@ function pictureOpts() {
 // PICTURE_H is the height of a frame the picture reported nothing for — an
 // empty cell, whose one line of text sits inside it.
 const PICTURE_H = 430;
-const PICTURE_W_FALLBACK = 1084;   // the main column at the spec's 1440, for a frame not laid out yet
+const PICTURE_W_FALLBACK = 1084;   // the main column at a 1440 px window, for a frame not laid out yet
 
 // pass is the re-measure guard — see the note at the foot of this function.
 function drawPicture(pass) {
     const svg = $('pd-svg');
     if (!svg || !S.model) return;
-    // THE PICTURE IS DRAWN INTO THE FRAME'S WIDTH AT ITS OWN SIZE. The
-    // renderer lays out in absolute pixels — the module picture wraps at the
-    // width it is given, the relation picture centres in it — so the width
-    // asked for is the frame's (.pd-pic, the svg's parent — the svg's own
-    // width is whatever the last draw set). The size is not the frame's to
-    // choose: the picture reports it through opts.height and opts.width (wider
-    // than the frame when a relation grid is), and the svg is set to exactly
-    // that size with a viewBox to match, so a card is CARD_W wide on screen
-    // and nothing is ever scaled to fit. The frame takes that height whole
-    // (.pd-pic does not shrink) and scrolls a wider picture sideways; when it
-    // and the table come to more than the window, the main column scrolls.
+    // The picture is drawn into the frame's width (.pd-pic, the svg's parent)
+    // at its own size: the renderer lays out in pixels and reports its size
+    // through opts.height and opts.width, and the svg takes exactly that, with
+    // a viewBox to match, so nothing is scaled to fit. The frame takes the
+    // height whole and scrolls a wider picture sideways.
     const frameEl = svg.parentNode;
     const w = Math.round((frameEl && frameEl.clientWidth) || PICTURE_W_FALLBACK);
-    const fs = M().findings(S.model);
-    const byNode = {};
-    for (const f of fs) if (f.node && !byNode[f.node]) byNode[f.node] = f.short;
+    // A card marks its errors only (cardFindings): a warning is the bar's note.
+    const byNode = M().cardFindings(S.model);
     const p = process();
     // A DRAFT WITH GROUPS DRAWS THE GROUPS (groupPicture): every spot they
     // list as a card the floor could run, faded, tagged and given its
@@ -2308,39 +2219,17 @@ function drawPicture(pass) {
     const o = Object.assign({
         selected: S.selected, findings: byNode, editable: true, frame: { w: w },
     }, pictureOpts(), gp ? gp.opts : {});
-    o.sentences = gp ? gp.sentences : deskSentences(sentencesFromModel(S.model, !!relationPlacement(cell, o)));
+    o.sentences = gp ? gp.sentences : deskSentences(S.model, !!relationPlacement(cell, o));
     const markup = renderFlowPicture({ cell: cell, station: { name: p ? p.name : '' } }, o);
     const h = Math.round(o.height || PICTURE_H);
-    // A RELATION GRID WIDER THAN THE COLUMN IS DRAWN WIDER, never shrunk: the
+    // A relation grid wider than the column is drawn wider, not shrunk: the
     // svg takes the picture's own width and .pd-pic scrolls it sideways.
     const pw = Math.round(o.width || w);
 
-    // AN UNCHANGED PICTURE IS NOT REDRAWN, and that is what stops the pulse.
-    //
-    // Selecting a style draws the picture, and 400 ms later the preview lands
-    // and draws it AGAIN — `applyPreview` only sets model.preview, so the
-    // cells, the geometry and almost always the findings are identical and the
-    // second render produces the same bytes. Assigning them anyway replaces
-    // every node in the SVG, which the browser repaints: on the floor that
-    // reads as the picture flashing and re-fitting on every click, twice per
-    // style. The same happens on every resize event.
-    //
-    // So the render is idempotent at the DOM: build the markup, compare, and
-    // only write when it actually differs. A preview that DOES bring a finding
-    // still redraws — once, because it changed something.
-    // THE CACHE BELONGS TO THE ELEMENT, NOT TO THE PAGE, and holding it on S
-    // was a blank picture waiting to happen — which is what it did.
-    //
-    // drawFlows rebuilds the whole tab, so the #pd-svg that drawPicture writes
-    // into is a BRAND NEW, EMPTY element. Selecting a card the page already has
-    // selected redraws the tab and produces the same markup as last time, so a
-    // cache kept on S said "unchanged, skip" and left the new element empty:
-    // click a position once and it outlines, click it again and the picture
-    // vanishes. Reported from the floor as "clicked again, whole screen blank".
-    //
-    // Hung off the node, a fresh element simply has no cache and is always
-    // written; only a redraw of the SAME element with the same bytes is
-    // skipped, which is the case this is for.
+    // An unchanged picture is not redrawn: the preview and every resize draw
+    // the same bytes again, and replacing the SVG's nodes repaints it, which
+    // reads as a flash. The cache hangs off the element (pdMarkup), not S:
+    // drawFlows makes a new, empty #pd-svg, which has none and is written.
     const viewBox = '0 0 ' + pw + ' ' + h;
     if (svg.getAttribute('viewBox') !== viewBox) {
         svg.setAttribute('viewBox', viewBox);
@@ -2352,17 +2241,11 @@ function drawPicture(pass) {
         svg.pdMarkup = markup;
     }
 
-    // THE WIDTH IS CHECKED ONCE MORE, ON THE NEXT FRAME. Setting the svg's
-    // height can change the frame's width: the flow column scrolls
-    // (.pd-main is overflow-y: auto), and a picture that makes it overflow
-    // brings in its scrollbar, which narrows every frame inside it where the
-    // browser does not honour the column's reserved gutter. The draw above was laid out at the width from before that, so the
-    // picture would sit a scrollbar's width wider than its frame.
-    //
-    // requestAnimationFrame runs AFTER layout and BEFORE paint, so the
-    // corrected layout lands in the very frame the engineer first sees: no
-    // snap. `pass` bounds it to one correction — the width cannot move again
-    // once the scrollbar is in.
+    // The width is checked once more on the next frame: setting the svg's
+    // height can bring in .pd-main's scrollbar, narrowing the frame the draw
+    // was laid out for. requestAnimationFrame runs after layout and before
+    // paint, so the correction lands in the first frame seen; `pass` bounds it
+    // to one, since the width cannot move again once the scrollbar is in.
     if (!pass) {
         requestAnimationFrame(() => {
             // The tab may have been redrawn out from under this frame, and
@@ -2376,16 +2259,9 @@ function drawPicture(pass) {
     markRecipeState();
 }
 
-// A PROCESS WITH NO PART IS THE STATE A CREATE LANDS IN, and until U10 there
-// was no way to reach it, so nothing drew it: selectStyle(0) fell through to
-// drawFlows and positionsTable read S.model.positions off a null model. The
-// page threw on the first screen an engineer saw after making a press.
-//
-// The empty state says the one thing that is true — a press runs parts, and
-// this one has none yet — and points at the button that adds one, which is
-// already in the rail beside it.
-// STYLE FIRST (F2, owner ruling 5): a recipe is optional, so the empty state
-// asks for the first style and draws nothing about recipes.
+// noStyleYet is the Styles tab with no style, the state a create lands in: it
+// asks for the first style (a recipe is optional, so it says nothing of
+// recipes) and points at + New style.
 function noStyleYet() {
     return '<div class="pd-main"><div class="pd-head"><div class="t"><h1>No style yet</h1>' +
         '<div class="sub">name the first style, then draw its flow</div></div>' +
@@ -2398,13 +2274,10 @@ function main() {
     const st = composerStyle(S.styleID) || { name: '', claim_count: 0 };
     const p = process();
     const isRunning = !!(p && p.active_style_id === S.styleID);
-    // THE SUBTITLE IS THE DRAFT'S. It was read off the saved style, so a mode
-    // changed in the table below left the head naming the old one until the
-    // flow was saved: two answers to "what is this flow" on one screen. Only
-    // `last run` is the style's, because a draft has never run. The running
-    // style with no changeover on record says nothing of its runs: "never run
-    // here" beside its running pill was two answers again (SPR Press 6, whose
-    // style was set running without a changeover).
+    // The subtitle is the draft's (its modes and positions), so a mode changed
+    // in the table shows at once; only `last run` is the style's. The running
+    // style with no changeover on record says nothing of its runs, rather
+    // than "never run here" beside its running tag.
     const cells = M().toCells(S.model);
     const modes = [...new Set(cells.map(c => c.swap_mode))].map(m => M().modeLabels()[m] || m).join(' + ');
     const sub = [
@@ -2413,43 +2286,24 @@ function main() {
         st.last_run ? 'last run ' + st.last_run : isRunning ? '' : 'never run here',
     ].filter(Boolean).join(' · ');
     return '<div class="pd-main">' +
-        // THE ACTIONS SIT ON THE TITLE ROW, right-aligned beside the sub line,
-        // the way the reference draws them. They were on a row of their own
-        // because the head was one wrapping flex line and the title, the sub,
-        // the running note and three buttons do not fit on one at 1440 — so
-        // the title and its sub line are their own block now, and the actions
-        // are the second item on a row that does not wrap.
+        // The actions sit on the title row, right-aligned beside the sub line:
+        // the title and sub are their own block and the row does not wrap.
         '<div class="pd-head"><div class="t"><h1>' + esc(st.name) + '</h1>' +
         '<div class="sub">' + esc(sub) +
-        // RUNNING IS A STATE, NOT A SENTENCE (owner ruling F4, 2026-09-12). The
-        // sub line carried `· running — a saved change applies at the next
-        // changeover` and the header is not wide enough for it: on the running
-        // part it ellipsised to `…applies at the next cha…`, which is a
-        // sentence that stops before the half that matters. The BAR says it
-        // whole and always has. So the header carries the rail's own green
-        // `running` tag, which is the thing an engineer is scanning for, and
-        // the sentence lives in one place.
+        // Running is the rail's green tag here, not a sentence: the bar says
+        // what a saved change on the running style does (composer-model bar).
         (isRunning ? '<span class="pd-tag run">running</span>' : '') +
         '</div></div>' +
         '<div class="act">' +
         '<button class="pd-btn quiet" data-act="discard">Discard changes</button>' +
-        // SAVE AS PRESET IS MADE FROM THE SAVED FLOW, so it is disabled while
-        // the draft is dirty: a preset named from an unsaved draft would be a
-        // shape the station does not run, under a name that claims it does.
-        // drawBar() enables it on the same measurement that disables Save style.
+        // Save as recipe is made from the saved flow, so it is off while the
+        // draft is dirty: a recipe named from an unsaved draft would be a shape
+        // the station does not run. drawBar turns it on with the measurement
+        // that turns Save style off.
         '<button class="pd-btn" data-act="save-preset" disabled>Save as recipe…</button>' +
-        // USE A PRESET, ON THE SCREEN THAT EDITS A FLOW (owner: "is presets
-        // pickable on both"). The HMI's strip has offered the cell's named
-        // shapes since U10 and the desktop had them only on the Presets tab,
-        // behind a row's ⋯ menu, as "Apply to parts…" — which is the same act
-        // approached from the other end (pick a shape, then tick the parts).
-        // An engineer with one style open wanted the near end.
-        //
-        // A THIRD CALLER, NOT A THIRD IMPLEMENTATION. It applies through the
-        // model's own applyPreset and shows the model's own shapeDiff — the
-        // same reducer the HMI dispatches and the same diff the apply modal
-        // draws. A second reducer would be a second answer to "what does this
-        // shape do to this flow".
+        // Use a recipe applies a recipe to this one open style, through the
+        // model's own applyPreset with its shapeDiff shown: the reducer the HMI
+        // dispatches and the diff the apply modal draws, not a second answer.
         ((S.composer.presets || []).length ? '<button class="pd-btn" data-act="use-preset">Use a recipe ▾</button>' : '') +
         '<button class="pd-btn primary" data-act="save" disabled>Save style</button></div></div>' +
         (S.notice ? '<div class="pd-notice">' + esc(S.notice) + '</div>' : '') +
@@ -2482,39 +2336,26 @@ function shapeDraftMain() {
         '<div class="pd-bar" id="pd-bar"></div><div class="pd-pop" id="pd-pop" hidden></div></div>';
 }
 
-// ── recipe groups: the engineer's editor (SYNTH-round2 rows 2-4, 9, 10, 18) ──
-//
-// AN ENGINEER SETS GROUPS ON A RECIPE: Left Hand and Right Hand on a two-off,
-// the press spots each part may run on, the on-deck spots allowed for each,
-// and what is set for each group; the floor's Spots step then offers that and
-// nothing else (owner, 2026-10-22). The editor is this draft, not a screen of
-// its own: the positions table above stays the ★ cells' editor and the plain
-// path's (O-11), and the cards under it are the groups.
-//
-// TWO COPIES THE SAVE KEEPS ONE (row 2). A group is of its slot's ★ cell and
-// its first spot is that cell's head, with the cell's own attached nodes in
-// its lists; the server refuses every way the two could disagree, by name,
-// and this page shows the refusal as the server words it. syncGroups keeps
-// the cards on the cells as the table changes them, so most of those
-// refusals cannot be reached from here.
-//
-// A GROUP'S ROUTING IS ITS ★ CELL'S (row 3): the card's Inbound source and Outbound destination
-// are that cell's own pickers, so a card and its table row cannot disagree.
-//
-// NOTHING IS GENERATED (row 5): a recipe without groups has none until an
-// engineer presses Set up groups, and none are stored until Save recipe.
+// ── recipe groups: the engineer's editor ──
+// An engineer sets groups on a recipe (Left Hand and Right Hand on a two-off):
+// the spots each part may run on, the on-deck spots allowed for each, and what
+// is set for each; the floor's Spots step offers that and nothing else. The
+// positions table stays the ★ cells' editor and the cards under it are the
+// groups. A group is of its slot's ★ cell (its first spot is the cell's head,
+// its routing the cell's pickers); the server refuses every way the two could
+// disagree, and syncGroups keeps the cards on the cells. A recipe has no
+// groups until Set up groups, and none are stored until Save recipe.
 
-// The four lists a group spot carries, by the claim's own field names (owner
-// ruling F3), each beside the ★ cell field it widens.
-const GROUP_FIELDS = ['paired_core_node', 'second_paired_core_node', 'inbound_staging', 'outbound_staging'];
-const DECK_FIELDS = ['paired_core_node', 'second_paired_core_node'];
+// The three lists a group spot carries, by the claim's own field names, each
+// beside the ★ cell field it widens.
+const GROUP_FIELDS = ['paired_core_node', 'inbound_staging', 'outbound_staging'];
+const DECK_FIELDS = ['paired_core_node'];
 
-// What a group's Advanced may say: FlowAdvanced less the part fields, the
-// loader board's order and the carry-over (domain.RecipeAdvanced), in that
-// type's order. The press hardware — which robot fetches the empty — is IN
-// (2026-11-05): without it every style the floor built from a recipe minted
-// Robot 1. The carry-over is OUT: it is a Tool change position's, and a group
-// marks none.
+// GROUP_ADV_KEYS is what a group's Advanced may say: FlowAdvanced less the
+// part fields, the loader board's order and the carry-over
+// (domain.RecipeAdvanced), in that type's order. The press hardware (refill_by,
+// which robot fetches the empty) is in, so a style minted from a recipe keeps
+// it; the carry-over is a Tool change position's, and a group marks none.
 const GROUP_ADV_KEYS = ['reorder_point', 'auto_reorder', 'lineside_soft_threshold', 'auto_push',
     'keep_staged_node', 'refill_by', 'auto_confirm', 'curtain_required', 'strict_pack', 'pack_tolerance_pct', 'hold_limit'];
 
@@ -2526,7 +2367,6 @@ function listWords(field, mode) {
             return mode === 'sequential'
                 ? { head: 'Pair (B side)', add: '+ B side', noun: 'with' }
                 : { head: 'On deck (can feed it)', add: '+ on deck', noun: 'on deck' };
-        case 'second_paired_core_node': return { head: 'Third', add: '+ third', noun: 'third' };
         case 'inbound_staging': return { head: mode === 'two_robot' ? 'Staging lane (in)' : 'Lane in', add: '+ lane', noun: 'lane' };
         default: return { head: 'Lane out', add: '+ lane', noun: 'lane out' };
     }
@@ -2534,7 +2374,7 @@ function listWords(field, mode) {
 
 // spotWords is the spot column's heading and its add button.
 function spotWords(mode) {
-    if (mode === 'two_robot_press_index') return { head: 'Press spot', add: '+ Add a press spot' };
+    if (mode === 'two_robot_press_index') return { head: 'Line spot', add: '+ Add a line spot' };
     if (mode === 'sequential') return { head: 'Pair (A side)', add: '+ Add a pair' };
     return { head: 'Spot', add: '+ Add a spot' };
 }
@@ -2545,10 +2385,13 @@ function spotWords(mode) {
 // field the ★ cell leaves blank gets no column: the server refuses a list
 // there ("set one on PLN_006's row first"), and a control whose every value
 // is refused is not one to hand an engineer.
+// An Index Swap's paired position's pick is not a place of the group: a group
+// spot lists its partner and its two stagings (domain.GroupSpot), and the
+// pick rides the cell.
 function starLists(head) {
     if (!S.model || !S.model.cells[head]) return [];
     return M().rowColumns(S.model, head, 'partner').concat(M().rowColumns(S.model, head, 'staging'))
-        .filter(ch => ch.value);
+        .filter(ch => ch.value && ch.key !== 'pairedStaging');
 }
 
 // draftSlots is the draft's parts, in cell order: domain.PayloadSlots' rule
@@ -2584,11 +2427,11 @@ function newGroup(head, name) {
     return { of: head, name: name, spots: [spot] };
 }
 
-// groupNames pre-fills the cards' names. TWO PRODUCE SLOTS ARE LEFT HAND AND
-// RIGHT HAND, the left the one the picture draws further west (by relation,
+// groupNames pre-fills the cards' names. Two produce slots are Left Hand and
+// Right Hand, the left the one the picture draws further west (by relation,
 // the floor's own left; slot order when the cell is off the map). Any other
-// slot is a letter, A, B, C in the cards' order: NOT ITS SWAP MODE (F32),
-// which named a part "2-Robot Swap". Every name is the engineer's to change:
+// slot is a letter, A, B, C in the cards' order, not its swap mode (which
+// would name a part "2-Robot Swap"). Every name is the engineer's to change:
 // the floor asks for each part by it.
 function groupNames(slots) {
     if (slots.length === 2 && slots.every(s => s.role === 'produce')) {
@@ -2636,8 +2479,8 @@ function syncGroups() {
         out.push(g);
     }
     for (const h of free) {
-        // The first letter no card has, as groupNames names them (F32: never
-        // the swap mode).
+        // The first letter no card has, as groupNames names them (not the swap
+        // mode).
         const taken = new Set(out.map(g => g.name));
         let k = 0;
         while (taken.has(k < 26 ? String.fromCharCode(65 + k) : 'Group ' + (k + 1))) k++;
@@ -2679,8 +2522,8 @@ function groupsBody(groups) {
 
 // recipeAdvanced is a group's Advanced as a recipe may say it: GROUP_ADV_KEYS
 // that carry a value, by domain.ClaimHas's rule (the refill's Robot 1 is no
-// opinion), and only those flowspec draws for the ★ cell's mode and role —
-// the server refuses the others (D26).
+// opinion), and only those flowspec draws for the ★ cell's mode and role: the
+// server refuses the others.
 function recipeAdvanced(a, head) {
     const out = {};
     for (const key of GROUP_ADV_KEYS) {
@@ -2715,9 +2558,9 @@ function groupFocus() {
 }
 
 // groupPairs is the picture's deck pairing for a draft with groups: every
-// press spot whose list holds a deck, and the ★ cell that names it — held
-// fixed by the groups, so a focus never re-flows the grid (see pictureOpts).
-// Only a press index's decks: a Sequential pair's B side is a spot of its own.
+// press spot whose list holds a deck, and the ★ cell that names it, held
+// fixed by the groups, so a focus does not re-flow the grid (see pictureOpts).
+// A press index's decks alone: a Sequential pair's B side is a spot of its own.
 function groupPairs() {
     const d = S.shapeDraft;
     if (!d || !d.groups || !S.model) return null;
@@ -2740,17 +2583,16 @@ function groupPairs() {
     return out;
 }
 
-// groupPicture is the draft's picture once it has groups (SYNTH row 18):
+// groupPicture is the draft's picture once it has groups:
 //
 //   - every spot a group lists is drawn as the floor could run it: the ★
 //     cell's claim laid on it, with the first node of each of its lists;
 //   - no focus: every node any group names is full, tagged, and no chevron
 //     is drawn; a group hovered: its spots and lists, with their chevrons; a
 //     row clicked: that spot and its lists, with its chevrons;
-//   - the L/R tag is the group's first letter, on its spots' cards only (the
-//     mock's tab 1), and a card says whose it is: "Left Hand · ★ default" on
-//     the ★ spot, "feeds PLN_006 · PLN_010" on a deck, the recipe a spot no
-//     group holds runs in.
+//   - the L/R tag is the group's first letter, on its spots' cards only, and
+//     a card says whose it is: "Left Hand · ★ default" on the ★ spot, "feeds
+//     PLN_006 · PLN_010" on a deck, the recipe a spot no group holds runs in.
 //
 // The claims are the model's own (reduce over the draft), so the legs, the
 // robots and the dock read as the floor would see them; nothing here is saved.
@@ -2806,7 +2648,7 @@ function groupPicture() {
         if (d.recipe && String(r.id) === String(d.recipe.id)) continue;
         for (const n of Object.keys(r.cells || {})) if (here.has(n) && !lines[n]) lines[n] = ['in ' + r.name];
     }
-    const sentences = deskSentences(sentencesFromModel(m, !!relationPlacement(cell, pictureOpts())));
+    const sentences = deskSentences(m, !!relationPlacement(cell, pictureOpts()));
     if (sentences) sentences.cardLines = Object.assign({}, sentences.cardLines, lines);
     return { model: m, cell: cell, sentences: sentences, opts: { active: active, tags: tags, chevrons: chevrons } };
 }
@@ -2825,7 +2667,6 @@ function withGroupSpot(m, star, s) {
         return M().reduce(x, { type: 'setDest', node: node, dest: star.dest });
     };
     m = lay(m, n, first('paired_core_node'));
-    m = M().reduce(m, { type: 'setSecondPartner', node: n, partner: first('second_paired_core_node') });
     m = M().reduce(m, { type: 'setStaging', node: n, staging: first('inbound_staging') });
     m = M().reduce(m, { type: 'setParkOld', node: n, staging: first('outbound_staging') });
     const b = first('paired_core_node');
@@ -2895,7 +2736,7 @@ function groupCard(g, i) {
         '<th></th></tr></thead><tbody>' + rows + '</tbody></table>' +
         '<button class="pd-chip add" data-act="gspot-add" data-g="' + i + '">' + esc(sw.add) + '</button>' +
         '<div class="pd-lbl">Where bins come from and go</div><div class="pd-gkv">' +
-        // ONE NAME PER FIELD (F32): the claim's words, not "In from / Out to".
+        // One name per field: the claim's words (W).
         '<span class="k">' + esc(W('inbound_source')) + '</span>' + picker(g.of, 'source', esc(star.source || '—'), star.source ? '' : 'bad',
             W('inbound_source') + ' ' + (star.source || 'not set')) +
         '<span class="k">' + esc(W('outbound_destination')) + '</span>' + picker(g.of, 'dest', esc(star.dest || '—'), star.dest ? '' : 'bad',
@@ -2928,7 +2769,7 @@ function openGroupPick(btn, title, names, empty, pick) {
         { head: esc(title), empty: empty, placeholder: 'find a position' });
 }
 
-// + Add a press spot: a picker over the station's positions no group holds
+// + Add a line spot: a picker over the station's positions no group holds
 // and no row of the recipe stands on. The new row's lists start as the ★
 // row's, so an on-deck spot that feeds the ★ spot is offered for it too —
 // PLN_010 arrives with PLN_005 (a Sequential pair's B side does not: it is
@@ -2949,10 +2790,10 @@ function addGroupSpot(btn, i) {
         });
 }
 
-// + on deck / + third / + lane: a deck or third is one of the station's
-// positions, a lane is a staging lane of the routing set or one of the press's
-// own back positions (the table's own staging list); never a node another
-// group holds, a spot of this one, or one the list has.
+// addGroupList is + on deck / + lane: a deck is one of the station's
+// positions, a lane a staging lane of the routing set or one of the press's
+// own back positions (the table's staging list); a node another group holds,
+// a spot of this one, one the list has or another row's head is left out.
 function addGroupList(btn, i, node, field) {
     const d = S.shapeDraft;
     const g = d && d.groups && d.groups[i];
@@ -3044,13 +2885,13 @@ function onGroupName(e) {
     drawPicture();
 }
 
-// ── "On the floor" (SYNTH row 10) ──
+// ── "On the floor" ──
 //
-// WHAT THE FLOOR CAN PICK, FROM THE SAVED CARD: the spots, at and carry Go
-// computed for the version the floor has, never the draft's own guess — the
-// HMI enforces that same object, so the block and the floor cannot disagree.
-// An edited draft says its changes wait for Save; a recipe with no saved
-// groups says the block appears once they are.
+// What the floor can pick, from the saved card: the spots, at and carry Go
+// computed for the version the floor has, not the draft's own guess; the HMI
+// reads that same object, so the block and the floor agree. An edited draft
+// says its changes wait for Save; a recipe with no saved groups says the
+// block appears once they are.
 
 function savedRecipeCard() {
     const d = S.shapeDraft;
@@ -3064,7 +2905,7 @@ function orList(names) {
     return n.slice(0, -1).join(', ') + ' or ' + n[n.length - 1];
 }
 
-const FLOOR_NOUN = { on_deck: 'on deck', third: 'third', lane: 'lane', spot: 'with' };
+const FLOOR_NOUN = { on_deck: 'on deck', lane: 'lane', spot: 'with' };
 
 // floorSentence: "Left Hand runs on PLN_006 or PLN_010, on deck PLN_005 ·
 // Right Hand on PLN_007 or PLN_012, on deck PLN_008 · nothing else is
@@ -3176,22 +3017,23 @@ function usedPositions(model) {
         for (const col of ['partner', 'staging']) {
             for (const chip of M().rowColumns(m, n, col)) if (chip.value) used.add(chip.value);
         }
+        // A staging the table does not draw (an outbound staging the
+        // carry-over alone reads, picked beside its carry-over; a tool
+        // change's hold pick, picked in the Tool change block) still names its
+        // node: it stays stored.
+        for (const k of ['staging', 'parkOld', 'pairedStaging']) if (c[k]) used.add(c[k]);
     }
     return used;
 }
 
 // rowlessRoles says what each position without a row of its own is for, as
-// "PLN_04 is paired core node for PLN_03" — one clause per row that sets it, in
-// position order. The foot said "paired above" for all of them, but a
-// position set as another row's inbound staging is staging, not paired. The
-// words are the picture card's own for that position (the model's cardLines:
-// each field's name over "for"), run into one sentence (F27: one name per
-// field; it said "on deck for" under a "Paired core node" heading).
+// "PLN_04 is paired core node for PLN_03": one clause per row that sets it, in
+// position order, each the field's name and "for", as the picture's cards say
+// it, run into one sentence.
 function rowlessRoles(used) {
     const active = n => !!(S.model.cells[n] && S.model.cells[n].on && S.model.cells[n].mode);
     const phrase = {
         paired: W('paired_core_node').toLowerCase() + ' for',
-        secondPaired: M().fieldLabel(S.model, 'second_paired_core_node').toLowerCase() + ' for',
         staging: 'inbound staging for',
         parkOld: 'outbound staging for',
     };
@@ -3213,7 +3055,7 @@ function rowlessRoles(used) {
 // THE FREE LIST IS THE PROCESS'S, every station's positions in it: the
 // desktop's cell is the whole process (processCellPicture, station 0), so a
 // position another station of this process owns is offered here too. That is
-// right and stays (owner, 2026-10-26): a press's outbound is the unloader's
+// right and stays: a press's outbound is the unloader's
 // position, which the unloader's own station owns.
 function freePositions() {
     if (!S.model) return [];
@@ -3228,12 +3070,12 @@ function positionsTable() {
     S.picRows = pictureRows(cellFromModel(), pictureOpts());
     const used = usedPositions();
     const drawn = drawnRows();
-    // R2: A COLUMN NO ROW USES IS NOT DRAWN, and a row whose mode does not
+    // A COLUMN NO ROW USES IS NOT DRAWN, and a row whose mode does not
     // use a drawn column leaves its cell empty. An empty table keeps them all:
     // there is no row to judge by.
     const columns = tableColumns().filter(col => !col.uses || !drawn.length || drawn.some(col.uses));
     // THE SELECTED POSITION'S ROBOTS are a row of their own under its row
-    // (workRow): where the engineer just clicked, and only there.
+    // (workRowNode): where the engineer just clicked, and only there.
     const workAt = workRowNode();
     const rows = drawn.map(n => '<tr class="' + (S.selected === n ? 'selrow' : '') + '" data-row="' + n + '">' +
         columns.map(col => '<td' + (col.td ? ' class="' + col.td + '"' : '') + '>' +
@@ -3248,46 +3090,29 @@ function positionsTable() {
             ' — no row of ' + (new Set(rowless.map(r => r.split(' ')[0])).size === 1 ? 'its' : 'their') +
             ' own</td></tr>';
     }
-    // ONE "+ ADD A POSITION": a dashed row closing the table, where an
-    // engineer who has just filled a row looks for the next one, drawn as a
-    // control and never as a caption. The head line carried a second one
-    // (browser walk 2026-11-11) for the same act, with the free names beside
-    // it; those names are the picker's rows once it opens, and the picture
-    // still says how many are free (freeLine).
+    // One "+ Add a position": a dashed row closing the table, where an
+    // engineer who has just filled a row looks for the next, drawn as a
+    // control; the free names are the picker's rows once it opens, and the
+    // picture says how many are free (freeLine).
     const addRow = free.length
         ? '<tr class="pd-addrow"><td colspan="' + columns.length + '"><button class="pd-addrowbtn" data-act="add-position">' +
         '+ Add a position</button></td></tr>'
         : '';
     const cols = '<colgroup>' + columns.map(col => '<col class="' + col.col + '">').join('') + '</colgroup>';
-    // THE LABEL (WITH THE ADD CONTROL) AND THE HEADINGS ARE OUTSIDE THE ROWS' BOX.
-    // `#pd-postbl` scrolls the rows sideways and is still the box T1 measures
-    // the table against — its clientWidth is what a column has to fit inside.
-    // The headings are a strip of their own, `#pd-poshead`, so they can stick
-    // to the main column as it scrolls down: inside a box that scrolls
-    // sideways they would stick to that box, which never scrolls down. The
-    // strip is a second `.pd-postbl` with the same colgroup, so its columns
-    // are the rows' columns; syncPosHead carries it sideways with the rows.
+    // The label and the headings sit outside the rows' box: `#pd-postbl`
+    // scrolls the rows sideways (its clientWidth is what the columns fit), and
+    // the headings are their own strip, `#pd-poshead`, a second `.pd-postbl`
+    // with the same colgroup, so they stick to the main column as it scrolls
+    // down; syncPosHead carries them sideways with the rows.
     return '<div class="pd-posbox" id="pd-posbox">' +
         '<div class="pd-lbl">Positions' +
         '<span class="hint">click a card to find its row · click a cell to change it</span></div>' +
         '<div class="pd-postbl pd-poshead" id="pd-poshead">' +
-        // F3: A FIELD IS CALLED WHAT THE CLAIM CALLS IT. These read `New bins
-        // from`, `Old bins to`, `Robot drives via` and `Partner` — four names
-        // shingo already had, invented a second time for one table. An
-        // engineer reading a refusal that says `outbound_destination` and a
-        // column that says `old bins to` has to work out they are the same
-        // field, and the compare table then had to pick one of the two.
-        // EVERY HEADING IS THE CLAIM'S OWN NAME, from the one label table
-        // (owner ruling F3). `Swaps`, `Paired`, `Inbound source`, `Key route`
-        // and `Outbound destination` were five more spellings of five claim
-        // columns — close enough to look deliberate and different enough that
-        // a refusal naming `outbound_destination` read as being about
-        // something else.
-        //
-        // `Position` is not a claim field: it is the press's word for a
-        // node, and the set chip's column has no heading. `Part` stays
-        // the floor's word for payload_code (owner-accepted). `Staging` is a
-        // group of two, and its chips carry the two names.
+        // Every heading is the claim field's own name, from the one label
+        // table (W), so a column and a refusal naming the field read alike.
+        // `Position` is the press's word for a node and `Part` the floor's
+        // for payload_code; `Staging` is a group of two whose chips carry the
+        // two names. PIN: TestComposerSurfacesSpellNoFieldWordOfTheirOwn
         '<table>' + cols + '<thead><tr>' + columns.map(col => '<th>' + esc(col.head) + '</th>').join('') +
         '</tr></thead></table></div>' +
         '<div class="pd-postbl" id="pd-postbl">' +
@@ -3297,16 +3122,14 @@ function positionsTable() {
 
 // tableColumns is the positions table's columns, in order: the <col> class,
 // the heading, the cell, and `uses`, whether a row's mode uses the column
-// (flowspec, through the model), for the columns a mode can go without.
-//
-// A SHAPE DRAFT HAS NO PART COLUMN (pick-a-part U2): a recipe never carries
-// one, so the column would be a control whose every value is refused. NOR
-// AUTO REORDER OR THE SET CHIP (recipe groups): a recipe's save strips every
-// cell's Advanced (domain.StripFlowPayload), so a per-row setting would be
-// dropped without a word. A recipe's settings are its groups', on their cards.
+// (flowspec, through the model), for the columns a mode can go without. A
+// shape draft draws no `draftless` column: a recipe carries no part, and its
+// save strips every cell's Advanced (domain.StripFlowPayload), so Auto
+// reorder and the set chip would be dropped without a word; a recipe's
+// settings are its groups', on their cards.
 function tableColumns() {
     const shows = field => n => M().advancedShows(S.model, n, field);
-    const chips = column => n => M().rowColumns(S.model, n, column).some(c => c.possible);
+    const chips = column => n => M().rowColumns(S.model, n, column).length > 0;
     const out = [
         // THE POSITION IS A CONTROL: a picker of where it may move
         // (composer-model positionChoices, the HMI's rule too) and a delete.
@@ -3318,7 +3141,7 @@ function tableColumns() {
             ' off this flow">×</button><small>' + esc(rowWord(n)) + '</small>' },
         { col: 'c-role', head: 'Role', cell: (n, c) => roleCell(n, c.role) },
         // The mode's word alone in the row: its glyph is on the picture's card
-        // and in the menu, and in the row it cost a name its room (F18).
+        // and in the menu.
         { col: 'c-mode', head: W('swap_mode'), cell: (n, c) => picker(n, 'mode', esc(M().modeLabels()[c.mode] || '')) },
         { col: 'c-part', head: 'Part', draftless: true,
             cell: (n, c) => picker(n, 'part', esc(M().shortPart(c.part) || 'pick one'), c.part ? 'part' : 'bad', c.part || '') },
@@ -3330,12 +3153,9 @@ function tableColumns() {
         { col: 'c-dst', head: W('outbound_destination'), uses: shows('outbound_destination'),
             cell: (n, c) => fieldCell(n, 'dest', 'outbound_destination', c.dest, '—') + routingGap(n, 'outbound_destination', c.dest) },
         { col: 'c-reorder', head: W('auto_reorder'), draftless: true, uses: shows('auto_reorder'), cell: n => reorderCell(n) },
-        // THE ROW'S OWN ADVANCED (owner, 2026-11-15: "just add it here and
-        // put advanced settings on it to open a modal"): every row ends with
-        // one control, "Advanced", or "Advanced · N set" where the position
-        // sets something for this style (setCount), opening that position's
-        // sheet (openAdvSheet). It replaces the list under the table and its
-        // button, which asked for the position again on every add.
+        // The row's own Advanced: every row ends with one control, "Advanced"
+        // or "Advanced · N set" where the position sets something for this
+        // style (setCount), opening that position's sheet (openAdvSheet).
         { col: 'c-set', head: '', draftless: true, cell: n => {
             const set = setCount(n);
             return '<button class="pd-chip pd-setchip' + (set ? ' set' : '') + '" data-act="adv-open" data-node="' + esc(n) + '">' +
@@ -3345,48 +3165,32 @@ function tableColumns() {
     return S.shapeDraft ? out.filter(col => !col.draftless) : out;
 }
 
-// roleCell is the position's consume/produce control. The role starts derived
-// (deriveRole) and an engineer sets it here when the press does the other
-// thing. A CONTROL IS DRAWN AS A CONTROL: it was a small pill riding the
-// front/back line under the name, with no heading, and a click flipped the
-// role with nothing to say there were two. It is a chip under its own Role
-// heading, like every other field in the row, and its menu offers both roles
-// through the same setRole action the pill sent. The station's cell card
-// draws the same two choices under the same word.
+// roleCell is the position's consume/produce control: the role starts derived
+// (deriveRole), and an engineer sets it here when the press does the other
+// thing. It is a chip under its own Role heading whose menu offers both roles
+// (setRole); the station's cell card draws the same two under the same word.
 function roleCell(node, role) {
     return picker(node, 'role', esc(role || 'pick one'), role ? '' : 'bad', 'Role ' + (role || 'not set'));
 }
 
-// ONE WORD, ONE MEANING. The sub-label under a position is which ROW of the
-// picture it was drawn in, and nothing else. It used to be CellPosition.Kind,
-// which answers a different question — is this a partner slot for any style
-// this process runs — and on Press 6 the two disagree: PLN_013, 014 and 015
-// are Kind "front" and stand in its back line, so the table said front under
-// a picture that drew them at the back. What a position does for the running style
-// is said by the paired-back line at the foot of the table.
-//
-// A middle row, a picture with only one row, and every position of a cell
-// drawn by relation get no word: the renderer declines to label those and a
-// guess printed in a table is still a guess.
+// rowWord is the sub-label under a position: which row of the picture it was
+// drawn in (pictureRows), not CellPosition.Kind, which answers whether it is
+// a partner slot for any style and can disagree with the picture. A middle
+// row, a one-row picture and a cell drawn by relation get no word: the
+// renderer does not label those. What a position does for the running style
+// is the paired line at the foot of the table (rowlessRoles).
 function rowWord(node) {
     return S.picRows[node] || '';
 }
 
-// A CHIP IS A CONTROL; AN EMPTY OPTIONAL FIELD IS TEXT.
+// A chip is a control; an empty optional field is text. A chip goes where
+// flowspec says the field is required for this mode or a value is set; the
+// rest is a dim placeholder (blank), still the click target, which draws the
+// chip and opens its picker, so the table fits the main column at 1440 and
+// nothing is unreachable.
 //
-// Nine columns of chips do not fit the main column at 1440, and a primary
-// table that scrolls sideways is not a table that fits: the last three columns
-// were off the right edge of the shot. The reference fits its eight because it
-// spends a chip only where one is needed.
-//
-// So: a chip where flowspec says the field is REQUIRED for this mode, or where
-// a value is set. Everything else is a dim placeholder — still the click
-// target, and clicking it draws the chip and opens its picker, so nothing
-// becomes unreachable. The chip is what an engineer has to look at; the dash
-// is what they can skip.
-//
-// openAs is which cell is currently showing as a chip because it was clicked
-// (node + ':' + kind). It clears when the popover closes.
+// isOpen says whether a cell is drawn as a chip because it was clicked
+// (S.openAs, node + ':' + kind); closePop clears it.
 function isOpen(node, kind) { return S.openAs === node + ':' + kind; }
 
 function markOpen(node, kind) {
@@ -3400,16 +3204,16 @@ function blank(node, kind, text, title) {
         (title ? ' title="' + esc(title) + '"' : '') + '>' + text + '</button>';
 }
 
-// fieldCell is one single-field column: source, destination.
 // routingGap is the server's sentence (the composer's routing_gaps) beside a
 // recipe draft row's empty field that the row's mode requires and the
 // routing set has no row to fill: which field, and where to add one. The
-// server says it; the page only draws it.
+// server says it; the page draws it.
 function routingGap(node, field, value) {
     const why = !value && S.shapeDraft && (S.composer.routing_gaps || {})[field];
     return why && M().fieldRequired(S.model, node, field) ? '<small class="pd-gap">' + esc(why) + '</small>' : '';
 }
 
+// fieldCell is one single-field column: source, destination.
 function fieldCell(node, kind, field, value, empty) {
     if (value || M().fieldRequired(S.model, node, field) || isOpen(node, kind)) {
         return picker(node, kind, esc(value || '—'), '', value);
@@ -3417,20 +3221,8 @@ function fieldCell(node, kind, field, value, empty) {
     return blank(node, kind, '<span class="pd-dim">' + esc(empty) + '</span>', 'not set');
 }
 
-// A mode-dependent cell — Partner, Staging — is ONE cell holding the fields
-// flowspec says the mode has.
-//
-// If any of them is required or set, every one of them is drawn with its word
-// in front of it, the unset ones as `Park old at —`: inside an active cell the
-// engineer is reading a pair of places and a missing half is information. If
-// none is required or set, the whole cell is a single dim dash.
-//
-// A field with no candidate is not drawn at all, even as a dash — see the
-// model's hasCandidate. `Third` on Press 400 is that case: flowspec says a
-// press index has the field, and this press has no third position to put in
-// it.
-// The two mode-dependent columns' headings, so a cell can tell when its chip
-// word would repeat one. Kept beside the <thead> that draws them.
+// COLUMN_HEADING is the two mode-dependent columns' headings, so a cell can
+// tell when its chip word would repeat one.
 const COLUMN_HEADING = () => ({ partner: W('paired_core_node'), staging: 'Staging' });
 
 // W is the word for a claim field, from the generated flowspec block — the one
@@ -3439,45 +3231,56 @@ const COLUMN_HEADING = () => ({ partner: W('paired_core_node'), staging: 'Stagin
 // refusal names are spelled the same.
 function W(field) { return M().fieldLabel(S.model, field); }
 
+// columnCell is a mode-dependent cell (Paired core node, Staging): one cell
+// holding the fields flowspec says the mode has. If any is required or set,
+// each is drawn with its word, the unset ones as `<word> —`: in an active
+// cell a missing half is information. If none is, the cell is one dim dash.
 function columnCell(node, column) {
-    const chips = M().rowColumns(S.model, node, column).filter(c => c.possible);
+    const chips = M().rowColumns(S.model, node, column);
     if (!chips.length) return '';
+    // NO HOLD PICK IS DRAWN HERE: the Staging
+    // column is the type's own swap's (rowColumns); a tool change's picks are
+    // the Advanced sheet's Tool change block's (holdPicks).
     const live = chips.some(c => c.required || c.value) ||
         chips.some(c => isOpen(node, 'col:' + column + ':' + c.key));
     if (!live) {
-        return blank(node, 'col:' + column + ':' + chips[0].key, '<span class="pd-dim">—</span>',
-            chips.map(c => c.label).join(' · '));
+        // A SEQUENTIAL A/B ROW WITH NO PARTNER SAYS SO, and a
+        // 2‑Robot Swap with no staging, or a 1‑Robot with neither:
+        // its blank is a way to run, not a gap to fill. Its sentence is the title (pickNote).
+        const said = pickNoteAt(S.model.cells[node], chips[0].key);
+        const none = !said ? '' : M().pickNone(S.model.cells[node], chips[0].key);
+        return blank(node, 'col:' + column + ':' + chips[0].key,
+            '<span class="pd-dim">' + (none ? esc(none) : '—') + '</span>',
+            said || chips.map(c => c.label).join(' · '));
     }
-    // A CELL DOES NOT REPEAT ITS COLUMN HEADING. The chip word is there to tell
-    // two chips in one cell apart — `Inbound PLN_02 · Outbound —` under STAGING
-    // — and where it IS the heading it says the same thing twice: F3 renamed
-    // the Partner column to PAIRED, which is what its one chip was already
-    // called. The same rule D6's candidate row follows under USED BY. The
-    // chip's TITLE keeps the word either way, for the case where the column is
-    // narrower than the value.
+    // A cell does not repeat its column heading: the chip word tells two chips
+    // in one cell apart (`Inbound PLN_02 · Outbound —` under STAGING), and
+    // where it is the heading it is dropped; the chip's title keeps it.
     const heading = COLUMN_HEADING()[column] || '';
-    return chips.map(chip => {
-        // `Second paired core node` under PAIRED CORE NODE is `Second`, and
-        // `Inbound staging` under STAGING is `Inbound` (F18: the long word
-        // was the part that showed, `Second paired core n…`).
+    // A 1‑Robot Swap at No staging drawn open is one choice: its open chip
+    // alone, no "Outbound —" to read as a gap.
+    // PIN: TestProcessSetupPagePins (table-bugs.txt)
+    const c = S.model.cells[node] || {};
+    const one = column === 'staging' && M().stagingPair(c.mode) && !c.staging && !c.parkOld;
+    return chips.filter(chip => !one || isOpen(node, 'col:' + column + ':' + chip.key)).map(chip => {
+        // `Inbound staging` under STAGING is `Inbound`.
         const lw = chip.label.toLowerCase(), hw = heading.toLowerCase();
         const word = lw === hw ? '' : (hw && lw.endsWith(' ' + hw) ? chip.label.slice(0, -hw.length - 1) : chip.label);
         const k = word ? '<span class="k">' + esc(word) + '</span> ' : '';
         const kind = 'col:' + column + ':' + chip.key;
-        // THE VALUE IS WHAT THE ROW IS READ FOR. A set chip drew its word in
-        // front of its value, `Inbound Stag… ▾`, so at table width the word
-        // was all that showed and the node it named was cut off. A set chip
-        // draws its value alone and the word moves to the title, where two
-        // chips of one cell are still told apart. An empty chip has no value
-        // to show, so it keeps its word in front of the dash.
-        // STAGING SAYS WHICH IS WHICH (owner, 2026-11-15: two dropdowns
-        // stacked, SMN_017 over SMN_017, said nothing). A set staging chip
-        // keeps its value whole and carries its word on a small line above
-        // it, so neither is cut: the word is not inside the narrow chip.
+        // The value is what the row is read for: a set chip draws its value
+        // alone, and its word moves to the title; an empty chip keeps its word
+        // before the dash. A set staging chip carries its word on a small line
+        // above it, so two stacked stagings say which is which.
         if (chip.required || chip.value || isOpen(node, kind)) {
             const above = column === 'staging' && chip.value && word ? '<small class="pd-cellk">' + esc(word) + '</small>' : '';
-            return above + picker(node, kind, chip.value ? esc(chip.value) : k + '—',
-                chip.required && !chip.value ? 'bad' : '', chip.label + ' ' + (chip.value || 'not set'));
+            // What the pick makes the robots do is the title (pickNote): the
+            // sentence widened the table past 1440 px. A required blank is no
+            // none: a 1‑Robot Swap's is the save's refusal (pairRefusal).
+            const said = pickNoteAt(S.model.cells[node], chip.key);
+            const shown = chip.value || (said && !chip.required ? M().pickNone(S.model.cells[node], chip.key) : '');
+            return above + picker(node, kind, shown ? esc(shown) : k + '—',
+                chip.required && !chip.value ? 'bad' : '', said || chip.label + ' ' + (chip.value || 'not set'));
         }
         return blank(node, kind, k + '<span class="pd-dim">—</span>', chip.label + ' not set');
     }).join('<i class="pd-cellsep"></i>');
@@ -3490,8 +3293,8 @@ function columnCell(node, column) {
 function viaCell(node) {
     const route = (S.model.cells[node].keyRoute || []);
     if (!route.length) {
-        // key_route is Used everywhere it is allowed, never Required, and an
-        // empty one is not a gap: it is what makes SEER pick the way.
+        // key_route is Used where flowspec allows it and Required nowhere, and
+        // an empty one is not a gap: it is what makes SEER pick the way.
         if (!isOpen(node, 'via:0')) {
             return blank(node, 'via:0', '<span class="pd-dim">shortest way</span>', 'no waypoints');
         }
@@ -3509,11 +3312,11 @@ function viaCell(node) {
         '<button class="pd-chip add" data-act="via-add" data-node="' + esc(node) + '">+ add</button>';
 }
 
-// AUTO REORDER IS ON THE ROW (U3): `off`, or the reorder point the position
-// asks at. It is what an engineer sets on every position before a style runs,
-// so it is not one of Set for this style's lists. A new position starts off, consume
-// and produce alike (owner ruling 8); a mode that does not read it draws an
-// empty cell (R2).
+// reorderCell is Auto reorder on the row: `off`, or the reorder point the
+// position asks at. An engineer sets it on every position before a style
+// runs, so it is not one of Set for this style's lists. A new position starts
+// off, consume and produce alike; a mode that does not read it draws an empty
+// cell.
 function reorderCell(node) {
     if (!M().advancedShows(S.model, node, 'auto_reorder')) return '';
     const a = M().advancedFor(S.model, node);
@@ -3567,9 +3370,9 @@ function openReorderPop(btn, node) {
         if (e.stopPropagation) e.stopPropagation();
         if (!b) return;
         if (b.dataset.rp === 'off') { setReorder(node, null, false); return; }
-        // A point of 0 is the opt-out on either role (domain DemandLevel): the
-        // clear writes it and turns auto-reorder off with it, what the
-        // Replenishment page's blank point did before the page went.
+        // A point of 0 is a consume cell's opt-out and a produce cell's full
+        // bin (NodeClaim.DemandLevel); the clear writes it and turns
+        // auto-reorder off with it.
         if (b.dataset.rp === 'clear') { setReorder(node, 0, false); return; }
         const digits = String((pop.querySelector('[data-f="rp"]') || {}).value || '').replace(/[^0-9]/g, '');
         if (!Number(digits)) {
@@ -3591,32 +3394,23 @@ function setReorder(node, point, on) {
     apply({ type: 'setAdvanced', node: node, advanced: a });
 }
 
-// The picture's row assignment can change with the frame, so the table is
-// redrawn when it does — and only then, because a redraw takes an open
-// popover with it.
-//
-// IT REPLACES THE WHOLE BOX, which is what positionsTable() returns. P3 split
-// that box into a label, a scroller and a footer, and this went on replacing
-// the SCROLLER (`#pd-postbl`) with the whole box — nesting a second box inside
-// the first, so D1 drew two POSITIONS labels and two add-a-position footers
-// while the rows were crushed to nothing between them. The id this reaches for
-// and the element that function returns are the same element again.
+// redrawPositionsTable redraws the table when the picture's row assignment
+// changes with the frame, and only then, since a redraw takes an open popover
+// with it. It replaces the whole box (#pd-posbox), which is what
+// positionsTable returns.
 function redrawPositionsTable() {
     const el = $('pd-posbox');
     if (el) el.outerHTML = positionsTable();
     fitPositionColumns();
 }
 
-// fitPositionColumns sizes the table's columns to what they hold (F18, F28:
-// `WKB_…`, `Inbound stagi…`, `Sequential A…` at 1440). The shares in the CSS
-// were written for one set of names; a plant's group names are longer and
-// every chip past its share was cut. So the page measures: both tables laid
-// out at their content's width once (`pd-measure`: the rows' chips on one
+// fitPositionColumns sizes the table's columns to what they hold: both tables
+// laid out once at their content's width (`pd-measure`: the rows' chips on one
 // line, the headings wrapped at their words), each column takes the wider of
 // its heading and its widest cell, and the shares are those widths. The
-// table's floor is their sum, so where the column is narrower than that the
-// rows' box scrolls sideways (its headings strip with it) instead of cutting
-// a name. Run after every draw of the table; a layout read, no timer.
+// table's floor is their sum, so where the column is narrower the rows' box
+// scrolls sideways (its headings strip with it) rather than cutting a name.
+// Run after every draw of the table; a layout read, no timer.
 function fitPositionColumns() {
     const box = $('pd-postbl'), head = $('pd-poshead');
     const tables = [head, box].map(b => (b && b.querySelector ? b.querySelector('table') : null));
@@ -3661,13 +3455,12 @@ function syncPosHead(e) {
     if (head) head.scrollLeft = e.target.scrollLeft;
 }
 
-// title is the chip's full text, for the case where the column is narrower
-// than the label: the chip ellipsises rather than wrapping, and the whole name
+// picker is a cell's chip; title is its full text, for a column narrower than
+// the label: the chip ellipsises rather than wrapping, and the whole name
 // stays available on hover.
 function picker(node, kind, inner, cls, title) {
     // The label is its own box so `text-overflow: ellipsis` has something to
-    // apply to: on a flex container it does nothing, and a chip too wide for
-    // its column was clipping mid-word with no sign that it had been cut.
+    // apply to: on a flex container it does nothing.
     return '<button class="pd-sel' + (cls ? ' ' + cls : '') + '" data-act="pick" data-node="' + esc(node) +
         '" data-kind="' + kind + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' +
         '<span class="t">' + inner + '</span><i class="car"></i></button>';
@@ -3678,10 +3471,10 @@ function drawBar() {
     let b = M().bar(S.model);
     const bar = $('pd-bar');
     if (!bar) return;
-    // A RECIPE DRAFT IS NOT PREVIEWED, so the bar never says "Preview OK" over
-    // one: its required cells left empty are its findings (F5, F33), counted
-    // the way a style's bar counts the server's, and nothing left is "Ready
-    // to save".
+    // A recipe draft is not previewed, so the bar does not say "Preview OK"
+    // over one: its required cells left empty are its findings (draftGaps),
+    // counted the way a style's bar counts the server's, and nothing left is
+    // "Ready to save".
     const gaps = S.shapeDraft && b.tone !== 'blocked' && b.tone !== 'empty' ? draftGaps() : [];
     if (gaps.length) {
         b = { heading: gaps.length + ' to fix' + (gaps.length > 1 ? ' · showing the first' : ''),
@@ -3689,40 +3482,29 @@ function drawBar() {
     } else if (S.shapeDraft && b.tone === 'ok') {
         b = Object.assign({}, b, { heading: 'Ready to save' });
     }
-    // THE PROBLEM LINE IS THE CONTROL. With fixIt gone there is no second
-    // button on the bar; the first finding names a position, and the word
-    // that names it takes you there — selected in the picture, its table row
-    // scrolled into view. A finding with no position (an unplaced part) is
-    // not clickable: there is nothing to take you to.
+    // The problem line is the control: the first finding's position, clicked,
+    // is selected in the picture and its row scrolled into view (bar-goto). A
+    // finding with no position (an unplaced part) is not clickable.
     let target = b.node || null;
     if (b.tone === 'blocked' && !target) {
         for (const f of M().findings(S.model)) {
             if (f.node && S.model.cells[f.node]) { target = f.node; break; }
         }
     }
-    // THE SENTENCE IS PER SURFACE (R3, F24). The model's says "Tap a
-    // position" / "Tap the position and pick …", which is the HMI's door; on
-    // the desktop the picture never edits, and the way in is the table's row
-    // or its "+ Add a position".
-    // "BELOW" ONLY WHEN SOMETHING IS BELOW. The footer's "+ Add a position"
-    // is drawn for a free position; with none the process has no position
-    // yet, and they are added in Settings, on a screen or on none (positions
-    // come before the screen).
+    // The sentence is per surface: the model's "Tap a position" is the HMI's
+    // door, and on the desktop the way in is the table's row or its "+ Add a
+    // position", drawn for a free position; with none, positions are added in
+    // Settings.
     const empty = freePositions().length ? 'Add a position below'
         : 'This process has no position yet: add them in Settings › Positions and routing';
     const detail = b.tone === 'empty' ? empty : String(b.detail || '')
         .replace('Tap the position and pick a choreography.', 'Pick its ' + W('swap_mode').toLowerCase() + ' on its row.')
         .replace('Tap the position and pick one.', 'Pick it on its row.');
     const head = '<div class="h' + (b.tone === 'blocked' ? ' bad' : '') + '">' + esc(b.heading) + '</div>';
-    // AN UNPLACED PART CARRIES ITS OWN DOOR OFF THE FLOW, as on the station's
-    // strip. The part picker's take-off needs a position, and a part in the
-    // style's set that sits on none has no position to open — so without this
-    // the desktop had no way to drop it short of discarding the draft. It is
-    // the same removePart the picker sends: an edit to the draft, saved with
-    // the rest. Drawn whenever the finding exists, not only when it is the
-    // first one the bar names, because this bar is the one place the desktop
-    // shows a part with no position. A placed part gets no door here; its way
-    // out is its position's picker.
+    // An unplaced part carries its own door off the flow, as on the station:
+    // it has no position whose picker could take it off. The door is the
+    // picker's removePart, a draft edit, drawn whenever the finding exists,
+    // not only when it is the bar's first.
     const loose = M().findings(S.model)
         .filter(f => f.field === 'unplaced_part')
         .reduce((all, f) => all.concat(f.parts || []), []);
@@ -3730,27 +3512,28 @@ function drawBar() {
         ? '<div class="fix">' + loose.map(p => '<button class="pd-chip" data-act="rmpart" data-part="' + esc(p) + '">' +
             esc('Take ' + M().shortPart(p) + ' off this flow') + '</button>').join('') + '</div>'
         : '';
+    const warn = setupWarnHTML();
     bar.innerHTML = '<div' + (target ? ' class="as-link" data-act="bar-goto" data-node="' + esc(target) + '"' : '') + '>' +
         head +
-        '<div class="d">' + esc(detail) + '</div></div>' + doors +
+        '<div class="d">' + esc(detail) + '</div>' + (warn ? '<div class="d">' + warn + '</div>' : '') + '</div>' + doors +
         '<div class="prov' + ((S.shapeDraft ? draftDirty() : dirty()) ? ' dirty' : '') + '">' + esc(provText()) + '</div>';
+    // SAVE WAITS ON WHAT THE SAVE REFUSES (saveRefusals), not on the bar's
+    // tone: an error only START refuses stays on the bar and blocks no save,
+    // and a preview that failed outright leaves nothing to save against.
     const save = root().querySelector('[data-act="save"]');
-    if (save) save.disabled = !dirty() || b.tone === 'blocked';
-    // `Save as preset…` is the mirror image: enabled only on `No unsaved
-    // changes`, because a preset is made FROM the saved flow and so can never
-    // disagree with what the station runs. The two buttons are therefore never
-    // enabled at the same time, which is the point rather than an accident.
+    if (save) save.disabled = !dirty() || M().saveRefusals(S.model).length > 0 || !!(S.model.preview || {}).error;
+    // Save as recipe is the mirror image: on only with no unsaved changes, as
+    // a recipe is made from the saved flow; the two buttons are not on at once.
     const asPreset = root().querySelector('[data-act="save-preset"]');
     if (asPreset) asPreset.disabled = dirty() || !(S.model && M().toCells(S.model).length);
-    // A shape draft is always unsaved; it may be named once nothing blocks it.
+    // A shape draft is unsaved until named; it may be named once nothing
+    // blocks it.
     const shapeSave = root().querySelector('[data-act="shape-save"]');
     if (shapeSave) shapeSave.disabled = b.tone === 'blocked' || !M().toCells(S.model).length;
 }
 
-// A SAVE SAYS IT SAVED. The bar read `No unsaved changes` before a save and
-// after one, so a Save style that landed looked like a click that did nothing.
-// The time it saved stays on the bar until the next edit makes it dirty
-// again, and only on the flow that was saved.
+// provText is the bar's save state: after a save, the time it saved, until the
+// next edit makes it dirty again, on the flow that was saved alone.
 function provText() {
     if (S.shapeDraft) return draftDirty() ? 'Unsaved changes' : 'No unsaved changes';
     if (dirty()) return 'Unsaved changes';
@@ -3776,21 +3559,17 @@ async function runPreview() {
     if (S.shapeDraft) { drawBar(); drawPicture(); return; }
     if (S.previewAbort) S.previewAbort.abort();
     S.previewAbort = new AbortController();
-    // WHOSE PREVIEW THIS IS. schedulePreview clears the timer but not an
-    // in-flight fetch, and the abort only happens when the NEXT run starts —
-    // so a response for the style just left could land on the style just
-    // opened. Its bar, its order count and its per-node findings were then the
-    // other style's for up to 400 ms, and saveFlow posted that style's
-    // fingerprint under this one's id, which comes back 409 "the flow changed
-    // since you previewed" on a flow nobody had changed.
+    // Whose preview this is: an in-flight preview is aborted only when the
+    // next run starts, so a response for the style just left could land on
+    // the one just opened, and saveFlow would post its fingerprint under this
+    // style's id (a 409 on a flow nobody changed). An answer for another
+    // style is dropped.
     const forStyle = S.model.styleId;
-    // A PREVIEW WITH NO BODY IS NOT AN EMPTY PREVIEW (P0 bug, :2400). A 500
-    // with no body read as {} through the .catch, and applyPreview took {} as
-    // a preview with no count: "Preview OK · null orders". The door's answer
-    // carries its sentence as the preview's error (answerBody), so the bar
-    // blocks on it; no answer at all says so the same way rather than keeping
-    // the last preview's words. The preview's own abort, when a newer edit
-    // replaced it, is `aborted` and draws nothing.
+    // A preview with no body is not an empty preview: the door's sentence is
+    // the preview's error (answerBody), so the bar blocks on it, and no answer
+    // at all says so too rather than keeping the last preview's words. An
+    // abort by a newer edit is `aborted` and draws nothing.
+    // PIN: TestProcessSetupPagePins (door-bugs.txt)
     const res = await send('POST', '/api/processes/' + S.processID + '/flow/preview?steps=1', {
         to_style_id: S.model.styleId, cells: M().toCells(S.model),
         taken_off: M().takenOff(S.model),
@@ -3805,21 +3584,21 @@ async function runPreview() {
 }
 
 // ── save ─────────────────────────────────────────────────────────────────────
-// SPEC §3: flow/save on the last preview's fingerprint; 409 stale re-previews
+// flow/save on the last preview's fingerprint; 409 stale re-previews
 // and says so; 422 puts the server's findings on the rows.
 async function saveFlow() {
     const pv = S.model.preview || {};
-    // A DEAD EDGE IS AN ANSWER (P0 bug, :2415). The bare fetch rejected on
-    // no answer and nothing caught it, so Save did nothing on screen; the door
-    // answers status 0 and saveOutcome reads its sentence as the refusal.
+    // A dead Edge is an answer: the door answers status 0 and saveOutcome
+    // reads its sentence as the refusal.
+    // PIN: TestProcessSetupPagePins (door-bugs.txt)
     const res = await send('POST', '/api/processes/' + S.processID + '/flow/save', {
         to_style_id: S.model.styleId, cells: M().toCells(S.model),
         fingerprint: pv.fingerprint || '',
         station_id: stationIDForSave(),
     }, NO_NOTICE);
     const json = answerBody(res);
-    // The decision is B().saveOutcome — every branch in one place, driven under
-    // node by apply-loop.test.js. This function does the DOM.
+    // The decision is B().saveOutcome, every branch in one place; this
+    // function does the DOM. PIN: TestJSUnits/apply-loop.test.js
     const out = B().saveOutcome(res.status, json);
     if (out.kind === 'stale' || out.kind === 'refused') {
         if (res.status === 409) S.model = M().applyPreview(S.model, json);
@@ -3839,11 +3618,9 @@ async function saveFlow() {
     // rail's counts and last-run follow.
     S.baseline = JSON.stringify(M().toCells(S.model));
     S.flowSaved = { styleID: S.model.styleId, at: clockNow() };
-    // A STYLE SETUP SENT THE ENGINEER TO GOES BACK TO SETUP once it is saved
-    // (HOP, 2026-11-12): the walkthrough is where the next step is, and
-    // landing back on the Styles tab left them to find their own way there.
-    // Only while Setup still has a step; a process it no longer needs stays
-    // on its style.
+    // A style Setup sent the engineer to goes back to Setup once saved, while
+    // Setup still has a step: the walkthrough is where the next step is. A
+    // process that no longer needs it stays on its style.
     const back = S.fromSetup;
     S.fromSetup = false;
     await openProcess(S.processID);
@@ -3869,7 +3646,7 @@ function answerBody(out) {
 // stationIDForSave is the screen a desktop write names: the process's first,
 // or 0 for a process with no screen yet. flow/save takes 0 (a first style is
 // drawn before any screen is hung on the press); flow/mint is a station's
-// door and refuses it. Who saved is the signed-in person, never the screen.
+// door and refuses it. Who saved is the signed-in person, not the screen.
 function stationIDForSave() {
     const st = stationsOf(S.processID);
     return st.length ? st[0].id : 0;
@@ -3889,10 +3666,10 @@ function partnerChoices(node) {
     return backs.filter(n => n !== node).concat(others.filter(n => backs.indexOf(n) < 0));
 }
 
-// pairPartner is THE ONE PLACE A SEQUENTIAL A/B PAIR IS MADE OR UNMADE (round
-// 11), for First style and the Styles table alike: it runs once node's
-// partner, its swap or its place in the style has changed, over that draft's
-// rows (firstRows, pairInTable). A pair is two positions that name each other
+// pairPartner is the one place a Sequential A/B pair is made or unmade, for
+// First style and the Styles table alike: it runs once node's partner, its
+// swap or its place in the style has changed, over that draft's rows
+// (firstRows, pairInTable). A pair is two positions that name each other
 // (paired_core_node), so:
 //   - a row that names node back and is not its Sequential partner now
 //     (another was picked, none was, node's swap takes none, or node is not in
@@ -3901,13 +3678,11 @@ function partnerChoices(node) {
 //   - node's Sequential partner is paired back (unless its draft keeps it as it
 //     is: rows.pair answers false), and the row that partner named before, if
 //     it named the partner back, is unpaired.
-// Before, only First style paired back, and nothing unpaired: a partner picked
-// again, or a swap with none, left the old partner naming the press, and the
-// Styles table paired one way only. rows.of answers null for a position that
-// is not a row of the draft (a back of the map): it names nobody and is never
-// paired back, so an Index Swap's back stays firstPartnered's. Pinned by
-// cold-start.txt's "a partner picked again" and table-bugs.txt's "Partner
-// picked again" and "Partner cleared".
+// rows.of answers null for a position that is not a row of the draft (a back
+// of the map): it names nobody and is not paired back, so an Index Swap's
+// back stays firstPartnered's.
+// PIN: TestProcessSetupPagePins (cold-start.txt "a partner picked again";
+// table-bugs.txt "Partner picked again", "Partner cleared")
 function pairPartner(rows, node) {
     const names = n => { const r = rows.of(n); return r && r.mode === 'sequential' ? r.paired || '' : ''; };
     const to = names(node);
@@ -3922,7 +3697,7 @@ function pairPartner(rows, node) {
 // action on node; it answers the model after. A row is a position that is not
 // a back. Every write is the model's own action: pairing makes the partner a
 // row of the press's swap and role, naming the press (off, it is added), and
-// keeps on the cell what it was (pairedFrom, never sent: toCells reads the
+// keeps on the cell what it was (pairedFrom, not sent: toCells reads the
 // claim fields only); unpairing puts that swap back, or, for a pair the style
 // was saved with, clears the partner field. The row that is selected stays so.
 function pairInTable(m, node) {
@@ -3952,7 +3727,6 @@ function pairInTable(m, node) {
             if (!was.on) { act({ type: 'removePosition', node: v }); return; }
             act({ type: 'setMode', node: v, mode: was.mode });
             act({ type: 'setPartner', node: v, partner: was.mode === 'sequential' ? '' : was.paired });
-            act({ type: 'setSecondPartner', node: v, partner: was.secondPaired });
             act({ type: 'setParkOld', node: v, staging: was.parkOld });
             act({ type: 'setAdvanced', node: v, advanced: was.advanced });
             delete m.cells[v].pairedFrom;
@@ -3962,6 +3736,30 @@ function pairInTable(m, node) {
     return m;
 }
 
+// No staging is blank: a 2‑Robot Swap's staging left blank, and the robot
+// waits under the new cart at its source (engine normalWaitsAt). Its words are
+// the model's (NO_STAGING, pickNote, beside NO_PARTNER); the save refuses it
+// from a lane, in the server's words on the bar (a group is a place to wait).
+// A 1‑Robot Swap's is both blank (stagingPair).
+// PIN: TestProcessSetupPagePins (table-bugs.txt, cold-start.txt)
+
+// pickNoteAt is the model's pickNote for c's pick, told what c's source is
+// when Core's node list says no robot can wait there (a lane). A group is a
+// place to wait.
+function pickNoteAt(c, key) {
+    const n = c && c.source && (S.coreNodes || []).find(x => x.name === c.source);
+    const is = n && n.node_type === 'LANE' ? 'a lane' : '';
+    return M().pickNote(c, key, is);
+}
+
+// oneNode: Core's node list holds name, not as a group or a lane (isPickGroup's
+// test). A list not read yet holds nothing. First style's default asks it
+// (firstValue).
+function oneNode(name) {
+    const n = (S.coreNodes || []).find(x => x.name === name);
+    return !!n && n.node_type !== 'NGRP' && n.node_type !== 'LANE' && !isGroupRow(n);
+}
+
 function optionsFor(node, kind) {
     const c = S.model.cells[node];
     const routing = S.composer.routing;
@@ -3969,8 +3767,8 @@ function optionsFor(node, kind) {
     // A kind may carry arguments: "col:staging:parkOld", "via:1".
     const parts = String(kind).split(':');
     switch (parts[0]) {
-        // Where this position may move: this station's free line positions,
-        // never another station's node, never a node the flow already uses.
+        // Where this position may move (positionChoices): this station's free
+        // line positions, not another station's node or one the flow uses.
         case 'position':
             return M().positionChoices(S.model, node).map(to => ({
                 value: to, label: to, on: false,
@@ -3983,57 +3781,49 @@ function optionsFor(node, kind) {
             }));
         case 'mode': {
             const labels = M().modeLabels();
+            // The row's own Sequential A/B with no partner draws the one-slot
+            // glyph: the shape it runs is one node.
+            const one = c.mode === 'sequential' && !c.paired;
             return Object.keys(labels).map(m => ({
-                value: m, label: labels[m], icon: gl(m, 22, { rest: c.mode !== m }), on: c.mode === m,
+                value: m, label: labels[m], icon: gl(m, 22, { rest: c.mode !== m, one: one && m === 'sequential' }), on: c.mode === m,
                 action: { type: 'setMode', node: node, mode: m },
             }));
         }
-        // col:<column>:<cellKey> — one of the mode-dependent chips. The FIELD
+        // col:<column>:<cellKey>, one of the mode-dependent chips. The field
         // comes from the model's own rowColumns, which reads flowspec, so a
-        // picker can only ever write a column this mode is allowed to have.
-        // A chip that is not drawn has no picker: the table renders a dash,
-        // and a dash is not a control.
+        // picker writes a column this mode may have. A chip that is not drawn
+        // has no picker: the table renders a dash, and a dash is not a control.
         case 'col': {
             const column = parts[1], key = parts[2];
             const chip = M().rowColumns(S.model, node, column).find(x => x.key === key);
             if (!chip) return [];
-            // A PAIR IS THIS SCREEN'S OR NO SCREEN'S (B4): another station's
-            // position (an unloader's window) is never a press row's pair.
-            // A PARTNER IS A POSITION; STAGING IS A ROUTING ROLE. These four
-            // keys used to share one list — the back positions plus every
-            // other position of this process — and for `paired` and
-            // `secondPaired` that is right: a press pairs with its own slots.
-            //
-            // For `staging` and `parkOld` it was wrong, and wrong in the way
-            // this page exists to prevent: the station's composer (since torn
-            // out, 681a912c) offered these two the routing set's staging rows
-            // plus the backs, so one field had two answers depending on which
-            // screen you asked. At Hopkinsville the 4x2's five positions are
-            // all `front`, so `backs` is empty and the desktop offered the
-            // other four ALNs as places to park a bin — none of which is a
-            // staging node, while the seven real ones sat switched off in the
-            // routing set where the station was correctly reporting them.
-            //
-            // The back positions stay in the list because a press that parks
-            // on its own back slot has staging without a routing row — the
-            // same union the station takes, and the reason Settings lists
-            // those slots under Staging as "always available".
-            const partnering = key === 'paired' || key === 'secondPaired';
+            // A partner is a position of this screen or of none
+            // (partnerChoices), not another station's (an unloader's window);
+            // staging offers the routing set's staging rows and the backs, as
+            // the station's composer does, since a press that parks on its own
+            // back slot stages with no routing row.
+            const partnering = key === 'paired';
             const list = partnering
                 ? partnerChoices(node)
                 : [...new Set(routing.filter(r => r.role === 'staging')
                     .map(r => r.core_node_name).concat(backs))];
-            const act = { paired: 'setPartner', secondPaired: 'setSecondPartner', staging: 'setStaging', parkOld: 'setParkOld' }[key];
-            const arg = { paired: 'partner', secondPaired: 'partner', staging: 'staging', parkOld: 'staging' }[key];
-            // A REQUIRED CHIP SAYS SO. It has no `none` row, and a list that
-            // simply lacked one gave no reason why; the first line names the
-            // mode that needs the field.
-            const clear = chip.required
+            const act = { paired: 'setPartner', staging: 'setStaging', parkOld: 'setParkOld', pairedStaging: 'setPairedStaging' }[key];
+            const arg = { paired: 'partner', staging: 'staging', parkOld: 'staging', pairedStaging: 'staging' }[key];
+            // A required chip has no `none` row and says which mode needs it.
+            // An optional one offers its none first (NO_PARTNER, NO_STAGING, a
+            // hold pick's AT_SOURCE: pickNone) under what the pick does
+            // (pickNote); a 1‑Robot Swap's chips each offer NO_STAGING, which
+            // blanks both, so one pick does not leave a pair the save refuses.
+            const said = pickNoteAt(c, key);
+            const pair = column === 'staging' && M().stagingPair(c.mode);
+            const none = pair
+                ? { value: '', label: M().NO_STAGING, on: !c.staging && !c.parkOld,
+                    action: [{ type: 'setStaging', node: node, staging: '' }, { type: 'setParkOld', node: node, staging: '' }] }
+                : { value: '', label: (said && M().pickNone(c, key)) || 'none', on: !chip.value,
+                    action: Object.assign({ type: act, node: node }, { [arg]: '' }) };
+            const clear = chip.required && !pair
                 ? [{ note: 'required for ' + (M().modeLabels()[c.mode] || c.mode) }]
-                : [{
-                    value: '', label: 'none', on: !chip.value,
-                    action: Object.assign({ type: act, node: node }, { [arg]: '' }),
-                }];
+                : (said ? [{ note: said, hint: true }] : []).concat([none]);
             // SHARED STAGING IS A WARNING, NOT A REFUSAL. Two positions of one
             // flow may stage on the same node (the model's bar already says
             // so as a note), so a node another active position uses for
@@ -4049,16 +3839,11 @@ function optionsFor(node, kind) {
                 value: r.core_node_name, label: r.label || r.core_node_name, on: c.source === r.core_node_name,
                 action: { type: 'setSource', node: node, source: r.core_node_name },
             }));
-        // THE PROCESS'S OTHER STATIONS' POSITIONS ARE DESTINATIONS TOO. A press
-        // whose old bins go to an unloader on the same process names one of
-        // that unloader's windows — Press 6's ULN_002 and ULN_005 — and the
-        // server takes it (the routing set is the union of the positions and
-        // the routing rows, domain.RoutingSetNames). A position can never be
-        // a routing row as well (processes.ErrRoutingNodeIsPosition), so the
-        // rows alone left such a destination with no picker anywhere: the
-        // deploy note's "Out to ULN_005" had nothing to click. This
-        // station's own positions are not offered: a spot's old bin does not
-        // go to its neighbour.
+        // The process's other stations' positions are destinations too: a
+        // press whose old bins go to an unloader on the same process names one
+        // of its windows, which the server takes (processes.RoutingSetNames)
+        // and which cannot also be a routing row (ErrRoutingNodeIsPosition).
+        // This station's own positions are not offered.
         case 'dest': {
             const offered = routing.filter(r => r.role === 'destination').map(r => ({
                 value: r.core_node_name, label: r.label || r.core_node_name, on: c.dest === r.core_node_name,
@@ -4082,13 +3867,10 @@ function optionsFor(node, kind) {
         case 'via': {
             const at = Number(parts[1] || 0);
             const route = (c.keyRoute || []).slice();
-            // THE SAME WALK THE HMI MAKES. This filtered the routing set for
-            // `role === 'waypoint'` — a role the schema forbids on purpose,
-            // because a key route is validated against the vendor MAP and not
-            // against that list — so it offered nothing and the desktop's
-            // whole key-route authoring was inert.
-            // A WAYPOINT IS ON THE ROUTE ONCE (B7): one already on it is not
-            // offered again, except at its own point. via-add filters the same.
+            // The same walk the HMI makes (viaWaypoints, over the plant map):
+            // a key route is checked against the vendor map, not the routing
+            // set. A waypoint is on the route once: one already on it is
+            // offered at its own point alone, as via-add does.
             const offered = M().viaWaypoints(S.model, node).filter(w => w === route[at] || route.indexOf(w) < 0);
             const replace = w => { const next = route.slice(); next[at] = w; return { type: 'setVia', node: node, via: next }; };
             const head = route.length
@@ -4107,17 +3889,18 @@ function optionsFor(node, kind) {
 }
 
 // stagingUsers maps each staging node to the other active positions that
-// stage or park on it, as "PLN_02, PLN_06". A field flowspec forbids for the
-// position's mode does not use its node — the model's stagingFieldUsed, the
-// rule the picture's "not used by this flow" line reads — so a two-robot
-// swap's leftover outbound staging is not a "used by".
+// stage or park on it, as "PLN_02, PLN_06". A staging its swap does not read
+// does not use its node — the model's stagingShown, the rule the picture
+// draws by (pictureCells) — so an outbound staging only the carry-over reads
+// (every type's but the 1‑Robot Swap's, Out and back or not) and a hold pick
+// only a tool change reads are not a "used by".
 function stagingUsers(node) {
     const by = {};
     for (const p of S.model.positions) {
         const n = p.core_node_name, cell = S.model.cells[n];
         if (n === node || !cell || !cell.on || !cell.mode) continue;
         const used = [[cell.staging, 'inbound_staging'], [cell.parkOld, 'outbound_staging']]
-            .filter(([v, f]) => v && M().stagingFieldUsed(cell.mode, f))
+            .filter(([v, f]) => v && M().stagingShown(S.model, n, f))
             .map(([v]) => v);
         for (const v of new Set(used)) (by[v] = by[v] || []).push(n);
     }
@@ -4149,23 +3932,11 @@ function pickerEmptyWord(kind) {
     return note || 'Nothing to choose here yet.';
 }
 
-// placePopover puts a popover under the control that opened it — or over it,
-// and never off the bottom of the screen.
-//
-// EVERY POPOVER ON THIS PAGE DID THIS ITSELF, seven times, and all seven did
-// the same two things: clamp `left` into the host, and set `top` to the
-// anchor's bottom. None of them looked at how much room was actually below.
-// `.pd-pop` is 320 px tall at most and the app shell is `height: 100vh;
-// overflow: hidden` — so a picker opened from a row near the foot of the page
-// ran off the bottom with no way to reach the rest, and the only way to read
-// your own options was to zoom the browser out or make the window taller.
-// Reported from the floor on the inbound source, outbound destination and
-// staging pickers, which are the ones lowest on the positions table.
-//
-// The rule is the one the station's composer had (its popover, torn out with
-// it in 681a912c): measure the room above and below the anchor in the VIEWPORT, open
-// on the side with room, and cap the height to what is there so the list
-// scrolls inside the screen rather than past it.
+// placePopover puts a popover under the control that opened it, or over it,
+// and not off the bottom of the screen: it measures the room above and below
+// the anchor in the viewport, opens on the side with room, and caps the
+// height to what is there, so the list scrolls inside the screen (`.pd-pop`
+// is 320 px at most and the shell is `height: 100vh; overflow: hidden`).
 // `min` is the least room worth opening into; the part popover asks for more
 // than a short option list does, because it carries a search and two lists.
 function placePopover(pop, btn, min) {
@@ -4188,9 +3959,8 @@ function placePopover(pop, btn, min) {
         : (r.bottom - host.top + GAP) + 'px';
 }
 
-// A popover list, never a native <select> — the style guide's "never use native
-// dialogs" is about the browser drawing its own chrome over ours, and a select's
-// dropdown is exactly that.
+// openPicker opens a cell's picker as a popover list, not a native <select>,
+// whose dropdown is the browser drawing its own chrome over the page's.
 function openPicker(btn) {
     const node = btn.dataset.node, kind = btn.dataset.kind;
     // A dim placeholder becomes the chip it stands for, and the picker opens
@@ -4211,24 +3981,16 @@ function openPicker(btn) {
     // A chip clicked while the part popover is open reuses the element.
     pop.classList.remove('pd-partpop');
     S.partPop = null;
-    // NEVER AN EMPTY LIST WITH NO REASON (owner ruling, Amendment A). A source,
-    // destination or staging picker with nothing in it is a routing set with
-    // nothing in that role, and "Nothing to choose here yet" said the symptom
-    // while the cause and the next action sat one tab away. The sentence is
-    // composer-model's — the station's cell card says the same words — and the
-    // kinds it does not know about keep the old line.
-    //
-    // A LIST OF ONLY `none` IS AN EMPTY LIST. Every optional chip carries a
-    // `none` entry to clear it, so a role with nothing to offer still drew one
-    // button and so never counted as empty — which would have left the staging
-    // picker below silently offering a single `none` where the station says
-    // why. The note is keyed on the options that carry a VALUE.
+    // An empty list says why: a source, destination or staging picker with no
+    // value to offer is a routing set with nothing in that role, and the note
+    // is composer-model's sentence (pickerEmptyWord), the station's words too.
+    // A list of `none` alone counts as empty; it still offers Add and use
+    // (offerAddAndUse) beside its none.
     const note = opts.some(o => o.value) ? '' : pickerEmptyWord(kind);
-    // A NODE CHIP IS THE SHARED PICKER (slice 5): a search over the model's own
-    // choices, the one on marked, what another position already takes said on
-    // its row. Role and swap mode stay the menus below: two to four answers,
-    // each with its words, where a search box adds nothing. An empty list
-    // keeps its reason and its Add and use, below.
+    // A node chip is the shared picker: a search over the model's own choices,
+    // the one on marked, what another position takes said on its row. Role
+    // and swap mode stay the menus below: two to four answers, each with its
+    // words. An empty list keeps its reason and its Add and use, below.
     if (!note && kind !== 'role' && kind !== 'mode') {
         const choices = opts.filter(o => !o.note);
         openRowPicker(pop, btn, choices.map((o, i) => ({
@@ -4236,7 +3998,7 @@ function openPicker(btn) {
         })), v => apply(choices[Number(v)].action), {
             placeholder: 'find a node',
             selected: String(choices.findIndex(o => o.on)),
-            head: opts.filter(o => o.note).map(o => esc(o.note)).join(' · '),
+            head: opts.filter(o => o.note).map(o => o.hint ? '<span class="hint">' + esc(o.note) + '</span>' : esc(o.note)).join(' · '),
         });
         return;
     }
@@ -4270,10 +4032,8 @@ function closePop() {
     const pop = $('pd-pop');
     if (pop) { closeLayer(pop); pop.hidden = true; pop.innerHTML = ''; pop.classList.remove('pd-partpop'); }
     S.partPop = null;
-    // SETTINGS' GROUP LIST IS A POPOVER TOO. It draws into #pd-stpop and
-    // nothing ever hid it: click Group, change your mind, click elsewhere, and
-    // the list stayed open and then floated over the form as the sheet
-    // scrolled, until a group was picked or the tab redrew.
+    // Settings' group list is a popover too (#pd-stpop), closed here with
+    // the rest.
     const stpop = $('pd-stpop');
     if (stpop) { closeLayer(stpop); stpop.hidden = true; stpop.innerHTML = ''; }
     // AND SO IS THE SHEETS' OWN. A sheet opens its pickers into #pd-advpop,
@@ -4281,23 +4041,19 @@ function closePop() {
     const advpop = $('pd-advpop');
     if (advpop) { closeLayer(advpop); advpop.hidden = true; advpop.innerHTML = ''; }
     // The placeholder that was clicked goes back to being a dash, unless the
-    // pick gave it a value — `apply` redraws the whole tab and clears this
-    // either way.
+    // pick gave it a value. A pick from the shared picker closes its layer
+    // without coming here (openRowPicker), so a dash picked from stays drawn
+    // as its chip until the next popover closes; nothing else clears openAs.
     if (S.openAs) { S.openAs = ''; redrawPositionsTable(); }
 }
 
 // ── the part popover ─────────────────────────────────────────────────────────
-//
-// THE PART CHIP IS WHERE PARTS ARE CHANGED. It offered only the process's part
-// set, and the one way to grow that set was Edit, a different sheet the picker
-// never mentioned — so a payload missing from the list looked like a bug. The
-// popover now searches the part set and Core's catalog together: a catalog
-// part picked here joins the part set AND lands on this position in one tap.
-//
-// TWO KINDS OF WRITE, SAID APART. Putting a part on a position is a draft
-// edit, saved with Save style like every other chip. Adding a part to the
-// process, or taking one out with ×, writes the part set straight away — it is
-// the same PUT the Edit sheet sends, and it is not part of any one flow.
+// The part chip is where parts are changed: the popover searches the
+// process's part set and Core's catalog together, and a catalog part picked
+// here joins the part set and lands on this position in one tap. Two kinds of
+// write: putting a part on a position is a draft edit, saved with Save style;
+// adding a part to the process, or taking one out with ×, writes the part set
+// at once (writePartSet), which is no one flow's.
 async function openPartPop(btn, node) {
     const pop = $('pd-pop');
     if (!pop || !S.model) return;
@@ -4388,7 +4144,7 @@ function drawPartList() {
             '</div>';
     }
 
-    // CORE'S CATALOG IS FOR THE PART SOMEBODY FORGOT (owner, 2026-11-12). The
+    // CORE'S CATALOG IS FOR THE PART SOMEBODY FORGOT. The
     // parts were dialled in at Setup, so the list is those, and a few hundred
     // catalog rows under them buried it. The catalog opens on its own button,
     // on a search, or when the process has no parts to offer yet.
@@ -4528,18 +4284,12 @@ async function dropFromPartSet(code) {
         : '');
 }
 
-// Every picker applies instantly to the DRAFT; nothing is written until Save
-// flow (SPEC §3).
-//
-// A LIST OF ACTIONS IS FOLDED, which is what a reducer is for and is not a new
-// protocol: the part picker sends `addPart` (the part joins this style) and
-// then `setPart` (it goes on this position), because those are two facts and
-// the model already has an action for each. Overloading either one to do both
-// would be the seam this pair exists to keep straight — addPart is the door
-// onto the part set, setPart is the placement.
-//
-// A PARTNER, A SWAP OR A POSITION CHANGED OR MOVED GOES THROUGH pairPartner
-// (round 11), so a Sequential A/B pair stays two rows that name each other.
+// apply applies a picker's action to the draft at once; nothing is written
+// until Save style. A list of actions is folded: the part picker sends
+// `addPart` (the part joins this style) then `setPart` (it goes on this
+// position), two facts with an action each. A partner, a swap or a position
+// changed or moved goes through pairPartner (pairInTable), so a Sequential
+// A/B pair stays two rows that name each other.
 const PAIRING_ACTS = new Set(['setPartner', 'setMode', 'addPosition', 'removePosition']);
 function apply(action) {
     for (const a of (Array.isArray(action) ? action : [action])) {
@@ -4557,15 +4307,15 @@ function apply(action) {
 
 // MODE_FIELDS is the cell fields a swap-mode change can clear (the model's
 // clearForbidden), each with the claim field it is.
-const MODE_FIELDS = [['paired', 'paired_core_node'], ['secondPaired', 'second_paired_core_node'],
+const MODE_FIELDS = [['paired', 'paired_core_node'],
     ['staging', 'inbound_staging'], ['parkOld', 'outbound_staging'], ['source', 'inbound_source'],
     ['dest', 'outbound_destination'], ['partialDest', 'partial_destination'],
     ['evacNodes', 'changeover_evac_nodes'], ['keyRoute', 'key_route']];
 
-// sayDropped says what a swap-mode change took off the position (F26): the
-// model keeps every value the new mode may carry and clears the ones it
-// forbids, and that clearing was silent. One line on the notice, the value
-// named, so an engineer who switches back knows what to put again.
+// sayDropped says what a swap-mode change took off the position: the model
+// keeps every value the new mode may carry and clears the ones it forbids
+// (clearForbidden), and one line on the notice names each value cleared, so
+// an engineer who switches back knows what to put again.
 function sayDropped(node, before, after) {
     const was = before.cells[node], now = after.cells[node];
     if (!was || !now) return;
@@ -4583,17 +4333,11 @@ function sayDropped(node, before, after) {
     toast((M().modeLabels()[now.mode] || now.mode) + ' does not use ' + gone.join(', ') + ': dropped from ' + node + '.', 'info');
 }
 
-// ── D3 · the routing set's roles, and the key route's waypoints ──────────────
-//
+// ── the routing set's roles, and the key route's waypoints ───────────────────
 // The routing set is the places this press may draw bins from, stage them at
 // and send them to, picked by name off one list in four boxes (the set pick,
-// shared/set-pick.js).
-//
-// IT HAS NO PLANT MAP ANY MORE. Settings and the process sheet drew the set,
-// its two route legs and the press on Core's plant behind Show on map; that
-// drawing was removed (2026-11-14, the shared-map brief's tier A1). Its data
-// stays: the composer read still carries the ComposerMap, the key-route walk's
-// network.
+// shared/set-pick.js). It draws no plant map; the composer read still carries
+// the ComposerMap, the key-route walk's network.
 
 // waypointNames is the waypoints the composer offers for the first live
 // position with a mode: the LM points along its supply path, evenly spaced, at
@@ -4605,22 +4349,14 @@ function waypointNames() {
     return n ? M().viaWaypoints(S.model, n) : [];
 }
 
-// F3 reaches D3's sub-lines too: each one said in other words what the role
-// beside it already names, and the evidence line under a backfilled row was
-// already saying `inbound source on 10 styles`.
-// THREE PARTS, because the heading and the sentence under it are read in two
-// places now: as one line over a list of rows, and as a label and its sub-line
-// over the picker that adds to that role.
-//
-// THE WORDS ON SCREEN ARE INBOUND AND OUTBOUND, the keys stay source and
-// destination. The keys are the data's, the API's and every test's; the words
-// are what an engineer reads, and "Sources" beside "Destinations" read as two
-// unrelated lists rather than the two ends of one trip.
-//
-// THE WORDS SAY WHERE THE BIN IS, for produce and consume alike (owner,
-// 2026-11-15: no "full" bin, no "finished" one, "just where the bin comes
-// from"): a consume line's inbound brings a full bin and a produce line's an
-// empty one, and the role is the same place either way.
+// ROUTING_GROUPS is each routing role's key, heading and sub-line, in three
+// parts because they are read as one line over a list of rows and as a label
+// and sub-line over the picker that adds to the role. The words on screen are
+// Inbound and Outbound; the keys stay source and destination (the data's,
+// the API's and every test's). The words say where the bin is, for produce
+// and consume alike: a consume line's inbound brings a full bin, a produce
+// line's an empty one, and the role is the same place.
+// PIN: TestRoutingRolesReadInboundAndOutbound
 const ROUTING_GROUPS = [
     ['source', 'Inbound', 'where the bin comes from'],
     ['staging', 'Staging', 'where a bin waits'],
@@ -4640,8 +4376,7 @@ const SET_BOXES = [['positions', 'Positions', 'the spots this process works']].c
     .map(g => ({ key: g[0], label: g[1], sub: g[2], role: ROLE_OF[g[0]], need: g[0] === 'staging' ? 'optional' : 'needed' }));
 
 // ── the set pick on this page (shared/set-pick.js) ───────────────────────────
-//
-// ONE PIECE, TWO PLACES: the process sheet (Add process and its Change…) and
+// One piece, two places: the process sheet (Add process and its Change…) and
 // Settings' Positions and routing. Each is S.setPicks[key] = {pid, api}, the
 // pick for process pid (0 for one not made yet). What a box may take is its
 // field (setPickField):
@@ -4654,11 +4389,9 @@ const SET_BOXES = [['positions', 'Positions', 'the spots this process works']].c
 //   - Staging: the same, except that a staging spot names the exact node, so
 //     a group's nodes fold under it, pickable once shown.
 // A node another process holds, here or on another station, is behind "In use
-// by other processes".
-//
-// TICKING A NODE INTO POSITIONS TAKES IT OUT OF THE ROLES (as the sheet did
-// before it was shared): one node is a position or a routing name, never both
-// (ErrRoutingNodeIsPosition).
+// by other processes". Ticking a node into Positions takes it out of the
+// roles: a node is a position or a routing name, not both
+// (processes.ErrRoutingNodeIsPosition).
 const ST_SET = 'st';
 const HELD_ELSEWHERE = 'In use by other processes';
 
@@ -4676,7 +4409,7 @@ function heldElsewhere(name, pid) {
 }
 
 // claimedElsewhere is the other stations that claim name, as Core's node list
-// names them (claimed_by), or ''. It never counts against a position process
+// names them (claimed_by), or ''. It does not count against a position process
 // pid already has: that row stays tickable, so it can be taken off. It is the
 // picker's alone: no save is refused on it.
 function claimedElsewhere(name, pid) {
@@ -4687,7 +4420,7 @@ function claimedElsewhere(name, pid) {
     return n.claimed_by;
 }
 
-// A group is never a position itself: in the Positions box its row is greyed
+// A group is not a position itself: in the Positions box its row is greyed
 // and the reason is said once, above the list (the set pick's hint).
 const GROUP_POSITIONS = 'a group: its nodes are positions one at a time';
 function isPickGroup(n) { return n.type === 'NGRP' || isGroupRow(n.raw); }
@@ -4801,64 +4534,31 @@ function screensDraft(names, onto) {
     return d;
 }
 
-// WHAT BACKFILL MEANS, IN WORDS, ON THE ROW (owner ruling 2026-09-10, Q5).
-//
-// The row used to carry an origin PILL reading "backfill" and, when it was
-// off, an "Adopt" button beside it. Neither said anything: "backfill" is a
-// word from the implementation, and an engineer reading it learns that some
-// process put the name there, not which of their own flows did. And Adopt was
-// a second control for what the switch already does.
-//
-// So: no pills. Where a name the backfill found came from, with the evidence
-// — the role it plays in a claim and how many live styles play it — is said
-// in words (below). The server stamps the authorship.
+// ROLE_EVIDENCE is what a backfilled name plays, in the words the derive used:
+// the set pick's row for a name in the set but switched off says the role it
+// plays in a claim and how many live styles play it (routeNote), at the
+// moment an engineer decides whether to pick it. The server stamps the
+// authorship.
 const ROLE_EVIDENCE = {
     source: 'inbound source',
     staging: 'staging',
     destination: 'outbound destination',
 };
 
-// ROLE_EVIDENCE is what a backfilled name PLAYS, in the words the derive used,
-// and it is the whole of Q5's evidence line now: the picker annotates an
-// unadopted name with its role and how many live styles route through it, at
-// the moment an engineer is deciding whether to pick it. The row renderer that
-// used to carry it — with a switch, a provenance line and a members line per
-// name — went with the per-row switches (owner, 2026-09-16 second pass).
 
-// ── the routing set, in Settings (owner ruling 2026-09-16) ───────────────────
-//
-// THE ROUTING SET HAD A TAB, AND CREATION IS NOT REVIEW. That tab was built to
-// read backfilled rows on a migrated process — the derive endpoint, the amber
-// switch, the evidence line under a name — and every one of those is a REVIEW,
-// which is what Settings is for. Making a routing set is three short lists on
-// the Add-process sheet and is over in a minute. So the review lives here,
-// beside the gate it is the precondition for.
-//
-// THREE ROLES, NOT ONE SET OF NAMES, because composer-model's defaultRouting
-// picks a cell's source and destination by lowest sequence PER ROLE: source,
-// staging and destination are different questions. On Settings each is its
-// own picker (routingSection).
+// ── the routing set, in Settings ───────────────────
+// The routing set is reviewed on Settings, beside the gate it is the
+// precondition for (a backfilled row, the switch, the evidence); it is made on
+// the Add-process sheet. Three roles, not one set of names: composer-model's
+// defaultRouting picks a cell's source and destination by lowest sequence per
+// role, so each role is its own box of the set pick (positionsRoutingSection).
 
-// MEMBERSHIP IS THE SWITCH (owner ruling 2026-09-16, second pass).
-//
-// This was three lists of rows, each row carrying its own on/off switch, a
-// provenance sub-line and a members line, with a picker under each list. The
-// owner's verdict on it was "a bit of a mess" and "over-engineering": putting
-// a node in the set IS the intent to use it, so a second control asking
-// whether you meant it is a decision drawn twice. The whole-set on/off already
-// exists and is the flow-composer gate directly above this section.
-//
-// So each role's chips are the set. Picking a name puts it in the role; the
-// chip's × takes it out.
-//
-// OUT MEANS DELETED, and it always works: what the removal orphans comes back
-// as a warning (the routing write's warnings, said after the save).
-//
-// THE EVIDENCE MOVED INTO THE PICKER rather than being deleted. Q5's sub-line
-// — where a name came from and how many styles use it — is what an engineer
-// adopting a backfilled name needs, and it is needed AT THE MOMENT OF PICKING,
-// not as a permanent line under a name already chosen. It is the picker row's
-// annotation now, which is both shorter and better timed.
+// Membership is the switch: each role's chips are the set, picking a name puts
+// it in the role and the chip's × takes it out (the whole-set on/off is the
+// flow-composer gate above this section). Out means deleted, and what the
+// removal orphans comes back as a warning (the routing write's warnings, said
+// after the save). The evidence for a backfilled name is the picker row's
+// note (routeNote).
 
 function routingRowsFor(role) {
     return (S.routing || []).filter(r => r.role === role && r.enabled);
@@ -4880,27 +4580,20 @@ function alwaysAvailableStaging() {
         .map(pos => pos.core_node_name);
 }
 
-// switchedOffIn is the rows of a role the process HAS and has not switched on
-// — names taken out with a chip's ×, or landed off by the backfill before
-// 2026-09-16 — which are invisible to the picker above (it
-// draws the enabled rows) and to the HMI (the composer filters to them).
+// switchedOffIn is the rows of a role the process has and has not switched on
+// (names taken out with a chip's ×, or a backfill that landed them off),
+// which the picker above (the enabled rows) and the HMI (the composer filters
+// to them) do not show.
 function switchedOffIn(role) {
     return (S.routing || []).filter(r => r.role === role && !r.enabled);
 }
 
 // allOffLine is one role's names the process has and has not switched on,
-// with the one button that switches them all on.
-//
-// TURN ALL ON, PER ROLE (SYNTH §3 B6). The backfill landed derived names
-// DISABLED until 2026-09-16, and nothing re-derives now (migration v25 runs
-// once, only for a process with no rows): a row nobody switched on stays off
-// forever, and the only way back is one PATCH per row by hand. The 4x2 arrived
-// with seven staging names in exactly that state — the composer's own card said
-// so, by name — and there was nowhere on this screen to say yes to all seven.
-//
-// NAMED, NOT COUNTED, and the button carries the count because the sentence
-// beside it carries the names: an engineer agreeing to seven wants to know it
-// is seven of the names they are looking at.
+// with the one button that switches them all on: nothing re-derives a routing
+// set (the retired chain's v25 ran once, for a process with no rows), so a row
+// nobody switched on stays off, and the way back would otherwise be a PATCH
+// per row. The names are said and the button carries the count, so an
+// engineer agreeing to seven knows it is seven of the names in front of them.
 function allOffLine(g) {
     const picked = setPickValue(ST_SET, g[0]);
     const off = switchedOffIn(g[0]).filter(r => picked.indexOf(r.core_node_name) < 0);
@@ -4924,14 +4617,9 @@ function rsAllOn(role) {
 
 async function loadRouting() {
     const res = await send('GET', '/api/processes/' + S.processID + '/routing-nodes', undefined, NO_NOTICE);
-    // A READ THAT FAILED IS NOT AN EMPTY SET. This swallowed !res.ok into {},
-    // so a 500 or a dropped connection drew three roles of "nothing picked
-    // yet" and an empty summary — indistinguishable
-    // from a process that genuinely has no routing set, and permanently so,
-    // because S.routing was then [] rather than null and openSettings never
-    // retried. An engineer could have "re-added" names that were already
-    // there. Say what happened and leave the set unread so the next open asks
-    // again.
+    // A read that failed is not an empty set: it says what happened and
+    // leaves S.routing null, so the section does not draw three empty roles an
+    // engineer might re-add names to, and the next open asks again.
     if (!res.ok) {
         // The server's own sentence when it gave one, else the door's.
         const why = res.shown ? '' : res.body ? res.error : 'Could not read this process’s routing set: ' + res.error + '.';
@@ -4945,17 +4633,12 @@ async function loadRouting() {
     S.routingError = '';
 }
 
-// The bar's problem line, clicked: the finding's position becomes the
-// selection — the same state a card click or a row click sets, so the
-// picture, the table and the panel all agree — and the table row scrolls
-// into view. Nothing else changes: no model action, no write.
-//
-// The row scrolls into view in the MAIN COLUMN, which is the one vertical
-// scroller, and the column has the table's headings stuck to its top and the
-// bar stuck to its foot: a row scrolled to either edge would land under one of
-// them. The column reserves both rendered heights first — measured, because
-// the headings wrap to two lines at some widths and not at others — and
-// scrollIntoView honours that padding.
+// gotoFinding is the bar's problem line, clicked: the finding's position
+// becomes the selection (the state a card or row click sets, so the picture,
+// the table and the panel agree) and its row scrolls into view in the main
+// column; no model action, no write. The column reserves the stuck headings'
+// and bar's rendered heights first (measured: the headings wrap at some
+// widths), and scrollIntoView honours that padding.
 function gotoFinding(node) {
     S.selected = node;
     drawFlows();
@@ -5003,26 +4686,21 @@ async function openSettings(kept) {
         S.stShell.page.rebase(Object.keys(SETTINGS_SECTIONS).filter(n => !(n in kept)));
         return;
     }
-    // THE DRAFTS: each screen's positions, each routing role, the part set
-    // (pick-a-part U5: the parts the floor may run), saved by the one Save.
+    // The drafts: each screen's positions, each routing role, the part set
+    // (the parts the floor may run), saved by the one Save.
     settingsPickers();
     drawSettings();
 }
 
 // ── Set for this style, and a recipe group's settings ───────────────────────
-//
-// WHAT A POSITION SETS FOR ONE STYLE, AND A GROUP FOR A RECIPE, ARE EXCEPTION
-// LISTS (shared/exceptions.js): one per setting that is set, under the
-// positions table and on the group's card. They replace the Advanced sheet,
-// which drew every field at its default behind a gear on each row, so one
-// setting on one position was a sheet of a dozen "off". A setting is listed
-// only where it is set, "+ Add a setting" offers the rest, and every edit is
-// a draft edit: a style's through the model (setAdvanced, setEvacNodes,
-// setPartialDest, as the sheet's Apply sent them), saved with Save style; a
-// group's in its `advanced` (domain.RecipeAdvanced), saved with Save recipe.
-//
-// WHAT IS OFFERED IS flowspec's DECISION, not a list here: a field this
-// choreography forbids or never reads is not offered (advShows).
+// What a position sets for one style is its row's Advanced sheet
+// (openAdvSheet: every setting its swap reads, under SET_SECTIONS' headings);
+// what a group sets for a recipe is an exception list on the group's card
+// (shared/exceptions.js), a setting listed where it is set and "+ Add a
+// setting" offering the rest. Every edit is a draft edit: a style's through
+// the model (setAdvanced, setEvacNodes, setPartialDest), saved with Save
+// style; a group's in its `advanced` (domain.RecipeAdvanced), saved with Save
+// recipe. What is offered is flowspec's decision (advShows).
 
 // SET_SECTIONS are the settings in the order "+ Add a setting" lists them,
 // under the headings it lists them by. AUTO REORDER (`reorder`, the page's own
@@ -5037,7 +4715,7 @@ const SET_SECTIONS = [
     ['Replenishment', ['reorder', 'lineside_soft_threshold', 'auto_push', 'keep_staged_node']],
     ['Tool change', ['evac_nodes']],
     ['Finished goods', ['strict_pack', 'partial_dest']],
-    ['Press hardware', ['refill_by']],
+    ['Robots', ['refill_by']],
     ['Light curtain', ['curtain_required']],
     ['Station policy', ['auto_confirm']],
 ];
@@ -5058,10 +4736,9 @@ const SET_COPY = {
     evac_nodes: ['changeover_evac_nodes', 'cleared for a setup; the changeover waits for Tooling done'],
     strict_pack: ['strict_pack', 'counted only up to its pack; parts made past it wait for the next bin, up to what the line holds off the cart'],
     partial_dest: ['partial_destination', 'where a bin released short goes; a node group holds it to be finished, an unloader unloads it'],
-    // WHICH ROBOT, FOR THIS PART. It said "the same for every part on this
-    // press", and it is stored per style and differs by part (owner,
-    // 2026-11-14); what each answer does is the position's work list
-// (workListHTML), and on a recipe group, which builds none, REFILL_NOTE.
+    // Which robot, for this part: stored per style and differing by part;
+    // what each answer does is the position's work list (workListHTML), and
+    // on a recipe group, which builds none, REFILL_NOTE.
     refill_by: ['refill_by', 'which robot brings this part’s next carrier'],
     curtain_required: ['curtain_required', 'a full-bin release here waits for the node’s light curtain'],
     auto_confirm: ['auto_confirm', 'on here, whatever the plant setting'],
@@ -5077,11 +4754,8 @@ const SET_SWITCHES = ['auto_push', 'strict_pack', 'curtain_required', 'auto_conf
 // reads from the style being left): replace clears it and another carrier
 // comes back, keep_lineside leaves it, outbound_staging walks it to this
 // position's outbound staging and back once Tooling done is pressed. A part
-// that changes is cleared whatever this says. It read "what happens to a
-// part-full bin", and nothing on that path reads fill.
+// that changes is cleared whatever this says.
 const CARRYOVER = { replace: 'Fresh bin', keep_lineside: 'Keep it', outbound_staging: 'Out and back' };
-const CARRYOVER_NOTE = 'If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at ' +
-    'outbound staging until Tooling done. A part that changes is always cleared.';
 
 // setKeys is the settings a scope lists: a style's (not the two its row
 // carries) or a group's (GROUP_ADV_KEYS: no part, no cell fields).
@@ -5128,16 +4802,14 @@ function advShows(key, d) {
     // THE ROW CARRIES AUTO REORDER (reorderCell), so a position does not list
     // it twice; a recipe group, which has no row, does.
     if (key === 'reorder_point' || key === 'auto_reorder') return false;
-    // F15: BOARD ORDER IS A LOADER BOARD'S, drawn on a loader position only
-    // (a manual_swap claim, which a loader board draws).
+    // Board order is a loader board's, drawn on a loader position only (a
+    // manual_swap claim, which a loader board draws).
     if (key === 'sequence' && (S.model.cells[d.node] || {}).mode !== 'manual_swap') return false;
-    // F15: A CURTAIN TIE NEEDS A CURTAIN. Offered where the node has one wired
-    // (the cell picture's `curtain`, from the node's curtain switch). ONE SET
-    // WHERE NONE IS WIRED IS STILL LISTED, so it can be seen and taken off: a
-    // recipe group lays the flag on every claim it mints, curtain or not, and
-    // it waits for nothing until a curtain is switched on there, when every
-    // such style is gated at once (release_load.go reads the node's switch
-    // before the flag). It was hidden here and could not be cleared.
+    // A curtain tie needs a curtain: offered where the node has one switched
+    // on (the cell picture's `curtain`). One set where none is still listed,
+    // so it can be seen and taken off: a recipe group lays the flag on every
+    // claim it mints, and it waits for nothing until a curtain is switched on
+    // there (release_load.go reads the node's switch before the flag).
     if (key === 'curtain_required' && !hasCurtain(d.node)) return advIsSet(key, d);
     return M().advancedShows(S.model, d.node, key);
 }
@@ -5154,11 +4826,11 @@ function advValue(key, d) {
     return d.a[key];
 }
 
-// A field "carries a value" by the rule the server counts by (the model's
-// advancedSet, domain.ClaimHas): the carry-over's replace and the refill's
-// Robot 1 are the defaults, not an opinion. BOARD ORDER IS NEVER COUNTED:
-// the store stamps one on every claim it inserts (max + 1), so a value says
-// nothing about whether an engineer set it (F15: "1 set" on every row).
+// advIsSet is whether a field carries a value, by the rule the server counts
+// by (the model's advancedSet, domain.ClaimHas): the carry-over's replace and
+// the refill's Robot 1 are the defaults, not an opinion. Board order is not
+// counted: the store stamps one on every claim it inserts (max + 1), so a
+// value says nothing about whether an engineer set it.
 function advIsSet(key, d) {
     if (key === 'reorder') return !!d.a.auto_reorder || !!d.a.reorder_point;
     const v = advValue(key, d);
@@ -5241,12 +4913,11 @@ function setWrite(p, key, value, quiet) {
     schedulePreview();
 }
 
-// advancedAction is the model's setAdvanced for a position's block. BACK TO
-// WHAT WAS SAVED IS UNTOUCHED: a block that says what the saved style says is
-// sent as null, which the model reads as the saved one, so a setting added
-// and taken off again leaves the draft clean, as the sheet's Cancel did. A
-// written block, even one of defaults, is a change the next save sends (P0
-// :4169).
+// advancedAction is the model's setAdvanced for a position's block. A block
+// that says what the saved style says is sent as null, which the model reads
+// as the saved one, so a setting added and taken off again leaves the draft
+// clean; a written block, even one of defaults, is a change the next save
+// sends. PIN: TestProcessSetupPagePins (page-bugs.txt)
 function advancedAction(node, a) {
     const saved = M().advancedFor(M().reduce(S.model, { type: 'setAdvanced', node: node, advanced: null }), node);
     return { type: 'setAdvanced', node: node, advanced: JSON.stringify(a) === JSON.stringify(saved) ? null : a };
@@ -5273,8 +4944,8 @@ function setAddAt(key, p) {
 function setRemove(key, p) {
     delete (S.setAdds || {})[key + '|' + placeKey(p)];
     if (!advIsSet(key, setCtx(p))) { setRedraw(p); return; }
-    // AUTO REORDER OFF IS THE POINT CLEARED TOO, as the row's Clear the point
-    // does: 0 is the opt-out, and a point left behind would read as set.
+    // Auto reorder off clears the point too, as the row's Clear the point
+    // does: a point left behind would read as set.
     if (key === 'reorder') {
         setWrite(p, 'reorder_point', 0, true);
         setWrite(p, 'auto_reorder', false);
@@ -5305,7 +4976,7 @@ function setNumber(key, p, d, row) {
 }
 
 // COUNT_SETTINGS are the settings typed as a count of the position's part, in
-// parts, as the count they are held against is (owner, 2026-11-19): each shows
+// parts, as the count they are held against is: each shows
 // the UoP it makes as typed, above a ratio of 1 only.
 const COUNT_SETTINGS = ['reorder_point', 'lineside_soft_threshold', 'hold_limit'];
 
@@ -5314,7 +4985,7 @@ const COUNT_SETTINGS = ['reorder_point', 'lineside_soft_threshold', 'hold_limit'
 // catalog as the Edge mirrors it, once the page has read it (count.js uopRatio
 // over its manifest: a part the draft names that no claim does yet); 1 for a
 // recipe group (no part), a row with no part, or a part neither knows, which
-// shows the boxes as they always were. Nothing is read for it.
+// draws the boxes with no UoP line. Nothing is read for it.
 function placeRatio(p) {
     const code = rowPart(p);
     if (!code) return 1;
@@ -5349,13 +5020,67 @@ function setChip(key, p, v, label) {
         ' title="Take ' + esc(label) + ' off">' + esc(label) + ' <i>&times;</i></button>';
 }
 
-function setPickBtn(key, p, label, cls) {
-    return '<button class="pd-sel' + (cls ? ' ' + cls : '') + '" data-act="set-pick"' + setData(key, p) + '>' +
+function setPickBtn(key, p, label, cls, extra) {
+    return '<button class="pd-sel' + (cls ? ' ' + cls : '') + '" data-act="set-pick"' + setData(key, p, extra) + '>' +
         '<span class="t">' + label + '</span><i class="car"></i></button>';
 }
 
-// setSeg is a choice of two to four answers, drawn whole (style guide 33,
-// rule 6): the answer on is marked, each one is a press.
+// toolChangeHolds is the Tool change setting's picks: for each marked
+// position, where its new bin waits until Tooling done (the model's
+// toolChangePicks: the own node's inbound staging, an Index Swap's paired
+// position's pick), AT_SOURCE when nothing is picked, then the marking row;
+// then, where a tool change is on for the process, the picks only a tool
+// change reads that no mark covers (the model's holdPicks). Each pick is a
+// line labelled by its position, and the phrase saying what a hold pick does
+// is printed once under its picks.
+function toolChangeHolds(p) {
+    const line = x => '<span class="pd-tcholds"><span class="pd-tchold"><span class="k">' + esc(x.position) + '</span> ' +
+        setPickBtn('tc_hold', p, esc(x.value || M().AT_SOURCE), '', { m: x.position }) + '</span></span>';
+    const said = (picks, note) => picks.length ?
+        picks.map(line).join('') + '<span class="pd-tcholds"><span class="pd-dim">' + esc(note) + '</span></span>' : '';
+    const marked = M().toolChangePicks(S.model, p.node);
+    return said(marked, M().TOOL_CHANGE_NOTES.hold) + (marked.length ? markingRow(p) : '') +
+        said(M().holdPicks(S.model, p.node), M().TOOL_CHANGE_NOTES.in);
+}
+
+// markingRow is the line under a marking style's picks: each other style of
+// the process whose own pick moves where a marked position's new bin waits,
+// by name ("SYN-ALT: PLN_010 waits at STG_1"), then how many wait as picked
+// above ("1 other style: as picked above"), from the model's markedHolds (the
+// planner's answer). A style that keeps the part, walks it out and back, or
+// brings nothing to the position holds no new bin there and is not counted.
+function markingRow(p) {
+    const styles = new Set(), moved = new Set(), said = [];
+    for (const r of M().markedHolds(S.model, p.node)) {
+        for (const b of r.by) {
+            if (!b.at || b.at.indexOf('out_and_back:') === 0) continue;
+            styles.add(b.style);
+            if (b.at === (r.own || 'source')) continue;
+            moved.add(b.style);
+            said.push(b.style + ': ' + r.position + ' waits at ' + (b.at === 'source' ? 'its source' : b.at));
+        }
+    }
+    const same = [...styles].filter(s => !moved.has(s)).length;
+    const all = said.concat(same ? [nOf(same, 'other style') + ': as picked above'] : []);
+    return '<span class="pd-tcholds"><span class="pd-dim">' +
+        esc(all.length ? all.join(' · ') : 'no other style brings a new bin here') + '</span></span>';
+}
+
+// carryOverOut is the outbound staging pick beside the carry-over while it is
+// Out and back, on every swap type but the 1‑Robot Swap (the model's
+// carryOverPick), with its phrase; blank, the save's refusal names it. ''
+// elsewhere.
+function carryOverOut(p, disposition) {
+    const x = M().carryOverPick(S.model, p.node, disposition);
+    if (!x) return '';
+    return '<span class="pd-tcholds"><span class="k">Out and back to</span> ' +
+        setPickBtn('tc_out', p, esc(x.value || 'pick one'), x.value ? '' : 'bad') +
+        ' <span class="pd-dim">' + esc(M().TOOL_CHANGE_NOTES.out) + '</span></span>';
+}
+
+// setSeg is a choice of two to four answers, drawn whole
+// (docs/ui-style-guide/33-settings-pages.md, rule 6): the answer on is
+// marked, each one is a press.
 function setSeg(key, p, on, answers, off) {
     return '<div class="pd-seg">' + answers.map(([v, label]) => {
         const why = off && off(v);
@@ -5403,12 +5128,20 @@ function setCells(key, p, d) {
             const marks = d.evacNodes.map(n => setChip(key, p, n, n)).join('') +
                 (own.some(n => d.evacNodes.indexOf(n) < 0)
                     ? '<button class="pd-chip add" data-act="set-pick"' + setData(key, p) + '>+ add</button>' : '');
-            if (!d.evacNodes.length) return [marks];
-            const park = (S.model.cells[p.node] || {}).parkOld;
-            return [marks, '<span class="k">if the part stays</span> ' +
-                setSeg('changeover_carryover_disposition', p, d.a.changeover_carryover_disposition || 'replace',
+            if (!d.evacNodes.length) return [marks + toolChangeHolds(p)];
+            // Out and back needs an outbound staging a screen picks: the
+            // 1‑Robot Swap's is its Staging column's, so without one it is
+            // off; every other swap type picks it here, beside the carry-over
+            // (carryOverOut), the one place it shows.
+            const disp = d.a.changeover_carryover_disposition || 'replace';
+            const cell = S.model.cells[p.node] || {};
+            const park = (M().stagingRead(cell.mode, 'outbound_staging') === 'swap' && cell.parkOld) ||
+                M().carryOverPick(S.model, p.node, 'outbound_staging');
+            return [marks + toolChangeHolds(p), '<span class="k">if the part stays</span> ' +
+                setSeg('changeover_carryover_disposition', p, disp,
                     Object.keys(CARRYOVER).map(k => [k, CARRYOVER[k]]),
-                    v => (v === 'outbound_staging' && !park ? 'this position has no outbound staging' : ''))];
+                    v => (v === 'outbound_staging' && !park ? 'this position has no outbound staging' : '')) +
+                carryOverOut(p, disp)];
         }
         case 'curtain_required':
             // Said where it waits for nothing yet: no curtain is switched on.
@@ -5420,12 +5153,12 @@ function setCells(key, p, d) {
 }
 
 // toolChangeOwn is the positions a Tool change may mark: the cell's own (the
-// position, its partners, its staging), never the press's others —
+// position, its partners, its staging), not the press's others:
 // changeover_evac_nodes marks which of THIS cell's nodes are in the way of a
 // setup, and the save refuses one it does not occupy.
 function toolChangeOwn(node) {
     const c = S.model.cells[node] || {};
-    return [...new Set([node, c.paired, c.secondPaired, c.staging, c.parkOld].filter(Boolean))];
+    return [...new Set([node, c.paired, c.staging, c.parkOld].filter(Boolean))];
 }
 
 // setList is one setting's exception list: a row per place it is listed at.
@@ -5441,8 +5174,7 @@ function setList(key, places, eligible, group) {
             remove: Object.assign({ act: 'set-rm', key: key }, p.g !== undefined ? { g: p.g } : { node: p.node }),
         })),
         add: null,
-    }) + (key === 'evac_nodes' && places.some(p => setCtx(p).evacNodes.length)
-        ? '<p class="pd-note pd-setnote">' + esc(CARRYOVER_NOTE) + '</p>' : '');
+    });
 }
 
 // groupSettings is a recipe group's own list, on its card: the settings every
@@ -5514,24 +5246,34 @@ function openSetPick(btn, key, p) {
             openRowPicker(pop, btn, toolChangeOwn(p.node).filter(n => d.evacNodes.indexOf(n) < 0).map(n => ({ value: n, label: n })),
                 list => setWrite(p, key, d.evacNodes.concat(list)), { multi: true, placeholder: 'find positions' });
             return;
+        // A tool change's picks: a marked position's hold, a staging node or
+        // none (AT_SOURCE), written to the field it is (the own node's inbound
+        // staging, the paired position's pick); the carry-over's outbound
+        // staging on every type but a 1‑Robot Swap.
+        case 'tc_hold':
+        case 'tc_out': {
+            const x = key === 'tc_out' ? M().carryOverPick(S.model, p.node, 'outbound_staging')
+                : M().toolChangePicks(S.model, p.node).concat(M().holdPicks(S.model, p.node)).find(h => h.position === btn.dataset.m);
+            if (!x) return;
+            const act = { staging: 'setStaging', pairedStaging: 'setPairedStaging', parkOld: 'setParkOld' }[x.key];
+            const first = key === 'tc_hold' ? [{ value: '-', label: 'none: ' + M().AT_SOURCE }] : [];
+            openRowPicker(pop, btn, first.concat(routing.filter(r => r.role === 'staging').map(node)),
+                n => apply({ type: act, node: p.node, staging: val(n) }), { placeholder: 'find a staging node' });
+            return;
+        }
         default:
     }
 }
 
 // ── a position's Advanced sheet ──────────────────────────────────────────────
-//
-// ONE POSITION, ITS OWN SETTINGS, IN THE SHARED SHEET. The row's "Advanced"
-// opens it (owner, 2026-11-15). It lists every setting flowspec offers this
-// position (advShows, as the list did), each with its value control, under
-// SET_SECTIONS' headings. Every control is a draft edit through setWrite, as
-// the list's were, saved with Save style: there is no second writer and no
-// Cancel (the shell's cancel: false). Done closes it.
-//
-// THE POSITION AND ITS PART ARE THE ROW'S. Nothing in it asks for the
-// position, and a setting that takes a part starts from the row's: Allowed
-// parts lists the row's part until another is added (an empty list is the
-// row's part alone, NodeClaim.AllowedPayloads). The list under the table asked
-// for the position on every add, and started it empty.
+// One position, its own settings, in the shared sheet the row's "Advanced"
+// opens: every setting flowspec offers it (advShows), each with its value
+// control, under SET_SECTIONS' headings. Every control is a draft edit through
+// setWrite, saved with Save style: no second writer and no Cancel (the
+// shell's cancel: false); Done closes it. The position and its part are the
+// row's: a setting that takes a part starts from the row's (Allowed parts
+// lists the row's part until another is added; an empty list is the row's
+// part alone, NodeClaim.AllowedPayloads).
 
 // rowPart is a position's part, the row's.
 function rowPart(p) {
@@ -5568,9 +5310,11 @@ function advControl(key, p, d) {
         case 'partial_dest':
             return setPickBtn(key, p, esc(advValue(key, d) || 'none'), '');
         case 'evac_nodes': {
+            // cells[0] is the marks and, beside them, where each marked
+            // position's new bin waits (toolChangeHolds).
             const cells = setCells(key, p, d);
             const marks = cells[0] || '<button class="pd-chip add" data-act="set-pick"' + setData(key, p) + '>+ mark</button>';
-            return marks + (cells[1] ? '<div class="pd-advmore">' + cells[1] + '</div><p class="pd-note">' + esc(CARRYOVER_NOTE) + '</p>' : '');
+            return marks + (cells[1] ? '<div class="pd-advmore">' + cells[1] + '</div>' : '');
         }
         default:
             return setCells(key, p, d).join(' ');
@@ -5645,19 +5389,15 @@ function onSetNumber(e) {
 }
 
 // ── robot work lists ─────────────────────────────────────────────────────────
-//
-// WHAT EACH ROBOT IS SENT, FROM THE ONE BUILDER. The preview's steady state
+// What each robot is sent, from the one builder: the preview's steady state
 // (flow/preview?steps=1, engine.SteadyCell) is the orders a position makes
-// when it asks for a swap, as the Edge's request-time builders make them: the
-// pair from BuildSwapDispatch, a sequential line's Order B from
-// BuildSequentialBackfillSteps, Robot 3's carrier from carrierSpec. Nothing
-// here decides a step: it draws the server's, one robot per order, in the
-// order the server lists them (A, B, then the follow-ons), as Robot 1, 2, 3.
-//
-// THE SWAP AS CONFIGURED. What a REQUEST can change is not drawn: an empty
-// line (the clear and prime), an index press's back positions being primed, a
-// keep-staged spot with no spare (it fetches from the market), and a partial
-// held for the line (its bin named on the steps).
+// when it asks for a swap, as the Edge's request-time builders make them
+// (BuildSwapDispatch's pair, BuildSequentialBackfillSteps' Order B,
+// carrierSpec's carrier). Nothing here decides a step: it draws the server's,
+// one robot per order, in the server's order, as Robot 1, 2, 3. What a
+// request can change is not drawn: an empty line's clear and prime, an index
+// press's backs being primed, a keep-staged spot with no spare, a partial
+// held for the line.
 
 // WORK_STEP is a step's glyph and verb, by the action Core receives.
 const WORK_STEP = { pickup: ['↑', 'Pick up'], dropoff: ['↓', 'Drop'], wait: ['‖', 'Wait'] };
@@ -5826,23 +5566,14 @@ function onScrimClick(e) {
         });
         return;
     }
-    // THE APPLY MODAL'S OWN CONTROLS, and they answer HERE because the modal
-    // draws into #pd-scrim, which processes.html puts outside #pd-root — and
-    // onClick, which has these three cases, is bound to #pd-root. So a tick, a
-    // picker and a part chip all rendered and did nothing: an engineer could
-    // open the modal, press every control in it, and only Cancel and Save
-    // answered, because those two are `sheet-*` and this handler owns them.
-    //
-    // It was invisible because the only thing that ever drove this modal was
-    // the shots harness's `;pick=auto` hash, which called pickApplyPart and
-    // tickApplyRow DIRECTLY and never went near a click. Taking that door out
-    // (2026-09-13) is what surfaced it — the same shape as the two classic
-    // scripts that killed window.DesktopBodies, and the same lesson: a
-    // screenshot never clicks.
+    // The apply modal's own controls answer here: the modal draws into
+    // #pd-scrim, which processes.html puts outside #pd-root, where onClick is
+    // bound. A screenshot does not click, so a control that renders and does
+    // nothing passes every shot.
     if (act && act.dataset.act === 'papply-tick') { tickApplyRow(Number(act.dataset.style)); return; }
     if (act && act.dataset.act === 'papply-pick') {
-        // F1: one picker open at a time, and clicking the open one closes it.
-        // The key carries the STYLE as well as the position, because eleven
+        // One picker open at a time, and clicking the open one closes it.
+        // The key carries the style as well as the position, because several
         // rows can each have a PLN_01.
         const key = act.dataset.style + ':' + act.dataset.node;
         S.papply.open = S.papply.open === key ? null : key;
@@ -5876,20 +5607,17 @@ function healthOf(st) {
     return { on: age < 90, text: (age < 90 ? 'online · ' : 'last seen ') + ago };
 }
 
-// The binding table appears when there is something to bind. The Edge learns
-// about a loader from Core's aggregate; one with no operator screen anywhere
-// here has nobody to work it, and that is the only case worth a row.
+// loaderKeyOf is a loader gap's key. The Edge learns of a loader from Core's
+// aggregate; one with no operator screen here has nobody to work it, which is
+// the case the binding rows are for.
 function loaderKeyOf(g) { return g.loader_key || g.core_node_name || g.name || String(g); }
 
-// LOADER WINDOWS ONLY ON A LOADER'S PROCESS (F17): the block offered "Make a
-// screen on <this process>" for every unboarded loader on every process, a
-// press included. loaderGapsHere is the gaps this process may take, or null
-// where the block has no business: a process is a loader's when a loader's
-// windows are its positions (the gap names it: LoaderBoardGaps' process_id), a
-// style of it claims a loader window (manual_swap, the stored loader claim),
-// or it has no position yet (an empty process is what a loader's board is made
-// on). A gap whose windows another process holds is that process's to bind.
-// All of it is data the tab already holds; nothing is read for it.
+// loaderGapsHere is the loader gaps this process may take, or null where the
+// block has no business: a process is a loader's when a loader's windows are
+// its positions (LoaderBoardGaps' process_id), a style of it claims a loader
+// window (manual_swap), or it has no position yet (an empty process is what a
+// loader's board is made on). A gap whose windows another process holds is
+// that process's to bind. Nothing is read for it.
 function loaderGapsHere() {
     const pid = S.processID;
     const gaps = S.loaderGaps || [];
@@ -5911,16 +5639,11 @@ function loaderBindingSentence() {
         'on this edge: ' + names.join(', ') + '.';
 }
 
-// AND THE THING TO DO ABOUT IT. This section named the gaps and offered
-// nothing — POST /api/loader-boards exists, makes the screen and binds the
-// loader's windows to it in one action, and its own handler comment says "the
-// screen that offers the button is where it gets made". There was no button,
-// and no caller anywhere in www/static. So D4 told an engineer that three
-// loaders had nobody to work them and left them there.
-//
-// WHICH PROCESS OWNS IT IS THE HUMAN DECISION the handler refuses to infer —
-// Core sends every loader to every edge — so the button is on the process the
-// engineer is looking at, and says so.
+// loaderGapRows is each gap with the thing to do about it: POST
+// /api/loader-boards makes the screen and binds the loader's windows in one
+// action. Which process owns a loader is the engineer's decision, which the
+// handler does not infer (Core sends every loader to every Edge), so the
+// button is on the process being looked at and says so.
 function loaderGapRows() {
     const gaps = loaderGapsHere() || [];
     if (!gaps.length) return '';
@@ -5934,13 +5657,11 @@ function loaderGapRows() {
     }).join('');
 }
 
-// The screen and the window bindings in one write, which is what the endpoint
-// does. A refusal names the window Core does not have.
-//
-// IT READS BACK WHAT IT MOVED, NOT SETTINGS' LISTS (owner, 2026-11-14: five
-// requests at most): the screens, the new screen's positions, the process's
-// positions (its windows are positions now) and the process rows (whether Core
-// runs its boards). A re-read of the whole process was twelve.
+// bindLoaderBoard makes the screen and its window bindings in one write. A
+// refusal names the window Core does not have. It reads back what it moved,
+// not Settings' lists: the screens, the new screen's positions, the process's
+// positions (its windows are positions now) and the process rows (whether
+// Core runs its boards).
 async function bindLoaderBoard(key) {
     const out = await send('POST', '/api/loader-boards',
         { loader_key: key, process_id: S.processID }, NO_NOTICE);
@@ -5959,8 +5680,8 @@ async function bindLoaderBoard(key) {
     // The curtain and Counted at drafts are rebuilt by the positions' read;
     // what they held for a position still there is put back over it.
     const drafts = { curtain: S.curtain, counted: S.counted };
-    // The new screen's positions, read: a row whose list was never read is
-    // not offered for editing (screenRow).
+    // The new screen's positions, read: a row whose list was not read is not
+    // offered for editing (screenRow).
     await Promise.all([reloadStations(), loadCurtainNodes(), reloadProcesses(), id ? refreshStationNodes(id) : null]);
     keepDraft(S.curtain, drafts.curtain);
     keepDraft(S.counted, drafts.counted);
@@ -5970,20 +5691,14 @@ async function bindLoaderBoard(key) {
 }
 
 // ── Settings · Screens and positions ─────────────────────────────────────────
-//
-// THE OPERATOR SCREENS TAB, FOLDED IN (owner ruling 2026-11-14). Each screen
-// that works this process is one row: its name, how many positions it claims
-// and when it last answered, and its positions as the shared picker's chips.
-// A position is one screen's: picking one that is on a sibling screen moves it
-// there. + Add a screen and a screen's Rename open the screen sheet (its name
-// and note); Open the screen is the screen itself (screenField). A draft,
-// saved by the one Save (SETTINGS_SECTIONS.positions).
-//
-// POSITIONS COME BEFORE THE SCREEN (owner's setup order, 2026-11-14): a
-// process's positions are its own, and the ones no screen has taken yet are a
-// row of their own, "On no screen" (looseRow), drawn while the process has no
-// screen or has positions on none. A screen picked later takes them onto it
-// (SetNodes adopts a position on no screen).
+// Each screen that works this process is one row: its name, how many
+// positions it claims, when it last answered, and its positions as the
+// shared picker's chips; a position is one screen's, so picking one on a
+// sibling screen moves it. + Add a screen and Rename open the screen sheet;
+// Open the screen is the screen (screenField). A draft, saved by the one Save
+// (SETTINGS_SECTIONS.positions). Positions come before the screen: those no
+// screen has taken are a row of their own, "On no screen" (looseRow), and a
+// screen picked later takes them (StationService.SetNodes adopts them).
 function screensSection() {
     const screens = stationsOf(S.processID);
     const total = screens.reduce((n, st) => n + pickerValue(screenKey(st.id)).length, 0);
@@ -5995,22 +5710,16 @@ function screensSection() {
         loaderWindows();
 }
 
-// WHAT CORE CHANGED ON A LOADER'S PROCESS'S LOADERS, ONE LINE EACH (round 8).
-// The board draws its screen's positions, not the loader's windows, so a
-// window Core adds has no tile until a screen takes it, and one Core removes
-// is off the board already but still a position here. The process row says
-// both (core_added, core_removed: StationService.CoreLoaderChanges).
-// "Put it on <screen>" and "Take it off <screen>" move it in the draft, as
-// round 7's "Put them on" does, and the one Save writes the screen. No pick.
-// A dedicated loader's buffer spots are never added: the board draws them
-// from the loader.
-//
-// SINCE ROUND 10 THE EDGE TAKES WHAT IT CAN ITSELF (station_loader_take.go),
-// so where it took something the screen's chips are simply right and no line
-// is drawn. The lines left are what it could not take: a window no single
-// screen holds the loader's others, or one a running order keeps (core_kept,
-// which has no button: taking it off by hand meets the same order). Above
-// them, one line per loader says which Edge Core names for it (core_loaders).
+// coreChangeRows is what Core changed on a loader's process's loaders, one
+// line each. The board draws its screen's positions, not the loader's windows,
+// so a window Core adds has no tile until a screen takes it, and one Core
+// removes is off the board but still a position here; the process row says
+// both (core_added, core_removed: StationService.CoreLoaderChanges), and "Put
+// it on <screen>" / "Take it off <screen>" move it in the draft for the one
+// Save. The Edge takes what it can itself (service/station_loader_take.go),
+// so the lines left are what it could not: a window no single screen holds,
+// or one a running order keeps (core_kept, no button). Above them, one line
+// per loader says which Edge Core names for it (core_loaders).
 function coreChangeRows() {
     const p = process() || {};
     if (!coreBoards(p)) return '';
@@ -6154,20 +5863,16 @@ function screenRow(st) {
     return screenField(st, held, unread || coreBoards(process()) ? '' : pickerBox(screenKey(st.id)));
 }
 
-// screenField is ONE SCREEN AS SETTINGS DRAWS IT, on a line's Positions and
+// screenField is one screen as Settings draws it, on a line's Positions and
 // routing (drawScreenLines) and on a loader's Screens and positions
-// (screenRow) alike (owner, 2026-11-24: "why does it look different from the
-// bin loader or unloader one"). The two were drawn apart, a sentence on one
-// and a row on the other, each with Edit and Open as dim text; an engineer
-// looking for where a screen is renamed found neither.
-//
-// The label says what the row is, so the word "screen" is on a card whose
-// heading does not have it. Its name is the value, and Rename (the screen
-// sheet: its name and note) and Open the screen are buttons beside it. Under
-// them, its positions: held as chips with no × (a line picks its positions in
-// the box above, a loader's are Core's windows), or pick, a picker in their
-// place. held is null for a screen whose positions could not be read.
-// Pinned by "a screen is drawn the same on a line and on a loader".
+// (screenRow) alike. The label says what the row is (a card whose heading
+// lacks the word "screen"); its name is the value, with Rename (the screen
+// sheet) and Open the screen as buttons beside it. Under them, its positions:
+// held as chips with no × (a line picks its positions in the box above, a
+// loader's are Core's windows), or pick, a picker in their place. held is
+// null for a screen whose positions could not be read.
+// PIN: TestJSUnits/processes-desktop.popover-acts.test.js ("a screen is
+// drawn the same on a line and on a loader")
 function screenField(st, held, pick) {
     const body = held === null
         ? '<p class="pd-note">This screen’s positions could not be read, so they cannot be changed here. Reload the page.</p>'
@@ -6190,28 +5895,16 @@ function loaderWindows() {
 }
 
 // ── Settings · Positions and routing ─────────────────────────────────────────
-//
-// THE SAME PICK AS ADD PROCESS, on the page's one Save (owner, 2026-11-15:
-// "that pick for the nodes was really good the plants like it"). A line has
-// one screen (owner: "lines shouldnt have two screens"), made with the
-// process, and a position picked here goes on it. A line with none offers
-// "+ Add a screen", which takes the positions on no screen. A line that has
-// two from before (two at SPR) shows each with its positions as they are; a
-// new position goes on the first, and nothing here moves one between them.
-// A loader's process keeps its screens' rows (screensSection); a screen is
-// drawn the same on both (screenField).
-//
-// THE SCREEN IS ABOVE THE PICK, NOT UNDER IT (owner, 2026-11-24: "where do
-// you change the name ... I dont see it"). The pick lists every node in the
-// plant, so the screen's row under it was off the page: on the big-line
-// fixture (TestBigLineShots, bigline-settings.png) it was below the 4200 px
-// the shot is tall, and HOP's lines' rows were not found by the engineer who
-// asked for them. Pinned by "a line's screen is drawn above the pick".
-// A routing name may sit in several roles (a buffer is inbound and outbound),
-// never in a role and on a screen (ErrRoutingNodeIsPosition). Inside a role
-// the order picked is the order saved, the first a new position's default;
-// the roles are one write that adds and takes out together
-// (SETTINGS_SECTIONS.routing).
+// The same pick as Add process, on the page's one Save. A line's screen, made
+// with the process, takes a position picked here; a line with none offers
+// "+ Add a screen", which takes the positions on no screen; a line with two
+// shows each with its positions, a new one going on the first. The screen is
+// drawn above the pick, which lists every node in the plant. A routing name
+// may sit in several roles (a buffer is inbound and outbound), not in a role
+// and on a screen (ErrRoutingNodeIsPosition); inside a role the order picked
+// is the order saved, and the roles are one write (SETTINGS_SECTIONS.routing).
+// PIN: TestJSUnits/processes-desktop.popover-acts.test.js ("a line's screen
+// is drawn above the pick")
 function positionsRoutingSection() {
     const way = waypointNames();
     return '<div class="pd-sect"><h2>Positions and routing</h2><span class="pd-dim">the same pick as Add process</span></div>' +
@@ -6225,9 +5918,7 @@ function positionsRoutingSection() {
         '<p class="pd-note">' + esc(ROUTING_NOTE) + '</p>';
 }
 
-// ROUTING_NOTE is what a name in a role means, in one line; the rest of main's
-// Routing set paragraph is in the Edge UI guide (Settings, Positions and
-// routing).
+// ROUTING_NOTE is what a name in a role means, in one line.
 const ROUTING_NOTE = 'Operators are offered these names, never the plant.';
 
 // settingsSetSel is Settings' pick as the process stands: its positions and
@@ -6266,9 +5957,9 @@ function drawScreenLines() {
     const d = screensDraft(names, S.looseOnto);
     const loose = d.none || [];
     const lines = screens.map(st => screenField(st, String(st.id) in S.stationNodes ? (d[st.id] || []) : null, ''));
-    // "PUT THEM ON" FOR EACH SCREEN: on a line with two, the positions on no
-    // screen are offered to either, as main's checklist on each screen did,
-    // and once they are going on one, to the others still.
+    // "Put them on" for each screen: on a line with two, the positions on no
+    // screen are offered to either, and once they are going on one, to the
+    // others still.
     const readable = screens.filter(st => String(st.id) in S.stationNodes);
     const onto = readable.find(st => String(st.id) === String(S.looseOnto));
     const putOn = list => '<span class="pd-scracts">' + list.map(st => '<button class="pd-btn quiet" data-act="loose-onto" data-station="' + st.id + '">Put them on ' +
@@ -6324,8 +6015,8 @@ function settingsPickers(force, keep) {
         onChange: () => screensMoved(0),
         placeholder: 'add a position',
     });
-    // THE PART SET FOLDS (slice 5): a big line's 46 parts are 46 chips above
-    // the search box; the first PART_FOLD, then "+ N more · show all".
+    // The part set folds: a big line's 46 parts would be 46 chips above the
+    // search box; the first PART_FOLD show, then "+ N more · show all".
     want(PART_SET_PICKER, {
         source: 'payloads', selected: (S.partSet || []).slice(), fold: PART_FOLD,
         onChange: () => settingsPickersMoved(PART_SET_PICKER),
@@ -6339,7 +6030,7 @@ function draftRoles(name) {
 }
 
 // screenRule is why a screen may not take a node: it is in the routing set
-// (take it out there first: one node is a position or a routing name, never
+// (take it out there first: a node is a position or a routing name, not
 // both), or another process holds it.
 function screenRule(name) {
     const roles = draftRoles(name);
@@ -6362,7 +6053,7 @@ function screenNote(name, stationID) {
 // screensMoved: a node picked on one screen leaves its sibling's draft and
 // the no-screen row's (a position is one screen's, or none's), and the other
 // pickers' rules are read again. stationID 0 is the no-screen row, whose picks
-// are never on a screen (greyed there), so it moves nothing.
+// are on no screen (greyed there), so it moves nothing.
 function screensMoved(stationID) {
     const key = stationID ? screenKey(stationID) : LOOSE;
     const mine = pickerValue(key);
@@ -6409,27 +6100,16 @@ function sameList(a, b) {
     return a.length === b.length && a.every((n, i) => n === b[i]);
 }
 
-// savePositions is the screens' save. claimed-nodes is a set-to per screen.
-//
-// THE WRITE IS THE SCREEN'S LIST AS THE SERVER HOLDS IT NOW, plus what this
-// draft added and minus what it took off: never the list the page held, which
-// may be missing a position another screen or another engineer put there
-// since (a set-to sent over it would take that position off). Each changed
-// screen is read just before it is written; a read that fails stops the save.
-//
-// A POSITION TAKEN OFF IS ASKED ABOUT FIRST: what still names it comes back
-// as the refusal, and Save again with the same lists takes it off. A position
-// moving to a sibling screen is not taken off, and is not asked about. The
-// screens that gain a position are written first, so a move is the server's
-// move (SetNodes), not a retire and a new position.
-//
-// THE POSITIONS ON NO SCREEN (d.none) are one more write, after the screens:
-// a screen takes one off the row by adopting it, and the row is the process's
-// own set-to (PUT …/positions), asked about first the same way. It is written
-// from the list as last read: only this row changes it.
-//
-// ONE READ PER CHANGED SCREEN: the read before its write. What a write leaves
-// comes back in its answer (`nodes`), so the screen is not read again after.
+// savePositions is the screens' save; claimed-nodes is a set-to per screen.
+// The write is the screen's list as the server holds it now (read just before,
+// one read per changed screen; a read that fails stops the save), plus what
+// this draft added and minus what it took off, so a position another screen
+// or engineer put there since stays. A position taken off is asked about
+// first (the impact read): what still names it comes back as the refusal, and
+// Save again with the same lists takes it off; a move to a sibling screen is
+// not asked about. Screens that gain a position are written first, so a move
+// is the server's move (SetNodes). The positions on no screen (d.none) are
+// one more write after, the process's own set-to (PUT …/positions).
 async function savePositions(d) {
     const stored = id => (S.stationNodes[String(id)] || []);
     const screens = stationsOf(S.processID).filter(st => (String(st.id) in S.stationNodes) && d[st.id] && !sameList(d[st.id], stored(st.id)));
@@ -6510,29 +6190,18 @@ async function saveRouting(d) {
     return doorOut(out);
 }
 
-// ── D5 · Settings (SPEC §2 D5) ───────────────────────────────────────────────
-//
-// R3: THE GATE LIVES HERE. Everywhere else it is a read-only pill, because a
-// switch drawn twice is a decision made in two places.
-//
-// The draft is S.settings; nothing is written until Save settings. The
-// counter's live state sits in the section title rather than beside the
-// Enabled switch: "is this press counting right now" is a fact about the
-// section, and the switch is a setting.
+// ── Settings ─────────────────────────────────────────────────────────────────
+// The HMI setup gate is set here; everywhere else it is read-only. The draft
+// is S.settings; nothing is written until Save settings. The counter's live
+// state sits in the section title rather than beside the Enabled switch: it
+// is a fact about the section, and the switch is a setting.
 const AUTO_ARM = [
     ['auto', 'Cut over automatically'],
     ['prompt', 'Prompt the operator'],
     ['off', 'Do nothing'],
 ];
 
-// THE WORD IS CELL (owner, 2026-09-17: "it could be a weld cell or some other
-// process"). The auto-arm setting is on every process, and a 4x2 weld cell is
-// not stamping anything — it is running the new part, which is the fact this
-// sentence is actually about.
-//
-// ONE LINE (owner, 2026-11-14): a note is 68ch wide (style guide). It went on
-// to say when (the field's own words: a confirmed part change) and why:
-// starting moves robots, and only a person knows the material is there.
+// AUTO_ARM_NOTE is the auto-arm row's one line (a note is 68ch wide).
 const AUTO_ARM_NOTE = 'Cut over automatically finishes a started changeover; it never starts one.';
 
 function settingsDraft() { return settingsDraftFor(process() || {}); }
@@ -6715,11 +6384,8 @@ const SETTINGS_SECTIONS = {
         write(v) { this.put(v); drawSettings(); },
         save: saveRouting,
     },
-    // THE LINE'S AUTO-REORDER SWITCH SAVES WITH THE PAGE (owner, 2026-11-15:
-    // "just do it on settings when saved. keep things simple and consistent"),
-    // replacing 2026-11-14's "written as it is pressed". The server still
-    // records who switched it, from where and when; the station's own switch
-    // is unchanged.
+    // The line's auto-reorder switch saves with the page; the server records
+    // who switched it, from where and when. The station's own switch is apart.
     lineReorder: {
         label: 'auto-reorder for the line',
         read: () => (S.autoReorder ? { on: !!S.arLine } : null),
@@ -6836,7 +6502,7 @@ function settingsShell() {
     S.settings = settingsDraft();
     S.curtain = curtainDraft();
     S.counted = countedDraft();
-    // A REFUSAL STOPS THE WRITES AFTER IT (ruling 3): the parts after it are
+    // A REFUSAL STOPS THE WRITES AFTER IT: the parts after it are
     // not sent and stay unsaved, and the bar says which.
     const page = settingsPage(sheet, { sections: SETTINGS_SECTIONS, stopOnFailure: true, afterSave: afterSettingsSave });
     if (edits.settings) S.settings = edits.settings;
@@ -6968,10 +6634,9 @@ function stToggle(key) {
 
 // identityField is the part-identity tag: derived from the counter tag (the
 // default), typed over it, or none (the process has no identity tag).
-// OVERRIDE PRESSED IS OVERRIDE before a tag is typed (F20): the segment read
-// the mode off the tag alone, so it drew the tag box and kept Derive lit.
-// S.identityOverride is the draft it was pressed on, so a draft rebuilt from
-// the store (Discard, a save, another process) forgets it.
+// Override pressed is override before a tag is typed: S.identityOverride is
+// the draft it was pressed on, so a draft rebuilt from the store (Discard, a
+// save, another process) forgets it.
 function identityField() {
     const mode = S.settings.identity_none ? 'none'
         : (S.settings.identity_tag_name || S.identityOverride === S.settings ? 'override' : 'derive');
@@ -6999,10 +6664,8 @@ function countingView(p) {
         items: S.catidItems || [], styles: stylesOf(p.id), fmt: formatTime, clock: formatClock };
 }
 
-// PRESS_INDEX_COUNTING is what the Counting switch also decides for a
-// process with a press-index position, said only where one exists. ONE LINE
-// (owner, 2026-11-14; a note is 68ch wide): it went on to say a sequential
-// press reuses its parked empty either way.
+// PRESS_INDEX_COUNTING is what the Counting switch also decides for a process
+// with a press-index position, said only where one exists, in one line.
 const PRESS_INDEX_COUNTING = 'Index Swap keeps a drained same-part bin at changeover only while counted.';
 
 // hasPressIndexClaim: some live style of the open process claims a position
@@ -7017,9 +6680,9 @@ function hasPressIndexClaim() {
 // list's count stands for, beside the info ones (a hold to clear, an incoming
 // style with no CATIDs) that need no one now. It heads the tab, so the count
 // that opened it lands on what it counted; the live words in its title are the
-// count (33-settings-pages.md rule 2). A second counter of the same stroke is
-// said on its slot's line in the MES slots row instead, when that row has the
-// slot. No items, no section.
+// count (docs/ui-style-guide/33-settings-pages.md, rule 2). A second counter
+// of the same stroke is said on its slot's line in the MES slots row instead,
+// when that row has the slot. No items, no section.
 function healthSection() {
     const h = window.CatidHealth;
     if (!h) return '';
@@ -7054,7 +6717,6 @@ async function loadCountingSlots() {
     S.countingSlots = res.ok ? ((res.body || {}).slots || []) : [];
 }
 
-// loadStationCounters reads the process's station counters ([] on a failed read).
 // loadAutoReorder reads the line's auto-reorder switch: how many positions a
 // person has switched off, of how many, and the last flip. Whether the station
 // shows it is the process row's (auto_reorder_switch_hmi).
@@ -7066,6 +6728,7 @@ async function loadAutoReorder() {
     S.arLine = S.autoReorder ? !(S.autoReorder.switched_off > 0) : null;
 }
 
+// loadStationCounters reads the process's station counters ([] on a failed read).
 async function loadStationCounters() {
     const res = await send('GET', '/api/processes/' + S.processID + '/station-counters');
     S.stationCounters = res.ok ? res.body || [] : [];
@@ -7093,8 +6756,6 @@ function openStationCounter(id, bindNode) {
         'Save', async () => {
             const body = { label: $('sc-label').value, tag_name: $('sc-tag').value, tag_name_2: $('sc-tag2').value };
             const url = id ? '/api/station-counters/' + id : '/api/processes/' + S.processID + '/station-counters';
-            // A new counter is made once per sheet: its binding refused is
-            // resumed, not a second counter (ruling 5).
             const out = await send(id ? 'PUT' : 'POST', url, body, NO_NOTICE);
             if (!out.ok) { sheetStatus(said(out), true); return; }
             // From a Counted at row's "New station counter…": the counter is
@@ -7139,10 +6800,11 @@ function setCountedAt(nodeID, value, fromSelect) {
     drawSettings();
 }
 
-// countedAtField is a position's "Counted at": the production counter, one of
-// the process's station counters, or a new one.
+// counterName is a station counter's name as the station card says it.
 function counterName(c) { return window.StationCard ? window.StationCard.nameOf(c) : c.label || c.tag_name; }
 
+// countedAtField is a position's "Counted at": the production counter, one of
+// the process's station counters, or a new one.
 function countedAtField(n) {
     const at = S.counted[n.id] || 0;
     const c = (S.stationCounters || []).find(x => x.id === at);
@@ -7164,14 +6826,11 @@ function openCountedPick(btn, nodeID) {
 }
 
 // ── Settings · the per-position short lists ──────────────────────────────────
-//
-// A SETTING KEPT PER POSITION IS SAID AS ITS RULE AND THE POSITIONS THAT DIFFER
-// (shared/exceptions.js; owner ruling 2026-11-14), not as one row per position
-// saying the default: a 23-position press drew 23 rows of "light curtain off ·
-// counted at the production counter". Each sits with its subject: Counted
-// somewhere else with the production counter, Light curtain at the station.
-// The card's heading is the setting's name, so the list draws no name column
-// of its own (bare).
+// A setting kept per position is said as its rule and the positions that
+// differ (shared/exceptions.js), not one row per position saying the default.
+// Each sits with its subject: Counted somewhere else with the production
+// counter, Light curtain at the station. The card's heading is the setting's
+// name, so the list draws no name column of its own (bare).
 const NO_POSITIONS_NOTE = 'This process has no positions yet: pick them under Positions and routing.';
 
 function curtainCard(nodes) {
@@ -7190,15 +6849,12 @@ function posName(n) {
 }
 
 // curtainExceptions: the positions whose light curtain is on, each with its
-// PLC, tag and release value.
-//
-// FG LIGHT-CURTAIN INTERLOCK - a per-node opt-in. Off (the default) means
-// releases at the node go as always. On, a produce release there waits for the
-// node's curtain tag to read its release value, checked by a direct WarLink
-// read at the click (fail-closed on any read trouble); the operator station's
-// RELEASE button greys when the cached value disagrees. The release value
-// starts unchosen and must be picked before the node can be saved switched on
-// - the server refuses the same, and the list says so while one is unchosen.
+// PLC, tag and release value. Off (the default) means releases at the node go
+// as usual; on, a produce release there waits for the node's curtain tag to
+// read its release value, checked by a direct WarLink read at the click
+// (fail-closed on any read trouble), and the station's RELEASE greys when the
+// cached value disagrees. The release value starts unchosen and must be
+// picked before the node is saved switched on, which the server refuses too.
 // + Add and × are drafts, saved by Save settings.
 function curtainExceptions(nodes) {
     const on = nodes.filter(n => S.curtain[n.id] && S.curtain[n.id].enabled);
@@ -7241,10 +6897,9 @@ function countedAtExceptions(nodes) {
     });
 }
 
-// positionFacts: what the old one-row-per-position wall said and no list
-// does: a position that is off until its active order finishes. Said only
-// when there is one, under the screen lines of Positions and routing. A
-// position on no screen is said by the screen lines themselves.
+// positionFacts says what no list does: a position that is off until its
+// active order finishes, said only when there is one, under the screen lines
+// of Positions and routing.
 function positionFacts(nodes) {
     const retiring = nodes.filter(n => n.enabled === false).map(posName);
     return retiring.length ? '<p class="pd-note">Off until its active order finishes: ' + esc(retiring.join(', ')) + '.</p>' : '';
@@ -7253,21 +6908,13 @@ function positionFacts(nodes) {
 // openRowPicker is the shared picker in a popover (pop, anchored to btn) over
 // rows (shared/picker.js's shape: a row with a reason is greyed with it). One
 // pick closes it and hands onPick the value; with multi each tick is one row,
-// there is no tick-all, and what is ticked is handed to onPick, as a list, as
-// the popover closes (Escape, a press outside). Settings' + Add lists and Set
-// for this style's are this one.
-//
-// A PRESS IS INSIDE THE LIST. The shell redraws its rows on a tick, so the
-// row clicked is out of the document by the time the click reaches the page's
-// closer (boot: a click outside every .pd-pop closes it), and closest('.pd-pop')
-// reads it as a click outside: a multi list closed after the first tick, and a
-// list opened by a pick (Set for this style's position, after the setting) was
-// closed by the press that picked. Its clicks stop at the list while it is
-// open.
-//
-// opts: multi, placeholder, selected (the value(s) on as it opens), head (a
-// line above the list, already escaped: what is being picked, or why a list is
-// short), empty (the line when nothing is offered or matches).
+// with no tick-all, and the ticked list goes to onPick as the popover closes
+// (Escape, a press outside). A press inside the list stops at the list while
+// it is open: the shell redraws its rows on a tick, so the row clicked is out
+// of the document when the click reaches the page's closer, which would read
+// it as a click outside. opts: multi, placeholder, selected (the value(s) on
+// as it opens), head (a line above the list, already escaped), empty (the
+// line when nothing is offered or matches).
 function openRowPicker(pop, btn, rows, onPick, opts) {
     const o = opts || {};
     pop.innerHTML = o.head ? '<div class="pd-lbl">' + o.head + '</div>' : '';
@@ -7350,13 +6997,11 @@ async function openCountedAdd(btn) {
         }, true);
 }
 
-// The positions one screen holds, read fresh, or null when the read failed.
-//
-// THE ADD AND THE REMOVE SEND WHAT THIS RETURNS, never S.stationNodes.
-// claimed-nodes is a set-to: a name left out of the list is a position taken
-// off the screen. refreshStationNodes keeps the old list when its read fails,
-// and an add sent over a stale list would remove whatever the page had not
-// seen yet — so a failed read stops the write instead.
+// readStationNodes is the positions one screen holds, read fresh, or null when
+// the read failed. A write that sends a screen's list sends what this returns,
+// not S.stationNodes: claimed-nodes is a set-to, refreshStationNodes keeps the
+// old list when its read fails, and a write over a stale list would take off
+// what the page had not seen, so a failed read stops the write.
 async function readStationNodes(stationID) {
     const res = await send('GET', '/api/operator-stations/' + stationID + '/claimed-nodes');
     if (!res.ok) return null;
@@ -7369,13 +7014,12 @@ function keepDraft(fresh, was) {
     for (const id of Object.keys(was || {})) if (id in fresh) fresh[id] = was[id];
 }
 
-// THE COUNTER'S PLC IS A PICK (F12) from the PLCs WarLink reports, the read
-// the Configuration page lists them from (/api/plcs, once per page: the
-// curtain's PLC boxes share it), with each one's connection; the Tag
-// typeahead under it keys on the PLC picked. A saved PLC WarLink does not
-// report (renamed, or WarLink down) stays the answer and says so, so drawing
-// the pick never changes what is saved. A read that failed keeps the typed
-// box: a field is not lost to a read.
+// plcPick is the counter's PLC, picked from the PLCs WarLink reports
+// (/api/plcs, read once per page and shared with the curtain's PLC boxes),
+// each with its connection; the Tag typeahead under it keys on the PLC
+// picked. A saved PLC WarLink does not report (renamed, or WarLink down)
+// stays the answer and says so, so drawing the pick does not change what is
+// saved. A read that failed keeps the typed box.
 function plcPick() {
     const cur = S.settings.counter_plc_name || '';
     if (!Array.isArray(S._plcList)) return stText('counter_plc_name');
@@ -7408,16 +7052,14 @@ async function loadPLCs() {
     S._plcList = res.ok && Array.isArray(res.body) ? res.body : null;
 }
 
-// AUTO-REORDER, THE LINE'S SWITCH (owner, 2026-11-13). Off is a person's off
+// autoReorderSection is the line's auto-reorder switch. Off is a person's off
 // at every position: nothing asks on its own until someone turns it back on,
 // here or on the station where it is shown. On needs the line's counter,
-// configured and reading; the server refuses it otherwise and says why.
-//
-// THE SWITCH IS IN THE PAGE'S DRAFT (owner, 2026-11-15: "just do it on
-// settings when saved. keep things simple and consistent"), written by the
-// one Save (SETTINGS_SECTIONS.lineReorder); the server still records who,
-// where and when, and the row reads the last switch back. Whether the station
-// shows the switch is a setting too (SETTINGS_SECTIONS.reorder).
+// configured and reading; the server refuses it otherwise and says why. The
+// switch is in the page's draft, written by the one Save
+// (SETTINGS_SECTIONS.lineReorder); the server records who, where and when,
+// and the row reads the last switch back. Whether the station shows it is a
+// setting too (SETTINGS_SECTIONS.reorder).
 function autoReorderSection() {
     const head = '<div class="pd-sect"><h2>Auto-reorder</h2><span class="pd-dim">needs the production counter</span></div>';
     const station = stField('Show the switch on the station', '', stSwitch('auto_reorder_switch_hmi',
@@ -7441,12 +7083,11 @@ function autoReorderSection() {
         station;
 }
 
-// THE SECTIONS ARE GROUPED BY WHAT THEY ARE ABOUT (owner, 2026-11-15: "isnt
-// positions settings kind of linked with the cat id stuff"): the line itself,
+// SETTINGS_GROUPS groups the sections by what they are about: the line,
 // counting and part identity, what happens at the station, and Danger. Health
 // heads the page, in no group, while there is something on it. Within a group
-// two half cards share a row and are the same height; a card holding a table
-// or a list takes the full width.
+// two half cards share a row at one height; a card holding a table or a list
+// takes the full width.
 const SETTINGS_GROUPS = [
     ['', ['Health']],
     ['The line', ['Line', 'Parts', 'Positions and routing']],
@@ -7555,11 +7196,10 @@ function drawSettings() {
         stField('Group', 'groups processes on the list',
             '<button class="pd-sel" data-act="st-group">' + esc(group ? group.name : 'Ungrouped') + '<i class="car"></i></button>');
 
-    // THE LIVE STATE IS THE TITLE'S WORDS (33-settings-pages.md rule 2): what
-    // the process counts on, its CATID and style, its last stroke, from the
-    // process as saved and the slots' read. The MES slots and the station
-    // counters are this section's last two rows: they are facts about this
-    // counter, not a section of their own.
+    // The live state is the title's words, from the process as saved and the
+    // slots' read (docs/ui-style-guide/33-settings-pages.md, rule 2). The MES
+    // slots and the station counters are this section's last two rows: facts
+    // about this counter, not a section of their own.
     const card = window.StationCard;
     const view = countingView(p);
     const counter = '<div class="pd-sect"><h2>Production counter</h2>' +
@@ -7567,7 +7207,7 @@ function drawSettings() {
             : '<span class="pd-cnt' + (counting ? ' ok' : '') + '"><i></i>' + esc(counting ? 'counting' : 'not wired') + '</span>') +
         '<span class="pd-dim">needed for auto-reorder</span></div>' +
         // WarLink's own list, not one Shingo keeps: a PLC missing here is one
-        // WarLink was never told about, so the field says where to add it.
+        // WarLink was not told about, so the field says where to add it.
         stField('PLC', 'PLCs set up in WarLink', plcPick()) +
         stField('Tag', '', stCombo('counter_tag_name', 'counter', '[data-st="counter_plc_name"]', '')) +
         // Auto-reorder needs the line's counter configured and reading: the
@@ -7591,10 +7231,10 @@ function drawSettings() {
     if (!S.curtain) S.curtain = curtainDraft();
     const nodes = S.curtainNodes || [];
 
-    // PARTS THIS PROCESS RUNS (pick-a-part U5, R-I): the part set the floor
-    // picks from, a draft saved by the one Save (SETTINGS_SECTIONS.parts). Its
-    // count is the heading's; Sync catalog is the section's action, not a
-    // setting: it asks Core for the catalog the picker offers.
+    // Parts this process runs: the part set the floor picks from, a draft
+    // saved by the one Save (SETTINGS_SECTIONS.parts). Its count is the
+    // heading's; Sync catalog is the section's action, not a setting: it asks
+    // Core for the catalog the picker offers.
     const partsSect = '<div class="pd-sect"><h2>Parts</h2>' +
         (S.partSet === null ? '' : '<span class="pd-dim">' + pickerValue(PART_SET_PICKER).length + '</span>') +
         '<span class="pd-spacer"></span>' +
@@ -7604,29 +7244,22 @@ function drawSettings() {
             : '<div class="pd-partsbox">' + pickerBox(PART_SET_PICKER) + '</div>') +
         '<p class="pd-note">' + esc(PART_SET_HELP.charAt(0).toUpperCase() + PART_SET_HELP.slice(1) + '. ' + PART_SET_NOTE) + '</p>';
 
-    // EVERY SECTION IS OPEN (owner, 2026-11-14): Operator setup and Quality
-    // hold show their controls in place, in the page's one draft.
-    // OPERATOR SETUP: the switch and the recipes it sets styles up from, one
-    // feature (F36). THE SWITCH LOCKS THE FLOOR'S ONE EDIT (owner ruling R-K,
-    // 2026-10-18). Off, the operator picks parts and Shingo runs the
-    // engineer's recipe as set up. On, one more screen lets them move a
-    // recipe's slot to another position or staging lane — never a mode, a
-    // pairing or a role — and the result is saved as a style with the recipe
-    // as its provenance.
+    // Every section is open. Operator setup is the switch and the recipes it
+    // sets styles up from: off, the operator picks parts and Shingo runs the
+    // engineer's recipe as set up; on, one more screen lets them move a
+    // recipe's slot to another position or staging lane (not a mode, a
+    // pairing or a role), saved as a style with the recipe as its provenance.
     const setup = '<div class="pd-sect"><h2>Operator setup</h2><span class="pd-spacer"></span>' +
         '<button class="pd-btn" data-act="new-recipe">New recipe</button></div>' +
         stField('Operators set styles up', '', stSwitch('flow_composer_enabled',
             'On · operators set styles up from a recipe, on the station', 'Off · operators pick from the styles')) +
         hmiRecipes();
 
-    // QUALITY HOLD — a per-process opt-in. Off (the default) means every
-    // finished-goods delivery goes to its outbound destination as always; on,
-    // a payload flagged for quality containment diverts its bins to the
-    // destination picked here instead. The toggle stamps or clears the
-    // containment route on the produce claims of every style live at toggle
-    // time; a style minted later copies the current route (engine mintStamp).
-    // Core's divert reads those claims;
-    // the claim is the one storage, this screen is its batch editor.
+    // Quality hold, a per-process opt-in: on, a payload flagged for quality
+    // containment diverts its finished-goods bins to the destination picked
+    // here. The switch stamps or clears the containment route on the produce
+    // claims of every live style (a style minted later copies it: engine
+    // mintStamp); Core's divert reads those claims, and this is their editor.
     const holdOn = !!S.settings.quality_hold_enabled;
     const dest = S.settings.quality_hold_destination || '';
     const hold = '<div class="pd-sect"><h2>Quality hold</h2></div>' +
@@ -7647,10 +7280,8 @@ function drawSettings() {
         '</span><span class="pd-spacer"></span>' +
         '<button class="pd-btn danger" data-act="st-delete">Delete ' + esc(S.settings.name) + '…</button></div>';
 
-    // WHERE THE ENGINEER WAS SURVIVES THE REDRAW. .pd-sheet is the scroller and
-    // drawSettings replaces it wholesale, so every switch flip and auto-arm
-    // pick threw the routing set, at the foot of a sheet twice the viewport,
-    // back off the top of the screen.
+    // Where the engineer was survives the redraw: .pd-sheet is the scroller
+    // and drawSettings replaces what is in it, so its scroll is put back after.
     const shell = settingsShell();
     const body = shell.body;
     const wasAt = shell.sheet.scrollTop || 0;
@@ -7731,14 +7362,14 @@ function healthNeed() {
     return healthItems().filter(it => it.severity === 'red' || it.severity === 'amber').length;
 }
 
-// bindCombos wires the curtain's per-node typeahead fields. The list is FILTERED BY
-// WHAT IS TYPED - substring, case-insensitive, closest-first, then in the
-// options' order - and the typed
-// value remains the saved value: picking an option only saves keystrokes, it
-// never adds state of its own. Tag options key on the PLC currently typed,
-// cached per PLC, so correcting the PLC refetches on the next open. The
-// dropdown closes on blur with a grace period so a click on an option (which
-// fires before blur) still lands.
+// bindCombos wires the typeahead fields under container ([data-combo]: the
+// curtain's PLC and tag, the counter, identity and station-counter tags). The
+// list is filtered by what is typed (substring, case-insensitive, closest
+// first, then in the options' order), and the typed value stays the saved
+// value: picking an option saves keystrokes and adds no state. Tag options
+// key on the PLC currently typed, cached per PLC, so correcting the PLC
+// refetches on the next open. The list closes on blur after a grace period,
+// so a click on an option (which fires before blur) still lands.
 function bindCombos(container) {
     for (const wrap of (container || root()).querySelectorAll('[data-combo]')) {
         if (wrap.dataset.bound) continue;
@@ -7814,15 +7445,13 @@ function bindCombos(container) {
     }
 }
 
-// The save bar alone, so typing a name does not redraw the field under the
-// caret and put the cursor back at the start.
+// reloadProcesses reads the process list again; a failed read leaves it as it
+// was.
 async function reloadProcesses() {
     const res = await send('GET', '/api/processes');
     if (!res.ok) return;
     const rows = res.body;
-    // A NIL GO SLICE MARSHALS TO null, AND null MEANS EMPTY. Guarding with
-    // Array.isArray avoided the crash and made null a no-op instead, so
-    // deleting the last process left it on the list.
+    // A nil Go slice marshals to null, and null is an empty list.
     S.processes = Array.isArray(rows) ? rows : [];
 }
 
@@ -7834,11 +7463,10 @@ async function reloadStations(opts) {
     S.stations = Array.isArray(rows) ? rows : [];
 }
 
-// The positions one screen claims, re-read from the server rather than assumed
-// from what was just sent. S.stationNodes arrives with the page, so without a
-// re-read a screen whose positions were set here went on drawing the old list
-// until the page was reloaded. Every screen of the current process, so each
-// screen's row on Settings draws what the server holds.
+// refreshProcessStationNodes re-reads the positions each screen of the open
+// process claims, rather than assuming what was just sent: S.stationNodes
+// arrives with the page, so each screen's row on Settings draws what the
+// server holds.
 async function refreshProcessStationNodes() {
     await Promise.all(stationsOf(S.processID).map(st => refreshStationNodes(st.id)));
 }
@@ -7851,33 +7479,14 @@ async function refreshStationNodes(stationID) {
 }
 
 // ── one scrim, the edge's own ─────────────────────────────────────
-//
-// #pd-scrim IS a .modal-overlay. It was a second one: .pd-scrim's rule was
-// position:fixed/inset:0/var(--scrim)/flex-centre/var(--z-modal), which is
-// .modal-overlay's rule with a different name and a different switch (the
-// hidden attribute instead of .active). Two names for one backdrop is two
-// things to keep in step, and they had already diverged — every other modal on
-// this edge locks the body's scroll while it is open and this one did not, so
-// the page behind an open sheet scrolled under it.
-//
-// IT IS AN ENTRY ON THE ONE OVERLAY STACK (shared/layer.js). The two sheets
-// that draw their own whole markup here, Advanced and the apply modal, open it
-// with layer.js's showModal: Escape closes whatever is innermost, a backdrop
-// click is Escape (ruling 2: the Processes sheets opt in), typed work is
-// asked about first, the scroll lock is counted, and focus goes in and comes
-// back. Every other sheet is layer.js's own shell (pageSheet).
-//
-// preserveState: the layer's close resets a modal's fields to their markup,
-// which is for a static modal that will be shown again. This scrim's content
-// is rebuilt from scratch on every open and thrown away on close, so the walk
-// would be work done on fields about to stop existing.
-//
-// ONE OPEN AND ONE CLOSE. There were four of the first and three of the
-// second — Advanced, the sheets and the apply modal each did their
-// own `scrim.hidden = false`, so a fix to what opening means had four places
-// to land in and reached whichever the author remembered. showSheet returns
-// the scrim's layer handle; opening it again (a redraw) returns the same one.
-// onClose runs however it closed (Cancel, Escape, the backdrop, Discard).
+// showSheet opens #pd-scrim, a .modal-overlay, as an entry on the one overlay
+// stack (layer.js showModal), for the apply modal, which draws its own whole
+// markup here: Escape closes the innermost, a backdrop click is Escape
+// (closeOnBackdrop), typed work is asked about first, the scroll lock is
+// counted, and focus goes in and comes back. Every other sheet is layer.js's
+// own shell (pageSheet). preserveState: the content is rebuilt on every open,
+// so the layer's reset of its fields would be wasted. It returns the scrim's
+// layer handle, the same one on a redraw; onClose runs however it closed.
 function showSheet(html, onClose) {
     const scrim = $('pd-scrim');
     if (!scrim) return null;
@@ -7893,22 +7502,14 @@ function sheetEl() {
 }
 
 // ── the node picker ──────────────────────────────────────────────────────────
-//
-// NODES ARE PICKED FROM LISTS, BY NAME (owner ruling 2026-09-16). An engineer
-// identifies a node by its name — SMN_029, PLK_H1 — because that is how the
-// fleet, the PLC and the floor refer to it. Finding that name as a dot on a
-// 383-point plant is the wrong way round, and it is why the routing set was
-// hard to author. Every place this page asks for nodes is this one component.
-//
-// ONE COMPONENT, EVERY HOST: the Add-process sheet's four lists, the operator
-// screen's positions, and Settings' three role lists. Each is the shared node
-// adapter (shared/node-picker.js) over the page's one node list, with the
-// field's own rule; the part set is the part adapter over the one part list.
-// The shell answers its own clicks, in a sheet and on the page alike.
-//
-// EXCLUDED NAMES ARE SHOWN, DIMMED, WITH THE REASON. Hiding them makes the
-// engineer think the node does not exist, and the reason — "already a position
-// of this press" — is the sentence they actually need.
+// Nodes are picked from lists, by name: an engineer identifies a node by its
+// name (SMN_029, PLK_H1), as the fleet, the PLC and the floor do. Every place
+// this page asks for nodes (the Add-process sheet's four lists, the operator
+// screen's positions, Settings' three role lists) is the shared node adapter
+// (shared/node-picker.js) over the page's one node list, with the field's own
+// rule; the part set is the part adapter over the one part list. A name a
+// field excludes is shown dimmed with the reason, the sentence an engineer
+// needs; hidden, the node would seem not to exist.
 
 // THE PAGE'S ONE NODE LIST AND ONE PART LIST, each read once a page load and
 // asked again after a failure (a failed read is not an empty plant, and is not
@@ -7921,40 +7522,38 @@ NODES.watch(() => { const r = NODES.rows(); S.coreNodes = r ? r.map(n => n.raw) 
 PARTS.watch(() => { const r = PARTS.rows(); S.payloadCatalog = r ? r.map(c => c.raw) : null; });
 
 // loadCoreNodes resolves once the node list is read (or its read failed: it
-// never rejects, and a failure leaves S.coreNodes null). Four pickers opening
+// does not reject, and a failure leaves S.coreNodes null). Four pickers opening
 // in one sheet share the one request.
 function loadCoreNodes() {
     return NODES.load();
 }
 
+// PART_FOLD is how many chips the part set shows before "+ N more · show all".
+const PART_FOLD = 12;
+
 // pickerInit declares one picker before it is drawn: its rules, which the
 // shared adapter draws and runs (drawPicker).
 //
 //   selected  the names it opens with
-//   exclude   name -> reason, or '' — a name that may not be picked, and why:
-//             the field's rule, drawn greyed with the reason, never reached by
+//   exclude   name -> reason, or '': a name that may not be picked, and why:
+//             the field's rule, drawn greyed with the reason, not reachable by
 //             click or key
-//   annotate  name -> note, or '' — a name that MAY be picked and comes with a
-//             consequence. Drawn beside it, because the difference between
-//             "you cannot" and "you can, and here is what happens" is the
-//             whole of it
-//   onPick    given, the picker WRITES THROUGH (picker.js onPick): a click
+//   annotate  name -> note, or '': a name that may be picked and comes with a
+//             consequence, drawn beside it ("you can, and here is what
+//             happens", not "you cannot")
+//   onPick    given, the picker writes through (picker.js onPick): a click
 //             calls this instead of moving the selection, the row shows
-//             pending and the chips stay where they are until it answers; then
-//             they are the selection the page re-read from wherever it really
-//             lives. That is Settings' three routing lists and the part set,
-//             whose truth is the server. Without it the picker accumulates,
-//             which is every sheet.
-//   onDrop    the same for a chip's ×, or a picked row clicked again. A
-//             write-through picker needs both or its two halves disagree about
-//             where the selection lives.
+//             pending and the chips stay until it answers. No caller here
+//             passes it: without it the picker accumulates.
+//   onDrop    the same for a chip's ×, or a picked row clicked again; a
+//             write-through picker needs both.
 //   onChange  after the selection moved, for a picker whose choice changes
 //             what another picker may offer.
-//   source    'core' (default) or 'payloads' — which list the rows are drawn
-//             from. A part is not a place, and the part set's picker offers
-//             the payload catalog rather than Core's node list
-//   checklist the list is always open, one box per node, with the name
-//             prefixes (PLN, SMN…) as filters over it — see checklistFilters
+//   source    'core' (default) or 'payloads': which list the rows are drawn
+//             from (a part is not a place: the part set's picker offers the
+//             payload catalog)
+//   checklist the list stays open, one box per node, with the name prefixes
+//             (PLN, SMN…) as filters over it (checklistFilters)
 //   only      raw row -> whether the list draws it at all (default for a
 //             checklist: no group, each node its own box); read on every
 //             draw, so a host may change it (a set picker's bucket)
@@ -7964,9 +7563,6 @@ function loadCoreNodes() {
 //   allowed   a part picker's codes, in order: all it offers
 //   add       the shell's "Add and use" slot, {label(q), run(q)}
 //   placeholder  the search box's hint, when the default is not the words
-// How many chips the part set shows before "+ N more · show all".
-const PART_FOLD = 12;
-
 function pickerInit(key, opts) {
     const o = opts || {};
     dropPicker(key);
@@ -8007,18 +7603,10 @@ function pickerValue(key) {
 
 // pickerBox is where a picker is drawn: an empty host the adapter fills when
 // the markup it is in lands (bindPickers). THE SEARCH BOX IS THE SHELL'S, and
-// it is never redrawn under the caret (picker.js).
+// it is not redrawn under the caret (picker.js).
 function pickerBox(key) {
     const p = S.pickers[key];
     return '<div class="pd-npk' + (p && p.checklist ? ' check' : '') + '" data-npkbox="' + key + '" id="npk-' + key + '"></div>';
-}
-
-// The same component inside a sheet's field grid, so a picker sits under a
-// label like every other control on the sheet.
-function pickerField(key, label, sub) {
-    return '<div class="pd-fld"><label>' + esc(label) +
-        (sub ? '<small>' + esc(sub) + '</small>' : '') + '</label>' +
-        '<div class="v">' + pickerBox(key) + '</div></div>';
 }
 
 // THE PART SET'S OPTIONS COME FROM THE PAYLOAD CATALOG, not from Core's node
@@ -8067,18 +7655,17 @@ function checklistFilters() {
 }
 
 // loadPayloadCatalog reads Core's mirrored catalog once per page, the way
-// loadCoreNodes reads the node list, and never rejects.
+// loadCoreNodes reads the node list, and does not reject.
 function loadPayloadCatalog() {
     return PARTS.load();
 }
 
 // drawPicker draws a declared picker into its host, once per host: the node
 // adapter over the page's node list with the field's own rule and notes, or
-// the part adapter over its part list. ONE LIST OPEN AT A TIME is the shell's
-// (a dropdown list is a layer popover); a checklist keeps its list up. A
-// write-through picker's answer is the selection as the page re-read it: a
-// refusal leaves it where it was, and the page says why where it says every
-// refusal (the Settings refusal line).
+// the part adapter over its part list. One list open at a time is the
+// shell's (a dropdown list is a layer popover); a checklist keeps its list
+// up. A write-through picker (onPick) answers the selection as the page
+// re-read it.
 function drawPicker(key) {
     const p = S.pickers[key];
     const host = $('npk-' + key);
@@ -8122,22 +7709,10 @@ function drawPicker(key) {
     p.ui.input.addEventListener('input', () => { p.q = p.ui.input.value; });
 }
 
-// redrawPicker draws a picker again from the page's state: the selection the
-// page holds, and its rows (an exclusion that a read just made true). clean:
-// that selection is the new starting point (another screen's list), not work.
-function redrawPicker(key, clean) {
-    const p = S.pickers[key];
-    if (!p || !p.ui) return;
-    p.ui.set(p.sel, clean ? { clean: true } : undefined);
-}
-
-// Every declared picker whose host is in the document, drawn. BOTH LISTS,
-// EACH READ ONCE: a page can carry pickers of both kinds (Settings carries a
-// node picker per screen and role and the part set's), and a picker drawn
-// before its list lands says so and fills itself when it does. A checklist
-// drawn before the node list is drawn again then, its filters being the
-// list's prefixes. NO PICKER, NO READ: Add process on the list asks a name
-// and a group, and read Core's node list for nothing.
+// bindPickers draws every declared picker whose host is in the document. Each
+// list is read once: a picker drawn before its list lands says so and fills
+// itself when it does, and a checklist drawn before the node list is drawn
+// again then, its filters being the list's prefixes. No picker, no read.
 function bindPickers() {
     const keys = Object.keys(S.pickers);
     for (const key of keys) drawPicker(key);
@@ -8154,36 +7729,16 @@ function bindPickers() {
     if (Object.keys(S.pickers).some(k => S.pickers[k].source === 'payloads')) loadPayloadCatalog();
 }
 
-// ── the sheets D4 and D5 open ────────────────────────────────────────────────
-//
-// ONE SHELL, THE LAYER'S (shared/layer.js openSheet, which is this page's
-// sheet shell moved): a card with a title, a body of labelled fields, a status
-// line, Cancel and OK. The card keeps .pd-modal, so every sheet is the one
-// width: .pd-modal is sized in CSS from the label column and the wide input
-// that sheetField draws, so every field fits every sheet and no sheet picks a
-// width of its own.
-//
-// WHAT THE LAYER ANSWERS FOR, and this page no longer does: one run per press
-// (OK is off while the run is out and back on in a finally, whatever the run
-// did, so a chain refused halfway is pressed again and a write that never
-// answers cannot hold "Saving…"); Escape innermost first, a popover before
-// its sheet; a backdrop click as Escape (ruling 2: these sheets opt in, and a
-// press that began in the card never closes it); asking before Escape or the
-// backdrop throws typed work away, the question being a confirm on the stack
-// whose Escape is Keep editing (and the sheet under it is never redrawn, so
-// keeping is keeping); the counted scroll lock; focus into the sheet and back
-// to what opened it.
-//
-// ONE SHEET AT A TIME, as the one scrim had it: a sheet opened over another
-// takes its place ('replaced') rather than stacking on it. opener, when given,
-// is where focus returns on close (a sheet a menu row opened: the menu's
-// trigger, since the row is gone).
-//
-// #pd-advpop RIDES IN THE BODY rather than on the sheets that want a popover.
-// It answers #pd-pop living inside #pd-root, which the scrim covers; a list opened from a sheet against the page's popover
-// draws behind the modal. One per sheet — and the sheets that never open one
-// pay an empty div.
-// wide: the process sheet, whose set pick draws its four boxes side by side.
+// ── the sheets ───────────────────────────────────────────────────────────────
+// pageSheet opens a sheet in the layer's one shell (shared/layer.js
+// openSheet): a card with a title, a body of labelled fields, a status line,
+// Cancel and OK, one width set by .pd-modal's CSS, or wider with wide (the
+// process sheet, whose set pick draws four boxes side by side). The layer
+// answers for one run per press, Escape innermost first, a backdrop click as
+// Escape, asking before typed work is thrown away, the scroll lock and focus.
+// One sheet at a time: one opened over another replaces it; opener is where
+// focus returns on close. #pd-advpop rides in the body, since a list opened
+// from a sheet against the page's #pd-pop would draw behind the modal.
 function pageSheet(title, sub, body, confirm, run, danger, opener, wide, more) {
     if (S.sheet && S.sheet.handle) S.sheet.handle.close('replaced');
     const h = openSheet(Object.assign({
@@ -8202,10 +7757,8 @@ function pageSheet(title, sub, body, confirm, run, danger, opener, wide, more) {
     return h;
 }
 
-// sheetStatus is the sheet's one line of feedback, and every refusal on this
-// page reaches the engineer through it. It was written out by hand at three
-// call sites; a fourth (the Add-process chain, which reports a refusal midway
-// through a sequence of writes) made that a fourth copy. It is the layer's.
+// sheetStatus is the open sheet's one line of feedback (the layer's), through
+// which a sheet's refusals reach the engineer.
 function sheetStatus(text, bad) {
     if (S.sheet && S.sheet.handle) S.sheet.handle.status(text, bad);
 }
@@ -8218,23 +7771,20 @@ function runSheet() {
     return undefined;
 }
 
-// closeSheet is a deliberate close (Cancel, a write that landed): it never
-// asks. The clearing is sheetGone's, which runs however a sheet closed.
+// closeSheet is a deliberate close (Cancel, a write that landed): it does not
+// ask. The clearing is sheetGone's, which runs however a sheet closed.
 function closeSheet() {
     if (S.sheet && S.sheet.handle) S.sheet.handle.close('close');
     else sheetGone(null, 'close');
 }
 
-// ── a chain of writes behind one OK (ruling 5) ───────────────────────────────
-//
-// A SHEET WHOSE OK IS SEVERAL WRITES (Add process, Add operator screen, a new
-// station counter bound to its position, New style's mint and CATID) used to
-// run them all again on the next press after a refusal halfway: a second
-// process, screen, counter or mint. The sheet now keeps what its chain made
-// (chainMade) and the next press resumes at the step that failed. That lives
-// only while the sheet is open. Closing it deletes nothing: what was made
-// stays, and the read the chain would have ended with (chainHalf) runs then,
-// so it is on the page. No new endpoint and no new request on the way.
+// ── a chain of writes behind one OK ───────────────────────────────
+// A sheet whose OK is several writes (Add process; New style's mint and
+// CATID) keeps what its chain made (chainMade), so the next press after a
+// refusal halfway resumes at the step that failed rather than making a second
+// of each. That lives while the sheet is open. Closing it deletes nothing:
+// what was made stays, and the read the chain would have ended with
+// (chainHalf) runs then.
 function chainMade() {
     if (!S.sheet) return {};
     return S.sheet.made || (S.sheet.made = {});
@@ -8250,7 +7800,7 @@ function sheetGone(h, why) {
     if (half) void half();
     if (h && h.el === $('pd-scrim')) h.el.innerHTML = '';
     // A sheet another took the place of leaves its page state to the one
-    // that replaced it, as the scrim's overwrite always did.
+    // that replaced it.
     if (why === 'replaced') return;
     // A PICKER'S STATE BELONGS TO THE RENDER THAT DREW IT. The sheet is gone
     // now, so every picker whose box went with it is dead state — and a dead
@@ -8298,27 +7848,23 @@ function sheetField(label, sub, name, value, more) {
         '" value="' + esc(value || '') + '">' + (more || '') + '</div></div>';
 }
 
-// ONE READ OF A WRITE'S ANSWER: what came back when it landed, and the
-// server's refusal BY NAME when it did not. Every write on this page wants the
-// same three lines — "PLN_02 is used by PART SYN-A-S003" is an answer and
-// "could not save" is not — and the Add-process chain wants the answer as well,
-// because step 2 is posted against the id step 1 returned. That read is the
-// door's (send): postJSON's own took a lapsed session's login page as a
-// success with an empty body (P0 bug, :6056), so Add process went on to write
-// /api/processes/NaN/…, and let a dead Edge's rejection go uncaught (:6049).
-// The door answers 401 "Signed out" and status 0, and every chain on this page
-// stops at the first answer that is not ok (ruling 3: no write proceeds on a
-// 401). bodyOf is the body a caller reads an id or a warning from: {} for a
-// write that answered with nothing, as postJSON's was.
+// bodyOf is the body a caller reads an id or a warning from: {} for a write
+// that answered with nothing. A write's answer is read once, through the door
+// (send): what came back when it landed, and the server's refusal by name
+// when it did not ("PLN_02 is used by PART SYN-A-S003" is an answer, "could
+// not save" is not). A lapsed session is 401 "Signed out" and a dead Edge
+// status 0, and every chain on this page stops at the first answer that is
+// not ok, so no write proceeds on a 401.
+// PIN: TestProcessSetupPagePins (door-bugs.txt)
 function bodyOf(out) {
     return out.body && typeof out.body === 'object' ? out.body : {};
 }
 
 // said is what the page draws in place for a refused answer: the door's
-// sentence after lead, or nothing when the door's notice showed it (shown).
-// A lapsed session's 401 always goes on the notice, which alone carries Sign
-// in (the wave C ruling): it is said once, there, and the sheet that was
-// refused stays open as it was.
+// sentence after lead, or nothing when the door's notice showed it (shown). A
+// lapsed session's 401 goes on the notice whatever the call asked (http.js
+// send), which alone carries Sign in: it is said once, there, and the sheet
+// that was refused stays open as it was.
 function said(out, lead) {
     return out.shown ? '' : (lead || '') + out.error;
 }
@@ -8361,7 +7907,7 @@ async function sheetSubmit(method, url, body, after) {
     return true;
 }
 
-// ── R4 · the style row menu ──────────────────────────────────────────────────
+// ── the style row menu ───────────────────────────────────────────────────────
 //
 // Styles have no tab. Everything one can be is on its row: rename it, tell
 // shingo what CATID the PLC calls it, copy it, say the press is already
@@ -8387,10 +7933,10 @@ function openStyleMenu(btn) {
     S.menuFrom = btn;
 }
 
-// What a blank Expected CATID means for a style: its produced parts' catalog
-// CATIDs, or — for a style with no produce claim — none at all, until one is
-// confirmed from a changeover (the health strip's one-click, or the
-// post-cutover flag's Confirm).
+// catidBlankHint is what a blank Expected CATID means for a style: its
+// produced parts' catalog CATIDs, or, for a style with no produce claim, none
+// at all until one is confirmed from a changeover (a health item's one-click,
+// or the post-cutover flag's Confirm).
 function catidBlankHint(id) {
     const cs = composerStyle(id);
     const produces = !cs || (cs.claims || []).some(c => c.role === 'produce');
@@ -8400,21 +7946,20 @@ function catidBlankHint(id) {
 
 function styleByID(id) { return S.styles.find(s => s.id === id) || composerStyle(id) || { id: id, name: '' }; }
 
-// apiUpdateStyle WRITES EVERY FIELD IT DECODES: name, description, process_id
-// (refused when zero) and expected_catid. A rename that sent only the name
-// came back 400, and one that left out the description would have blanked it.
-// So every style write starts from the style as it stands and changes only
-// what the sheet asked about.
+// styleBody is a style write's body (desktop-bodies.js styleWrite): the style
+// as it stands with the sheet's change laid over it, since apiUpdateStyle
+// writes every field it decodes (name, description, process_id, refused when
+// zero, and expected_catid), and a field left out would be blanked.
 function styleBody(st, change) {
     return B().styleWrite(st, S.processID, change);
 }
 
 // writeStyle is the rename's and the CATID's one write. The style it starts
-// from is the page's /styles row: the composer block carries no description,
-// so a style the list lacks (its last read failed while the composer's did
-// not) is read first, and when it still cannot be found nothing is written —
-// a body built from the composer's row, or styleByID's last resort, blanked
-// the description, and the last resort the name (LEAD-NOTES B2).
+// from is the page's /styles row (the composer block carries no description),
+// so a style the list lacks is read first, and when it still cannot be found
+// nothing is written: a body built from the composer's row would blank the
+// description, and styleByID's last resort the name too.
+// PIN: TestProcessSetupPagePins (page-bugs.txt)
 async function writeStyle(id, change) {
     const st = await styleListRow(id, res => sheetStatus(res.ok ? 'This style is not on the Edge any more. Nothing was written.'
         : said(res, 'This style could not be read, so nothing was written: '), true));
@@ -8460,9 +8005,8 @@ function styleAction(act, id) {
                     });
                 }, false, from);
             return;
-        // R4: "Set Active" is now "Mark as running", and the sentence says
-        // exactly what it does — because the old verb read like an instruction
-        // to the cell, and this one is an admin correction to shingo's record.
+        // "Mark as running" is an admin correction to shingo's record, not an
+        // instruction to the cell.
         case 'running':
             openRunningSheet(st, id, from);
             return;
@@ -8528,15 +8072,14 @@ async function refreshProcess() {
     const styles = await send('GET', '/api/processes/' + S.processID + '/styles');
     if (styles.ok) {
         const rows = styles.body;
-        // null is this process having no styles left — which is exactly the
-        // state deleting the last one produces, and the state in which the old
-        // guard kept it on screen.
+        // null is this process having no styles left, the state deleting the
+        // last one produces.
         S.styles = S.styles.filter(s => s.process_id !== S.processID)
             .concat(Array.isArray(rows) ? rows : []);
     }
     if (S.tab !== 'settings') S.settings = settingsDraft();
-    // A RECIPE DRAFT STAYS (F4): a write from the rail's ⋯ (a rename, a
-    // clone) is no way out of it, and re-selecting a style dropped it unasked.
+    // A recipe draft stays: a write from the rail's ⋯ (a rename, a clone) is
+    // no way out of it.
     if (S.tab === 'flows' && S.shapeDraft) drawFlows();
     else if (S.tab === 'flows') selectStyle(composerStyle(S.styleID) ? S.styleID : ((S.composer.styles[0] || {}).id || 0));
     else if (S.tab === 'setup') drawSetup();
@@ -8544,18 +8087,13 @@ async function refreshProcess() {
 }
 
 // rebuildStaleFlow rebuilds the open style's flow from the composer block
-// refreshProcess re-read while the page was on another tab.
-//
-// THE FLOW IS BUILT WHEN THE PROCESS OPENS, whatever tab it lands on, and the
-// Styles tab only redraws it. So a part set, positions or routing set changed
-// through Setup's Change… reached the Styles tab as the page first read them:
-// the part popover said "No parts yet" over Core's whole catalog (owner,
-// 2026-11-12). On Styles itself refreshProcess re-selects the style instead.
-//
-// ON THE WAY BACK TO STYLES, not at the write: drawFlows is every door onto
-// the tab, and a rebuild at the write would preview a flow nobody is looking
-// at after every Settings save. An edited draft is kept, with only its part
-// list brought up to date.
+// refreshProcess re-read while the page was on another tab: the flow is built
+// when the process opens and the Styles tab only redraws it, so a part set,
+// positions or routing set changed on Setup or Settings would otherwise reach
+// Styles as first read. It runs on the way back to Styles (drawFlows), not at
+// the write, which would preview a flow nobody is looking at after every
+// Settings save; an edited draft is kept, its part list brought up to date.
+// PIN: TestProcessSetupPagePins (page-bugs.txt)
 function rebuildStaleFlow() {
     S.flowStale = false;
     if (!S.model || S.shapeDraft) return;
@@ -8570,40 +8108,27 @@ function rebuildStaleFlow() {
 
 // ── the rail's and the list's own creates ────────────────────────────────────
 
-// "+ New style": a part this press runs, with the CATID the PLC calls it.
-//
-// NEW PART FLOW IS PICK A RECIPE, FILL EVERY SLOT (pick-a-part U3). The style
+// openNewStyle is "+ New style": a part this press runs, with the CATID the
+// PLC calls it. From a recipe, every slot is filled with a part and the style
 // is minted server-side (POST /flow/mint, the floor's own door): the recipe's
-// cells with these parts on their slots, named per R-D, the recipe stamped as
-// provenance, no reorder until somebody sets one. The desktop names a node per
-// part; the station names none and the server places them.
-//
-// A TYPED NAME STAYS POSSIBLE for an engineer's one-off — "— none, I'll draw
-// it —" is the old sheet: a named style with no flow, drawn next on this
-// screen.
-//
-// THE SPOTS STEP COMES AFTER THE PARTS (F6, SYNTH-round2 row 24): the same
-// relation picture and the same spotsTap / spotsLit the station's Spots step
-// runs, over the same card, opened where the cell last ran the recipe
-// (last_moves). The mint sends the moves as overrides — the station's own
-// mintBody bytes, with the node the desktop names for each part.
-//
-// A STYLE FROM A RECIPE IS MADE AT A SCREEN: flow/mint is the station's door
-// and refuses a process with none. With no screen the sheet says so, with the
-// way to one, where the recipe chooser would be; drawing by hand still works
-// (flow/save takes no screen).
+// cells with these parts on their slots, the recipe stamped as provenance, no
+// reorder until somebody sets one. The Spots step comes after the parts, the
+// station's own picture and taps (spotsTap, spotsLit) over the same card,
+// opened where the cell last ran the recipe (last_moves); the mint sends the
+// moves as overrides. Minting needs a screen (flow/mint refuses a process with
+// none), which the sheet says with the way to one. A typed name makes a style
+// with no flow, drawn next on the Styles tab (flow/save takes no screen).
 function openNewStyle(recipeID, sel) {
     const presets = S.composer.presets || [];
     const palette = S.composer.palette || [];
     const atScreen = stationsOf(S.processID).length > 0;
     const recipe = atScreen ? presets.find(p => String(p.id) === String(recipeID || '')) : null;
     S.newStyle = null;
-    // THE NAME IS A PART OF THIS PROCESS'S PART SET (HOP, 2026-11-12). A style
-    // is a part, and the part set is what this process runs, so with no recipe
-    // the name is picked from it, as a recipe's slots are; a typed one-off name
-    // is still taken, through the picker's Add slot. What Create reads is the
-    // hidden name field the picker keeps in step, so the request is the one a
-    // typed name always made. An empty part set says so and goes to Parts.
+    // The name is a part of this process's part set: with no recipe it is
+    // picked from the set, as a recipe's slots are, and a typed one-off name
+    // is taken through the picker's Add slot. Create reads the hidden name
+    // field the picker keeps in step. An empty part set says so and goes to
+    // Parts.
     pickerInit('newname', {
         source: 'payloads', single: true, allowed: palette,
         placeholder: palette.length ? 'pick a part, or type a one-off name' : 'type a name',
@@ -8619,7 +8144,7 @@ function openNewStyle(recipeID, sel) {
         (palette.length ? '' : '<p class="pd-note">This process has no parts yet. ' +
             '<button class="pd-dimlink" data-act="newstyle-parts">Add them in Settings › Parts</button></p>') +
         '</div></div>';
-    // STYLE FIRST (F2): the sheet opens on "draw it" — a name, then the flow
+    // Style first: the sheet opens on "draw it" — a name, then the flow
     // on the Styles tab. "Start from a recipe" is there only when the process
     // has one to start from.
     pageSheet('New style', 'a part this process runs: name it, then draw its flow.',
@@ -8674,7 +8199,7 @@ function openNewRecipePick(btn) {
 
 // pickNewRecipe sets the sheet to start from recipe id ('' for none): its
 // button and field, a part picker per slot, the name field hidden (a recipe
-// names the style, R-D), and the Spots step.
+// names the style), and the Spots step.
 function pickNewRecipe(id) {
     const p = (S.composer.presets || []).find(x => String(x.id) === String(id));
     const field = sheetEl().querySelector('[data-f="recipe"]');
@@ -8690,8 +8215,7 @@ function pickNewRecipe(id) {
 
 // newSlotsHTML is a recipe's slots, each a part picker over the process's part
 // set (the one Name's is); the hidden field beside it is what Create reads.
-// A GROUPED RECIPE ASKS FOR EACH PART BY ITS GROUP'S NAME, as the floor does
-// (SYNTH row 11).
+// A GROUPED RECIPE ASKS FOR EACH PART BY ITS GROUP'S NAME, as the floor does.
 function newSlotsHTML(p) {
     for (const k of Object.keys(S.pickers)) if (/^nslot\d+$/.test(k)) dropPicker(k);
     if (!p) return '';
@@ -8726,11 +8250,11 @@ function recipeCard(id) {
 }
 
 // recipePicture draws a recipe's shape where the moves put it, on its own
-// station's cut of the cell, by relation (SYNTH row 18 for the HMI's Spots
-// step: every place's node full, and what the selection may move to; the
-// group's tag on its spots). Its grid is held by the card as it opened — the
-// recipe's cells moved by last_moves, widened by a grouped card's `at` at
-// every stand — so a tap never re-flows the cards under the pointer (D11).
+// station's cut of the cell, by relation, as the HMI's Spots step does: every
+// place's node full, what the selection may move to, the group's tag on its
+// spots. Its grid is held by the card as it opened (the recipe's cells moved
+// by last_moves, widened by a grouped card's `at` at every stand), so a tap
+// does not re-flow the cards under the pointer.
 function recipePicture(card, moves, o) {
     const shape = M().presetMoved(card, moves);
     const model = M().reduce(initModel({ id: 0, name: card.name, claims: [], parts: [] }, { shape: true }),
@@ -8746,7 +8270,7 @@ function recipePicture(card, moves, o) {
         for (const f of DECK_FIELDS) if (c[f]) add(c[f], c.core_node_name);
     }
     for (const s of card.spots || []) {
-        if (!s.at || (s.job !== 'on_deck' && s.job !== 'third')) continue;
+        if (!s.at || s.job !== 'on_deck') continue;
         for (const stand of Object.keys(s.at)) for (const n of s.at[stand]) add(n, stand);
     }
     const tags = {};
@@ -8759,7 +8283,7 @@ function recipePicture(card, moves, o) {
         relation: true, frame: { w: o.w || SHEET_PIC_W }, editable: !!o.editable, pairs: pairs, tags: tags,
         active: [...new Set(placed.concat(o.lit || []))],
     };
-    opts.sentences = deskSentences(sentencesFromModel(model, !!relationPlacement(cell, opts)));
+    opts.sentences = deskSentences(model, !!relationPlacement(cell, opts));
     if (o.selected) {
         opts.selected = moves[o.selected] || o.selected;
         opts.selectCard = true;
@@ -8861,9 +8385,8 @@ function markNewStyle() {
     try { document.body.dataset.pdNewStyle = m; } catch (_) { /* nothing to publish on */ }
 }
 
-// withFindings is a mint's refusal with the findings a 422 names
-// (apiMintFlow writes them beside the error); the sheet said the error alone
-// (P0 :6467).
+// withFindings is a mint's refusal with the findings a 422 names (apiMintFlow
+// writes them beside the error). PIN: TestProcessSetupPagePins (page-bugs.txt)
 function withFindings(out) {
     const found = out.shown ? [] : (bodyOf(out).findings || []).map(f => f && f.message).filter(Boolean);
     return said(out) + (found.length ? ': ' + found.join('; ') : '');
@@ -8871,7 +8394,7 @@ function withFindings(out) {
 
 // mintNewStyle posts the sheet's recipe and parts to flow/mint, then the CATID
 // to the minted style if one was typed, and opens it. Each part names its
-// slot's spot where the Spots step put it (a moved slot's node, D33), and the
+// slot's spot where the Spots step put it (a moved slot's node), and the
 // moves ride as overrides.
 async function mintNewStyle(recipe) {
     const p = (S.composer.presets || []).find(x => String(x.id) === String(recipe));
@@ -8884,7 +8407,7 @@ async function mintNewStyle(recipe) {
         picks.push({ code: code, node: moves[head] || head });
     }
     // The mint once per sheet: a CATID refused after it is resumed, not minted
-    // again (ruling 5).
+    // again.
     const chain = chainMade();
     const made = chain.mint || await send('POST', '/api/processes/' + S.processID + '/flow/mint',
         B().flowMint(recipe, picks, stationIDForSave(), moves), NO_NOTICE);
@@ -8892,10 +8415,10 @@ async function mintNewStyle(recipe) {
     chain.mint = made;
     const catid = String(sheetValue('catid') || '').trim();
     if (catid) {
-        // A MINT THAT RESOLVED ("Already runs as …") NAMES A STYLE THAT HAS A
-        // DESCRIPTION, and apiUpdateStyle writes every field it decodes: the
-        // CATID's write starts from that style as the page holds it, or it
-        // blanks the description (LEAD-NOTES B1). A minted one has none yet.
+        // A mint that resolved ("Already runs as …") names a style with a
+        // description, and apiUpdateStyle writes every field it decodes, so
+        // the CATID's write starts from that style as the page holds it. A
+        // minted one has none yet. PIN: TestProcessSetupPagePins (page-bugs.txt)
         const id = Number(bodyOf(made).style_id);
         const st = S.styles.find(s => s.id === id) ||
             { id: id, name: bodyOf(made).style_name, process_id: S.processID };
@@ -8913,8 +8436,8 @@ async function mintNewStyle(recipe) {
     await refreshProcess();
 }
 
-// P0's "Add group". Taxonomy for the list and nothing else reads it, which the
-// sheet says so nobody goes looking for what it does.
+// openNewGroup is the list's "Add group": how the process list is grouped,
+// which nothing else reads, and the sheet says so.
 function openNewGroup() {
     pageSheet('Add group', 'how the process list is grouped. Nothing else reads it.',
         sheetField('Name', 'what this group of processes is called', 'name', '') +
@@ -8932,32 +8455,13 @@ function openNewGroup() {
         }, false);
 }
 
-// "+ Add a position" is a MODEL OP, not a server write: it turns on a position
-// the press already has, in the draft, and nothing is written until Save style.
-// One free position is the whole decision, so it is made without a dialog;
-// more than one and the engineer says which.
-// THE MODE COMES WITH IT, because on this screen a cell without one does not
-// exist. reduce's addPosition leaves `mode` null unless the action carries one,
-// and positionsTable draws a row only for `on && mode` — so "+ Add a position"
-// turned the cell on, drew nothing, left the name in the free list, and turned
-// the bar red naming a position that was nowhere on screen with "tap the
-// position and pick a choreography" against a row that did not exist. Save was
-// disabled by the finding, so the only way out was Discard.
-//
-// The desktop's editor IS the row. So the row arrives with a mode and the
-// engineer changes it from the row's own swap-mode picker.
-//
-// WHICH MODE: the one this flow already uses. A press runs one choreography
-// on almost every position, so the common case is right and the odd one out is
-// one click. Inside a recipe draft that is the recipe's own mode, since its
-// rows have one; a draft whose rows were all taken off is not bound to it.
-//
-// A FLOW WITH NO ROWS HAS NONE TO BORROW, and there is no default (pick-a-part
-// U2): the fallback was the first key of the mode table,
-// `two_robot_press_index`, which put a press-index row on a weld cell. So the
-// engineer is asked — the row picker's own list of choreographies, then the
-// position. It used to answer with a notice sending them to a recipe instead,
-// which left a style with no rows no way to gain its first from this screen.
+// defaultModeFor is the mode an added position takes: the one this flow
+// already uses most, since a press runs one choreography on almost every
+// position (inside a recipe draft, the recipe's own); '' for a flow with no
+// rows, where there is no default and the engineer is asked (pickFreeMode).
+// "+ Add a position" is a draft edit, not a server write, and it carries the
+// mode because reduce's addPosition leaves `mode` null unless the action has
+// one, and positionsTable draws a row only for `on && mode`.
 function defaultModeFor() {
     const seen = {};
     for (const n of Object.keys(S.model.cells)) {
@@ -8967,7 +8471,7 @@ function defaultModeFor() {
     return Object.keys(seen).sort((a, b) => seen[b] - seen[a])[0] || '';
 }
 
-// THE POSITION FIRST, THEN HOW IT SWAPS (F6). The engineer is looking at the
+// THE POSITION FIRST, THEN HOW IT SWAPS. The engineer is looking at the
 // press and knows which spot they mean; the mode is a question about that
 // spot. One free position is the whole first answer, so it is not asked.
 function addFreePosition(btn) {
@@ -8983,7 +8487,7 @@ function addFreePosition(btn) {
         { head: 'Add a position', placeholder: 'find a position' });
 }
 
-// THE MODE MENU CARRIES THE CARDS' OWN WORDS (F25): the mode's name, and
+// THE MODE MENU CARRIES THE CARDS' OWN WORDS: the mode's name, and
 // under it the line the picture's card says about that mode. A mode with no
 // line here still shows, by its name alone.
 const MODE_WORDS = {
@@ -9016,8 +8520,9 @@ function pickFreeMode(btn, node, mode) {
 }
 
 // addFreeAs adds the position as mode, and the staging its mode requires from
-// the routing set (F7), the way the model fills its source and destination:
-// the role's rows in their order, inbound first, outbound the next one.
+// the routing set, the way the model fills its source and destination: the
+// role's rows in their order, inbound first, outbound the next one; a
+// 1‑Robot Swap's two as firstValue does.
 function addFreeAs(node, mode) {
     const acts = [{ type: 'addPosition', node: node, mode: mode }];
     const after = M().reduce(S.model, acts[0]);
@@ -9025,9 +8530,10 @@ function addFreeAs(node, mode) {
         r.core_node_name !== node && !isPositionRow(r.core_node_name))
         .sort((a, b) => (a.sequence || 0) - (b.sequence || 0)).map(r => r.core_node_name);
     const set = { staging: 'setStaging', parkOld: 'setParkOld' };
+    const pair = M().stagingPair(mode);
     const taken = [];
     for (const chip of M().rowColumns(after, node, 'staging')) {
-        if (!chip.required || chip.value || !set[chip.key]) continue;
+        if (!(chip.required || (pair && rows.length >= 2)) || chip.value || !set[chip.key]) continue;
         const pick = rows.find(n => taken.indexOf(n) < 0);
         if (!pick) break;
         taken.push(pick);
@@ -9036,15 +8542,12 @@ function addFreeAs(node, mode) {
     apply(acts);
 }
 
-// ── Add and use: no dead ends (F3, owner ruling 2) ───────────────────────────
-//
-// A REQUIRED CELL WITH NOTHING TO OFFER OFFERS THE PLANT. Its picker drew the
-// reason (no row in that role of the routing set) and the fix sat on another
-// tab, so a recipe draft for a 1-Robot Swap with no staging lane could not be
-// finished from where it was being drawn. Under the reason, the picker lists
-// Core's nodes; a pick adds the node to the routing set in that role and uses
-// it, in one request (the routing set's own upsert). The node list is the one
-// the page reads once and every picker reuses (NODES).
+// ── Add and use: no dead ends ─────────────────────────────────
+// A required cell with nothing to offer offers the plant: under the reason (no
+// row in that role of the routing set), the picker lists Core's nodes, and a
+// pick adds the node to the routing set in that role and uses it, in one
+// request (the routing set's own upsert). The node list is the page's one
+// (NODES).
 const ADD_AND_USE_ROLE = { inbound_source: 'source', outbound_destination: 'destination',
     inbound_staging: 'staging', outbound_staging: 'staging' };
 const ADD_AND_USE_ACT = { inbound_source: ['setSource', 'source'], outbound_destination: ['setDest', 'dest'],
@@ -9063,7 +8566,9 @@ let addUsePicker = null;   // the open block's picker (offerAddAndUse)
 function offerAddAndUse(pop, node, kind) {
     const field = routingFieldOf(kind);
     const role = ADD_AND_USE_ROLE[field];
-    if (!role || !S.model || !M().fieldRequired(S.model, node, field)) return;
+    // A 1‑Robot Swap's staging too, beside NO_STAGING.
+    const pair = role === 'staging' && M().stagingPair((S.model && S.model.cells[node] || {}).mode);
+    if (!role || !S.model || !(pair || M().fieldRequired(S.model, node, field))) return;
     const words = ROUTING_GROUPS.find(g => g[0] === role)[1];
     const inRole = new Set((S.composer.routing || []).filter(r => r.role === role).map(r => r.core_node_name));
     const box = document.createElement('div');
@@ -9127,12 +8632,11 @@ async function addAndUse(node, field, name) {
 
 // ── Add process, and its Change… (the same sheet, filled in) ────────────────
 //
-// ONE SHEET MAKES A LINE (owner, 2026-11-15): its name, its group, its
-// operator screen, its positions and routing set on the set pick, and its
-// parts. Only the name is needed: Setup walks through the rest, and its
-// Change… opens this sheet again, filled in (HOP, 2026-11-12: correcting a
-// process is answering the questions that made it). The screen is made with
-// the process, so the line someone leaves Setup with has one to open.
+// One sheet makes a line: its name, its group, its operator screen, its
+// positions and routing set on the set pick, and its parts. Only the name is
+// needed: Setup walks through the rest, and its Change… opens this sheet
+// again, filled in. The screen is made with the process, so the line someone
+// leaves Setup with has one to open.
 
 // The part set's picker, Settings' "Parts this process runs".
 const PART_SET_PICKER = 'parts';
@@ -9196,7 +8700,7 @@ function processSheet(edit) {
     pickerInit(PART_SET_PICKER, { source: 'payloads', selected: edit && edit.parts ? edit.parts : [], fold: PART_FOLD,
         placeholder: 'find a part by name' });
     const group = S.groups.find(g => g.id === S.add.groupID);
-    // A LINE HAS ONE SCREEN (owner, 2026-11-15). One made before that with
+    // A LINE HAS ONE SCREEN. One made before that with
     // two is named here, and each of its screens is its own on Settings.
     let screenField = sheetField('Operator screen', 'blank: named after the process', 'screen', '');
     if (edit && edit.screens.length === 1) screenField = sheetField('Operator screen', 'its HMI', 'screen', edit.screens[0].name);
@@ -9212,12 +8716,9 @@ function processSheet(edit) {
         '<div class="pd-fld"><label>Group<small>groups processes on the list</small></label>' +
         '<div class="v"><button class="pd-sel" id="pd-addgroup" data-act="add-pickgroup">' +
         esc(group ? group.name : 'Ungrouped') + '<i class="car"></i></button></div></div>' +
-        // PARTS FIRST (owner, 2026-11-15: "couple times now i forgot to get to
-        // parts ... parts above so you select parts first"): the node list
-        // below them takes scrolling, so a field after it was missed.
-        // ONE HEADING, THE FIELD, ONE LINE (owner, 2026-11-15: "whats this
-        // redundancy with parts stuff?"): it said Parts and what the line runs
-        // twice over, as a step heading and again as a field label.
+        // Parts first: the node list below takes scrolling, so a field after
+        // it is missed. One heading, the field, one line: the step heading
+        // says what the line runs, and the field has no label of its own.
         '<div class="pd-sec"><div class="pd-lbl">1 · Parts</div><span class="pd-dim">' + esc(PART_SET_HELP) + '</span></div>' +
         '<div class="pd-partsbox">' + pickerBox(PART_SET_PICKER) + '</div>' +
         (edit && edit.parts === null ? unread('part set') : '') +
@@ -9268,13 +8769,13 @@ function drawStill() {
 }
 
 // submitAddProcess is Create: a chain of writes, each once per sheet, that
-// stops at the first refusal and resumes there on the next press (ruling 5),
+// stops at the first refusal and resumes there on the next press,
 // saying what already landed:
 //   1. the process; 2. its screen, named as typed or after the process (a
 //   line with no screen cannot be run); 3. the positions on that screen;
 //   4. the routing set, inbound, staging and outbound, each in picked order
 //   (the lowest of a role is a new position's default), in one write;
-//   5. the part set. The flow-composer gate stays shut (brief U0).
+//   5. the part set. The flow-composer gate stays shut.
 async function submitAddProcess() {
     const name = String(sheetValue('name') || '').trim();
     if (!name) { S.add.refused = true; sheetStatus('A process needs a name.', true); return; }
@@ -9445,15 +8946,11 @@ function keptPositionsSentence(names) {
         : 'Saved. ' + names.join(', ') + ' stay on this screen until their active orders finish.';
 }
 
-// THE SCREEN SHEET IS ITS NAME AND NOTE. Its positions are its row under
-// Settings › Screens and positions, the one editor of a screen's positions
-// (owner ruling 2026-11-14: one editor per fact); this sheet wrote the same
-// claimed-nodes list from a second picker.
-// A NEW SCREEN TAKES THE POSITIONS ON NO SCREEN (the setup inventory's trap:
-// a screen added after its positions took none of them, and its row had no
-// picker until a Save, so the same three were picked twice). It is offered
-// only on a line with no screen (owner, 2026-11-15: a line has one), and it
-// takes every position the Positions box holds, saved or not yet.
+// openScreenSheet is a screen's name and note; its positions are its row
+// under Settings, the one editor of a screen's positions. A new screen on a
+// line with none takes the positions on no screen (the Positions box's, saved
+// or not yet), so they are not picked twice; a press after its positions were
+// refused does not make the screen again (made).
 async function openScreenSheet(stationID) {
     const st = stationsOf(S.processID).find(s => s.id === Number(stationID)) || {};
     const editing = !!st.id;
@@ -9503,29 +9000,15 @@ async function openScreenSheet(stationID) {
         false);
 }
 
-// ONE GROUP LIST, TWO HOSTS. Settings picks a group into its draft and the
-// Add-process sheet into its own; the list, its order and the Ungrouped row in
-// front of it are the same, so they are one function.
-//
-// THE POPOVER IS RESOLVED FROM THE BUTTON, for the reason openGenPicker's is:
-// #pd-stpop lives on the Settings page, which the scrim covers, so a list
-// opened from a sheet has to draw on the sheet's own popover or it draws
-// behind the modal.
-//
-// Its options carry their handler directly rather than a data-act, like every
-// other popover on this page — a second act for "the same list, written
-// somewhere else" is the kind of near-duplicate this page keeps collapsing.
-// openContainmentPicker — the Quality Hold destination picker: the node
-// adapter over the page's one node list, in the popover. A lane, or a member
-// where Core picks, is drawn greyed with why (the stamp writes a claim leg,
-// and no leg names one: legExclusion); "-- None --" is the blank that means
-// "no route yet" — the save refuses an enabled toggle with none picked. The
-// node list is the shared read every picker uses, so this is async where its
-// sibling is not.
+// openContainmentPicker is the Quality hold destination: the node adapter over
+// the page's one node list, in the popover. A lane, or a member where Core
+// picks, is greyed with why (the stamp writes a claim leg, and no leg names
+// one: legExclusion); "-- None --" is the blank that means no route yet, and
+// the save refuses the switch on with none picked.
 async function openContainmentPicker(btn) {
-    // loadCoreNodes never rejects: a failed read leaves S.coreNodes null (the
-    // door's notice says why), and this opened on "-- None --" alone with
-    // nothing on the page (census #1).
+    // loadCoreNodes does not reject: a failed read leaves S.coreNodes null,
+    // and the page says so rather than opening on "-- None --" alone.
+    // PIN: TestProcessSetupPagePins (page-bugs.txt)
     await loadCoreNodes();
     if (!S.coreNodes) {
         S.settingsError = 'Could not read Core’s node list. Try again.';
@@ -9551,8 +9034,10 @@ async function openContainmentPicker(btn) {
     placePopover(pop, btn);
 }
 
-// openGroupPicker is the process's group, on the shared picker: Settings'
-// Line, or Add process (onPick).
+// openGroupPicker is the process's group, on the shared picker: one list for
+// two hosts, Settings' Line and the Add-process sheet (onPick). In a sheet it
+// draws on the sheet's own popover (#pd-advpop), since #pd-stpop is under the
+// modal.
 function openGroupPicker(btn, onPick) {
     const inSheet = !!(btn.closest && btn.closest('.pd-modal'));
     const pop = inSheet ? $('pd-advpop') : $('pd-stpop');
@@ -9594,55 +9079,42 @@ function openDeleteProcess() {
 async function syncCatalog() {
     S.settingsError = '';
     S.settingsNotice = '';
-    // The sync only asks the Edge to ask Core (apiSyncPayloadCatalog answers
-    // ok and never refuses), so what can fail here is this Edge: no answer, a
-    // lapsed session, a panic. The door's sentence says which; "(0). Core may
-    // be unreachable" named the wrong machine.
+    // The sync asks the Edge to ask Core; the catalog comes later, with Core's
+    // answer. apiSyncPayloadCatalog answers ok once Kafka took the ask, and
+    // refuses 503 with its sentence otherwise (messaging not wired yet, Kafka
+    // down); anything else failing here is this Edge, and the door's sentence
+    // says which. PIN: TestProcessesPage_TheCatalogSyncSaysItWasRequested
     const res = await send('POST', '/api/payload-catalog/sync', null, NO_NOTICE);
     if (!res.ok) {
         S.settingsError = said(res, 'The catalog sync failed: ') + (res.shown ? '' : '.');
     } else {
-        S.settingsNotice = 'Catalog synced from Core.';
+        S.settingsNotice = 'Catalog sync requested from Core.';
     }
     drawSettings();
 }
 
-// ── D6 · Presets (U10) ───────────────────────────────────────────────────────
-//
-// A PRESET IS A SHAPE, NEVER A PART (SYNTH R-L1, locked). This tab names
-// shapes, shows which parts run each one, and says which of them have since
-// drifted away from it. Naming is an engineer's act and it is only here — the
-// floor taps a card and never names one.
-//
-// TWO SECTIONS, AND THE SECOND ONE IS AN OFFER. `PRESETS` is what has been
-// named; `FOUND IN YOUR FLOWS` is one row per distinct shape the press already
-// runs that nobody has named yet, so an engineer arriving at a press with
-// ninety styles is offered two rows rather than a list of ninety. It applies
-// nothing, ever, and the section disappears when every shape has a name.
-//
-// DRIFT IS IN THE WARNING HUE AND NEVER THE ACCENT. Indigo on this page means
-// "this is the thing you are working on"; amber means "this needs your
-// attention". A drifted member is the second one.
-//
-// THERE IS NO PNG FOR THIS TAB. Its layout is the guide's grouped list table
-// (P0's pattern) and its two modals are the page's modal shell (.pd-modal), so every
-// size and colour here is one the guide already describes. Anything that was
-// not already described is a question in the report rather than a decision.
+// ── recipes (named shapes), on Settings' Operator setup ──────────────────────
+// A recipe is a shape, not a part. Its list (hmiRecipes) names each recipe,
+// shows which parts run it and which of them have drifted from it, and offers
+// "Found in your flows": one row per distinct shape the press runs that has no
+// name yet, which applies nothing and goes once every shape has a name. The
+// floor taps a card and does not name one. Drift is in the warning hue
+// (amber: needs attention), not the accent (indigo: what you are working on).
 
 function presetsView() { return (S.presets && S.presets.view) || null; }
 
-// THE RECIPES' HOME IS BESIDE HMI SETUP (F36): openPresets is every door the
-// Recipes tab had (#tab=presets, #tab=recipes, its tab click), and opens
-// Settings there. Settings reads the recipes view with the rest of its reads.
+// openPresets is #tab=presets and #tab=recipes: it opens Settings at Operator
+// setup, beside HMI setup, where the recipes are; Settings reads the recipes
+// view with the rest of its reads.
 async function openPresets() {
     S.presets = S.presets || { view: null, error: '', expanded: 0 };
     await openSettingsAt('Operator setup');
 }
 
-// A LOGIN PAGE IS NOT "COULD NOT REACH" (P0 bug, :7138). The read parsed the
-// login page a lapsed session lands on, threw, and the catch said the Edge
-// was unreachable. Through the door it is "Signed out", with the notice's
-// sign-in link, and no answer is the door's own sentence.
+// loadPresets reads the recipes view. A login page a lapsed session lands on
+// is "Signed out" through the door, with the notice's sign-in link, not
+// "could not reach"; no answer is the door's own sentence.
+// PIN: TestProcessSetupPagePins (door-bugs.txt)
 async function loadPresets() {
     S.presets = S.presets || { view: null, error: '', expanded: 0 };
     const res = await send('GET', '/api/processes/' + S.processID + '/presets', undefined, NO_NOTICE);
@@ -9652,26 +9124,13 @@ async function loadPresets() {
 }
 
 // shapeCell is a shape found in the flows, not named yet: the glyph the mode
-// draws on every other surface, the mode word, and the positions in PRESS
-// order — the order of the picture, not of whichever list the shape arrived
-// in, so two shapes over the same positions read as the same positions.
-//
-// DRAWN FROM THE SHAPE, ALWAYS (owner ruling R5, 2026-09-12). A preset's NAME
-// is whatever the engineer typed — the suggestion is the mode word alone now —
-// so the positions are never in it, and every surface that shows a preset
-// draws them itself: the recipes' Spots column, the strip card's second line
-// (service/station_composer.go's presetUse), and the apply modal's title.
-// THE POSITIONS COME FROM THE SERVER, IN PRESS ORDER. This sorted them by the
-// picture's position index and the apply modal's title sorted them
-// lexically — the same preset, two orders, one click apart — so the order is
-// computed once where the process's own node sequence lives
-// (domain.PresetShapeNodes) and both surfaces print it.
-//
-// A MIXED SHAPE HAS ITS OWN MARK. The server leaves mode blank when the
-// shape's positions disagree, and the glyph for no mode is the empty dashed
-// square — the drawing for "nothing here", on a shape that has several things.
-// Two overlapped squares say "more than one" without claiming any one mode's
-// geometry; composer-glyphs.js ships verbatim, so the mark is this page's.
+// draws on every other surface, the mode word, and its positions (where), in
+// press order as the server computes it (domain.PresetShapeNodes), so every
+// surface prints one order. A recipe's name is whatever was typed, so every
+// surface that shows one draws its positions itself (the recipes' Spots
+// column, the station's recipe card, the apply modal's title). A mixed shape
+// (the server leaves mode blank when its positions disagree) has its own
+// mark, two overlapped squares, since the no-mode glyph means "nothing here".
 function shapeCell(mode, where) {
     const label = M().modeLabels()[mode];
     const mark = label ? gl(mode, 22, {})
@@ -9682,8 +9141,8 @@ function shapeCell(mode, where) {
         '<span class="ns">' + esc(where || '') + '</span></span>';
 }
 
-// `09‑12 · s.brown`. A preset is named once and read for months, so the row
-// says the day and who, and not the hour.
+// savedWord is a recipe row's saved cell, `MM‑DD · who`: a recipe is named
+// once and read for months, so it says the day and who, not the hour.
 function savedWord(row) {
     const at = String(row.created_at || '');
     const m = at.match(/^\d{4}-(\d{2})-(\d{2})/);
@@ -9717,13 +9176,9 @@ function presetRow(p) {
         '<td class="pd-dim">' + members + ' part' + (members === 1 ? '' : 's') +
             (drifted ? ' · <span class="pd-warn">' + drifted + ' drifted</span>' : '') + '</td>' +
         '<td class="pd-dim pd-saved">' + esc(savedWord(p)) + '</td>' +
-        // APPLY IS A BUTTON, NOT A MENU ITEM (§3 C5). It is the only thing on
-        // this row anybody comes here to DO — Rename and Archive are
-        // housekeeping, which is what a ⋯ is for. A control that is the point
-        // of the row belongs on the row: this one was a menu item for long
-        // enough that a round where the menu itself did not open left the whole
-        // apply flow unreachable by mouse (see PRESET_MENU's note), and a
-        // discoverable control cannot fail that way.
+        // Apply is a button, not a menu item: it is what anybody comes to
+        // this row to do (Rename and Archive are housekeeping, the ⋯'s), and
+        // a control on the row stays reachable when a menu fails to open.
         '<td class="pd-acts"><button class="pd-btn quiet" data-act="preset-apply" data-preset="' +
         p.id + '">Apply to parts…</button>' +
         '<button class="pd-dimlink" data-act="preset-menu" data-preset="' +
@@ -9750,12 +9205,10 @@ function presetRow(p) {
 function candidateRow(c) {
     const names = c.member_names || [];
     const sub = names.slice(0, 4).join(', ') + (names.length > 4 ? ' and ' + (names.length - 4) + ' more' : '');
-    // THE MODE AND THE POSITIONS (owner ruling R5, 2026-09-12): a shape not
-    // named yet has nothing else to tell it by. The suggested name is the mode
-    // word alone, so a line that drew only the name would offer `2‑Robot Swap`
-    // with nothing to say WHICH swap — and two candidate shapes of one mode
-    // would be two identical lines. The positions have a column of their own,
-    // so they wrap rather than being cut; the parts that run it follow.
+    // The mode and the positions: a shape not named yet has nothing else to
+    // tell it by (its suggested name is the mode word alone). The positions
+    // have a column of their own, so they wrap rather than being cut; the
+    // parts that run it follow.
     return '<div class="pd-cand" data-cand="' + esc(c.shape_key) + '">' + shapeCell(c.mode, '') +
         '<span class="pd-cand-at">' + esc(c.where || '') + '</span>' +
         '<span class="pd-dim" title="' + esc(names.join(', ')) + '">' + esc(sub) + '</span>' +
@@ -9771,9 +9224,8 @@ function drawPresets() {
     drawSettings();
 }
 
-// hmiRecipes is Operator setup's recipes, under its switch on Settings (F36):
-// the recipes with their Apply to parts… and ⋯, and "Found in your flows" —
-// what the Recipes tab held, in the place the feature is switched on.
+// hmiRecipes is Operator setup's recipes, under its switch on Settings: the
+// recipes with their Apply to parts… and ⋯, and "Found in your flows".
 function hmiRecipes() {
     return '<div class="pd-hmirecipes" id="pd-hmirecipes">' + recipesHTML() +
         '<div class="pd-pop" id="pd-pop" hidden></div></div>';
@@ -9800,14 +9252,10 @@ function recipesHTML() {
     const older = presets.length - newest.length;
     const shown = S.presets.older ? presets : newest;
     const cands = v.candidates || [];
-    // THE COLUMNS ARE SIZED, the way D1's positions table is, and for the same
-    // reason: left to itself the browser gave Name a third of what its content
-    // needs and the spots less than their list. THE ACTIONS COLUMN HOLDS A
-    // BUTTON, not just a ⋯, so it gets the room for one: the table is
-    // `table-layout: fixed`, so a cell does not grow to its contents, it cuts
-    // them. AT 1280 (round 10) the table is 692 px, beside the section list:
-    // 18% was 125 px for the 149 px Apply to parts… and its ⋯ need, so it has
-    // 24% now, from Recipe and Applied to.
+    // The columns are sized, as the positions table's are: the table is
+    // `table-layout: fixed`, so a cell cuts what does not fit rather than
+    // growing, and the actions column holds a button (Apply to parts… and its
+    // ⋯), not just a ⋯.
     const presetCols = '<colgroup><col style="width:28%"><col style="width:20%">' +
         '<col style="width:14%"><col style="width:14%"><col style="width:24%"></colgroup>';
     const table = presets.length
@@ -9817,18 +9265,14 @@ function recipesHTML() {
         (older ? '<p class="pd-dim">' + (S.presets.older ? 'every version'
             : esc(nOf(older, 'older version'))) + ' · <button class="pd-dimlink" data-act="preset-older">' +
             (S.presets.older ? 'newest only' : 'show') + '</button></p>' : '')
-        // ON WITH NO RECIPE IS SAID (F36): the operator's SET UP A PART then
-        // has nothing to set a part up from.
+        // No recipe is said: on, the operator's SET UP A PART would have
+        // nothing to set a part up from.
         : '<span class="pd-cnt' + (hmiSetupFacts().warn ? ' warn' : '') + '"><i></i>no recipe yet</span>';
     const names = newest.length;
     let h = stBlock('Recipes', names ? nOf(names, 'recipe') + ' · newest version of each' : '', table);
-    // THE OFFER, while there is one. Once every shape the press runs has a
-    // name it is finished — and a row over nothing would read as a thing
-    // still to do.
-    //
-    // THREE, THEN THE REST ON ASK (owner, 2026-11-14), as the recipes fold
-    // their older versions: ten found shapes on a big line were ten rows over
-    // Auto-reorder, the wall this page exists to take down.
+    // The offer, while there is one: once every shape the press runs has a
+    // name it is finished. Three, then the rest on ask, as the recipes fold
+    // their older versions.
     if (cands.length) {
         const fold = cands.length > CAND_FOLD;
         const shownCands = fold && !S.presets.cands ? cands.slice(0, CAND_FOLD) : cands;
@@ -9842,12 +9286,10 @@ function recipesHTML() {
     return h;
 }
 
-// openUsePreset lists this cell's named shapes for the style currently open.
-//
-// FROM THE COMPOSER BLOCK, not the Presets tab's read: S.composer.presets is
-// already loaded (the picture, the routing set and the strip cards come from
-// it), and asking the other endpoint would be a second list of the same shapes
-// that could disagree about which versions are live.
+// openUsePreset lists this cell's recipes for the style open, from the
+// composer block (S.composer.presets, already loaded), not the recipes' own
+// read: a second list of the same shapes could disagree about which versions
+// are live.
 function openUsePreset(btn) {
     const pop = $('pd-pop');
     if (!pop || !S.model) return;
@@ -9863,25 +9305,16 @@ function openUsePreset(btn) {
         id => usePreset(id), { placeholder: 'find a recipe' });
 }
 
-// usePreset applies a shape to the OPEN draft, after showing what it would
-// change — the same preview-before-write the apply modal gives, on one style
-// instead of a ticked list.
-//
-// NOTHING IS WRITTEN HERE. It changes the draft, exactly as every picker on
-// this page does, and Save style is still the only door onto the server. That
-// is what makes this a CALLER rather than a second apply: the write path is
-// unchanged. It stamps NO provenance — saveFlow sends no source_preset_id;
-// only the apply modal's rows do (desktop-bodies flowPresetApplySave).
-//
-// THE SPOTS ARE PRE-FILLED where the last style that used this recipe on this
-// cell has them: the card's last_moves as shipped, which the server keeps to
-// what the Spots step allows (domain.LegalSpotMoves) — the same pre-fill the
-// HMI opens on. The recipe's own nodes otherwise. The positions table it lands
-// on is the pick step: every spot is a picker, and nothing is written until
-// Save style.
-//
-// THE SHEET DRAWS THE SHAPE ON THE RELATION PICTURE (SYNTH-round2 row 17),
-// where the pre-fill puts it, before the lines that say what changes.
+// usePreset applies a shape to the open draft after showing what it would
+// change, the apply modal's preview-before-write on one style. Nothing is
+// written here: it changes the draft as every picker does, and Save style is
+// the door onto the server; it stamps no provenance (saveFlow sends no
+// source_preset_id; the apply modal's rows do: flowPresetApplySave). The
+// spots are pre-filled where the last style that used the recipe on this
+// cell has them (the card's last_moves, kept to what the Spots step allows:
+// domain.LegalSpotMoves), as the HMI's are, else the recipe's own; the sheet
+// draws the shape on the relation picture before the lines that say what
+// changes.
 function usePreset(id) {
     const card = (S.composer.presets || []).find(x => String(x.id) === String(id));
     if (!card || !S.model) return;
@@ -9901,13 +9334,12 @@ function usePreset(id) {
         });
 }
 
-// ── the recipe draft, in the positions table (pick-a-part U2) ───────────────
-//
-// A MODE OF D1, NOT A NEW EDITOR. The draft is a model with no style and no
-// part (init's `shape`), a recipe's cells applied to it or none, and the
-// positions table drawn over it with the Part column hidden. Paired, Staging,
-// source, destination and Role are the table's own pickers. Save is the naming
-// modal and the shape lands as a recipe; the name is the engineer's.
+// ── the recipe draft, in the positions table ─────────────────────────────────
+// A mode of the Styles tab, not a new editor: the draft is a model with no
+// style and no part (init's `shape`), a recipe's cells applied to it or none,
+// and the positions table drawn over it without its draftless columns. Save
+// is the naming modal, and the shape lands as a recipe under the engineer's
+// name.
 
 // startShapeDraft puts a shape in the positions table as a draft — an empty
 // one for + New recipe, a recipe's own to change it. draft is S.shapeDraft less
@@ -9932,18 +9364,18 @@ function startShapeDraft(shape, draft) {
     drawFlows();
 }
 
-// A RECIPE DRAFT HAS ITS OWN "UNSAVED" (F5): its cells and its group cards as
-// it opened, so an untouched draft reads "No unsaved changes" and Back asks
-// only when there is something to lose (F4).
+// draftKey is a recipe draft's own "unsaved": its cells and its group cards
+// as it opened, so an untouched draft reads "No unsaved changes" and Back asks
+// only when there is something to lose.
 function draftKey() {
     return JSON.stringify([M().toCells(S.model), (S.shapeDraft && S.shapeDraft.groups) || null]);
 }
 function draftDirty() { return !!S.shapeDraft && !!S.model && draftKey() !== S.shapeDraft.baseline; }
 
 // draftHold puts the question before anything that leaves a changed recipe
-// draft (F4), and answers true when it asked. On Discard the act runs again,
-// the draft counted clean, so it leaves; Keep editing leaves it as it was.
-// The question is the layer's own for typed work (style guide §10).
+// draft, and answers true when it asked. On Discard the act runs again, the
+// draft counted clean, so it leaves; Keep editing leaves it as it was. The
+// question is the layer's own (layer.js confirm).
 function draftHold(again) {
     if (!draftDirty()) return false;
     void layerConfirm('Discard the changes?', { ok: 'Discard', cancel: 'Keep editing' }).then(yes => {
@@ -9954,10 +9386,10 @@ function draftHold(again) {
     return true;
 }
 
-// draftGaps is a recipe draft's required cells left empty, in table order
-// (F5, F33). A style's bar has the server's preview to say them; a recipe is
-// not previewed, so the page reads flowspec's own word for each field
-// (rowColumns' `required`, fieldRequired) — the same that draws the cell red.
+// draftGaps is a recipe draft's required cells left empty, in table order. A
+// style's bar has the server's preview to say them; a recipe is not
+// previewed, so the page reads flowspec's own word for each field
+// (rowColumns' `required`, fieldRequired), the one that draws the cell red.
 function draftGaps() {
     const out = [];
     for (const pos of S.model.positions) {
@@ -9977,7 +9409,7 @@ function draftGaps() {
 
 // leaveShapeDraft goes back to where the draft was opened from, with the style
 // that was open before it re-selected underneath so Styles is where it was;
-// given `to`, it lands on that tab instead (a tab out of the draft, F4).
+// given `to`, it lands on that tab instead (a tab out of the draft).
 async function leaveShapeDraft(to) {
     const back = S.shapeDraft ? S.shapeDraft.back : S.styleID;
     const fromTab = S.shapeDraft ? S.shapeDraft.fromTab : '';
@@ -9994,17 +9426,11 @@ async function leaveShapeDraft(to) {
 function presetByID(id) { return (presetsView() ? presetsView().presets : []).find(p => p.id === id) || null; }
 function candidateByKey(k) { return (presetsView() ? presetsView().candidates : []).find(c => c.shape_key === k) || null; }
 
-// TWO ITEMS. `Apply to parts…` left this menu for the row itself (§3 C5): it is
-// the only thing on the row anybody comes to do. What is left is housekeeping,
-// which is what a ⋯ is for.
-//
-// Rename was absent until owner ruling R6 (2026-09-12) settled what it means:
-// PATCH the name on every version of it and nothing else, so a lineage keeps
-// one name and a member's source_preset_id keeps pointing at the same version
-// of the same shape. Both ways of faking it were worse than the absence —
-// re-creating under the new name and archiving the old row aims every member's
-// provenance at an archived preset, and a version n+1 under a new name leaves
-// the old name live on a different shape.
+// PRESET_MENU is a recipe row's ⋯: housekeeping, since `Apply to parts…` is
+// the row's own button. Rename PATCHes the name on every version and nothing
+// else, so a lineage keeps one name and a member's source_preset_id keeps
+// pointing at the same version of the same shape (re-creating under a new
+// name would aim every member's provenance at an archived recipe).
 const PRESET_MENU = [
     ['rename', 'Rename'],
     ['archive', 'Archive'],
@@ -10020,16 +9446,12 @@ function openPresetMenu(btn) {
     placePopover(pop, btn);
 }
 
-// suggestedPresetName prefills the naming modal from D1's own draft, the way
-// the server prefills an offered shape's row: THE MODE WORD ALONE (owner
-// ruling R5, 2026-09-12).
-//
-// THE SAME SHAPE OF NAME AS domain.SuggestPresetName, deliberately, so a
-// preset named from a flow and one named from an offered shape sit in the same
-// list looking like the same kind of thing. It is a PREFILL and nothing reads
-// it back, which is why it is worth keeping in step by eye rather than pinning:
-// an engineer types over it. A draft whose cells disagree on a mode gets no
-// suggestion and the field opens empty.
+// suggestedPresetName prefills the naming sheet from the Styles tab's draft
+// the way the server prefills an offered shape's row: the mode word alone, the
+// shape of name domain.SuggestPresetName makes, so a recipe named from a flow
+// and one named from an offered shape look alike in the list. It is a prefill
+// nothing reads back, which an engineer types over, so it is kept in step by
+// eye. A draft whose cells disagree on a mode gets none.
 function suggestedPresetName() {
     const cells = M().toCells(S.model);
     const modes = [...new Set(cells.map(c => c.swap_mode))];
@@ -10038,10 +9460,10 @@ function suggestedPresetName() {
 
 // ── the naming modal (480) ───────────────────────────────────────────────────
 //
-// Reached three ways and built once: `Name it…` on an offered shape, `Save as
-// preset…` on D1's header, and Rename on a row's menu. The dim line says what
-// a preset IS, in the style guide's words, because "name this" on its own
-// invites an engineer to expect the parts to come along.
+// openPresetNaming is the naming sheet, reached three ways: a recipe draft's
+// Save recipe…, `Name it…` on a found shape, and Save as recipe… on the
+// Styles tab's header. The dim line says what a recipe is, because "name
+// this" alone invites an engineer to expect the parts to come along.
 function openPresetNaming(title, prefill, from) {
     pageSheet(title, '',
         sheetField('Name', 'what this recipe is called on this process', 'name', prefill) +
@@ -10059,9 +9481,9 @@ function openPresetNaming(title, prefill, from) {
                         await leaveShapeDraft();
                         return;
                     }
-                    // Named from the Flows tab, the preset lands somewhere
-                    // else, and the sentence says where; on Presets it is in
-                    // the list under the notice.
+                    // Named from the Styles tab, the recipe lands in the rail
+                    // and the sentence says so; on Settings it is in the list
+                    // under the notice.
                     S.notice = 'Saved recipe ' + name + '.' +
                         (S.tab === 'settings' ? '' : ' It is in the rail under Recipes.');
                     await refreshPresets();
@@ -10072,18 +9494,12 @@ function openPresetNaming(title, prefill, from) {
 }
 
 // saveGroupedRecipe is the naming sheet's Save for a draft with groups: the
-// cells form of the create, with the groups beside the cells
-// (flowPresetCreate(name, {cells, groups}) — a style's or a found shape's form
-// carries none, and the server refuses groups on them).
-//
-// A REFUSAL IS THE SERVER'S SENTENCE, on the sheet and beside the cards: the
-// save checks the groups by name (domain.ValidateRecipeGroups) and its words
-// say which node and which group, which is what the engineer fixes on the
-// card under the sheet.
-//
-// A SAVED GROUPED RECIPE STAYS OPEN, at the version just saved, so its "On
-// the floor" block reads the server's card of it: what the floor can now pick
-// is the answer to the save. The way back is the draft's own Back.
+// cells form of the create with the groups beside the cells (a style's or a
+// found shape's form carries none, and the server refuses groups on them). A
+// refusal is the server's sentence (domain.ValidateRecipeGroups names the
+// node and the group), on the sheet and beside the cards. A saved grouped
+// recipe stays open at the version just saved, so its "On the floor" block
+// reads the server's card of it; the way back is the draft's own Back.
 async function saveGroupedRecipe(name, from) {
     const d = S.shapeDraft;
     const out = await send('POST', '/api/processes/' + S.processID + '/presets', B().flowPresetCreate(name, from), NO_NOTICE);
@@ -10115,16 +9531,11 @@ async function refreshPresets() {
 }
 
 // ── the apply modal (640) ────────────────────────────────────────────────────
-//
-// NEVER A SAVE WITHOUT ITS PREVIEW ON SCREEN (SYNTH R-L1). Ticking a part
-// previews it and shows the diff; `Save to N parts` then saves the previews
-// that are on screen, on their own fingerprints, one row at a time. There is
-// no bulk endpoint and no path here that reaches flow/save without having
-// drawn what it would change.
-//
-// NONE PRE-TICKED. An explicit re-apply is the ruling: a modal that opened
-// with eight parts ticked would be one click from eight writes an engineer
-// never read.
+// No save without its preview on screen: ticking a part previews it and shows
+// the diff, and `Save to N parts` saves the previews on screen, on their own
+// fingerprints, one row at a time; there is no bulk endpoint. None is
+// pre-ticked: a modal that opened with eight parts ticked would be one click
+// from eight writes an engineer had not read.
 function openPresetApply(id) {
     const p = presetByID(id);
     if (!p) return;
@@ -10133,15 +9544,10 @@ function openPresetApply(id) {
 }
 
 function applyStyles() {
-    // Every style of the process, in the rail's order. A preset applies to a
-    // part, and which parts is the engineer's choice — including the ones
-    // already in step, because re-applying to one of those is a no-op they can
-    // see rather than a row the modal hid.
-    //
-    // THE RUNNING STYLE GOES LAST — see B().applyOrder, which is where that
-    // rule lives and is tested.
-    // THROUGH styleFacts, because applyBlocker below reads `parts` and the
-    // composer block does not carry it — see composerStyle.
+    // Every style of the process, in the rail's order, the running style last
+    // (B().applyOrder), the ones already in step included: a re-apply to one
+    // is a no-op the engineer can see. Through styleFacts, since applyBlocker
+    // reads `parts` (see composerStyle). PIN: TestJSUnits/apply-loop.test.js
     const withFacts = S.composer.styles.map(st => Object.assign({}, st, M().styleFacts(st)));
     return B().applyOrder(withFacts, process() ? process().active_style_id : 0);
 }
@@ -10154,30 +9560,21 @@ function applyBlocker(st) {
     return '';
 }
 
-// THE RUNNING STYLE IS NOT BLOCKED HERE, AND NOW THE PROMISE IS TRUE.
-//
-// Until owner ruling R3 (2026-09-12) SaveFlow refused the running style
-// outright and this row could only ever show `process is already running
-// style 7` — a sentence beside a Save button that could not succeed. The
-// refusal is gone: a save to the running style writes its rows and starts
-// nothing, and the runtime reads them on its next trip. So the row previews
-// like any other, shows its diff, and carries the same sentence D1's header
-// carries, which is now what actually happens.
-//
-// WHAT IT STILL CANNOT DO is move the running style off a position while its
-// bin is on it, and that is refused by the engine BY NAME
-// (ErrRunningPositionMove) rather than guessed at here. A preset whose shape
-// names different positions is exactly that move, so the refusal lands on the
-// row, in the engine's words, where the engineer can read which position is
-// which.
+// applyNote is a running style's note on its row. The running style is not
+// blocked here: a save to it writes its rows and starts nothing, so the row
+// previews like any other and shows its diff. What it cannot do is move the
+// running style off a position while its bin is on it, which the engine
+// refuses by name (ErrRunningPositionMove); a recipe naming different
+// positions is that move, so the refusal lands on the row in the engine's
+// words.
 function applyNote(st) {
     const p = process();
     return (p && p.active_style_id === st.id)
         ? 'running — a saved change applies at the next changeover' : '';
 }
 
-// orderLine is the diff's last line. A preview of the RUNNING style plans
-// nothing (R3), so there is no count to print and the row says so instead of
+// orderLine is the diff's last line. A preview of the running style plans
+// nothing, so there is no count to print and the row says so instead of
 // printing a zero it would have to invent.
 function orderLine(r) {
     if (r.orders === null || r.orders === undefined) {
@@ -10187,16 +9584,11 @@ function orderLine(r) {
         ' after the change</div>';
 }
 
-// THE ONE QUESTION A PRESET CANNOT ANSWER (owner ruling F1, 2026-09-12).
-//
-// A preset is a shape and carries no part, so a shape that brings in a position
-// the part was not running has nobody to put on it. The modal used to preview
-// that, draw `PLN_01 · which part?` in amber, and leave `Save to 1 part`
-// enabled over a click that answers 422 — offering a save shingo refuses.
-//
-// It asks instead. `applyNeeds` is the positions the applied flow leaves with
-// no part, read off the row's OWN model rather than off the preview, so the
-// pickers are drawn before the round trip comes back and do not flicker.
+// applyNeeds is the positions the applied flow leaves with no part, read off
+// the row's own model rather than the preview, so the pickers are drawn before
+// the round trip comes back. A recipe carries no part, so a position it brings
+// in that the part was not running has nobody on it: the row asks which part
+// (applyPickerHTML) rather than offering a save the server refuses.
 function applyNeeds(r) {
     if (!r || !r.model) return [];
     return M().toCells(r.model).filter(c => !c.payload_code).map(c => c.core_node_name);
@@ -10217,19 +9609,17 @@ function applyLoose(r) {
 }
 
 // applyRowReady is what `Save to N parts` counts: a previewed row with nothing
-// left to answer. A row with findings is not saved — that is the whole ruling —
-// and the tick stays on it, because unticking a row the engineer chose would be
-// the modal deciding for them.
+// left to answer. A row with findings is not saved, and its tick stays: the
+// modal does not untick a row the engineer chose.
 function applyRowReady(r) {
     return !!(r && r.ticked && !r.loading && !r.error && r.fingerprint &&
         !applyNeeds(r).length && !(r.findings || []).length);
 }
 
-// THE OFFER IS THE PART'S OWN PART NUMBERS, the ones this shape just unplaced
-// first. An apply that moves PIA09/10 from PLN_03/PLN_06 onto PLN_01/PLN_04 is
-// asking "which of your two parts goes here", and the two it took off are the
-// answer nine times out of ten — so they lead, and the style's others follow
-// for the press that runs three parts over two positions.
+// applyPartOptions is the part numbers offered for a position: the ones this
+// shape just unplaced first (an apply that moves two parts onto two other
+// positions is asking which of the two goes where), then the style's others,
+// for a press that runs more parts than positions.
 function applyPartOptions(r, st) {
     const out = [];
     for (const code of (r.unplaced || []).concat((st.parts || []).map(x => x.payload_code || x))) {
@@ -10269,27 +9659,24 @@ function applyRowHTML(st) {
     } else if (r.ticked && r.error) {
         detail = '<div class="pd-warn">' + esc(r.error) + '</div>';
     } else if (r.ticked && r.diff) {
-        // R8: AN APPLY THAT LEAVES PARTS UNPLACED SAVES, and says which parts.
-        // A preset carries no part, so a position the new shape does not name
-        // releases whatever was on it; the row that would have said only
-        // `PLN_03 · removed from the flow` now also says what came off it.
-        // The row stays saveable — that is the ruling — and the part is a
-        // finding on the flow, which is what stops a changeover.
+        // An apply that leaves parts unplaced saves, and says which: a recipe
+        // carries no part, so a position the new shape does not name releases
+        // what was on it. The row stays saveable, and the part is a finding
+        // on the flow, which is what stops a changeover.
         const needs = applyNeeds(r);
         const still = applyLoose(r);
         const loose = still.length
             ? '<div class="pd-warn">' + esc(still.map(M().shortPart).join(', ')) +
               ' will need a position</div>'
             : '';
-        // F1: a position with no part is a QUESTION, not a warning. The
-        // preview's own `PLN_01 · which part?` finding is the same fact, so it
-        // is not printed twice — the picker replaces it and the rest of the
-        // server's findings still show by name.
+        // A position with no part is a question, not a warning: the preview's
+        // own `PLN_01 · which part?` finding is the same fact, so the picker
+        // replaces it and the rest of the server's findings show by name.
         const asked = needs.map(n => applyPickerHTML(st, r, n)).join('');
         const bad = (r.findings || []).filter(f => needs.indexOf(f.core_node_name) < 0).map(f =>
             '<div class="pd-warn">' + esc(f.core_node_name) + ' · ' + esc(M().findingShort(f)) + '</div>').join('');
-        // F1, and the bar's own rule: FINDINGS REPLACE THE ORDER COUNT. A row
-        // that cannot be saved must not also advertise what it would fire.
+        // Findings replace the order count, as on the bar: a row that cannot
+        // be saved does not also advertise what it would fire.
         const orders = (needs.length || bad) ? '' : orderLine(r);
         detail = r.diff.length
             ? '<div class="pd-diff">' + r.diff.map(d => '<div><b>' + esc(d.node) + '</b> · ' + esc(d.label) +
@@ -10300,9 +9687,9 @@ function applyRowHTML(st) {
     } else if (note) {
         detail = '<div class="pd-dim">' + esc(note) + '</div>';
     }
-    // The note rides along with a DIFF, never with a refusal: a row that says
-    // both "refused" and something about when a change lands is a row saying
-    // two things that cannot both be true.
+    // The note rides along with a diff, not with a refusal: a row that says
+    // both "refused" and something about when a change lands says two things
+    // that cannot both be true.
     if (r.ticked && note && r.diff && !r.error && !r.result) {
         detail += '<div class="pd-dim">' + esc(note) + '</div>';
     }
@@ -10314,9 +9701,9 @@ function drawPresetApply() {
     const p = presetByID(S.papply.id);
     if (!p) return;
     const ticked = applyStyles().filter(st => (S.papply.rows[st.id] || {}).ticked);
-    // F1: THE BUTTON COUNTS WHAT IT CAN SAVE, not what is ticked. A row whose
-    // pickers are unanswered keeps its tick — the engineer chose it — and is
-    // not in the count, so the button never offers a save shingo refuses.
+    // The button counts what it can save, not what is ticked: a row whose
+    // pickers are unanswered keeps its tick and is not in the count, so the
+    // button does not offer a save shingo refuses.
     const ready = ticked.filter(st => applyRowReady(S.papply.rows[st.id]));
     const body = '<div class="pd-alist">' + applyStyles().map(applyRowHTML).join('') + '</div>';
     const scrim = $('pd-scrim');
@@ -10324,7 +9711,7 @@ function drawPresetApply() {
     const label = ready.length ? 'Save to ' + ready.length + ' part' + (ready.length === 1 ? '' : 's')
         : 'Save to 0 parts';
     const anyPreviewed = ready.length > 0;
-    // R5: the positions come off the SHAPE and sit beside the name, because the
+    // The positions come off the shape and sit beside the name, because the
     // name is whatever was typed and this modal is about to write that shape
     // onto parts.
     const where = p.where || '';
@@ -10344,24 +9731,13 @@ function drawPresetApply() {
     S.sheet = { run: runPresetApply, handle: h };
 }
 
-// Ticking a row PREVIEWS it. The diff is computed by the shared model from the
-// style's own flow and the preset's shape; the order count and any refusal are
-// the server's, from the same flow/preview the Flows tab uses.
-//
-// THE ROW KEEPS ITS MODEL (owner ruling F1). It used to build one, read the
-// cells off it and throw it away, which was enough while the modal could only
-// ever show what an apply WOULD do. It finishes the job now — a pick writes to
-// this model and the row previews again — so the state the modal edits is a
-// composer model like any other, and `applyPreset` then `setPart` comes out the
-// same as a hand-placed cell.
-// THE TICK IS A TOGGLE; RE-PREVIEWING IS NOT. They were one function, and the
-// 409 retry called it on a row that is ticked by definition (applyRowReady
-// requires it) — so the retry's first act was to DELETE the row it was about
-// to rebuild. Everything after that read undefined: the fresh row was missing,
-// the else arm recorded a failure, and the refusal was written onto an object
-// no longer in S.papply.rows, where nothing renders it. On a 409 the row's tick
-// silently cleared itself and the footer said "1 to look at" with no row
-// saying which or why — and the retry the code advertises never happened.
+// tickApplyRow is a row's tick, a toggle: ticking a row previews it (the diff
+// from the shared model over the style's own flow and the recipe's shape, the
+// order count and any refusal from the server's flow/preview, as on the Flows
+// tab). The row keeps its model: a pick writes to it and the row previews
+// again, so `applyPreset` then `setPart` comes out as a hand-placed cell.
+// Re-previewing is buildApplyRow's, not a toggle: the 409 retry re-previews a
+// row that is ticked by definition.
 async function tickApplyRow(styleID) {
     const r = S.papply.rows[styleID] || {};
     if (r.ticked) { delete S.papply.rows[styleID]; drawPresetApply(); return; }
@@ -10383,12 +9759,10 @@ async function buildApplyRow(styleID) {
     const row = S.papply.rows[styleID];
     row.model = M().reduce(base, { type: 'applyPreset', preset: preset });
     row.diff = M().shapeDiff(base, preset);
-    // R8: which of this style's parts the applied shape leaves with nowhere to
-    // sit. Read off the SAME model state the cells are read off, so the line
-    // on the row and the flow that would be saved cannot disagree; the model's
-    // own findings() raises it as the flow-level finding on the other screens.
-    // It is captured ONCE, from the apply, because it is also the order the
-    // pickers offer — answering one must not shorten the list of the others.
+    // Which of this style's parts the applied shape leaves with nowhere to
+    // sit, read off the same model the cells are, so the row and the flow
+    // that would be saved agree. Captured once, from the apply: it is also
+    // the order the pickers offer, which answering one must not shorten.
     row.unplaced = (M().findings(row.model) || [])
         .filter(f => f.field === 'unplaced_part')
         .flatMap(f => f.parts || []);
@@ -10426,27 +9800,14 @@ async function previewApplyRow(styleID) {
     const j = answerBody(res);
     row.loading = false;
     row.fingerprint = j.fingerprint || '';
-    // THE PREVIEW'S FINDINGS BELONG ON THE ROW, not on the save that comes
-    // after it. Measured on the HK fixture: applying `PLN_01 / PLN_04` to a
-    // part running `PLN_03 / PLN_06` lands two cells with no part on them,
-    // and the preview says so twice — `PLN_01 · Select a part`,
-    // `PLN_04 · Select a part` — while planning two real press-index
-    // swaps whose supply legs carry no payload_code at all. The modal drew
-    // `2 orders after the change` over `Save to 1 part`, and the engineer
-    // learned the rest from a 422 AFTER pressing it.
-    //
-    // A ROW WITH FINDINGS IS NOT SAVED (owner ruling F1, 2026-09-12).
-    // R8's "an apply that leaves parts unplaced saves" stands — it is the
-    // PART with no position that saves, and the row says so. What may not
-    // happen is the modal offering a save the server refuses, so a row
-    // still carrying a finding keeps its tick and stays out of the count
-    // (applyRowReady), and the question it can answer it asks. A warning
-    // is not one: the server saves past it (two positions staged at one
-    // spot), and the row's drawing shows it.
+    // The preview's findings belong on the row, not on the save after it: a
+    // row with findings is not saved (it keeps its tick and stays out of the
+    // count, applyRowReady) and asks what it can. A part with no position
+    // still saves; a warning is not a finding here: the server saves past it.
     row.findings = (j.findings || []).filter(f => f.core_node_name && f.severity !== 'warning');
-    // NULL, NOT ZERO, when the body carried no count: a preview of the
-    // running style is not planned (R3) and a zero there would read as a
-    // changeover that moves nothing.
+    // Null, not zero, when the body carried no count: a preview of the
+    // running style is not planned, and a zero would read as a changeover that
+    // moves nothing.
     row.orders = typeof j.order_count === 'number' ? j.order_count : null;
     // A refusal is shown BY NAME on the row it belongs to, and leaves the
     // row ticked-but-unsavable rather than quietly unticking itself.
@@ -10466,29 +9827,24 @@ async function runPresetApply() {
     drawPresetApply();
 
     let saved = 0, failed = 0;
-    // THE RUN ENDS HOWEVER IT ENDS (P0 bug, :7895 + runSheet's :5917). A save
-    // that got no answer rejected out of this loop with S.papply.running still
-    // true: runSheet's finally gave the OK back and every press after that
-    // returned at the guard above, under "Saving…", sending nothing. The saves
-    // go through the door now, which does not throw, and the finally gives the
-    // run back whatever else might.
+    // The run ends however it ends: the saves go through the door, which does
+    // not throw, and the finally gives the run back whatever else might, so no
+    // press after a failure is held under "Saving…".
+    // PIN: TestProcessSetupPagePins (door-bugs.txt, the Apply wedge)
     try {
         for (const st of applyStyles()) {
-            // CANCEL STOPS THE LOOP. closeSheet sets S.papply to null and the
-            // modal's Cancel is live while this runs, so every read after an await
-            // was a TypeError waiting to happen — and the loop would have carried
-            // on writing parts into a modal that is gone, with no report of which
-            // ones landed. The engineer's cancel means stop.
+            // Cancel stops the loop: closeSheet sets S.papply to null while
+            // this runs, and the engineer's cancel means stop, not write into
+            // a modal that is gone.
             if (!S.papply) return;
             const row = S.papply.rows[st.id];
-            // THE SAME TEST THE BUTTON COUNTED (F1). Two answers to "can this row
-            // be saved" is one of them being wrong, and the wrong one here is a
-            // write the button did not promise.
+            // The same test the button counted: a write here the button did
+            // not promise would be the wrong one.
             if (!applyRowReady(row)) continue;
             const res = await send('POST', '/api/processes/' + S.processID + '/flow/save',
                 B().flowPresetApplySave(st.id, row.cells, row.fingerprint, stationIDForSave(), { id: p.id, version: p.version }), NO_NOTICE);
-            // What the response means for this row — B().applyOutcome, where the
-            // rule lives and is tested.
+            // What the response means for this row is B().applyOutcome's.
+            // PIN: TestJSUnits/apply-loop.test.js
             let out = B().applyOutcome(res.status, answerBody(res), 1);
             if (out.retry) {
                 // Re-preview THIS row first, so the modal ends up showing a diff
@@ -10523,21 +9879,13 @@ async function runPresetApply() {
     S.papply.running = false;
     S.papply.status = saved + ' saved' + (failed ? ', ' + failed + ' to look at' : '');
     drawPresetApply();
-    // THE TAB'S DRIFT FIGURES ARE COMPUTED FROM TRUTH, and so is every other
-    // screen this page holds. refreshPresets alone re-read /presets and left
-    // S.composer's claims at their PRE-apply state — so clicking Flows drew
-    // the old flow for every part just changed, over "No unsaved changes",
-    // and reopening the modal re-ticked to the same full diff for parts that
-    // were already in step. Worse, an edit made on that stale draft and saved
-    // would have written the whole cell list back and silently reverted the
-    // apply. refreshProcess is the one path that re-reads the composer and the
-    // styles, and every other write on this page already goes through it; on
-    // Settings, the recipes' home, it re-reads /presets too.
+    // The drift figures and every other screen read from truth:
+    // refreshProcess re-reads the composer and the styles (and, on Settings,
+    // the recipes), so the Flows tab does not draw a part's pre-apply flow,
+    // and an edit on a stale draft does not write the old cells back.
     await refreshProcess();
-    // EVERY PART SAVED, SO THE DIALOG HAS NOTHING LEFT TO SAY. It stayed open
-    // on `N saved` over rows that were all done, and the engineer closed it by
-    // hand to see the result. A refusal keeps it open: the refused row says
-    // why, and that is the one place it is said.
+    // Every part saved: the dialog has nothing left to say, so it closes. A
+    // refusal keeps it open, the refused row saying why.
     if (S.papply && !failed && saved) {
         closeSheet();
         S.notice = 'Saved to ' + saved + ' part' + (saved === 1 ? '' : 's') + '.';
@@ -10548,23 +9896,20 @@ async function runPresetApply() {
 }
 
 // ── events ───────────────────────────────────────────────────────────────────
-// The acts that open #pd-pop. See the note in onClick. The SETTINGS tab's two
-// popover acts are here too ('st-group', 'st-holddest'): they open into
-// #pd-stpop, and the document-level closer does not care which popover — a
-// click that does not stop propagating opens the list and hides it before
-// paint, which is the "clickable, nothing happens" report.
+// POPOVER_ACTS are the acts that open a popover, whose click onClick stops
+// (see the note there); Settings' popover acts are here too: they open into
+// #pd-stpop, and the document's closer does not care which popover.
 const POPOVER_ACTS = { pick: 1, 'style-menu': 1, 'preset-menu': 1, 'add-position': 1, 'st-group': 1, 'st-holddest': 1, 'use-preset': 1,
     'gspot-add': 1, 'glist-add': 1, 'cu-add': 1, 'ca-add': 1, 'set-add': 1, 'set-pick': 1, 'ca-pick': 1, 'st-plc': 1, 'ch-pin-pick': 1, 'fs-part': 1,
     'fs-addpart': 1, 'fs-pick': 1, 'fs-addpos': 1 };
 
 // hashTab is the tab a #tab= names, or '' for none this page draws. No tab is
-// Styles. The Recipes tab's hash still says presets (F23); recipes names it
-// too, so a link in either word lands.
+// Styles; recipes and presets both name the recipes (openPresets), so a link
+// in either word lands.
 function hashTab(t) {
     if (!t) return 'flows';
     if (t === 'recipes') return 'presets';
-    // The tab reads Styles; its id is flows. #tab=styles typed on an open
-    // process went nowhere (it is no id).
+    // The tab reads Styles; its id is flows, and #tab=styles lands there.
     if (t === 'styles') return 'flows';
     // The Operator screens tab is Settings' Screens and positions now; a link
     // to it lands there.
@@ -10585,8 +9930,8 @@ function showTab(t) {
 }
 
 // tabTo is a tab's click. Out of a recipe draft it is a way out, left the way
-// Back leaves, asking first when the draft has changed (F4); the tab the draft
-// is drawn on is not.
+// Back leaves, asking first when the draft has changed; the tab the draft is
+// drawn on is not.
 function tabTo(t) {
     // A tab picked by hand is the engineer leaving the walkthrough.
     S.fromSetup = false;
@@ -10596,10 +9941,11 @@ function tabTo(t) {
     if (!draftHold(go)) go();
 }
 
-// A #tab= (or #style=) EDITED IN THE ADDRESS BAR is a hashchange and no load,
-// and hashOpts is read only at boot, so the page stayed where it was (F21).
-// syncHash's replaceState fires no hashchange, so this runs only for an edit
-// or a pasted link. The boot-only one-shots are not re-run here.
+// onHashChange follows a #tab= (or #style=) edited in the address bar, a
+// hashchange with no load (hashOpts is read only at boot). syncHash's
+// replaceState fires no hashchange, so this runs only for an edit or a
+// pasted link; the boot-only one-shots are not re-run here.
+// PIN: TestProcessSetupPagePins (page-bugs.txt)
 function onHashChange() {
     if (!S.processID || !S.composer) return;
     const h = hashOpts();
@@ -10607,8 +9953,8 @@ function onHashChange() {
     if (!t) return;
     if (t === 'flows' && Number(h.style) && Number(h.style) !== S.styleID && composerStyle(Number(h.style))) {
         const go = () => { S.tab = 'flows'; selectStyle(Number(h.style)); syncHash(); };
-        // Out of a changed recipe draft it asks, as the rail's row does (F4),
-        // and the address bar says where the page is until it is answered.
+        // Out of a changed recipe draft it asks, as the rail's row does, and
+        // the address bar says where the page is until it is answered.
         if (S.shapeDraft) syncHash();
         if (!draftHold(go)) go();
         return;
@@ -10626,16 +9972,11 @@ function onClick(e) {
     const card = e.target.closest && e.target.closest('#pd-svg [data-pos]');
     const row = e.target.closest && e.target.closest('[data-row]');
 
-    // EVERY ACT THAT OPENS #pd-pop HAS TO STOP THE EVENT. onClick is bound to
-    // #pd-root and boot() puts a listener on the DOCUMENT that closes the
-    // popover on any click outside it — and a click on the button that opens
-    // one is, by that test, outside it. So the menu opened during the bubble
-    // through #pd-root and was hidden again before paint, one listener later.
-    //
-    // `pick` had the stopPropagation and the three others did not, which is
-    // why the style row's ⋯ — the only door to Rename, Expected CATID, Clone,
-    // Mark as running and Delete — has never opened, and why the
-    // add-a-position chooser does nothing whenever more than one is free.
+    // Every act that opens a popover stops the event (POPOVER_ACTS): onClick
+    // is bound to #pd-root, and boot() puts a listener on the document that
+    // closes the popover on any click outside it, which the opening click is,
+    // so a menu opened in the bubble would be hidden before paint.
+    // PIN: TestJSUnits/processes-desktop.popover-acts.test.js
     if (btn && POPOVER_ACTS[btn.dataset.act]) e.stopPropagation();
     if (btn && btn.dataset.act === 'pick') { openPicker(btn); return; }
     if (btn && btn.dataset.act === 'bar-goto' && btn.dataset.node) { gotoFinding(btn.dataset.node); return; }
@@ -10650,7 +9991,7 @@ function onClick(e) {
             case 'ch-start': catidStartChangeover(btn.dataset.pid, btn.dataset.style, btn.dataset.name); return;
             case 'save': saveFlow(); return;
             case 'discard': selectStyle(S.styleID); return;
-            // Set for this style, and a group's list (see setList).
+            // A recipe group's settings list (groupSettings, setList).
             case 'set-add': openSetAdd(btn, btn.dataset.g !== undefined ? { g: Number(btn.dataset.g) } : null); return;
             case 'set-pick': case 'set-rm': case 'set-seg': case 'set-switch': case 'set-unchip': setAct(btn); return;
             case 'adv-open': openAdvSheet(btn.dataset.node); return;
@@ -10662,9 +10003,7 @@ function onClick(e) {
             case 'via-add': {
                 const route = (S.model.cells[btn.dataset.node].keyRoute || []).slice();
                 const taken = new Set(route);
-                // The model's walk, like the picker beside it. This filtered
-                // the routing set for a role the schema forbids, so `+ add`
-                // never added anything.
+                // The model's walk (viaWaypoints), like the picker beside it.
                 const next = M().viaWaypoints(S.model, btn.dataset.node).find(w => !taken.has(w)) || '';
                 if (next) apply({ type: 'setVia', node: btn.dataset.node, via: route.concat([next]) });
                 return;
@@ -10749,7 +10088,7 @@ function onClick(e) {
             case 'screen-add': void openScreenSheet(0); return;
             case 'screen-edit': void openScreenSheet(btn.dataset.station); return;
             case 'style-menu': openStyleMenu(btn); return;
-            // D6's own actions.
+            // The recipes' own actions.
             case 'preset-menu': openPresetMenu(btn); return;
             case 'use-preset': openUsePreset(btn); return;
             case 'preset-apply': closePop(); openPresetApply(Number(btn.dataset.preset)); return;
@@ -10786,8 +10125,8 @@ function onClick(e) {
                 return;
             }
             case 'shape-cancel': if (draftHold(() => void leaveShapeDraft())) return; void leaveShapeDraft(); return;
-            // THE NAME IS THE ENGINEER'S (pick-a-part U2): the field opens
-            // empty, never on the mode word — "Standard", "Tooling change".
+            // The name is the engineer's: the field opens on the recipe's own
+            // name or empty, not on the mode word ("Standard", "Tooling change").
             case 'shape-save': {
                 const r = S.shapeDraft && S.shapeDraft.recipe;
                 syncGroups();
@@ -10815,9 +10154,9 @@ function onClick(e) {
                 if (c) openPresetNaming('Name this shape', c.suggested_name, { shapeKey: c.shape_key });
                 return;
             }
-            // D1's fourth header action. The flow is saved (the button is
-            // disabled otherwise), so the shape named is the one the station
-            // runs.
+            // The Styles header's Save as recipe…: the flow is saved (the
+            // button is off otherwise), so the shape named is the one the
+            // station runs.
             case 'save-preset': {
                 const st = composerStyle(S.styleID);
                 if (st) openPresetNaming('Save ' + st.name + ' as a recipe',
@@ -10836,7 +10175,7 @@ function onClick(e) {
             case 'add-process': openAddProcess(); return;
             case 'add-group': openNewGroup(); return;
             // + New style's Create opens the new style, so out of a recipe
-            // draft it leaves the draft first, asking when it changed (F4).
+            // draft it leaves the draft first, asking when it changed.
             case 'new-style': {
                 if (!S.shapeDraft) { openNewStyle(); return; }
                 const go = () => void leaveShapeDraft('flows').then(() => openNewStyle());
@@ -10887,7 +10226,7 @@ function onClick(e) {
     // A group's row pins that spot on the picture; a second click lets go.
     const grow = e.target.closest && e.target.closest('[data-grow]');
     if (grow) { pinGroupRow(Number(grow.dataset.g), grow.dataset.grow); return; }
-    // A card and its row are one selection. The desktop picture never edits:
+    // A card and its row are one selection. The desktop picture does not edit:
     // a card click finds the row (the bar's problem line's own path), and a
     // second click on the selected card or row lets go of it.
     if (card) { toggleSelected(card.dataset.pos); return; }

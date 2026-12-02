@@ -11,24 +11,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// c2a_mouth_staged_holder_docker_test.go — the mouth clause's grant is "released
-// into it, tail appended, not yet landed" (RULINGS-C1-pair-and-C2a-go §Amendment,
-// ruling 1). A claim whose holder stands STAGED at a mark has not been released
-// into the lane, and the clause counted it anyway.
-//
-// Found on the houseserver after the wedge fix (runs/hs/S2-S3-after-5d0a36e2-HELD-MOUTH.md):
-// S.2 order 214, an in-lane move whose final drop is LS_C1's mouth, held that
-// slot from dispatch and refused its own dig and 414's (1668 refusals); S.3
-// order 296, staged at its mark under lane-deeper-pending, held Lane_05's mouth
-// while waiting on 289, whose dig its claim refused (a cycle); S.3 swap 218 held
-// Lane_08's mouth from its hand and never entered it (227: 1031 refusals).
-// Completed fell 719 -> 544 (S.2) and 621 -> 477 (S.3).
-//
-// Both shapes: a three-slot dug lane [S1 mouth claimed and empty; S2 a bin; S3
-// a bin or empty behind], the claim's holder staged at a mark.
+// The mouth clause's grant is a placer released into the lane, tail appended,
+// not yet landed (store.DB.DigFitFacts). A claim whose holder stands staged at
+// a mark is not a grant. Both shapes: a three-slot dug lane (S1 the mouth,
+// claimed and empty; S2 a bin; S3 a bin or empty behind), the claim's holder
+// staged at a mark. On the rig, counting staged holders refused the digs they
+// were themselves waiting on, 1,668 and 1,031 times, and one formed a cycle.
 
-// TestC2aPin_ARequesterWhoseOwnDropIsTheMouthGetsItsDig: 214's shape. The
-// requester's pickup is S3, walled by S2; its own final drop is S1, claimed.
+// TestC2aPin_ARequesterWhoseOwnDropIsTheMouthGetsItsDig: the requester's
+// pickup is S3, walled by S2; its own final drop is S1, claimed.
 func TestC2aPin_ARequesterWhoseOwnDropIsTheMouthGetsItsDig(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -60,9 +51,9 @@ func TestC2aPin_ARequesterWhoseOwnDropIsTheMouthGetsItsDig(t *testing.T) {
 	}
 }
 
-// TestC2aPin_AnOrderStagedAtItsMarkDoesNotHoldTheMouthAgainstADig: 296's and
-// 218's shape. Another order holds the mouth's claim while it stands at a mark;
-// the requester's slot is S3, behind the wall.
+// TestC2aPin_AnOrderStagedAtItsMarkDoesNotHoldTheMouthAgainstADig: another
+// order holds the mouth's claim while it stands at a mark; the requester's slot
+// is S3, behind the wall.
 func TestC2aPin_AnOrderStagedAtItsMarkDoesNotHoldTheMouthAgainstADig(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

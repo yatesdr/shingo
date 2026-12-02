@@ -1,67 +1,21 @@
-// pins.js — what the UI helpers do TODAY, per surface, before S2 of the
-// shared-UI brief replaces the three copies with one set. Run by
-// shared/helper_pins_test.go (TestHelperPins); prints one JSON object
+// pins.js holds what the UI helpers do on each surface a page loads them on.
+// Run by shared/helper_pins_test.go (TestHelperPins); prints one JSON object
 // {golden file name: text} on stdout, compared with testdata/helper-pins/.
 //
-// THE COPIES, each pinned on its own even where two read the same, so the swap
-// behind a name showed up as that surface's golden moving:
-//
-//   core-hub  shingo-core/www/static/app.js        showModal hideModal uiConfirm
-//             uiConfirmWithInput uiPrompt toast api apiGet/Post/Put/Delete, and
-//             the bus subscription app.js makes on import (onSSE 'system-status')
-//   edge-hub  what an Edge admin page imports since wave C (edge-admin.js):
-//             shared/layer.js's showModal hideModal confirm prompt, notice.js's
-//             toast, and shingoedge.js's api (over shared/http.js), with the
-//             hub loaded for what it does on import; hubs.txt reads the hub
+//   core-hub  a Core admin page (core-page.js: app.js loaded, the components
+//             under Core's names): showModal hideModal uiConfirm
+//             uiConfirmWithInput uiPrompt toast apiGet/Post/Put/Delete, and
+//             the bus subscription app.js makes on import
+//   edge-hub  an Edge admin page (edge-admin.js): shared/layer.js's showModal
+//             hideModal confirm prompt, notice.js's toast and shingoedge.js's
+//             api, with the hub loaded for what it does on import
 //   bus       shared/bus.js, the onSSE bus
 //
-// The third copy, shared/utils.js (its modal, confirm, prompt, toast, api,
-// apiResult and createSSE), is deleted (s2-utils-out): what it pinned is gone,
-// and the shared modules that replace it are pinned on these same case lists
-// by shared/testdata/components (cases.js).
-//
-// plus Edge admin on the bus (the hub's refreshOnEvents and new-build banner,
-// as the pages call them) and htmx request-error handling on Edge admin.
-//
-// A hub loads as a page loads it: the hub module and the shared modules in one
-// realm (world.js), so a hub's import-time side effects (app.js's bus
-// subscription) are part of what its helpers do. A modal case that says the
-// page called installBackdropClose() calls the surface's no-op: the layer
-// needs no install, and utils.js's is gone.
-//
-// Every case starts a fresh page unless its label says it continues one. A
-// golden records behaviour, bugs included, and a bug is pinned as it is, never
-// fixed here.
-//
-// BUGS PINNED AS IS (golden: case label — source), until the swap fixed each:
-//   api.core-hub.txt "204 no content", "200 empty body": a 2xx with no body
-//     rejects (SyntaxError) — app.js:257.
-//   api.core-hub.txt "400 JSON null": rejects TypeError (reads null.error) —
-//     app.js:253.
-//
-// GONE WITH THEIR CODE (ruling 4: both createSSE copies go, the bus is the one
-// client): sse.edge-hub.txt's stream reopened after close() and its handler
-// names ("onfoo" listened for "oo"), the Edge hub's createSSE; sse.htmx-sse.txt,
-// htmx-sse.js. Edge admin's one stream is sse.edge-admin.txt. With utils.js:
-// modal/dialog/toast/api.shared.txt (its Escape in document order, a drag out
-// of the card closing, a confirm never resolving, an error toast's 3.2 s) and
-// sse.shared-createSSE.txt (a stream reopened after close()).
-//
-// CHANGED BY A RULING (lead ruling 1 on S2-hubs-edge): sse.shared-bus.txt
-//   "only stream frames subscribed": the bus's own frames alone open nothing
-//   (they opened /events with no topics, every type); a stream whose last
-//   server topic was unsubscribed is not reopened when it drops (it reopened
-//   with no topics).
-//
-// FIXED SINCE (the golden shows the fixed behaviour):
-//   sse.shared-bus.txt "as #n opens (its watchdog armed): setSSEWatchdog(0)":
-//     0 disarms the watchdog already running, so the stream stays up; it
-//     used to be dropped once more.
-//   api.edge-hub.txt "204 no content", "200 empty body": resolves null (the
-//     hub's api is shared/http.js's door); it rejected with a SyntaxError.
-//   modal.edge-hub.txt "m1 has data-backdrop-close, show, press and click the
-//     overlay": body overflow back to "" (Edge admin pages open their modals
-//     on shared/layer.js's counted lock); it stayed "hidden".
+// Then Edge admin on the bus, htmx request errors there, who opens a stream,
+// and the hub census (hubs.txt; a retired name such as createSSE reads "-" on
+// every surface). A hub loads as a page does, in one realm (world.js), so its
+// import-time work counts. A case starts a fresh page unless its label says it
+// continues one; a golden records behaviour as it is, a bug included.
 
 'use strict';
 
@@ -79,10 +33,9 @@ const SURFACES = [
         pick: (m) => ({ showModal: m.showModal, hideModal: m.hideModal, confirm: m.uiConfirm, prompt: m.uiPrompt, toast: m.toast }),
         words: { confirm: 'uiConfirm', prompt: 'uiPrompt' },
         // Its modals and dialogs are layer.js's, its toast notice.js's, its door
-        // verbs app.js's (wave C, s2-hubs-core): core-page.js holds them as a
-        // Core page imports them. No Core file calls utils.js's
-        // installBackdropClose any more (the layer needs none), so a case's
-        // "page called installBackdropClose()" is the components' no-op here.
+        // verbs app.js's: core-page.js holds them as a Core page imports them.
+        // A case's "page called installBackdropClose()" calls the components'
+        // no-op (surface.js): the layer needs no install.
         sharedEntry: 'shared/testdata/components/surface.js',
         sel: { dialog: '.layer-scrim', toastBox: '.notice-stack', toast: '.notice-toast' },
     },
@@ -741,9 +694,9 @@ async function busPins() {
     out.push('');
     out.push('## the URL');
     for (const [label, fn] of [
-        // NO SERVER TOPIC, NO STREAM (lead ruling 1 on S2-hubs-edge): the
-        // bus's own frames alone open nothing; this case opened /events, the
-        // every-type stream.
+        // No server topic, no stream: the bus's own frames alone open nothing.
+        //
+        // Scar: this case opened /events with no topics, the every-type stream.
         ['only stream frames subscribed: onSSE("connected", C)', (q) => q.bus.onSSE('connected', () => {})],
         ['only the bus\'s own frames (connected, disconnected, heartbeat, stream-gap, build-changed), then 60 s',
             async (q) => { ['connected', 'disconnected', 'heartbeat', 'stream-gap', 'build-changed'].forEach((t) => q.bus.onSSE(t, () => {})); await q.r.advance(60000); q.r.note('streams opened: ' + q.r.streams.length); }],
@@ -810,8 +763,7 @@ async function coreHubBusPins() {
     await step('#1 ← system-status {"fleet":"ok"}', async () => s1.emit('system-status', { fleet: 'ok' }));
     await step('#1 error', async () => { s1.fail(0); return waitForOpen(r, 70000); });
     const s2 = r.lastStream();
-    // The new-build banner is the notice's, under the key "build" (wave C,
-    // s2-hubs-core).
+    // The new-build banner is the notice's, under the key "build".
     const shown = () => r.doc.querySelectorAll('[data-banner="build"]');
     const said = () => '"build" banners in the page: ' + shown().length;
     await step('#2 ← connected {"build":"b2"}  (Core redeployed)', async () => { s2.emit('connected', { build: 'b2' }); await r.advance(0); return said(); });
@@ -864,9 +816,8 @@ async function coreHubBusPins() {
 
 // ═══ Edge admin on the bus ═══════════════════════════════════════════════════
 //
-// What an Edge admin page does with the one bus (shared/bus.js) since both
-// createSSE copies and htmx-sse.js went (ruling 4): the hub loaded as each
-// page loads it first (it subscribes build-changed to the new-build banner,
+// What an Edge admin page does with the one bus (shared/bus.js), its one
+// stream client: the hub loaded as each page loads it first (it subscribes build-changed to the new-build banner,
 // which opens no stream), the partial's element as its template writes it,
 // then the subscriptions the page's module makes, in its order. htmx is a
 // stub that notes each trigger it is asked for.
@@ -1018,12 +969,11 @@ function reachedShared(from) {
 function htmxErrorPins() {
     const www = path.join(REPO, 'shingo-edge', 'www');
     const rel = (p) => path.relative(REPO, p).split(path.sep).join('/');
-    // shared/*.js too: the Edge hub installs the htmx:afterSwap listeners its
-    // shared modules define. Only the shared modules Edge admin reaches: a
-    // file that an Edge script or template names (/static/shared/<file>), or
-    // that such a shared module names in turn. A shared module no Edge page
-    // loads handles nothing on Edge admin, whatever its text says. The census
-    // reads text, so what the hub's hook does is htmxErrorShown's, below.
+    // shared/*.js too, the ones Edge admin reaches (reachedShared): the Edge
+    // hub installs the htmx:afterSwap listeners its shared modules define, and
+    // a shared module no Edge page loads handles nothing there, whatever its
+    // text says. The census reads text; what the hub's hook does is
+    // htmxErrorShown's, below.
     const edge = walkFiles(path.join(www, 'static'), (p) => p.endsWith('.js') && !p.endsWith('.min.js'))
         .concat(walkFiles(path.join(www, 'templates'), (p) => p.endsWith('.html')));
     const files = edge.concat(reachedShared(edge));
@@ -1130,13 +1080,12 @@ function htmxErrorShown() {
 // topics by name, the bus's own frames, a call whose type is not a literal,
 // and the hub's refreshOnEvents('<id>', onSSE) read off the page's template
 // (each sse: name in that element's hx-trigger). A page opens a stream when it
-// subscribes a server topic (bus.js: "no server topic, no stream"); before
-// that rule, any subscription opened one. Read off the source, so a
+// subscribes a server topic (bus.js _busSync). Read off the source, so a
 // subscription a page makes only on some condition is counted as made.
 
 const BUS_FRAMES = ['connected', 'disconnected', 'heartbeat', 'stream-gap', 'build-changed'];
 
-// busURLs: the module(s) that are the bus (main had it inside utils.js).
+// busURLs: the module(s) that are the bus (default /static/shared/bus.js).
 function busUsersCensus(root, rule, busURLs) {
     const isBus = (url) => (busURLs || ['/static/shared/bus.js']).indexOf(url) >= 0;
     const trees = [

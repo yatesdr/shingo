@@ -7,9 +7,7 @@ import (
 	"shingocore/domain"
 )
 
-// orphan_trend_view_test.go — the guards on Stage 5.7.
-//
-// No build tag: pure functions, run on every push without Docker.
+// The orphan trend's guards: pure functions, untagged.
 
 func trendWindow() (time.Time, time.Time) {
 	start := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
@@ -18,15 +16,10 @@ func trendWindow() (time.Time, time.Time) {
 
 // ── THE ZERO DENOMINATOR ─────────────────────────────────────────────────────
 
-// TestEmptyBucketIsAnUnmeasuredRateNotZeroPercent is 5.7's version of the rule
-// the whole surface exists for.
-//
-// An hour in which the plant created NO ORDERS has no orphan rate. 0% is the
-// most reassuring number this trend can print, and printing it for an hour
-// nobody measured is the same defect as a tile printing 0 where the truth is
-// "we never heard" — worse here, because a run of reassuring buckets across a
-// shutdown makes the line look healthy for exactly the period it knows nothing
-// about.
+// TestEmptyBucketIsAnUnmeasuredRateNotZeroPercent pins that an hour with no
+// orders has no orphan rate: 0% is the most reassuring figure the trend can
+// print, and a run of it across a shutdown would make the line look healthy
+// for exactly the period it knows nothing about.
 func TestEmptyBucketIsAnUnmeasuredRateNotZeroPercent(t *testing.T) {
 	since, until := trendWindow()
 	c := disp()
@@ -283,19 +276,12 @@ func TestLaneAgeUsesTheInjectedClock(t *testing.T) {
 	}
 }
 
-// TestBucketsAlignToTheSameEpochPostgresUsed guards a silent, total failure.
-//
-// The store floors bucket starts against the UNIX EPOCH. The view floors them
-// again to build the series and matches the two by map key. Go's time.Truncate
-// LOOKS like the same operation and is not — it floors against the zero time,
-// 1 January of year 1, which is 62,135,596,800 seconds earlier. The two agree
-// only for widths that divide that gap evenly.
-//
-// An hour does divide it, and so does a day, which is exactly why this is worth
-// a test rather than a comment: every width anyone would reach for first works,
-// so the bug ships and waits. When it fires, EVERY KEY MISSES — the page reports
-// "no orders were created" for every bucket in the window, which reads as a
-// plant that has stopped, while the real counts sit unread in the result set.
+// TestBucketsAlignToTheSameEpochPostgresUsed pins bucketStart to the Unix
+// epoch the store floors against. Go's time.Truncate floors against year 1,
+// 62,135,596,800 s earlier, and agrees only for widths dividing that gap: an
+// hour and a day do, so the fixture uses fifty minutes, where they disagree.
+// When they disagree every key misses and every bucket reads "no orders were
+// created", a plant that has stopped, with the real counts unread.
 func TestBucketsAlignToTheSameEpochPostgresUsed(t *testing.T) {
 	// Fifty minutes: 62,135,596,800 / 3000 is not an integer, so this is a width
 	// where Truncate and the epoch floor disagree.

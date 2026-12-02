@@ -9,7 +9,7 @@ import (
 
 // TestLidarKeep pins the parked test across a probe: the frame is kept only
 // when a poll after it still shows the robot connected, idle, at the same
-// station and within 5 cm (DATA §6's limit, not the confidence dead band).
+// station and within 5 cm (its own limit, not the confidence dead band).
 func TestLidarKeep(t *testing.T) {
 	t.Parallel()
 	before := fleet.RobotStatus{VehicleID: "AMR-01", Connected: true, CurrentStation: "PP57", X: 10, Y: 20}

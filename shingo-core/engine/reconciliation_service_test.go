@@ -3,6 +3,8 @@
 package engine
 
 import (
+	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"shingocore/store"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/plantclaims"
 )
 
 // reconciliation_service_test.go — coverage tests for
@@ -115,27 +118,12 @@ func TestAdvanceStuckReshuffleParents_ReDrivesOnlyStranded(t *testing.T) {
 	}
 }
 
-// TestAdvanceStuckReshuffleParents_SkipsOpenParent is the SECOND sealedness
-// guard, and deliberately not the load-bearing one — AdvanceCompoundOrder
-// refuses an open parent itself, and the poller and event paths reach that
-// refusal without coming through this sweep at all.
-//
-// What rests on this predicate is the forensic record. Without it the sweep
-// selects every open parent on every pass — it runs on the periodic ticker, not
-// only at boot — re-drives it into a refusal, and writes a RecordRecoveryAction
-// saying it rescued a reshuffle stranded in `reshuffling`. Nothing was
-// stranded and nothing was rescued. An alarm that fires when nothing happened
-// costs the same thing as one that cannot fire when something did: the next
-// reader stops believing it. Somebody will eventually count these rows.
-//
-// DESIGN §16 rule 7: the open parent here satisfies every other clause of the
-// predicate — status `reshuffling`, has children, all of them terminal — so
-// sealedness is the only thing that can exclude it. A fixture with a pending
-// child would be excluded by the clause that already existed and would pass
-// with this guard removed.
-//
-// The parent is opened through the production writer; nothing opens one on its
-// own until the fold lands (5c), so the fixture is ahead of the trigger.
+// TestAdvanceStuckReshuffleParents_SkipsOpenParent pins the second sealedness
+// guard: AdvanceCompoundOrder refuses an open parent itself, so what rests on
+// this predicate is the forensic record, a recovery row written only when a
+// stranded reshuffle was rescued. The open parent satisfies every other clause
+// (reshuffling, children, all terminal), so sealedness alone can exclude it;
+// it is opened through the production writer.
 //
 // MUTATION (verified): drop `AND NOT p.open_for_children` from the predicate.
 // This fires with advanced = [open, sealed] — both selected — and the message
@@ -178,28 +166,12 @@ func TestAdvanceStuckReshuffleParents_SkipsOpenParent(t *testing.T) {
 	}
 }
 
-// TestAdvanceStuckReshuffleParents_RescuesADigThatNamesATarget is the deletion
-// of a carve-out, pinned so it cannot come back by accident.
-//
-// A service dig used to hold its lane past its last blocker until the bin it
-// uncovered was collected, which left it sealed, in `reshuffling`, with every
-// child terminal — every clause of this sweep's SELECT and none of its meaning.
-// So the sweep learned to skip such a parent, or it would have re-driven a
-// working dig into AdvanceCompoundOrder's refusal and written an
-// advance_stuck_reshuffle recovery row every pass, forever.
-//
-// THE HOLD IS GONE. A finished dig hands its corridor to the live demand in the
-// episode it was raised for and terminates on the ordinary path, so a dig
-// sitting in `reshuffling` with every child terminal is stuck in exactly the
-// plain sense this sweep was written for — and re-driving it is the rescue, not
-// a false record of one.
-//
-// THE FIXTURE IS THE OLD TEST'S, UNCHANGED, AND THE EXPECTATION IS INVERTED.
-// Both parents name a target slot and differ only in whether a bin is still
-// standing there, which was the whole of the deleted predicate. Both must now be
-// re-driven: the sweep does not ask that question any more, and a parent whose
-// target bin is still standing would otherwise be the one row it silently
-// refused to rescue.
+// TestAdvanceStuckReshuffleParents_RescuesADigThatNamesATarget pins that a
+// dig naming a target is re-driven like any stranded parent: a finished dig
+// hands its corridor to the live demand and ends on the ordinary path, so one
+// in reshuffling with every child ended is stuck. Both parents name a target
+// slot and differ only in whether a bin still stands there; both must be
+// re-driven.
 //
 // MUTATION: restore the `if owes { continue }` arm. This fires with advanced =
 // [collected] alone — the parent whose target bin is still standing is skipped,
@@ -253,9 +225,7 @@ func TestReconciliationService_Summary_FreshDB(t *testing.T) {
 	db := testDB(t)
 	svc := newReconService(t, db)
 	summary, err := svc.Summary()
-	if err != nil {
-		t.Fatalf("Summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Summary")
 	if summary == nil {
 		t.Fatal("summary is nil")
 	}
@@ -281,14 +251,10 @@ func TestReconciliationService_Summary_StuckOrderDegrades(t *testing.T) {
 	testdb.SetupTestData(t, db)
 	svc := newReconService(t, db)
 
-	// Seed an order the fleet has (`dispatched`, naming its job) and backdate it
-	// past the stuck-age threshold (30 minutes). Must be older than
-	// stuckOrderAge in store/reconciliation.go.
-	//
-	// BOTH CLOCKS, and the second one is the one that counts: the detector reads
-	// the last STATUS TRANSITION (an order_history row), falling back to
-	// created_at for an order that has never transitioned, which this is. An
-	// updated_at-only fixture describes an order that has just progressed.
+	// Seed an order the fleet has (`dispatched`, naming its job), older than
+	// stuckOrderAge (store/reconciliation.go). Both clocks: the detector reads
+	// the last status transition (an order_history row), falling back to
+	// created_at for an order that never transitioned, as this one.
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "stuck-uuid"
 		o.StationUID = "line-1"
@@ -311,9 +277,7 @@ func TestReconciliationService_Summary_StuckOrderDegrades(t *testing.T) {
 	}
 
 	summary, err := svc.Summary()
-	if err != nil {
-		t.Fatalf("Summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Summary")
 	if summary.StuckOrders < 1 {
 		t.Errorf("StuckOrders = %d, want >= 1", summary.StuckOrders)
 	}
@@ -333,9 +297,7 @@ func TestReconciliationService_Summary_DeadLetterCritical(t *testing.T) {
 	testutil.MustNoErr(t, db.EnqueueOutbox("t1", []byte(`{"msg":1}`), "test.event", "line-1"), "enqueue")
 	// Fetch its ID — EnqueueOutbox doesn't return one.
 	pending, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending")
 	if len(pending) != 1 {
 		t.Fatalf("want 1 pending row, got %d", len(pending))
 	}
@@ -345,9 +307,7 @@ func TestReconciliationService_Summary_DeadLetterCritical(t *testing.T) {
 	}
 
 	summary, err := svc.Summary()
-	if err != nil {
-		t.Fatalf("Summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Summary")
 	if summary.DeadLetters != 1 {
 		t.Errorf("DeadLetters = %d, want 1", summary.DeadLetters)
 	}
@@ -363,9 +323,7 @@ func TestReconciliationService_ListAnomalies_Empty(t *testing.T) {
 	db := testDB(t)
 	svc := newReconService(t, db)
 	anomalies, err := svc.ListAnomalies()
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	if len(anomalies) != 0 {
 		t.Errorf("fresh DB anomalies = %d, want 0", len(anomalies))
 	}
@@ -382,12 +340,9 @@ func TestReconciliationService_ListAnomalies_StuckOrder(t *testing.T) {
 		o.StationUID = "line-1"
 		o.OrderType = "retrieve"
 	}, testdb.FleetHas("sg-anom-uuid"))
-	// AGE IS AGE SINCE THE LAST TRANSITION. active_order_stuck keys on an
-	// order_history row now, with orders.created_at as the fallback for one that
-	// has never transitioned — which this is — so backdating updated_at alone
-	// describes an order that has JUST progressed and correctly raises nothing.
-	// Same translation store/reconciliation's own fixtures took; this package was
-	// not run when they did, so these two went red on main unnoticed.
+	// Age is age since the last transition: active_order_stuck keys on an
+	// order_history row, falling back to orders.created_at, so backdating
+	// updated_at alone describes an order that just progressed.
 	if _, err := db.Exec(
 		`UPDATE orders SET updated_at = NOW() - INTERVAL '2 hours',
 		                   created_at = NOW() - INTERVAL '2 hours' WHERE id = $1`, order.ID); err != nil {
@@ -401,9 +356,7 @@ func TestReconciliationService_ListAnomalies_StuckOrder(t *testing.T) {
 	}
 
 	anomalies, err := svc.ListAnomalies()
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	found := false
 	for _, a := range anomalies {
 		if a.Issue == "active_order_stuck" && a.OrderID != nil && *a.OrderID == order.ID {
@@ -444,9 +397,7 @@ func TestReconciliationService_ListAnomalies_ExpiredStagedBin(t *testing.T) {
 	testutil.MustNoErr(t, db.StageBin(bin.ID, &past), "stage bin")
 
 	anomalies, err := svc.ListAnomalies()
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	found := false
 	for _, a := range anomalies {
 		if a.Issue == "staged_bin_expired" && a.BinID != nil && *a.BinID == bin.ID {
@@ -462,6 +413,65 @@ func TestReconciliationService_ListAnomalies_ExpiredStagedBin(t *testing.T) {
 	}
 }
 
+// TestReconciliationService_ListAnomalies_AStackAtASeatInAGroup: the
+// stacked-bin watch (multi_bin_at_non_storage_node, on the Diagnostics page)
+// reads every seat: a parentless node, and a group's direct child a station
+// claims or publishes (a loader window or home standing in a group; the seat
+// judgement's group arm, helpers.NodeNotASeatSQL). Two bins on either is a
+// stack. A group's child nobody claims is storage, where two bins are not one.
+// The watch is one statement either way (its statement count is logged).
+func TestReconciliationService_ListAnomalies_AStackAtASeatInAGroup(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	cdb, counter, err := store.OpenCounting(cfg)
+	testutil.MustNoErr(t, err, "the counting db")
+	t.Cleanup(func() { cdb.Close() })
+	gid, err := db.CreateNodeGroup("SYN-STACK-GRP")
+	testutil.MustNoErr(t, err, "the group")
+	parentless := &nodes.Node{Name: "SYN-STACK-SEAT", Enabled: true}
+	published := &nodes.Node{Name: "SYN-STACK-W1", Enabled: true, ParentID: &gid}
+	unclaimed := &nodes.Node{Name: "SYN-STACK-S1", Enabled: true, ParentID: &gid}
+	for _, n := range []*nodes.Node{parentless, published, unclaimed} {
+		testutil.MustNoErr(t, db.CreateNode(n), "create "+n.Name)
+		for i := 1; i <= 2; i++ {
+			createTestBinAtNode(t, db, "SYN-STACK-PART", n.ID, fmt.Sprintf("%s-BIN-%d", n.Name, i))
+		}
+	}
+	_, err = db.ReplacePlantClaimsFromStation("SYN-STACK-LOADER", "edge-stack.line",
+		[]plantclaims.StyleRow{{ProcessID: "SYN-STACK-LOADER", StyleID: "RUN", IsActive: true}},
+		nil, []string{published.Name}, 0)
+	testutil.MustNoErr(t, err, "mirror: the station publishes the group's child as a position")
+
+	counter.Reset()
+	anomalies, err := newReconService(t, cdb).ListAnomalies()
+	testutil.MustNoErr(t, err, "ListAnomalies")
+	t.Logf("ListAnomalies: %d statements", counter.Count())
+	stacked := map[string]bool{}
+	for _, a := range anomalies {
+		if a.Issue != "multi_bin_at_non_storage_node" {
+			continue
+		}
+		for _, n := range []*nodes.Node{parentless, published, unclaimed} {
+			if strings.Contains(a.Detail, "node "+n.Name+" has") {
+				stacked[n.Name] = true
+			}
+		}
+	}
+	for _, c := range []struct {
+		node *nodes.Node
+		want bool
+		why  string
+	}{
+		{parentless, true, "a parentless seat"},
+		{published, true, "a group's child a station publishes: a seat"},
+		{unclaimed, false, "a group's child nobody claims: storage"},
+	} {
+		if stacked[c.node.Name] != c.want {
+			t.Errorf("%s (%s) with two bins: stacked = %v, want %v", c.node.Name, c.why, stacked[c.node.Name], c.want)
+		}
+	}
+}
+
 // ── RequeueOutbox + ListDeadLetterOutbox ────────────────────────────
 
 func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
@@ -471,9 +481,7 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 
 	testutil.MustNoErr(t, db.EnqueueOutbox("t1", []byte(`{"msg":"dl"}`), "test", "line-1"), "enqueue")
 	pending, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending")
 	if len(pending) != 1 {
 		t.Fatalf("want 1 pending row, got %d", len(pending))
 	}
@@ -483,9 +491,7 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 	}
 
 	dead, err := svc.ListDeadLetterOutbox(10)
-	if err != nil {
-		t.Fatalf("ListDeadLetterOutbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListDeadLetterOutbox")
 	if len(dead) != 1 || dead[0].ID != id {
 		t.Fatalf("dead-letter = %+v, want [%d]", dead, id)
 	}
@@ -493,17 +499,13 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 	// RequeueOutbox zeros the retries — the row moves off the dead-letter list.
 	testutil.MustNoErr(t, svc.RequeueOutbox(id), "RequeueOutbox")
 	dead2, err := svc.ListDeadLetterOutbox(10)
-	if err != nil {
-		t.Fatalf("ListDeadLetterOutbox after requeue: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListDeadLetterOutbox after requeue")
 	if len(dead2) != 0 {
 		t.Errorf("after requeue, dead-letter list should be empty, got %d", len(dead2))
 	}
 	// And it should be pending again.
 	pending2, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list pending after requeue: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending after requeue")
 	if len(pending2) != 1 || pending2[0].ID != id {
 		t.Errorf("after requeue, pending list = %+v, want [%d]", pending2, id)
 	}
@@ -518,9 +520,7 @@ func TestReconciliationService_ListRecoveryActions(t *testing.T) {
 
 	// Empty → empty list.
 	acts, err := svc.ListRecoveryActions(10)
-	if err != nil {
-		t.Fatalf("ListRecoveryActions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRecoveryActions")
 	if len(acts) != 0 {
 		t.Errorf("fresh DB should have no actions, got %d", len(acts))
 	}
@@ -531,9 +531,7 @@ func TestReconciliationService_ListRecoveryActions(t *testing.T) {
 	testutil.MustNoErr(t, db.RecordRecoveryAction("auto_confirm_delivered", "order", 2, "second", "sys"), "record 2")
 
 	acts, err = svc.ListRecoveryActions(10)
-	if err != nil {
-		t.Fatalf("ListRecoveryActions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRecoveryActions")
 	if len(acts) != 2 {
 		t.Fatalf("got %d actions, want 2", len(acts))
 	}
@@ -544,9 +542,7 @@ func TestReconciliationService_ListRecoveryActions(t *testing.T) {
 
 	// Limit parameter is forwarded to DB.
 	limited, err := svc.ListRecoveryActions(1)
-	if err != nil {
-		t.Fatalf("ListRecoveryActions(limit=1): %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRecoveryActions(limit=1)")
 	if len(limited) != 1 {
 		t.Errorf("limit=1 returned %d rows", len(limited))
 	}
@@ -560,16 +556,12 @@ func TestReconciliationService_AutoConfirm_NoTimeout(t *testing.T) {
 	svc := newReconService(t, db)
 	// timeout <= 0 is a no-op and must never touch the DB.
 	n, err := svc.AutoConfirmStuckDeliveredOrders(0)
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	testutil.MustNoErr(t, err, "err")
 	if n != 0 {
 		t.Errorf("n = %d, want 0", n)
 	}
 	n, err = svc.AutoConfirmStuckDeliveredOrders(-1 * time.Second)
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	testutil.MustNoErr(t, err, "err")
 	if n != 0 {
 		t.Errorf("n = %d, want 0", n)
 	}
@@ -581,9 +573,7 @@ func TestReconciliationService_AutoConfirm_NothingDelivered(t *testing.T) {
 	svc := newReconService(t, db)
 	// Fresh DB — no delivered rows, must return 0.
 	n, err := svc.AutoConfirmStuckDeliveredOrders(1 * time.Second)
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	testutil.MustNoErr(t, err, "err")
 	if n != 0 {
 		t.Errorf("n = %d, want 0 on empty DB", n)
 	}
@@ -623,9 +613,7 @@ func TestReconciliationService_AutoConfirm_ConfirmsStuckDelivered(t *testing.T) 
 	}
 
 	n, err := svc.AutoConfirmStuckDeliveredOrders(30 * time.Minute)
-	if err != nil {
-		t.Fatalf("AutoConfirm: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AutoConfirm")
 	if n != 1 {
 		t.Errorf("confirmed count = %d, want 1", n)
 	}
@@ -634,9 +622,7 @@ func TestReconciliationService_AutoConfirm_ConfirmsStuckDelivered(t *testing.T) 
 	// is responsible for these writes, so this also confirms the
 	// callback was actually invoked end-to-end.
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.Status != "confirmed" {
 		t.Errorf("order status = %q, want confirmed", got.Status)
 	}
@@ -654,9 +640,7 @@ func TestReconciliationService_AutoConfirm_ConfirmsStuckDelivered(t *testing.T) 
 
 	// A recovery_actions row is written for audit.
 	acts, err := db.ListRecoveryActions(10)
-	if err != nil {
-		t.Fatalf("list actions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list actions")
 	found := false
 	for _, a := range acts {
 		if a.Action == "auto_confirm_delivered" && a.TargetID == order.ID {
@@ -687,17 +671,13 @@ func TestReconciliationService_AutoConfirm_SkipsFreshDelivered(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 
 	n, err := svc.AutoConfirmStuckDeliveredOrders(30 * time.Minute)
-	if err != nil {
-		t.Fatalf("AutoConfirm: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AutoConfirm")
 	if n != 0 {
 		t.Errorf("confirmed count = %d, want 0 (too fresh)", n)
 	}
 	// Status untouched.
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if got.Status != "delivered" {
 		t.Errorf("status = %q, want delivered (unchanged)", got.Status)
 	}
@@ -725,9 +705,7 @@ func TestReconciliationService_AutoConfirm_SkipsNonDelivered(t *testing.T) {
 	}
 
 	n, err := svc.AutoConfirmStuckDeliveredOrders(30 * time.Minute)
-	if err != nil {
-		t.Fatalf("AutoConfirm: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AutoConfirm")
 	if n != 0 {
 		t.Errorf("confirmed = %d, want 0 (non-delivered should not be confirmed)", n)
 	}
@@ -735,14 +713,9 @@ func TestReconciliationService_AutoConfirm_SkipsNonDelivered(t *testing.T) {
 
 func TestReconciliationService_AutoConfirm_NoHookIsSafe(t *testing.T) {
 	t.Parallel()
-	// If confirmDelivered is nil (service built outside Engine), the
-	// auto-confirm path must not panic — it logs and returns 0. The
-	// status transition is the callback's job; without one wired,
-	// there's nothing to do. Production always wires it from
-	// engine.New (see engine.go), so this branch is purely defensive
-	// for bare unit fixtures and the Loop's first tick before Start
-	// completes (the Loop is itself started inside Start, but the
-	// invariant is still worth guarding).
+	// With confirmDelivered nil (a service built outside Engine), auto-confirm
+	// must not panic: it logs and returns 0. Production wires it in engine.New;
+	// this guards bare fixtures and a first Loop tick before Start completes.
 	db := testDB(t)
 	testdb.SetupTestData(t, db)
 	svc := newReconService(t, db)
@@ -764,9 +737,7 @@ func TestReconciliationService_AutoConfirm_NoHookIsSafe(t *testing.T) {
 	}
 
 	n, err := svc.AutoConfirmStuckDeliveredOrders(30 * time.Minute)
-	if err != nil {
-		t.Fatalf("AutoConfirm: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AutoConfirm")
 	if n != 0 {
 		t.Errorf("confirmed = %d, want 0 (no callback wired → no confirmations)", n)
 	}
@@ -774,9 +745,7 @@ func TestReconciliationService_AutoConfirm_NoHookIsSafe(t *testing.T) {
 	// authorised to transition it. Direct DB writes here would re-introduce
 	// the state-machine bypass the forbidigo rule guards against.
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if got.Status != "delivered" {
 		t.Errorf("status = %q, want delivered (callback not wired, no transition expected)", got.Status)
 	}

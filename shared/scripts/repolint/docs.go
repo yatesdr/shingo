@@ -33,7 +33,8 @@ import (
 // scripts/docs-verify.sh reads which docs failed from it.
 
 // docAllowedMissing are names a doc may cite that are never tracked: files
-// the operator writes on the host. Each needs a reason, as allowedMissing's do.
+// the operator writes on the host. Each needs a reason: an entry without one
+// is indistinguishable from silencing a failure.
 var docAllowedMissing = map[string]string{
 	"shingocore.yaml": "the operator's Core config on the host; shingocore.example.yaml is the tracked template",
 	"shingoedge.yaml": "the operator's Edge config on the host; shingoedge.example.yaml is the tracked template",

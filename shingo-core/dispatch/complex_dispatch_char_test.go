@@ -2,25 +2,18 @@
 
 package dispatch
 
-// Characterization tests (P1-C1) for the two big functions in
-// complex_dispatch.go — HandleComplexOrderRequest and DispatchPreparedComplex.
-//
-// These fill the early-return / fail / queue-reason branches the existing suite
-// left uncovered, BEFORE the P1-C2 pure file move. They pin CURRENT behavior so
-// that the move (bodies untouched) cannot silently drop or reorder a guard — the
-// one failure mode the refactor brief names. They are NOT design intent.
-//
-// Gaps already covered elsewhere and deliberately not duplicated here:
-//   - skip (no_source_bin) → phase0_characterization_test.go
-//     (TestPhase0_DispositionTriad_NoSourceBin_Complex)
-//   - swap-hold (waiting_for_partner) → pair_rule_doors_docker_test.go
-//     (TestPairRule_AwaitingPartnerParksThenGoesWhenThePartnerLands) /
-//     swap_sibling_link_test.go
-//   - reserve-holding (waiting_for_material) → complex_reserve_test.go
-//   - happy-path claim + dispatch end state → complex_dispatch_path_test.go
+// Characterization tests for complex_dispatch.go's HandleComplexOrderRequest and
+// DispatchPreparedComplex: the early-return, fail and queue-reason branches, pinned
+// as current behaviour so a move of the bodies cannot drop or reorder a guard. Not
+// design intent. Covered elsewhere and not duplicated: skip (no_source_bin,
+// TestPhase0_DispositionTriad_NoSourceBin_Complex); swap-hold (waiting_for_partner,
+// TestPairRule_AwaitingPartnerParksThenGoesWhenThePartnerLands,
+// swap_sibling_link_test.go); reserve-holding (complex_reserve_test.go); the
+// happy-path claim and dispatch (complex_dispatch_path_test.go).
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -33,9 +26,9 @@ import (
 // ── HandleComplexOrderRequest: intake rejects (no order row created) ──────────
 
 // TestChar_HandleComplexOrderRequest_EmptySteps_RejectsAtIntake pins the
-// zero-steps guard (complex_dispatch.go:44): an intake with no steps is rejected
-// synchronously with invalid_steps and NO order row is created — waiting cannot
-// fix an empty request.
+// zero-steps guard (complex_intake.go, HandleComplexOrderRequest): an intake
+// with no steps is rejected synchronously with invalid_steps and NO order row is
+// created — waiting cannot fix an empty request.
 func TestChar_HandleComplexOrderRequest_EmptySteps_RejectsAtIntake(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -57,11 +50,12 @@ func TestChar_HandleComplexOrderRequest_EmptySteps_RejectsAtIntake(t *testing.T)
 }
 
 // TestChar_HandleComplexOrderRequest_UnresolvableNode_RejectsAtIntake pins the
-// structural/fatal resolution branch (complex_dispatch.go:95 default case): a
-// pickup that names a node Core does not have resolves to ResolutionFatal, which
-// terminal-rejects at intake (resolution_failed) with NO order row — unlike a
-// capacity-shaped failure, an unknown node is not fixable by waiting and must not
-// create a queued row that replays forever.
+// structural/fatal resolution branch (complex_intake.go,
+// HandleComplexOrderRequest's default case): a pickup that names a node Core
+// does not have resolves to ResolutionFatal, which terminal-rejects at intake
+// (resolution_failed) with NO order row — unlike a capacity-shaped failure, an
+// unknown node is not fixable by waiting and must not create a queued row that
+// replays forever.
 func TestChar_HandleComplexOrderRequest_UnresolvableNode_RejectsAtIntake(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -85,18 +79,10 @@ func TestChar_HandleComplexOrderRequest_UnresolvableNode_RejectsAtIntake(t *test
 	}
 }
 
-// TestComplexIntake_RefusesAPayloadCoreDoesNotHave closes the hole where Core
-// accepted, and acknowledged, an order it could never serve.
-//
-// The wire door has always checked that an order's payload exists. Complex
-// intake never did — it copied the code onto the row and carried on. So an
-// order naming a payload Core does not have got a row, got an announcement,
-// and got an ACK back to the Edge saying it was accepted. Then it sat queued
-// waiting for material that cannot arrive, until something much later gave up
-// on it.
-//
-// The acknowledgment is the part that makes this worse than a slow failure:
-// the Edge was told yes.
+// TestComplexIntake_RefusesAPayloadCoreDoesNotHave pins that complex intake, like
+// the wire door, refuses an order naming a payload Core does not have: no row, no
+// announcement and no ACK. Accepted, it would sit queued for material that cannot
+// arrive, with the Edge told yes.
 func TestComplexIntake_RefusesAPayloadCoreDoesNotHave(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -121,12 +107,60 @@ func TestComplexIntake_RefusesAPayloadCoreDoesNotHave(t *testing.T) {
 	}
 }
 
+// TestComplexIntake_RefusesASetDownThatNamesNoNode pins that a dropoff with no node
+// is refused at intake, naming its step, with no row written: nothing in Core fills
+// one, so the create, or the release that appends it, would send the fleet a
+// set-down with no location. The Edge's /api/orders/complex posted by hand with no
+// wait is the one door that can still send one (Core's test-orders page refuses
+// the blank itself, www buildPageSwap).
+func TestComplexIntake_RefusesASetDownThatNamesNoNode(t *testing.T) {
+	t.Parallel()
+	db := testDBShared(t)
+	storage, line, bp := testdb.SetupTestData(t, db)
+	in, out := prNode(t, db, "NONODE-IN-STAGE"), prNode(t, db, "NONODE-OUT-STAGE")
+	for _, c := range []struct {
+		name, uuid, want string
+		steps            []protocol.ComplexOrderStep
+	}{
+		{name: "a 1-Robot leg, outgoing blank (the test-orders page's before 2026-11-28)", uuid: "nonode-single-robot",
+			want: "step 10 of 10 sets the cart down but names no node",
+			steps: []protocol.ComplexOrderStep{prPick(storage.Name), prDropExcl(in.Name), prDrop(line.Name),
+				{Action: protocol.ActionWait}, prPick(line.Name), prDropExcl(out.Name), prPick(in.Name),
+				prDrop(line.Name), prPick(out.Name), {Action: protocol.ActionDropoff}}},
+		{name: "the Edge's complex-order API by hand, no wait", uuid: "nonode-hand-post",
+			want:  "step 2 of 2 sets the cart down but names no node",
+			steps: []protocol.ComplexOrderStep{prPick(storage.Name), {Action: protocol.ActionDropoff}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, emitter := newTestDispatcher(t, db, testdb.NewTrackingBackend())
+			env := testEnvelope()
+			env.ID = "env-" + c.uuid
+			refusals := d.RefusalsFor(env, func() {
+				d.HandleComplexOrderRequest(env, &protocol.ComplexOrderRequest{OrderUUID: c.uuid,
+					PayloadCode: bp.Code, Quantity: 1, Steps: c.steps})
+			})
+			if o, err := db.GetOrderByUUID(c.uuid); err == nil && o != nil {
+				t.Fatalf("a set-down naming no node was written as order %d (%s, delivery %q); the fleet is sent "+
+					"a set-down with no location", o.ID, o.Status, o.DeliveryNode)
+			}
+			if len(refusals) != 1 || refusals[0].ErrorCode != "invalid_steps" ||
+				!strings.Contains(refusals[0].Detail, c.want) {
+				t.Errorf("refusals = %+v, want one invalid_steps saying %q", refusals, c.want)
+			}
+			if len(emitter.received) != 0 {
+				t.Errorf("received events = %d, want 0", len(emitter.received))
+			}
+		})
+	}
+}
+
 // ── DispatchPreparedComplex: guard / fail / queue-reason branches ─────────────
 
 // TestChar_DispatchPreparedComplex_NonAcquiringStatus_NoOp pins the entry guard
-// (complex_dispatch.go:424): a non-acquiring order (already dispatched, or a
-// parent mid-reshuffle) is a NO-OP that returns nil — never re-dispatched. The
-// guard is defense-in-depth for any direct caller past the scanner's own gate.
+// (complex_dispatch.go, DispatchPreparedComplex): a non-acquiring order (already
+// dispatched, or a parent mid-reshuffle) is a NO-OP that returns nil — never
+// re-dispatched. The guard is defense-in-depth for any direct caller past the
+// scanner's own gate.
 func TestChar_DispatchPreparedComplex_NonAcquiringStatus_NoOp(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -155,9 +189,10 @@ func TestChar_DispatchPreparedComplex_NonAcquiringStatus_NoOp(t *testing.T) {
 }
 
 // TestChar_DispatchPreparedComplex_InvalidStoredSteps_Fails pins the stored-steps
-// parse guard (complex_dispatch.go:430) — and, through it, failOrderInternal
-// (:802): unparseable StepsJSON routes to a terminal fail with invalid_steps and
-// an EmitOrderFailed, and the error is returned to the scanner verbatim.
+// parse guard (complex_dispatch.go, prepareComplexSteps) — and, through it,
+// failOrderInternal: unparseable StepsJSON routes to a terminal fail with
+// invalid_steps and an EmitOrderFailed, and the error is returned to the scanner
+// verbatim.
 func TestChar_DispatchPreparedComplex_InvalidStoredSteps_Fails(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -178,12 +213,9 @@ func TestChar_DispatchPreparedComplex_InvalidStoredSteps_Fails(t *testing.T) {
 	if err == nil {
 		t.Fatal("invalid stored steps must return a non-nil error")
 	}
-	// CHANGE-DETECTOR: a terminal fail emits EmitOrderFailed exactly ONCE. On the
-	// success path (this test — a legal queued→failed transition) the lifecycle
-	// transition's fireFailed hook (lifecycle.go) is the single authoritative
-	// emit; failOrderInternal's explicit emit is now a fallback that fires only
-	// when the transition itself errored. The prior double-emit was deduped
-	// deliberately, flipping this assertion from 2 to 1.
+	// A terminal fail emits EmitOrderFailed exactly once: the lifecycle
+	// transition's fireFailed hook (lifecycle.go) is the authoritative emit, and
+	// failOrderInternal's own emit fires only when the transition errored.
 	if len(emitter.failed) != 1 {
 		t.Fatalf("failed events = %d, want 1 (single authoritative fireFailed emit)", len(emitter.failed))
 	}
@@ -237,17 +269,11 @@ func TestChar_SkipOrderInternal_ARefusedSkipTellsTheEdgeNothing(t *testing.T) {
 	}
 }
 
-// TestC2bPin_AComplexOrderTheFleetRefusesRequeues: a fully sourceable complex
-// order (bin present, claim succeeds) that the fleet backend refuses.
-//
-// It terminal-failed as `fleet_failed` at the base (failOrderInternal), and for
-// a pair leg the engine's failed handler cancelled its partner. A fleet refusal
-// is a blip, not a failure (C2b A.2; C1 ruling 6): like every other order it
-// goes through DemoteAfterFleetRefusal — `dispatched → queued` under
-// fleet_unavailable, holding nothing — and the next pass re-dispatches it.
-//
-// It was TestChar_DispatchPreparedComplex_FleetCreateFailure_Fails, a
-// characterisation of the terminal arm; the arm is what C2b removes.
+// TestC2bPin_AComplexOrderTheFleetRefusesRequeues pins that a fully sourceable
+// complex order (bin present, claim succeeds) the fleet refuses is a blip, not a
+// failure: it goes through DemoteAfterFleetRefusal (`dispatched → queued` under
+// fleet_unavailable, holding nothing) and the next pass re-dispatches it. A
+// terminal fleet_failed would, for a pair leg, have the engine cancel its partner.
 func TestC2bPin_AComplexOrderTheFleetRefusesRequeues(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -293,8 +319,9 @@ func TestC2bPin_AComplexOrderTheFleetRefusesRequeues(t *testing.T) {
 }
 
 // TestChar_DispatchPreparedComplex_ContendedConcreteSlot_QueuesWaitingForSlot
-// pins the slot-reserve-incomplete branch (complex_dispatch.go:640) — the
-// reservation-native slot guard (the split-brain fix): when a concrete storage
+// pins the slot-reserve-incomplete branch (complex_dispatch.go,
+// reserveComplexDestination) — the reservation-native slot guard (the
+// split-brain fix): when a concrete storage
 // dropoff slot is already reserved by another order, this order does NOT
 // hard-grab or dispatch; it parks with queue_code=waiting_for_slot (cause
 // slot-reserve) and returns an error so the scanner replays it on the next

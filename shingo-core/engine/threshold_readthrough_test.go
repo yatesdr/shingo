@@ -563,10 +563,12 @@ func TestReadThrough_ReadErrorClosesNothing(t *testing.T) {
 	}
 }
 
-// A BLANK ORIGIN FIRES NOTHING. The mint is refused (a trigger rejects the
-// INSERT), so there is no episode to stamp: an order with no origin is one
-// dispatch.ReplenishLoader cannot subtract, which is how never-2N's sizing arm
-// comes undone. Nothing fires, and the log says why.
+// TestReadThrough_BlankOriginFiresNothing pins that a refused mint (a trigger
+// rejects the INSERT) fires nothing and logs why: an order with no origin is
+// one dispatch.ReplenishLoader cannot subtract.
+//
+// Scar: with nothing deduping by episode, Springfield placed 241 duplicate
+// orders at one window.
 func TestReadThrough_BlankOriginFiresNothing(t *testing.T) {
 	t.Parallel()
 	r := newRTRig(t, "PANEL-RT-BL", 500)
@@ -693,17 +695,10 @@ func measureStatements(t *testing.T) map[string]int64 {
 }
 
 // TestReadThrough_StatementsPerEvaluation pins what one delta costs in each
-// shape. Reading the tables instead of copies of them costs two single-row
-// index probes per evaluation of a monitored payload — the bindings lookup and
-// the open-episode probe — and one lookup that returns nothing for an
-// unmonitored one. The total read itself is 2 statements.
-//
-// A lineside report no longer costs the fire path anything: decisions read
-// Core's count alone (seat-count round 1 §5), so the report list and the
-// two-query per-node ledger are gone. Measured before that change, in either
-// mode: 5, 7, 5 and 1 (the report list on every evaluation, the per-node
-// ledger when a fresh report existed). Measured before the copies were deleted:
-// 3, 5, 3 and 0.
+// shape: two single-row index probes per evaluation of a monitored payload
+// (the bindings lookup and the open-episode probe), one empty lookup for an
+// unmonitored one, and 2 statements for the total. A lineside report costs the
+// fire path nothing, since decisions read Core's count alone.
 func TestReadThrough_StatementsPerEvaluation(t *testing.T) {
 	want := map[string]int64{
 		"healthy_no_report":    4,

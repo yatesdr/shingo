@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -31,55 +31,24 @@ import (
 	"shingocore/store/reservations"
 )
 
-// planner_golden_docker_test.go — the planner golden: need → chosen bin,
-// destination, verdict, over today's deciders, on the demo plant.
-//
-// ── WHAT IT IS FOR ────────────────────────────────────────────────────────
-//
-// The planner phase folds today's deciders into one pure package with the
-// callers unchanged. "Unchanged" is only checkable if what each decider answers
-// is written down first, for every door and every shape that reaches it. This
-// is that record. Each case is one need put to one decider (or one door, where
-// the decider is private to it) on a freshly seeded plant, and its answer is
-// stored as JSON under testdata/planner-golden. A refactor that keeps the
-// callers unchanged keeps every file byte-identical.
-//
-// ── WHY IT LIVES IN THE SEEDER ────────────────────────────────────────────
-//
-// The plant is plants/master.yaml, seeded by seedCore: the production seeder,
-// which is in this package and nowhere importable. A hand-built plant would pin
-// the deciders against a shape the sim never runs; the master is the one every
-// sim runs, and its [demo] section, which the cases name, has what the golden
-// needs to be wide — a shared multi-payload market of depth-3 lanes, empties in
-// their own lanes, a kanban, loaders and an unloader, stations of every kind.
-// The other sections ride their own carriers, so a case on [demo]'s payloads
-// answers from [demo]'s storage; sourceable/every-bin lists every bin of all.
-//
-// ── WHY THE ENGINE IS STARTED AND STOPPED ─────────────────────────────────
-//
-// The dispatcher and the scanner are built in Engine.Start, and Start also
-// launches the level keeper, the threshold monitor, the sourceability monitor
-// and the sweeps, any of which can write orders on their own. So each case
-// starts the engine, stops it at once, and waits until no background write
-// lands; from then on every decision is made by a synchronous call from this
-// test. A case asserts the plant is still quiet before it runs.
-//
-// ── WHAT IS RECORDED, AND WHAT IS NOT ─────────────────────────────────────
-//
-// Names, never ids: bins by label, nodes by name, orders by their position in
-// the case. Codes, never sentences: an outcome, a queue code and cause, a term
-// code — wording changes are not planner changes. No vendor ids (random) and no
-// timestamps.
-//
-// Regenerate with -update-golden, and only for a change whose diff is labelled
-// a ruling or a flat bug in the phase's prediction file.
+// The planner golden: need → chosen bin, destination, verdict, per decider and
+// door, on the demo plant. Each case puts one need to one decider (or one door,
+// where the decider is private to it) on a seeded plant (its own clone of the
+// master template, or the read-only plant below) and stores the answer as JSON
+// under testdata/planner-golden, so a refactor that keeps callers unchanged
+// keeps every file byte-identical. The plant is plants/master.yaml seeded by
+// seedCore, which only this package can call; [demo] gives the width (a shared
+// depth-3 market, empties lanes, a kanban, loaders, an unloader, every station
+// kind). Recorded: names, never ids; codes, never sentences; no vendor ids or
+// timestamps. Regenerate with -update-golden only for a change meant to move one.
 
 var updateGolden = flag.Bool("update-golden", false, "rewrite testdata/planner-golden from today's deciders")
 
 const goldenDir = "testdata/planner-golden"
 
-// goldenPlant is one case's world: the demo plant seeded into a fresh database,
-// and an engine whose background loops have been stopped.
+// goldenPlant is one case's world: a seeded demo plant, and for a door case (and
+// the sourceable case) an engine whose background loops have been stopped; eng
+// and backend are nil for a decider case.
 type goldenPlant struct {
 	t  *testing.T
 	db *store.DB
@@ -100,36 +69,15 @@ type goldenPlant struct {
 	watching bool
 }
 
+// newGoldenPlant is a door case's world (and the sourceable case's): the demo
+// plant in a database of its own (openGoldenWorld), and an engine started and
+// stopped on it. Start builds the dispatcher and scanner and launches loops
+// that write orders on their own, so the engine is stopped at once and every
+// decision after is a synchronous call from the test. A decider case builds no
+// engine; its goldens are byte-identical with Start and Stop taken out.
 func newGoldenPlant(t *testing.T) *goldenPlant {
 	t.Helper()
-	db, dbcfg := testdb.OpenWithConfig(t)
-	plant, err := plantspec.Load("../../../plants/master.yaml")
-	testutil.MustNoErr(t, err, "load plants/master.yaml")
-	testutil.MustNoErr(t, plant.Validate(), "validate plants/master.yaml")
-	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seed the demo plant")
-	seedClaimsMirror(t, db, plant)
-
-	// ── FIFO AGE, MADE DETERMINISTIC ──────────────────────────────────────
-	//
-	// The finders order by COALESCE(loaded_at, created_at) and nothing else
-	// (bins.FindSourceFIFO), and the seeder stamps loaded_at to the SECOND. So
-	// bins seeded in one second tie, a seed that straddles a second boundary
-	// splits them differently from one that does not, and LIMIT 1 over a tie is
-	// whatever the plan returns. Measured: "SHIM anywhere" answered two
-	// different bins across runs.
-	//
-	// The fixture keeps the ages the seeder MEANT (BIN-PA-03 is an hour older
-	// than its lane on purpose, so FIFO digs for it) by rounding each bin's age
-	// to the minute relative to the newest, and breaks every remaining tie by
-	// seed order, one millisecond apart. The finders' own tie-break (b.id,
-	// added in B1) agrees with that spacing, so neither decides for the other.
-	_, err = db.DB.Exec(`
-		WITH newest AS (SELECT MAX(loaded_at) AS t FROM bins)
-		UPDATE bins SET loaded_at = TIMESTAMPTZ '2026-01-01 12:00:00+00'
-		       + ROUND(EXTRACT(EPOCH FROM (bins.loaded_at - newest.t)) / 60) * INTERVAL '1 minute'
-		       + bins.id * INTERVAL '1 millisecond'
-		FROM newest WHERE bins.loaded_at IS NOT NULL`)
-	testutil.MustNoErr(t, err, "normalise FIFO age")
+	db, dbcfg := openGoldenWorld(t)
 
 	backend := testdb.NewTrackingBackend()
 	cfg := config.Defaults()
@@ -142,7 +90,11 @@ func newGoldenPlant(t *testing.T) *goldenPlant {
 	eng.Start()
 	eng.Stop()
 	g := &goldenPlant{t: t, db: db, cdb: cdb, counter: counter, eng: eng, backend: backend}
-	g.settle()
+	// Stop has waited for the loops Start spawns through e.loops
+	// (TestEngineStop_WaitsForItsGoroutines) and stopped the sourceability
+	// monitor's debounce (TestSourceabilityMonitor_StopCancelsAnArmedDebounce);
+	// what holds the cases deterministic is the zero-orders check below.
+	eng.RunFulfillmentScan()
 	if n := g.count(`SELECT COUNT(*) FROM orders`); n != 0 {
 		t.Fatalf("fixture: %d order(s) exist after the engine was started and stopped — a background "+
 			"loop wrote before it was stopped, so the cases below would not be deterministic", n)
@@ -152,16 +104,144 @@ func newGoldenPlant(t *testing.T) *goldenPlant {
 	return g
 }
 
+// openGoldenWorld is the demo plant in a database of t's own: plants/master.yaml
+// as the production seeder writes it, cloned from its template
+// (openSeededPlant), and finished as every golden world is.
+func openGoldenWorld(t *testing.T) (*store.DB, *config.DatabaseConfig) {
+	t.Helper()
+	plant := masterPlant(t)
+	db, dbcfg := openSeededPlant(t, plant)
+	finishGoldenWorld(t, db, plant)
+	return db, dbcfg
+}
+
+// finishGoldenWorld makes a seeded master a golden world: the claims mirror, and
+// the bins' FIFO ages made deterministic.
+func finishGoldenWorld(t *testing.T, db *store.DB, plant *plantspec.Plant) {
+	t.Helper()
+	seedClaimsMirror(t, db, plant)
+
+	// FIFO age made deterministic: the finders order by
+	// COALESCE(loaded_at, created_at) alone (bins.FindSourceFIFO) and the seeder
+	// stamps to the second, so a tie went either way across runs. Each age is
+	// rounded to the minute against the newest, keeping the ages the seeder
+	// meant, and the rest break by seed order a millisecond apart, as b.id does.
+	_, err := db.DB.Exec(`
+		WITH newest AS (SELECT MAX(loaded_at) AS t FROM bins)
+		UPDATE bins SET loaded_at = TIMESTAMPTZ '2026-01-01 12:00:00+00'
+		       + ROUND(EXTRACT(EPOCH FROM (bins.loaded_at - newest.t)) / 60) * INTERVAL '1 minute'
+		       + bins.id * INTERVAL '1 millisecond'
+		FROM newest WHERE bins.loaded_at IS NOT NULL`)
+	testutil.MustNoErr(t, err, "normalise FIFO age")
+}
+
+// newDeciderPlant is the world of a decider case with a setup: the demo plant
+// in a database of its own (openGoldenWorld), because the setup writes, and no
+// engine (newGoldenPlant).
+func newDeciderPlant(t *testing.T) *goldenPlant {
+	t.Helper()
+	db, dbcfg := openGoldenWorld(t)
+	return deciderPlantOn(t, db, dbcfg)
+}
+
+// deciderPlantOn is one decider case on a seeded plant: a counting store of its
+// own, because the zero-write books are kept per counting store
+// (planner_zero_write_docker_test.go), and its book.
+func deciderPlantOn(t *testing.T, db *store.DB, dbcfg *config.DatabaseConfig) *goldenPlant {
+	t.Helper()
+	cdb, counter, err := store.OpenCounting(dbcfg)
+	testutil.MustNoErr(t, err, "open the counting store")
+	t.Cleanup(func() { cdb.Close() })
+	g := &goldenPlant{t: t, db: db, cdb: cdb, counter: counter}
+	if n := g.count(`SELECT COUNT(*) FROM orders`); n != 0 {
+		t.Fatalf("fixture: %d order(s) exist on the seeded plant before the case ran, so the case "+
+			"would not answer from the plant the golden names", n)
+	}
+	g.watchPlanner()
+	return g
+}
+
+// The read-only plant: decider cases with no setup read the plant and write
+// nothing, so they share one, made by the first test function to ask, before
+// its cases start: a clone of the master's template (testdb.OpenSharedSeeded,
+// kept until the last holder ends), finished as every golden world is. It is
+// then set read-only for every session opened after, and sharedGoldenWorld
+// hands it out only once a new session's write was refused; readsOnly asserts
+// at each case's end that every statement was a read and the fingerprint is
+// the seed's (planner_zero_write_docker_test.go).
+
+const goldenWorldKey = "seeddev-planner-golden-read-only-plant"
+
+// goldenWorld is the read-only plant: the config every case opens its own pools
+// with, and its fingerprint after the seed.
+type goldenWorld struct {
+	cfg   *config.DatabaseConfig
+	print map[string]string
+}
+
+var (
+	goldenWorldMu sync.Mutex
+	// goldenWorlds is keyed by the shared handle: a re-open after the last
+	// holder dropped the database hands back a new one
+	// (testdb.TestOpenShared_RefcountDropsLastOut), which is made anew.
+	goldenWorlds = map[*store.DB]*goldenWorld{}
+)
+
+// sharedGoldenWorld returns the read-only plant, making it if this is its first
+// holder. A test function calls it before it starts its cases.
+func sharedGoldenWorld(t *testing.T) *goldenWorld {
+	t.Helper()
+	goldenWorldMu.Lock()
+	defer goldenWorldMu.Unlock()
+	plant := masterPlant(t)
+	db, cfg := testdb.OpenSharedSeeded(t, goldenWorldKey, seedOfPlant(t, plant))
+	if w := goldenWorlds[db]; w != nil {
+		return w
+	}
+	finishGoldenWorld(t, db, plant)
+	// The end-of-test sweep testdb runs on a plant of a case's own (openClone),
+	// run once here: no case changes this plant, which readsOnly asserts.
+	testdb.AssertNoPointerWedge(t, db)
+	testdb.AssertArmorMatchesStatus(t, db)
+	testdb.AssertQueuedCarriesACause(t, db)
+	_, err := db.DB.Exec(fmt.Sprintf(`ALTER DATABASE %s SET default_transaction_read_only = on`, cfg.Postgres.Database))
+	testutil.MustNoErr(t, err, "make the shared plant read-only")
+	// The setting is the claim "a case cannot write"; a session opened as the
+	// cases open theirs is asked to write, and must be refused.
+	probe, err := store.OpenWithoutMigrate(cfg)
+	testutil.MustNoErr(t, err, "open a probe of the read-only plant")
+	_, err = probe.DB.Exec(`UPDATE bins SET locked = locked WHERE false`)
+	probe.Close()
+	if err == nil || !strings.Contains(err.Error(), "SQLSTATE 25006") {
+		t.Fatalf("fixture: a new session on the shared plant was not refused a write (%v), so the cases "+
+			"sharing it could write it; is default_transaction_read_only still set on the database?", err)
+	}
+	w := &goldenWorld{cfg: cfg, print: worldPrint(t, db)}
+	goldenWorlds[db] = w
+	return w
+}
+
+// plant is one decider case with no setup on the read-only plant: a plain pool
+// and a counting store of its own, both opened after the plant went read-only,
+// and readsOnly against the seed's fingerprint.
+func (w *goldenWorld) plant(t *testing.T) *goldenPlant {
+	t.Helper()
+	db, err := store.OpenWithoutMigrate(w.cfg)
+	testutil.MustNoErr(t, err, "open the read-only plant")
+	t.Cleanup(func() { db.Close() })
+	g := deciderPlantOn(t, db, w.cfg)
+	g.readsOnly(w.print)
+	return g
+}
+
 // seedClaimsMirror fills Core's plant-claims mirror (style_claims) from the
 // spec's claims, through the store door the plant.claims handler writes with.
 //
-// A FIXTURE CORRECTION (B1). The golden first pinned a plant whose mirror was
-// empty, which no synced plant has: the Edge publishes its claims on connect.
-// The empties readers exclude a carrier standing on a claimed cell position
-// (bins.EmptyCarrierWhere's style_claims arm), so with the mirror empty the level
-// keeper took the carriers on the presses' own positions, a behaviour only a
-// wiped or late-joining Core shows. Process and style are keyed by their spec
-// names; the empties arm reads only core_node_name.
+// Every synced plant has the mirror (the Edge publishes its claims on
+// connect), and the empties readers exclude a carrier standing on a claimed
+// cell position (bins.EmptyCarrierWhere's style_claims arm): with it empty, the
+// level keeper takes the carriers on the presses' own positions, which only a
+// wiped or late-joining Core shows. Process and style are keyed by spec name.
 func seedClaimsMirror(t *testing.T, db *store.DB, plant *plantspec.Plant) {
 	t.Helper()
 	processOf := map[string]string{}
@@ -198,20 +278,6 @@ func seedClaimsMirror(t *testing.T, db *store.DB, plant *plantspec.Plant) {
 	}
 	for _, proc := range order {
 		testutil.MustNoErr(t, db.ReplacePlantClaims(proc, styles[proc], claims[proc], 0), "seed claims mirror for "+proc)
-	}
-}
-
-// settle drains the scan Start launched and waits for the order count to hold.
-func (g *goldenPlant) settle() {
-	g.eng.RunFulfillmentScan()
-	last := -1
-	for i := 0; i < 20; i++ {
-		n := g.count(`SELECT COUNT(*) FROM orders`)
-		if n == last {
-			return
-		}
-		last = n
-		time.Sleep(25 * time.Millisecond)
 	}
 }
 
@@ -558,12 +624,9 @@ func (g *goldenPlant) replies(since int) []string {
 		var typ string
 		var payload []byte
 		testutil.MustNoErr(g.t, rows.Scan(&typ, &payload), "scan outbox")
-		// NOT A DOOR'S REPLY. The sourceability monitor pushes a station's
-		// sourcing state on its own debounce when the bins it watches move, and
-		// the engine's Stop does not end that push. Whether one lands inside a
-		// case's window is timing, not a decision: seen once in five runs of the
-		// full golden, and it made the fifo-dig case flake. The doors record
-		// what they answered, so the push is left out.
+		// Not a door's reply: the sourceability monitor pushes a station's
+		// sourcing state on its own debounce, not as a decision, so it is
+		// left out.
 		if typ == "data."+protocol.SubjectSourcingState {
 			continue
 		}
@@ -643,6 +706,7 @@ func golden(t *testing.T, name string, need, decision any) {
 func TestPlannerGolden_BinPicker(t *testing.T) {
 	t.Parallel()
 	requirePlannerSeen(t)
+	world := sharedGoldenWorld(t)
 	type need struct {
 		Source   string `json:"source,omitempty"`
 		Payload  string `json:"payload,omitempty"`
@@ -727,7 +791,7 @@ func TestPlannerGolden_BinPicker(t *testing.T) {
 				return reservations.Anyone
 			},
 		},
-		// ── OWNER-AWARE RESERVATIONS (B1, Rule 4) ─────────────────────────────
+		// ── Owner-aware reservations ───────────────────────────────────────────
 		// A pending reservation is somebody's plan for a bin. The order holding it
 		// must be able to re-find it; any other order must not take it by
 		// accident. Two tiers, each asked both ways: the loader pool (tier 2) and a
@@ -775,10 +839,13 @@ func TestPlannerGolden_BinPicker(t *testing.T) {
 		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			g := newGoldenPlant(t)
+			var g *goldenPlant
 			asker := reservations.Anyone
 			if c.setup != nil {
+				g = newDeciderPlant(t)
 				asker = c.setup(g)
+			} else {
+				g = world.plant(t)
 			}
 			intent := dispatch.IntentFull
 			if c.need.Intent == "empty" {
@@ -799,6 +866,7 @@ func TestPlannerGolden_BinPicker(t *testing.T) {
 func TestPlannerGolden_GroupResolver(t *testing.T) {
 	t.Parallel()
 	requirePlannerSeen(t)
+	world := sharedGoldenWorld(t)
 	type need struct {
 		Group   string `json:"group"`
 		Mode    string `json:"mode"`
@@ -838,9 +906,12 @@ func TestPlannerGolden_GroupResolver(t *testing.T) {
 		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			g := newGoldenPlant(t)
+			var g *goldenPlant
 			if c.setup != nil {
+				g = newDeciderPlant(t)
 				c.setup(g)
+			} else {
+				g = world.plant(t)
 			}
 			mode := binresolver.ResolveModeStore
 			if c.need.Mode == "retrieve" {
@@ -879,9 +950,8 @@ func TestPlannerGolden_GroupResolver(t *testing.T) {
 // TestPlannerGolden_Sourceable records the eligibility verdict for every bin in
 // the plant, in both languages: the SQL predicate the finders filter with
 // (bins.BinSourceableSQL, against the bin's own payload) and the Go twin the
-// resolvers apply to one bin in hand (binresolver.BinUnavailableReason). The
-// planner phase names them as two questions with a parity test; this is the
-// answer both must keep.
+// resolvers apply to one bin in hand (binresolver.BinUnavailableReason), the
+// two questions TestB1_EligibilityParity_StagedAndTransit compares.
 //
 // Some bins are perturbed first, one per disqualifier, so each arm of the
 // predicate is exercised on a real row.
@@ -1204,14 +1274,14 @@ func TestPlannerGolden_Doors(t *testing.T) {
 				"orders": g.orders(), "fleet": g.fleet(),
 			})
 			// What the door wrote at birth, beside what it decided
-			// (planner_births_docker_test.go): B2's differential.
+			// (planner_births_docker_test.go).
 			golden(t, "births/"+c.name, c.need, g.births(since))
 		})
 	}
 }
 
 // The census of doors this golden reaches, stated so a reader can check it
-// against Appendix A of the v4 design without reading every case.
+// without reading every case.
 var _ = strings.Join([]string{
 	"edge wire intake: wire-* (retrieve, retrieve_empty, store, move, and the buried retrieve that plans a dig)",
 	"complex intake: complex-* (a swap, and an empty-carrier pickup)",

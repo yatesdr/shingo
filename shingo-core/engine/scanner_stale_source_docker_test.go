@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -16,9 +17,9 @@ import (
 // scanner finds the bin and writes the order's source_node and bin_id to the
 // row, and the gated create classifies the order it was handed. That struct
 // must carry the source the scanner filled, or the classifier resolves a stale
-// source, errors, and leaves the order staged with no cause: only the floor
-// frees it (demo 103, 267, 409 on 297290ba; latent at the base, 19 times in the
-// before run). A bin in a free lane goes straight in.
+// source, errors, and leaves the order staged with no cause, which only the
+// floor frees (a demo run's orders showed it). A bin in a free lane goes
+// straight in.
 func TestScanner_AGatedRetrieveIsClassifiedOnTheSourceTheScannerFilled(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -38,9 +39,7 @@ func TestScanner_AGatedRetrieveIsClassifiedOnTheSourceTheScannerFilled(t *testin
 	eng.RunFulfillmentScan()
 
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if got.SourceNode != slots[0].Name {
 		t.Fatalf("fixture: the scanner sourced %q, want %s — the rest is about that source", got.SourceNode,
 			slots[0].Name)

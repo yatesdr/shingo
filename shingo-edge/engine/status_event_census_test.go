@@ -1,20 +1,14 @@
 package engine
 
-// status_event_census_test.go — who emits, and who hears, the four
-// status-derived events: EventOrderStatusChanged, EventOrderDelivered,
-// EventOrderCompleted, EventOrderFailed.
-//
-// They fire whenever an order row's status moves, whoever moved it: a Core
-// message, the reconcile, the RELEASE tap, a rollback, the mirror catching up
-// (status_mirror_pin_test.go). Work hung on one of them runs on every such
-// move, including a reconcile moving a confirmed row back and a rollback to
-// staged. So every reference to them in the Edge's tree is listed here, read
-// with go/ast from every non-test file in the module (build tags ignored:
-// sim_operator.go is -tags sim), attributed to the function it sits in. A new
-// one fails until it is argued; a listed one that went away fails until its row
-// is removed.
-//
-// Each reference reads as how it hears the event:
+// status_event_census_test.go: who emits, and who hears, the four
+// status-derived events (EventOrderStatusChanged, EventOrderDelivered,
+// EventOrderCompleted, EventOrderFailed). They fire whenever an order row's
+// status moves, whoever moved it (a Core message, the reconcile, the RELEASE
+// tap, a rollback), so work hung on one runs on every such move. Every
+// reference in the Edge's tree is listed, read with go/ast from every non-test
+// file in the module (build tags ignored), attributed to its function; a new
+// one fails until it is argued, a listed one that went away until its row goes.
+// Each reads as how it hears the event:
 //   - subscribe(handlers): an argument of a Subscribe* call; the handlers are
 //     the function passed, or the calls a closure passed makes;
 //   - case: a case of a switch on the event's type (a subscriber of every
@@ -34,6 +28,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 var statusDerivedEvents = map[string]bool{
@@ -87,8 +83,9 @@ var statusEventSubscribers = map[string]string{
 // whose status is not Core's versioned word (an older Core's, the Edge's own
 // abort and confirm), and the versioned applier for one whose is
 // (orders/core_word.go: a status Core told, applied once, newer only; and the
-// delivery's follow-ons, once both halves of it are in). Plus the delivered
-// fallback (an order.delivered for an order with no Edge row).
+// delivery's follow-ons, once both halves of it are in, or once its facts meet
+// Core's confirm of a dug order, which Core never says delivered). Plus the
+// delivered fallback (an order.delivered for an order with no Edge row).
 var statusEventEmitters = map[string]string{
 	"engine/adapters.go:EmitOrderCompleted EventOrderCompleted":                 "Event literal",
 	"engine/adapters.go:EmitOrderDelivered EventOrderDelivered":                 "Event literal",
@@ -151,9 +148,7 @@ func statusEventSites(t *testing.T) (subs, emits map[string][]string) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk shingo-edge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk shingo-edge")
 	sort.Strings(files)
 	subs, emits = map[string][]string{}, map[string][]string{}
 	add := func(m map[string][]string, key, how string) {

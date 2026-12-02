@@ -1,15 +1,8 @@
-// Package catalog holds payload-catalog persistence for shingo-edge.
-// The catalog is synced from core's `payloads/` (which holds the
-// canonical payload templates); edge keeps a local read-through copy
-// so HMI lookups don't have to hit core for every render.
-//
-// Phase 5b moved this CRUD out of the flat store/ package; Phase 6.0c
-// renamed the sub-package from `payloads/` to `catalog/`. The rename
-// disambiguates from core's `payloads/` (which holds the source-of-
-// truth template definitions) — same word, different responsibility.
-// On-disk table name `payload_catalog` is unchanged. The outer store/
-// keeps one-line delegate methods on *store.DB; callers name
-// catalog.CatalogEntry directly.
+// Package catalog holds payload_catalog, the Edge's read-through copy of
+// Core's payload templates, synced so HMI lookups do not ask Core on every
+// render. The name keeps it apart from Core's payloads package, which holds
+// the source-of-truth templates. The root store keeps one-line delegate
+// methods on *store.DB.
 package catalog
 
 import (
@@ -127,8 +120,7 @@ const upsertCatalogSQL = `INSERT INTO payload_catalog (id, name, code, descripti
 //
 // The upsert is CONDITIONAL: an unchanged row is not written (and its
 // updated_at is not stamped). updated_at means "last changed", not "last
-// synced" — nothing reads it as liveness (verified 2026-08-19: no JS,
-// template, or Go reader consumes the field beyond serialization).
+// synced": nothing reads it as liveness.
 func UpsertCatalog(db *sql.DB, entry *CatalogEntry) error {
 	manifest, err := manifestColumn(entry.Manifest)
 	if err != nil {
@@ -174,14 +166,11 @@ func UpsertCatalogWith(db *sql.DB, entry *CatalogEntry, also func(tx *sql.Tx) er
 	return nil
 }
 
-// SyncCatalog upserts the full Core catalog and prunes stale entries in ONE
-// transaction. The 2-minute sync used to run 57 separate implicit
-// transactions (115–326 ms holds of the edge's single SQLite connection, one
-// observed 2,450 ms — ~41,000 write txns/day) just to write back rows that
-// almost never change; one tx + the conditional upsert above turns that into
-// one short write txn per sync that only fires when something actually
-// changed. On any error the tx rolls back: the previous last-known-good
-// catalog stands, same doctrine as ReplaceCoreLoaders.
+// SyncCatalog upserts the full Core catalog and prunes stale entries in one
+// transaction; with the conditional upsert, a sync that changes nothing
+// writes nothing, rather than a transaction per row on the Edge's one
+// connection. On any error the transaction rolls back and the previous
+// last-known-good catalog stands, as in the root store's ReplaceCoreLoaders.
 func SyncCatalog(db *sql.DB, entries []*CatalogEntry) error {
 	tx, err := db.Begin()
 	if err != nil {

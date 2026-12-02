@@ -13,18 +13,13 @@ import (
 // when order orderID lifts that cart (liftedID, which stood on fromNode with
 // outsideTotes on it and no part) off a fed press cell's outside position.
 // sibling is the lifting order's two-robot sibling (an index), blank for none.
-//
 // One transaction: one read (bins.ReadToteLiftTx), one write of both carts
-// (bins.WriteToteDrawTx), a ledger row per cart carrying the inputs. The
-// front's count is trusted at an index only once its manifest is confirmed (the
-// produce ingest has landed); otherwise, or with no front to read, the lifted
-// cart is written unknown and the front keeps the totes it was read with: it
-// holds at least those, so nothing written claims a tote that is not there
-// (TestToteLift_AnIndexBeforeTheIngestLanded). A node
-// that is no outside position, or a cart this order already derived, writes
-// nothing. The caller has already checked the cart carries a number and no
-// part, on the row its lift read, so a plant that sets no tote numbers never
-// reaches here. Pins: TestToteLift_* (engine/tote_lift_docker_test.go).
+// (bins.WriteToteDrawTx), a ledger row per cart. The front's count is trusted
+// at an index only once its manifest is confirmed; otherwise the lifted cart is
+// written unknown and the front keeps the totes it was read with, so nothing
+// claims a tote that is not there. A node that is no outside position, or a
+// cart this order already derived, writes nothing.
+// PIN: TestToteLift_AnIndexBeforeTheIngestLanded
 func (db *DB) DeriveTotesAtLift(liftedID, orderID int64, fromNode string, outsideTotes int, sibling string) error {
 	tx, err := db.Begin()
 	if err != nil {

@@ -16,7 +16,7 @@ func TestFedShape_TheSharedShapeTable(t *testing.T) {
 	for _, c := range fedshape.MustLoad() {
 		byNode := map[string]NodeClaim{}
 		for _, cl := range c.Claims {
-			byNode[cl.Node] = NodeClaim{CoreNodeName: cl.Node, PairedCoreNode: cl.Paired, SecondPairedCoreNode: cl.SecondPaired}
+			byNode[cl.Node] = NodeClaim{CoreNodeName: cl.Node, PairedCoreNode: cl.Paired}
 		}
 		ask := byNode[c.Ask]
 		if got := FedShape(ask.PairedCoreNode, PairedClaimed(&ask, byNode)); got != c.WantFed {

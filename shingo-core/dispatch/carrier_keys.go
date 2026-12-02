@@ -9,17 +9,13 @@ import (
 	"shingocore/store/bins"
 )
 
-// ── CARRIER KEYS: THE BINTASK KEY A CARRIER FAMILY'S LIFT AND WAIT SEND ──────
-//
-// A carrier family can name its own RDS lift key and wait key
-// (carrier_families.lift_bintask, wait_bintask, v180), so a plant's RDS can run
-// a different action per cart size. The dispatcher holds the families that name
-// one in memory, the table-turn cache's precedent: loaded at start
-// (ReloadCarrierKeys, from the engine's newDispatcher), by the family save
+// Carrier keys: a carrier family can name its own RDS lift and wait keys
+// (carrier_families.lift_bintask, wait_bintask), so RDS can run a different
+// action per cart size. The dispatcher holds the families that name one in
+// memory: loaded at start (ReloadCarrierKeys), by the family save
 // (SaveCarrierFamilyKeys) and on the lane floor's 60 s tick, which logs a set
-// that moved without the save (a write that went around it). A plant with no
-// key on any family holds an empty set, and the block builder then reads
-// nothing and sends today's bytes.
+// that moved without the save. With no key on any family the set is empty, and
+// the block builder sends the default.
 
 // familyKeys is one family's two keys; a blank one sends the default.
 type familyKeys struct {

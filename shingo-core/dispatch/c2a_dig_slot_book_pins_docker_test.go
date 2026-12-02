@@ -19,36 +19,18 @@ import (
 	"shingocore/store/reservations"
 )
 
-// c2a_dig_slot_book_pins_docker_test.go — C2a's three pins. 1 and 3 were
-// committed red at 660fd228 and went green with the plan-time verdict
-// (plan.DigFits); 2, 0b's pool half, has been green since main's shuffle walk
-// read the slot book (rebase 4).
-//
-// Source: dig-starvation-review-2026-09-25/SYNTH-round1.md §3 (rows 0b and
-// "4 (plan)") and PLAN-unification-phases-2026-09-24.md, the C2a row.
+// Pins on a dig's plan-time verdict (plan.DigFits) and the shuffle pool's
+// reading of the slot book.
 
-// TestC2aPin_DigOneSlotShortParksUnderNoShuffleSlot — GREEN since C2a A.2
-// (red at 660fd228: parked under read-failed).
+// TestC2aPin_DigOneSlotShortParksUnderNoShuffleSlot holds that a dig short of
+// parking because the only lane with room has a robot in it
+// (LaneOccupiedParkingError) parks its demand under CauseNoShuffleSlot:
+// plan.DigFits, asked by planUnbury, returns a DigShortError (ErrNoShuffleSlot)
+// whatever made the count short.
 //
-// A dig that is "1 slot(s) short" because the only lane with room has a robot
-// in it (Hold B, shuffleSlotsFrom -> LaneOccupiedParkingError) parks its demand
-// under `read-failed`. classifyPlanError has no arm for ErrLaneOccupiedParking,
-// so the error falls to the readFailed() arm (any non-nil error that is not
-// sql.ErrNoRows) and handleComplexBurial takes laneClearReadFailed. parkPair
-// then mirrors that cause onto the pair's partner. This is the log line on the
-// edge2 after-run (21 pair parks on demand 450) and on lane-stress (149 before,
-// 132 after):
-//
-//	complex: could not read Lane_04 while planning a dig for demand 450
-//	  (find shuffle slots: ... Lane_01 is occupied and this dig is 1 slot(s) short ...)
-//	complex: pair parked on order N's cause (read-failed)
-//
-// Nothing failed to read. The true cause is CauseNoShuffleSlot (owner,
-// 2026-09-26).
-//
-// Flat bug, fixed at the plan-time verdict (plan.DigFits, asked by planUnbury):
-// a short count comes back as ErrNoShuffleSlot, whatever made it short, and the
-// demand parks under CauseNoShuffleSlot.
+// Scar: classifyPlanError had no arm for the occupied-parking error, so the
+// demand parked under read-failed and parkPair mirrored that onto its partner,
+// on every pass of the lane-stress rig. Nothing had failed to read.
 func TestC2aPin_DigOneSlotShortParksUnderNoShuffleSlot(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -79,18 +61,14 @@ func TestC2aPin_DigOneSlotShortParksUnderNoShuffleSlot(t *testing.T) {
 	}
 }
 
-// TestC2aPin_DigPlanAndPoolDoNotCountAReservedSlot — GREEN (0b), since main's
-// "skip slots another order reserved in the shuffle walk" (rebase 4).
+// TestC2aPin_DigPlanAndPoolDoNotCountAReservedSlot holds that a free slot under
+// another order's pending slot reservation (as reserveComplexPlan writes it) is
+// counted by neither the shuffle pool nor the dig's plan-time count: the pool
+// reads the slot book through nodes.SlotTakeableSQL, as the leg's claim does.
 //
-// The only free slot in the group carries another order's PENDING slot
-// reservation (what reserveComplexPlan writes for a waiting complex order).
-// Before, the shuffle pool offered it and the plan-time count was satisfied by
-// it, while the leg's claim refused it (ErrReservationConflict at ReserveSlot):
-// two books with two answers, the 950 failed ReserveSlot transactions of the
-// dig-starvation run. The pool now reads the slot book through
-// nodes.SlotTakeableSQL, once per ask, so neither the pool nor the plan-time
-// count sees the spoken slot. C2a keeps the planner's read and the headroom
-// verdict; this pin is the pool's half, landed by main.
+// Scar: the pool once offered such a slot and the count took it while the
+// leg's claim refused it (ErrReservationConflict at ReserveSlot): two books
+// with two answers, 950 failed ReserveSlot transactions in one rig run.
 func TestC2aPin_DigPlanAndPoolDoNotCountAReservedSlot(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -135,22 +113,16 @@ func TestC2aPin_DigPlanAndPoolDoNotCountAReservedSlot(t *testing.T) {
 	}
 }
 
-// TestC2aPin_SixDigsFourParks_TheFifthParksOnPaper — GREEN since C2a A.2
-// (red at 660fd228: digs 5 and 6 started owing 4 and 5).
+// TestC2aPin_SixDigsFourParks_TheFifthParksOnPaper holds the plan-time verdict
+// across digs: six buried demands one blocker deep, four free parking slots.
+// The first four digs start; the fifth and sixth start nothing and wait under
+// CauseNoShuffleSlot, since len(blockers) plus what is owed must fit what is
+// reachable, owed being the destination-less non-terminal legs of the group's
+// dig-held lanes (store.DB.DigFitFacts).
 //
-// Six buried demands, each one blocker deep, in a group with four free parking
-// slots. Each dig's plan-time count (planUnbury -> findShuffleSlots with
-// count = len(blockers)) asks only whether ITS blockers fit the pool as it
-// stands, and a planned dig parks nothing until its leg dwells, so every count
-// sees four free slots and all six digs start. Two of them can never park; on
-// the rig that is the wedge (six started, lifted and froze).
-//
-// §2.3 ruling (the plan states whether it is satisfiable), extending the
-// owner's standing ruling at planUnbury ("an unsatisfiable count is a capacity
-// problem, not a dispatch one"). The plan-time verdict is len(blockers) + owed
-// <= reachable, owed being the destination-less non-terminal legs of the
-// group's dig-held lanes (store.DB.DigFitFacts). The fifth and sixth demands
-// start nothing and wait under CauseNoShuffleSlot.
+// Scar: each dig once counted only its own blockers against the pool as it
+// stood, and a planned dig parks nothing until its leg dwells, so all six
+// started; on the rig two lifted and froze with nowhere to park.
 func TestC2aPin_SixDigsFourParks_TheFifthParksOnPaper(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

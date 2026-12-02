@@ -12,27 +12,13 @@ import (
 
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
+	"shingocore/store"
 	"shingocore/store/nodes"
 )
 
-// Characterization tests for handlers_nodes.go form handlers — pinned before
-// the Stage 1 refactor that replaces h.engine.DB() with named query methods.
-//
-// The two handlers under characterization (handleNodeCreate, handleNodeUpdate)
-// each chain five DB writes followed by an EventBus emit:
-//
-//   handleNodeCreate (handlers_nodes.go:99):
-//     1. CreateNode
-//     2. SetNodeProperty("station_mode")     [if non-empty]
-//     3. SetNodeStations / clear             [based on mode]
-//     4. SetNodeProperty("bin_type_mode")    [if non-empty]
-//     5. SetNodeBinTypes / clear             [based on mode]
-//     6. EventBus.Emit(NodeUpdated{Action:"created"})
-//     7. http.Redirect(303 SeeOther) → /nodes
-//
-// handleNodeUpdate is identical except for the lookup + UpdateNode at step 1
-// and the "updated" action label. The refactor must preserve both the
-// ordering and the SeeOther redirect.
+// Characterization tests for the node form handlers (handleNodeCreate,
+// handleNodeUpdate): the writes, through NodeService.ApplyAssignments, the
+// NodeUpdated emit ("created" or "updated"), and the 303 SeeOther to /nodes.
 
 // postForm drives a form-based handler with url-encoded values and returns
 // the recorder.
@@ -77,9 +63,7 @@ func TestHandleNodeCreate_HappyPathSpecificModes(t *testing.T) {
 
 	// CreateNode happened.
 	nodeList, err := db.ListNodes()
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	var created *nodes.Node
 	for _, n := range nodeList {
 		if n.Name == "STORAGE-NEW-1" {
@@ -104,18 +88,14 @@ func TestHandleNodeCreate_HappyPathSpecificModes(t *testing.T) {
 
 	// SetNodeStations populated 2 entries.
 	stations, err := db.ListStationsForNode(created.ID)
-	if err != nil {
-		t.Fatalf("list stations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list stations")
 	if len(stations) != 2 {
 		t.Errorf("stations: got %v (len %d), want 2", stations, len(stations))
 	}
 
 	// SetNodeBinTypes populated the supplied id.
 	binTypes, err := db.ListBinTypesForNode(created.ID)
-	if err != nil {
-		t.Fatalf("list bin types: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list bin types")
 	if len(binTypes) != 1 || binTypes[0].ID != sd.BinType.ID {
 		t.Errorf("bin types: got %+v, want [%d]", binTypes, sd.BinType.ID)
 	}
@@ -154,9 +134,7 @@ func TestHandleNodeCreate_NonSpecificModesClearAssignments(t *testing.T) {
 	}
 
 	nodeList, err := db.ListNodes()
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	var created *nodes.Node
 	for _, n := range nodeList {
 		if n.Name == "STORAGE-NEW-2" {
@@ -178,16 +156,12 @@ func TestHandleNodeCreate_NonSpecificModesClearAssignments(t *testing.T) {
 
 	// Both side-tables are empty (the clear-branch ran).
 	stations, err := db.ListStationsForNode(created.ID)
-	if err != nil {
-		t.Fatalf("list stations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list stations")
 	if len(stations) != 0 {
 		t.Errorf("stations: got %v, want empty", stations)
 	}
 	binTypes, err := db.ListBinTypesForNode(created.ID)
-	if err != nil {
-		t.Fatalf("list bin types: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list bin types")
 	if len(binTypes) != 0 {
 		t.Errorf("bin types: got %d, want empty", len(binTypes))
 	}
@@ -232,18 +206,14 @@ func TestHandleNodeUpdate_HappyPathRewritesAssignments(t *testing.T) {
 	}
 
 	got, err := db.GetNode(node.ID)
-	if err != nil {
-		t.Fatalf("get node after update: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node after update")
 	if got.Name != "STORAGE-UPD-1-RENAMED" || got.Zone != "B" {
 		t.Errorf("node fields: got name=%q zone=%q, want renamed/B", got.Name, got.Zone)
 	}
 
 	// Stations REPLACED, not appended (delete+insert in SetNodeStations).
 	stations, err := db.ListStationsForNode(node.ID)
-	if err != nil {
-		t.Fatalf("list stations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list stations")
 	if len(stations) != 2 {
 		t.Errorf("stations after update: got %v (len %d), want 2 (line-new-*)", stations, len(stations))
 	}
@@ -360,4 +330,164 @@ func TestHandleNodeDelete_NotFoundReturns404(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("status: got %d, want 404; body=%s", rec.Code, rec.Body.String())
 	}
+}
+
+// --- a node's name, type and parent through the two form doors ---
+
+// pageSaveForm is what the Nodes page's node form posts for n
+// (www/templates/nodes.html, #node-form, filled by nodes-detail.js when the box
+// opens and submitted whole by handleNodeSave): the id, type and parent in
+// hidden inputs, the node's own name in the hidden name input, the display
+// name, the enabled box (sent only when ticked) and the two assignment modes.
+func pageSaveForm(n *nodes.Node) url.Values {
+	form := url.Values{}
+	form.Set("id", strconv.FormatInt(n.ID, 10))
+	form.Set("node_type_id", "")
+	if n.NodeTypeID != nil {
+		form.Set("node_type_id", strconv.FormatInt(*n.NodeTypeID, 10))
+	}
+	form.Set("parent_id", "")
+	if n.ParentID != nil {
+		form.Set("parent_id", strconv.FormatInt(*n.ParentID, 10))
+	}
+	form.Set("name", n.Name)
+	form.Set("display_name", n.DisplayName)
+	if n.Enabled {
+		form.Set("enabled", "on")
+	}
+	form.Set("station_mode", "all")
+	form.Set("bin_type_mode", "all")
+	return form
+}
+
+// idOf prints a nullable id.
+func idOf(p *int64) string {
+	if p == nil {
+		return "none"
+	}
+	return strconv.FormatInt(*p, 10)
+}
+
+// typedLaneSlot is the back slot of a fresh two-slot lane, given a node type:
+// a save that drops its parent takes it out of its lane, and one that drops
+// its type clears it.
+func typedLaneSlot(t *testing.T, db *store.DB, prefix string) *nodes.Node {
+	t.Helper()
+	fx := setupNodeGroupFixture(t, db, prefix, 2)
+	nt := &nodes.NodeType{Code: prefix + "-T", Name: prefix + " type"}
+	testutil.MustNoErr(t, db.CreateNodeType(nt), "create a node type")
+	slot, err := db.GetNode(fx.Slots[1].ID)
+	testutil.MustNoErr(t, err, "read the slot")
+	slot.NodeTypeID = &nt.ID
+	testutil.MustNoErr(t, db.UpdateNode(slot), "give the slot a type")
+	slot, err = db.GetNode(slot.ID)
+	testutil.MustNoErr(t, err, "re-read the slot")
+	return slot
+}
+
+// TestHandleNodeUpdate_ThePagesOwnSaveKeepsNameTypeAndParent: the Nodes page
+// posts a lane slot's own name, type and parent back beside its display name;
+// the save stores the display name and leaves the rest as they were.
+func TestHandleNodeUpdate_ThePagesOwnSaveKeepsNameTypeAndParent(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	slot := typedLaneSlot(t, db, "PAGESAVE")
+
+	form := pageSaveForm(slot)
+	form.Set("display_name", "Back slot")
+	rec := postForm(t, h.handleNodeUpdate, "/nodes/update", form)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("the page's save: %d, want 303; body=%s", rec.Code, rec.Body.String())
+	}
+	got, err := db.GetNode(slot.ID)
+	testutil.MustNoErr(t, err, "read the slot after the save")
+	if got.Name != slot.Name || idOf(got.NodeTypeID) != idOf(slot.NodeTypeID) ||
+		idOf(got.ParentID) != idOf(slot.ParentID) || got.Enabled != slot.Enabled {
+		t.Errorf("the page's save stored name %q, type %s, parent %s, enabled %v; want %q, %s, %s, %v as they were",
+			got.Name, idOf(got.NodeTypeID), idOf(got.ParentID), got.Enabled,
+			slot.Name, idOf(slot.NodeTypeID), idOf(slot.ParentID), slot.Enabled)
+	}
+	if got.DisplayName != "Back slot" {
+		t.Errorf("display name %q, want %q", got.DisplayName, "Back slot")
+	}
+}
+
+// TestNodeForms_ARequestWithNoName: the two form doors sent a request made by
+// hand, with a name of spaces or none. A name of spaces is answered 400 and
+// nothing is written (the store refuses a node with no name). An update that
+// sends no name, no type and no parent keeps all three, as it keeps the zone;
+// one that sends the parent empty still clears it.
+//
+// Scar: each door once saved a node with no name, and an update that left the
+// type and parent out cleared them, which took a lane slot out of its lane.
+func TestNodeForms_ARequestWithNoName(t *testing.T) {
+	t.Parallel()
+	refused := func(t *testing.T, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "needs a name") {
+			t.Fatalf("%d %q; want 400 saying the node needs a name", rec.Code, rec.Body.String())
+		}
+	}
+	asItWas := func(t *testing.T, db *store.DB, slot *nodes.Node) {
+		t.Helper()
+		got, err := db.GetNode(slot.ID)
+		testutil.MustNoErr(t, err, "read the slot after the refused save")
+		if got.Name != slot.Name || idOf(got.NodeTypeID) != idOf(slot.NodeTypeID) || idOf(got.ParentID) != idOf(slot.ParentID) {
+			t.Errorf("after the refused save: name %q, type %s, parent %s; want %q, %s, %s as they were",
+				got.Name, idOf(got.NodeTypeID), idOf(got.ParentID), slot.Name, idOf(slot.NodeTypeID), idOf(slot.ParentID))
+		}
+	}
+
+	t.Run("a create whose name is spaces", func(t *testing.T) {
+		t.Parallel()
+		h, db := testHandlers(t)
+		form := url.Values{}
+		form.Set("name", "   ")
+		form.Set("enabled", "on")
+		refused(t, postForm(t, h.handleNodeCreate, "/nodes/create", form))
+		if n, err := db.GetNodeByName(""); err == nil {
+			t.Errorf("node %d with no name after the refused create", n.ID)
+		}
+	})
+
+	t.Run("an update whose name is spaces", func(t *testing.T) {
+		t.Parallel()
+		h, db := testHandlers(t)
+		slot := typedLaneSlot(t, db, "SPACESAVE")
+		form := pageSaveForm(slot)
+		form.Set("name", "   ")
+		refused(t, postForm(t, h.handleNodeUpdate, "/nodes/update", form))
+		asItWas(t, db, slot)
+	})
+
+	t.Run("an update that sends only the id and the enabled box", func(t *testing.T) {
+		t.Parallel()
+		h, db := testHandlers(t)
+		slot := typedLaneSlot(t, db, "BARESAVE")
+		form := url.Values{}
+		form.Set("id", strconv.FormatInt(slot.ID, 10))
+		form.Set("enabled", "on")
+		rec := postForm(t, h.handleNodeUpdate, "/nodes/update", form)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("update: %d, want 303; body=%s", rec.Code, rec.Body.String())
+		}
+		asItWas(t, db, slot)
+	})
+
+	t.Run("an update that sends the parent empty", func(t *testing.T) {
+		t.Parallel()
+		h, db := testHandlers(t)
+		slot := typedLaneSlot(t, db, "NOPARENT")
+		form := pageSaveForm(slot)
+		form.Set("parent_id", "")
+		rec := postForm(t, h.handleNodeUpdate, "/nodes/update", form)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("update: %d, want 303; body=%s", rec.Code, rec.Body.String())
+		}
+		got, err := db.GetNode(slot.ID)
+		testutil.MustNoErr(t, err, "read the slot after the save")
+		if got.ParentID != nil || got.Name != slot.Name {
+			t.Errorf("parent %s, name %q; want no parent (sent empty) and the name kept", idOf(got.ParentID), got.Name)
+		}
+	})
 }

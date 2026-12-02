@@ -1,8 +1,7 @@
-// A station removed from Core by mistake comes back on its own (owner ruling
-// 2026-11-22, Remove station): its next heartbeat has Core ask it to register,
-// it registers fresh, and the same ack has it report its claims again. Both
-// sides real: the Core data service, and the Edge engine with its claims
-// publisher.
+// A station removed from Core by mistake comes back on its own: its next
+// heartbeat has Core ask it to register, it registers fresh, and the same ack
+// has it report its claims again. Both sides real: the Core data service, and
+// the Edge engine with its claims publisher.
 //
 //go:build docker
 
@@ -155,8 +154,8 @@ func TestScenario_RemovedStationComesBack(t *testing.T) {
 	}
 }
 
-// After Remove station Core addresses nothing to the removed uid (owner and orc
-// ruling 2026-11-22, the closing task): not a refill its derived loader rows
+// TestScenario_RemovedStationIsAddressedByNothing: after Remove station Core
+// addresses nothing to the removed uid: not a refill its derived loader rows
 // would make, not an order, not a correction. Run on a real Core: a loader
 // whose window the removed station published, a seat only it claimed, and a
 // live station beside it. The count that drives the refill comes through the

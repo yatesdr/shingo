@@ -7,8 +7,8 @@ import (
 	"shingo/protocol"
 )
 
-// Intent is an act's promise to one leg for one station wait (SHAPE §3.5),
-// stored on the order (orders.release_intent). It is written by the commit for
+// Intent is an act's promise to one leg for one station wait, stored on the
+// order (orders.release_intent). It is written by the commit for
 // every leg the act covers, before any envelope; its SentAt is written in the
 // same transaction as the release's outbox row. It is consumed when Core
 // reports the leg staged at a later station wait, or the leg ends; a Core
@@ -24,12 +24,12 @@ type Intent struct {
 	// Resent: the one re-send on a same-wait re-stage (Core's faulted no-op)
 	// has been spent.
 	Resent bool `json:"resent,omitempty"`
-	// Standing: a creation's intent (S7), which follows its leg through each
-	// of the station waits put in front of curtained nodes, instead of being
-	// consumed at the next one.
+	// Standing: a creation's intent (OriginCreation), which follows its leg
+	// through each of the station waits put in front of curtained nodes,
+	// instead of being consumed at the next one.
 	Standing bool `json:"standing,omitempty"`
 	// System: nobody pressed for it (an order the Edge created on its own). A
-	// live curtain at its wait drops it and asks for a RELEASE press (Q8);
+	// live curtain at its wait drops it and asks for a RELEASE press;
 	// an operator's remembered press goes by itself when the curtain clears.
 	System bool `json:"system,omitempty"`
 }
@@ -109,15 +109,15 @@ func (i *Intent) SentFor(stationWait *int) bool {
 	return i != nil && i.Sent() && stationWait != nil && i.StationWait == *stationWait
 }
 
-// ReleasedFromWait is the one read of "this leg was released" at a station
-// wait: Core holds it in transit, or it stands staged at a station wait and
-// this station's release for that wait has gone out. A Core that versions its
+// ReleasedFromWait reports whether a leg was released at a station wait: Core
+// holds it in transit, or it stands staged at a station wait and this
+// station's release for that wait has gone out. A Core that versions its
 // orders keeps a released leg `staged` until its robot moves (the RELEASE tap
 // writes no status), so the sent intent is the station's word in between; an
-// older Core's leg reads in_transit from the tap. PointOf, the board's
-// swap-ready, the changeover START gate (through releasedWaits) and the admin
-// Orders row all read it. raw is orders.release_intent; one that will not
-// decode is no intent.
+// older Core's leg reads in_transit from the tap. The store reads it into
+// Order.ReleaseSent (the board's swap-ready, the admin Orders row); PointOf
+// reads the same fact through Intent.SentFor. raw is orders.release_intent;
+// one that will not decode is no intent.
 func ReleasedFromWait(status protocol.Status, stationWait *int, raw string) bool {
 	if status == protocol.StatusInTransit {
 		return true

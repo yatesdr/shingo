@@ -13,20 +13,13 @@ import (
 	"shingocore/store/orders"
 )
 
-// pointer_wedge_assertion_docker_test.go — the detector for the shape this whole
-// ownership stream exists to kill.
-//
-// Contract-v2 clause (iii): an order in the acquiring set, pointing at a bin,
-// holding neither a reservation on it nor the claim of it. It is the only
-// disagreement between the three ownership books that cannot heal itself —
-// bin_id routes the order to dispatchHeldBin, which never re-acquires; the
-// confirm underneath requires the reservation row that is missing; the owner is
-// alive so no sweep reclaims anything; and reaping is owner-liveness, never age,
-// so nothing ages it out. It parks under claim-failed and retries forever.
-//
-// The assertion has to exist and gate red BEFORE any reservation is ever allowed
-// to overlap, because overlapping reservations are what make this shape ordinary
-// rather than exotic.
+// pointer_wedge_assertion_docker_test.go pins the detector for the pointer
+// wedge: an acquiring order pointing at a bin it holds neither a reservation on
+// nor the claim of. It cannot heal: the pointer routes the order to
+// dispatchHeldBin, which does not re-acquire; the confirm needs the missing
+// row; the owner is alive, so no sweep reclaims it, and reaping is by liveness,
+// not age. It parks under claim-failed and retries for ever, and overlapping
+// reservations would make the shape ordinary.
 
 // recorder captures what an assertion reports without failing the real test.
 type recorder struct {

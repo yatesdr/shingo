@@ -15,34 +15,17 @@ import (
 	"shingocore/store/bins"
 )
 
-// TestBuriedAfterQueue_ScannerMustPlanReshuffle pins the liveness invariant the
-// buried-bin path is missing: an order that becomes buried WHILE QUEUED must
-// still get a reshuffle.
+// TestBuriedAfterQueue_ScannerMustPlanReshuffle: an order that becomes buried
+// while queued still gets a reshuffle. In ordinary plant behaviour: a retrieve
+// is raised while its line is occupied, so it queues on capacity with its
+// source accessible; while it waits, a store drops a bin into the lane mouth
+// ahead of the target; the line frees, and the scanner's pass finds the source
+// buried. The order must end up reshuffling with compound children. At intake
+// the source is not buried, so the test holds whichever order the capacity gate
+// and the source resolution run in.
 //
-// Reshuffle planning lives only in planTransport, which runs once, at intake
-// (PlanningService.Register wires it to the three simple order types and nothing
-// re-invokes it). Replay goes through the fulfillment scanner, and the scanner's
-// OutcomeReshuffle arm does not plan — it re-queues with "source bin buried;
-// awaiting reshuffle" (scanner.go). So any order whose source is accessible at
-// intake but buried by the time its destination frees is stuck forever: no
-// component in the system will ever unbury that lane on its behalf.
-//
-// The sequence below is ordinary plant behaviour, not a contrived race:
-//
-//  1. A retrieve is raised while its delivery line is occupied → capacity-gated,
-//     queued. Its source is accessible at this point, so intake resolves
-//     OutcomeFound and plans nothing.
-//  2. While it waits, a store drops a bin into the lane mouth ahead of the
-//     target. The queued order's source is now buried.
-//  3. The line frees. The scanner replays: the capacity gate passes (scanner.go
-//     checks it BEFORE resolving the source), the source resolves buried — and
-//     the scanner has no way to act on that.
-//
-// The order must end up reshuffling with compound children. Deliberately
-// ordering-independent: at intake the source is NOT buried, so this fails the
-// same way whether the capacity gate runs before or after source resolution —
-// it is not a regression in the branch's reorder, it is the gap the reorder was
-// reaching for.
+// Scar: reshuffle planning once ran only at intake, and the scanner's buried arm
+// re-queued with "awaiting reshuffle", so such an order waited forever.
 func TestBuriedAfterQueue_ScannerMustPlanReshuffle(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

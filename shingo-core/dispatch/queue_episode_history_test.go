@@ -25,20 +25,15 @@ func historyPairs(t *testing.T, db *store.DB, orderID int64) [][2]string {
 	return out
 }
 
-// TestComplexPark_TheWaitLandsOnItsOwnEpisode is the end-to-end form of the
-// total-loss defect, driven through the real dispatch path.
+// TestComplexPark_TheWaitLandsOnItsOwnEpisode: a complex order's park lands on
+// a `queued` history row of its own, the wait it describes, and the birth row
+// is untouched. The source bin is present but taken by another order
+// (sourceable once that order finishes), so the reserve holds: the
+// reserve-holding park.
 //
-// A complex order is born `queued` by INSERT — no transition, so once there was
-// no queued history row — and the stamp named 'queued', so the UPDATE matched
-// nothing, silently, for the order's whole life. Every swap leg's and every
-// changeover leg's wait history was never recorded at all.
-//
-// The source bin here is present but taken by another order — sourceable once
-// that order finishes, so the reserve HOLDS. That is the reserve-holding park.
-// The order rests in `queued` (C1: a waiting order is `queued`; there is no
-// `sourcing` rung), so the cause must land on a `queued` row of its own, the
-// wait it describes, and the birth row must be untouched, which is the
-// mis-attribution half.
+// Scar: a complex order born `queued` by INSERT had no queued history row, and
+// the stamp named 'queued', so its UPDATE matched nothing: no swap or
+// changeover leg's wait history was ever recorded.
 func TestComplexPark_TheWaitLandsOnItsOwnEpisode(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -59,8 +54,8 @@ func TestComplexPark_TheWaitLandsOnItsOwnEpisode(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: lineNode.Name},
 	}
 	order := mkComplexOrder(t, db, "qeh-partial", nodeA.Name, nodeA.Name, lineNode.Name, bp.Code, steps)
-	// Born `queued` by the INSERT, as complex intake wrote it before C1 (now it is
-	// born `pending`): the state of an order already parked, asked again.
+	// Born `queued` by the INSERT (complex intake now births `pending`): the
+	// state of an order already parked, asked again.
 	_, err := db.DB.Exec(`UPDATE orders SET status=$1 WHERE id=$2`, string(StatusQueued), order.ID)
 	testutil.MustNoErr(t, err, "born queued")
 	_, err = db.DB.Exec(`UPDATE order_history SET status=$1 WHERE order_id=$2`, string(StatusQueued), order.ID)
@@ -99,14 +94,9 @@ func TestComplexPark_TheWaitLandsOnItsOwnEpisode(t *testing.T) {
 	}
 }
 
-// TestOrders_ASecondWaitDoesNotRewriteTheFirst is the mis-attribution case on a
-// plain order, at the store layer where the stamp lives.
-//
-// It is the case round 6 found and it is the worse one: an order parked in
-// `sourcing` had its cause written onto its last QUEUED row — a different,
-// earlier wait, minutes old — so the time series carried the new reason at the
-// old moment, on the old rung. (C1: there is no `sourcing` rung; the second wait
-// is a changed cause on the same `queued` rest, which opens its own row.)
+// TestOrders_ASecondWaitDoesNotRewriteTheFirst: a changed cause on the same
+// `queued` rest opens its own row rather than rewriting the last one, so the
+// time series never carries a new reason at an old moment.
 func TestOrders_ASecondWaitDoesNotRewriteTheFirst(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -124,8 +114,8 @@ func TestOrders_ASecondWaitDoesNotRewriteTheFirst(t *testing.T) {
 	testutil.MustNoErr(t, db.SetOrderQueueDetail(o.ID,
 		"Waiting for material: PART-A", protocol.QueueWaitingForMaterial, string(CauseReserveHolding)), "second wait")
 
-	// Since the orc's Stop 3 ruling (2026-09-26) each park is a row of its own
-	// beside the status row, dated when its cause was written.
+	// Each park is a row of its own beside the status row, dated when its cause
+	// was written.
 	want := [][2]string{
 		{string(StatusQueued), ""},
 		{string(StatusQueued), string(protocol.QueueStorageRearranging)},
@@ -143,11 +133,11 @@ func TestOrders_ASecondWaitDoesNotRewriteTheFirst(t *testing.T) {
 	}
 }
 
-// TestPark_ASameCauseWrittenAgainAddsNoRow is Stop 3's other half (the orc's
-// ruling, 2026-09-26): a park writes a history row on a CHANGE of cause, never
-// once per scanner pass. WriteQueueDetail, the one door every park goes
-// through, returns before the store when the order already carries the cause.
-// Two passes under the same cause, then a changed cause: two park rows.
+// TestPark_ASameCauseWrittenAgainAddsNoRow: a park writes a history row on a
+// change of cause, never once per scanner pass. WriteQueueDetail, the one door
+// every park goes through, returns before the store when the order already
+// carries the cause. Two passes under the same cause, then a changed cause:
+// two park rows.
 func TestPark_ASameCauseWrittenAgainAddsNoRow(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

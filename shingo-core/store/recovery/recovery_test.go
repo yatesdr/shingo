@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -18,41 +19,25 @@ func TestCoverage_RepairConfirmedOrderCompletion(t *testing.T) {
 	db := testdb.Open(t)
 	origin := &nodes.Node{Name: "ORIGIN", Enabled: true}
 	dest := &nodes.Node{Name: "DEST", Enabled: true}
-	if err := nodes.Create(db.DB, origin); err != nil {
-		t.Fatalf("create origin: %v", err)
-	}
-	if err := nodes.Create(db.DB, dest); err != nil {
-		t.Fatalf("create dest: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, origin), "create origin")
+	testutil.MustNoErr(t, nodes.Create(db.DB, dest), "create dest")
 	bt := &bins.BinType{Code: "TOTE"}
-	if err := bins.CreateType(db.DB, bt); err != nil {
-		t.Fatalf("create bin type: %v", err)
-	}
+	testutil.MustNoErr(t, bins.CreateType(db.DB, bt), "create bin type")
 	bin := &bins.Bin{BinTypeID: bt.ID, Label: "BIN-1", NodeID: &origin.ID, Status: "available"}
-	if err := bins.Create(db.DB, bin); err != nil {
-		t.Fatalf("create bin: %v", err)
-	}
+	testutil.MustNoErr(t, bins.Create(db.DB, bin), "create bin")
 	order := &orders.Order{EdgeUUID: "repair-order-1", StationUID: "edge.1", OrderType: "retrieve", Status: "in_transit", SourceNode: origin.Name, DeliveryNode: dest.Name}
 	order.HoldFromBirth(bin.ID)
-	if err := orders.Create(db.DB, order); err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, order), "create order")
 	testdb.ClaimBinForTest(t, db, bin.ID, order.ID)
 	testdb.SeedOrderStatus(t, db, order.ID, "confirmed", "simulated")
-	if err := recovery.RepairConfirmedOrderCompletion(db.DB, order.ID, []recovery.RepairPlace{{BinID: bin.ID, ToNodeID: dest.ID, Staged: true}}, nil); err != nil {
-		t.Fatalf("repair: %v", err)
-	}
+	testutil.MustNoErr(t, recovery.RepairConfirmedOrderCompletion(db.DB, order.ID, []recovery.RepairPlace{{BinID: bin.ID, ToNodeID: dest.ID, Staged: true}}, nil), "repair")
 	gotOrder, err := orders.Get(db.DB, order.ID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if gotOrder.CompletedAt == nil {
 		t.Fatalf("expected completed_at to be set")
 	}
 	gotBin, err := bins.Get(db.DB, bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 	if gotBin.NodeID == nil || *gotBin.NodeID != dest.ID {
 		t.Fatalf("expected bin at node %d, got %+v", dest.ID, gotBin.NodeID)
 	}
@@ -64,25 +49,19 @@ func TestCoverage_RepairConfirmedOrderCompletion(t *testing.T) {
 	}
 }
 
-// TestRepair_ScopesItsUnclaimAndCouplesTheReservation covers the two things the
-// repair path was missing: the owner-scoped unclaim that 445f79eb added to
-// applyArrival and never carried here, and the reservation release that this
-// path never had at all.
+// TestRepair_ScopesItsUnclaimAndCouplesTheReservation pins the repair's
+// placement: on its own claim it clears the claim and releases the
+// reservation with it; on a foreign claim it places the bin and spares both.
+// A repair runs when the arrival already failed and the bin sat long enough
+// for an operator to press the button, so a foreign claim is the expected
+// shape here, not a corner.
+// MUTATION: drop the claimed_by predicate and the foreign arm fires on the
+// claim; drop the RowsAffected guard around ReleaseByBin and it fires on the
+// reservation.
 //
-// WHY THE REPAIR PATH IS THE WORSE PLACE FOR IT. A repair runs precisely when
-// the ordinary arrival already failed — the bin has been sitting at a
-// destination long enough for an operator to open the recovery page and press
-// the button. That is ample time for another order to have claimed it, so the
-// foreign-claim case is not a corner here; it is the expected shape.
-//
-// TWO ARMS. The own-claim arm is the coupling assertion (claim cleared ⇒
-// reservation released); the foreign arm is the scoping one (claim spared ⇒
-// reservation spared, because a reservation whose claim we just correctly left
-// standing must not be stripped — the same defect one layer down).
-//
-// MUTATION (verified): drop the claimed_by predicate and the foreign arm fires
-// on the claim; drop the RowsAffected guard around ReleaseByBin and it fires on
-// the reservation instead.
+// Scar: the repair spelled its placement itself. It unclaimed without the
+// owner scope the arrival writer already had, and released no reservation,
+// so a repaired bin stayed reserved until its owning order terminalized.
 func TestRepair_ScopesItsUnclaimAndCouplesTheReservation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -99,9 +78,7 @@ func TestRepair_ScopesItsUnclaimAndCouplesTheReservation(t *testing.T) {
 	destForeign := mkNode("SCOPE-DEST-FOREIGN")
 
 	bt := &bins.BinType{Code: "SCOPE-TOTE"}
-	if err := bins.CreateType(db.DB, bt); err != nil {
-		t.Fatalf("create bin type: %v", err)
-	}
+	testutil.MustNoErr(t, bins.CreateType(db.DB, bt), "create bin type")
 	mkBin := func(label string) *bins.Bin {
 		b := &bins.Bin{BinTypeID: bt.ID, Label: label, NodeID: &origin.ID, Status: "available"}
 		if err := bins.Create(db.DB, b); err != nil {
@@ -136,13 +113,9 @@ func TestRepair_ScopesItsUnclaimAndCouplesTheReservation(t *testing.T) {
 	if countRes(ownBin.ID) == 0 {
 		t.Fatalf("fixture: expected a reservation on the own-claim bin before repair")
 	}
-	if err := recovery.RepairConfirmedOrderCompletion(db.DB, owner.ID, []recovery.RepairPlace{{BinID: ownBin.ID, ToNodeID: destOwn.ID, Staged: false}}, nil); err != nil {
-		t.Fatalf("repair (own claim): %v", err)
-	}
+	testutil.MustNoErr(t, recovery.RepairConfirmedOrderCompletion(db.DB, owner.ID, []recovery.RepairPlace{{BinID: ownBin.ID, ToNodeID: destOwn.ID, Staged: false}}, nil), "repair (own claim)")
 	gotOwn, err := bins.Get(db.DB, ownBin.ID)
-	if err != nil {
-		t.Fatalf("get own bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get own bin")
 	if gotOwn.ClaimedBy != nil {
 		t.Errorf("own-claim bin still claimed by %d — a repair is a handoff and gives up its own claim",
 			*gotOwn.ClaimedBy)
@@ -161,13 +134,9 @@ func TestRepair_ScopesItsUnclaimAndCouplesTheReservation(t *testing.T) {
 	holder := mkOrder("scope-repair-holder", "in_transit", nil, destForeign.Name)
 	testdb.ClaimBinForTest(t, db, foreignBin.ID, holder.ID)
 
-	if err := recovery.RepairConfirmedOrderCompletion(db.DB, repairer.ID, []recovery.RepairPlace{{BinID: foreignBin.ID, ToNodeID: destForeign.ID, Staged: false}}, nil); err != nil {
-		t.Fatalf("repair (foreign claim): %v", err)
-	}
+	testutil.MustNoErr(t, recovery.RepairConfirmedOrderCompletion(db.DB, repairer.ID, []recovery.RepairPlace{{BinID: foreignBin.ID, ToNodeID: destForeign.ID, Staged: false}}, nil), "repair (foreign claim)")
 	gotForeign, err := bins.Get(db.DB, foreignBin.ID)
-	if err != nil {
-		t.Fatalf("get foreign bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get foreign bin")
 	// The placement is never refused — attribution and ownership do not block
 	// the physical record catching up.
 	if gotForeign.NodeID == nil || *gotForeign.NodeID != destForeign.ID {
@@ -192,24 +161,16 @@ func TestCoverage_ReleaseTerminalBinClaimRejectsActiveOrder(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	node := &nodes.Node{Name: "NODE-A", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 	bt := &bins.BinType{Code: "TOTE-A"}
-	if err := bins.CreateType(db.DB, bt); err != nil {
-		t.Fatalf("create bin type: %v", err)
-	}
+	testutil.MustNoErr(t, bins.CreateType(db.DB, bt), "create bin type")
 	bin := &bins.Bin{BinTypeID: bt.ID, Label: "BIN-A", NodeID: &node.ID, Status: "available"}
-	if err := bins.Create(db.DB, bin); err != nil {
-		t.Fatalf("create bin: %v", err)
-	}
+	testutil.MustNoErr(t, bins.Create(db.DB, bin), "create bin")
 	// The active claim holder is one the fleet has: born pending (the INSERT
 	// binds no vendor id), then `dispatched` naming its job in one write.
 	order := &orders.Order{EdgeUUID: "active-order", StationUID: "edge.1", OrderType: "retrieve", Status: "pending", SourceNode: node.Name}
 	order.HoldFromBirth(bin.ID)
-	if err := orders.Create(db.DB, order); err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, order), "create order")
 	testdb.SeedDispatched(t, db, order.ID, "sg-active-order")
 	testdb.ClaimBinForTest(t, db, bin.ID, order.ID)
 	if _, err := recovery.ReleaseTerminalBinClaim(db.DB, bin.ID); err == nil {
@@ -221,35 +182,23 @@ func TestCoverage_ReleaseTerminalBinClaimAllowsCancelledOrder(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	node := &nodes.Node{Name: "NODE-B", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 	bt := &bins.BinType{Code: "TOTE-B"}
-	if err := bins.CreateType(db.DB, bt); err != nil {
-		t.Fatalf("create bin type: %v", err)
-	}
+	testutil.MustNoErr(t, bins.CreateType(db.DB, bt), "create bin type")
 	bin := &bins.Bin{BinTypeID: bt.ID, Label: "BIN-B", NodeID: &node.ID, Status: "available"}
-	if err := bins.Create(db.DB, bin); err != nil {
-		t.Fatalf("create bin: %v", err)
-	}
+	testutil.MustNoErr(t, bins.Create(db.DB, bin), "create bin")
 	order := &orders.Order{EdgeUUID: "cancelled-order", StationUID: "edge.1", OrderType: "retrieve", Status: "in_transit", SourceNode: node.Name}
 	order.HoldFromBirth(bin.ID)
-	if err := orders.Create(db.DB, order); err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, order), "create order")
 	testdb.ClaimBinForTest(t, db, bin.ID, order.ID)
 	testdb.SeedOrderStatus(t, db, order.ID, "cancelled", "simulated")
 	gotOrderID, err := recovery.ReleaseTerminalBinClaim(db.DB, bin.ID)
-	if err != nil {
-		t.Fatalf("release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "release")
 	if gotOrderID != order.ID {
 		t.Fatalf("expected order id %d, got %d", order.ID, gotOrderID)
 	}
 	gotBin, err := bins.Get(db.DB, bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 	if gotBin.ClaimedBy != nil {
 		t.Fatalf("expected claim to be cleared")
 	}
@@ -258,13 +207,9 @@ func TestCoverage_ReleaseTerminalBinClaimAllowsCancelledOrder(t *testing.T) {
 func TestCoverage_RecordRecoveryAction_AndList(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	if err := recovery.RecordAction(db.DB, "unstuck_order", "order", 42, "manual unblock", "alice"); err != nil {
-		t.Fatalf("RecordAction: %v", err)
-	}
+	testutil.MustNoErr(t, recovery.RecordAction(db.DB, "unstuck_order", "order", 42, "manual unblock", "alice"), "RecordAction")
 	got, err := recovery.ListActions(db.DB, 10)
-	if err != nil {
-		t.Fatalf("ListActions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActions")
 	if len(got) != 1 {
 		t.Fatalf("len = %d, want 1", len(got))
 	}
@@ -296,9 +241,7 @@ func TestCoverage_ListRecoveryActions_OrderAndLimit(t *testing.T) {
 	recovery.RecordAction(db.DB, "a3", "order", 3, "third", "sys")
 	recovery.RecordAction(db.DB, "a4", "order", 4, "fourth", "sys")
 	all, err := recovery.ListActions(db.DB, 10)
-	if err != nil {
-		t.Fatalf("ListActions(10): %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActions(10)")
 	if len(all) != 4 {
 		t.Fatalf("all len = %d, want 4", len(all))
 	}
@@ -309,9 +252,7 @@ func TestCoverage_ListRecoveryActions_OrderAndLimit(t *testing.T) {
 		t.Errorf("oldest.Action = %q, want a1", all[3].Action)
 	}
 	limited, err := recovery.ListActions(db.DB, 2)
-	if err != nil {
-		t.Fatalf("ListActions(2): %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActions(2)")
 	if len(limited) != 2 {
 		t.Fatalf("limited len = %d, want 2", len(limited))
 	}

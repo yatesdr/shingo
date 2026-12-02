@@ -37,21 +37,14 @@ func testEnvelope() *protocol.Envelope {
 	return testdb.Envelope()
 }
 
-// newTestEngine constructs a real Engine wired to the test database and a
-// fleet backend (simulator, or a test wrapper that embeds it). No Kafka, no
-// HTTP server. Background goroutines tick harmlessly against the fleet.
-// The engine is stopped automatically via t.Cleanup.
-//
-// The fleet parameter takes fleet.Backend (not *simulator.SimulatorBackend)
-// so test wrappers like fakeOccupancyBackend can be injected at construction
-// — replacing the field after eng.Start() would race the connection-health
-// goroutine that reads e.fleet.
-//
-// It returns once Start's boot scan has finished. That scan runs on its own
-// goroutine and asks every acquiring order it lists, so under load it could
-// otherwise ask an order the test created after Start, on its own schedule:
-// TestAcquireOne_TriesOneOrderAndNotTheWaitingSet read its waiting order as
-// re-asked by a pass it never ran.
+// newTestEngine constructs a real, started Engine wired to the test database
+// and a fleet backend (simulator, or a wrapper that embeds it), with no Kafka
+// and no HTTP server, stopped by t.Cleanup. The fleet is a fleet.Backend so a
+// wrapper like fakeOccupancyBackend is injected at construction: replacing the
+// field after Start would race the connection-health goroutine. It returns once
+// Start's boot scan has finished, since that scan asks every acquiring order it
+// lists and could otherwise ask one the test made after Start
+// (TestAcquireOne_TriesOneOrderAndNotTheWaitingSet saw its order re-asked so).
 func newTestEngine(t *testing.T, db *store.DB, flt fleet.Backend) *Engine {
 	t.Helper()
 	runEngineBootHooks(t, db)
@@ -69,7 +62,7 @@ func newTestEngine(t *testing.T, db *store.DB, flt fleet.Backend) *Engine {
 // engineBootHooks lets a test adjust the database of every engine its
 // subtests start through newTestEngine, before Start reads it, without
 // touching the helpers those subtests call: the carrier keys' keyed pin runs
-// brief A's pin cases with every family keyed this way
+// the block-record cases with every family keyed this way
 // (TestCarrierKeysPin_EveryPinShapeKeyed). Keyed by a test-name prefix, so a
 // parallel test never meets another's hook; the hook decides which of the
 // subtests under the prefix it acts on.
@@ -91,8 +84,8 @@ func runEngineBootHooks(t *testing.T, db *store.DB) {
 // and methods directly (e.g. eng.db, eng.recordBlockLeg) rather than any
 // started-engine behavior; a started engine's background loops tick against
 // the test database for the test's whole life, which such tests never observe.
-// (Measured 2026-08-18: Start() itself costs ~13ms on a test fixture — boot
-// CPU is not the reason to skip it; goroutine noise is.)
+// Start itself costs about 13 ms on a test fixture: goroutine noise, not boot
+// CPU, is the reason to skip it.
 func newUnstartedEngine(t *testing.T, db *store.DB, flt fleet.Backend) *Engine {
 	return newUnstartedEngineWith(t, db, flt, nil)
 }

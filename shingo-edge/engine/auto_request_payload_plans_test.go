@@ -22,20 +22,14 @@ import (
 var updateAutoRequestPlans = flag.Bool("update-auto-request-plans", false,
 	"rewrite testdata/auto-request-payload-plans.golden.txt")
 
-// AUTO REQUEST PART MOVES NOTHING BUT THE FINGERPRINT. Nothing has read
-// auto_request_payload since decffaa0 (2026-04-10). For every configurable
-// swap mode and both roles, a process whose running style and target style
-// both hold a value previews, plans and builds its steady state byte for byte
-// as the same process with the field blank: the target's preview (actions,
-// order count, findings, the steady steps), the running style's preview, and
-// the desktop's changeover plan.
-//
-// The golden holds the blank process's answers. It was written before the
-// column went (89e319b4, when the set process's fingerprint differed and
-// nothing else did), and the removal must leave it as it is. Since Edge v55
-// the column is gone, and since the chain retired at v59 no database this
-// build accepts holds it, so the set process has no input: the golden, the
-// blank one's answers, is what holds.
+// TestAutoRequestPayload_OnlyTheFingerprintMoves: auto request part moves
+// nothing but the fingerprint. For every configurable swap mode and both
+// roles, a process whose running and target styles both hold a value previews,
+// plans and builds its steady state byte for byte as the same process with the
+// field blank: the target's preview (actions, order count, findings, the
+// steady steps), the running style's preview, and the desktop's changeover
+// plan. The column is gone (Edge v55) and no database this build accepts holds
+// it, so the golden, the blank process's answers, is what holds.
 func TestAutoRequestPayload_OnlyTheFingerprintMoves(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder

@@ -54,7 +54,7 @@ func newVPCell(t *testing.T, prefix string, role protocol.ClaimRole) vpCell {
 	prResident(t, db, c.press, sd.BinType.ID, c.part, prefix+"-ON-PRESS")
 	c.inCarrier = c.carrierAt(c.in, prefix+"-AT-IN")
 	c.carrierAt(c.refill, prefix+"-AT-REFILL")
-	c.claim(t, "", nil)
+	c.claim(t, nil)
 	c.origin = testdb.OpenEpisode(t, db, protocol.EpisodeKindCell,
 		protocol.CellEpisodeKey("VP-PROC", c.part, role))
 	return c
@@ -92,12 +92,12 @@ func (c vpCell) reread(b *bins.Bin) *bins.Bin {
 }
 
 // claim mirrors the press's claim; extra rows ride the same report.
-func (c vpCell) claim(t *testing.T, secondPaired string, extra []plantclaims.ClaimRow) {
+func (c vpCell) claim(t *testing.T, extra []plantclaims.ClaimRow) {
 	t.Helper()
 	rows := append([]plantclaims.ClaimRow{{
 		ProcessID: "VP-PROC", StyleID: "VP-STYLE", CoreNodeName: c.press.Name, Role: c.role,
 		SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: c.part, InboundSource: c.in.Name,
-		OutboundDestination: c.out.Name, PairedCoreNode: c.deck.Name, SecondPairedCoreNode: secondPaired,
+		OutboundDestination: c.out.Name, PairedCoreNode: c.deck.Name,
 	}}, extra...)
 	_, err := c.db.ReplacePlantClaimsFromStation("VP-PROC", "line-1",
 		[]plantclaims.StyleRow{{ProcessID: "VP-PROC", StyleID: "VP-STYLE", IsActive: true}}, rows, nil, 0)
@@ -282,7 +282,8 @@ func TestVacantPickup_ALegThatOnlyLiftsThereIsNotComing(t *testing.T) {
 // taking it to the outbound, issued through the wire door, which holds it from
 // the issue, so the index leg's find passes over it and the pair holds on
 // waiting_for_outside. The move lifts and a carrier is coming: still
-// waiting_for_outside. It lands: the pair takes it.
+// waiting_for_outside. It lands: the pair takes it. The first two passes on
+// that one wait say the pair's line once (WaitLines).
 func TestVacantPickup_ANamedMoveOffTheOutsideHoldsThePair(t *testing.T) {
 	t.Parallel()
 	c := newVPCell(t, "VP4", protocol.ClaimRoleProduce)
@@ -296,6 +297,7 @@ func TestVacantPickup_ANamedMoveOffTheOutsideHoldsThePair(t *testing.T) {
 	}
 
 	r1, r2 := c.submitPair("VP4", false, "VP4-r2", "VP4-r1")
+	said := prCaptureDebug(t, c.d)
 	c.scan(r1, r2)
 	c.requireHolds(protocol.QueueWaitingForOutside, r1, r2)
 	if b := c.reread(outside); b.ClaimedBy != nil {
@@ -309,6 +311,9 @@ func TestVacantPickup_ANamedMoveOffTheOutsideHoldsThePair(t *testing.T) {
 	testdb.SeedDispatched(t, c.db, move.ID, "sg-send-back-move") // the move is sent: the fleet has its job
 	c.scan(r1, r2)
 	c.requireHolds(protocol.QueueWaitingForOutside, r1, r2)
+	if n := said("holds for outside material"); n != 1 {
+		t.Errorf("the pair's outside-material line was said %d times over two passes on one wait, want once", n)
+	}
 
 	// The move lifts it; the pull bringing tops & bottoms is coming.
 	_, err = c.db.Exec(`UPDATE bins SET node_id = $1, claimed_by = NULL WHERE id = $2`, c.out.ID, outside.ID)
@@ -364,9 +369,7 @@ func TestVacantPickup_SendBackTakesThePairsHoldOutLoud(t *testing.T) {
 // refuses (it holds the part) holds the pair on waiting_for_material while
 // nothing is taking it (an unknown seat's residual), then on
 // waiting_for_outside once its clear is live, before the clear is sent.
-//
-// MUTATION: drop missPickup's miss-with-bins arm and every row but the first
-// filter one reads waiting_for_material.
+// MUTATION: drop missPickup's miss-with-bins arm: every row but the first filter one reads waiting_for_material.
 func TestVacantPickup_ACarrierBeingTakenOffHoldsForOutside(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
@@ -404,19 +407,16 @@ func TestVacantPickup_ACarrierBeingTakenOffHoldsForOutside(t *testing.T) {
 	})
 }
 
-// TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier: the claim's
-// inbound source is a group of two empties, the on-deck is vacant with nothing
-// coming, and the pair's refill of the on-deck draws from that group too
-// (flipped, the index leg's own later pickup; unflipped, the other leg's),
-// already resolved to the slot the fallback's finder ranks first. The
-// fallback leaves that carrier to the refill and takes the other, and the pair
-// goes. Before, it took the refill's carrier and the pair held its partial set
-// for good (the press tranche's sim, 2026-10-23, run 2, PRESS-1).
+// TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier: the claim's inbound
+// source is a group of two empties, the on-deck is vacant with nothing coming, and
+// the pair's refill of the on-deck draws from that group too (flipped, the index
+// leg's own later pickup; unflipped, the other leg's), already resolved to the
+// slot the fallback's finder ranks first. The fallback leaves that carrier to the
+// refill and takes the other, and the pair goes; taking the refill's carrier
+// holds the pair's partial set for good.
 //
 // MUTATION: answer reserveComplexPlan's misses in step order, inline with the
-// finds, and flipped holds (its fallback runs before its own refill reserves).
-// Unflipped goes either way: the outside leg leads the pair's pass and reserves
-// its refill first.
+// finds: flipped holds (its fallback runs before its own refill reserves).
 func TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier(t *testing.T) {
 	t.Parallel()
 	for _, flipped := range []bool{false, true} {
@@ -443,7 +443,7 @@ func TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier(t *testing.T) {
 				}
 			}
 			c.in = grp
-			c.claim(t, "", nil)
+			c.claim(t, nil)
 
 			// The refill arrives resolved, as the plant's did (run 2's order 390:
 			// the group's slot its finder ranks first), before the fallback runs.
@@ -484,17 +484,13 @@ func TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier(t *testing.T) {
 }
 
 // TestVacantPickup_PickupsTheFallbackLeavesAlone: each of these holds at the
-// vacant position (waiting_for_material), never fetched from the inbound
-// source: a changeover's index leg and a leg whose episode Core cannot say (no
-// origin, or one Core does not hold), both roles; a pickup that names its bin;
-// and a sequential cell's partner position.
-//
-// A CHANGEOVER'S LEG IS TOLD BY ITS EPISODE'S KIND (demand_origins.kind), read
-// in the statement that finds the position's source (FedInboundSource). Its
-// class cannot tell it: a steady REQUEST swap is attached too. And a leg whose
-// episode read failed is born with no origin, so no origin is the unsure case.
-// Its on-deck pickup is the steady leg's (Empty on a produce press, naming no
-// part on a consume one): the step says what it lifts, and nothing else.
+// vacant position (waiting_for_material), never fetched from the inbound source:
+// a changeover's index leg and a leg whose episode Core cannot say (no origin, or
+// one Core does not hold), both roles; a pickup that names its bin; and a
+// sequential cell's partner position. A changeover's leg is told by its episode's
+// kind (demand_origins.kind), read in FedInboundSource's statement, not its class
+// (a steady REQUEST swap is attached too); a failed episode read is born with no
+// origin, so no origin is the unsure case.
 func TestVacantPickup_PickupsTheFallbackLeavesAlone(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
@@ -542,31 +538,13 @@ func TestVacantPickup_PickupsTheFallbackLeavesAlone(t *testing.T) {
 		t.Parallel()
 		c := newVPCell(t, "VP7", protocol.ClaimRoleProduce)
 		// The on-deck is a core node of the same style: a sequential pair.
-		c.claim(t, "", []plantclaims.ClaimRow{{ProcessID: "VP-PROC", StyleID: "VP-STYLE", CoreNodeName: c.deck.Name,
+		c.claim(t, []plantclaims.ClaimRow{{ProcessID: "VP-PROC", StyleID: "VP-STYLE", CoreNodeName: c.deck.Name,
 			Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeSequential, PayloadCode: c.part,
 			InboundSource: c.in.Name, OutboundDestination: c.out.Name, PairedCoreNode: c.press.Name, Seq: 1}})
 		prSubmitLeg(c.d, "seq-leg", "", c.part, c.press.Name, prWait(c.deck.Name), c.pickDeck(), prDrop(c.press.Name))
 		c.scan("seq-leg")
 		c.requireHolds(protocol.QueueWaitingForMaterial, "seq-leg")
 	})
-}
-
-// TestVacantPickup_TheSecondPairedPositionToo: on a three-position press the
-// back position is a dependent position as well.
-func TestVacantPickup_TheSecondPairedPositionToo(t *testing.T) {
-	t.Parallel()
-	c := newVPCell(t, "VP8", protocol.ClaimRoleProduce)
-	back := prNode(t, c.db, "VP8-BACK")
-	c.claim(t, back.Name, nil)
-	c.submitLeg("back-leg", "", c.origin, prWait(back.Name),
-		protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: back.Name, Empty: true}, prDrop(c.deck.Name))
-	c.scan("back-leg")
-	o := prReloadUUID(t, c.db, "back-leg")
-	var steps []protocol.ComplexOrderStep
-	testutil.MustNoErr(t, json.Unmarshal([]byte(o.StepsJSON), &steps), "steps")
-	if o.VendorOrderID == "" || steps[1].Node != c.in.Name {
-		t.Errorf("the back position's pickup: %s vendor %q at %s, want sent from %s", o.Status, o.VendorOrderID, steps[1].Node, c.in.Name)
-	}
 }
 
 // TestVacantPickup_AChangeoversLegWaitsForACarrierComing: the fetch is a steady

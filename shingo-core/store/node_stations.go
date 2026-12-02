@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: node_stations CRUD + effective resolution live in
+// Delegate file: node_stations CRUD + effective resolution live in
 // store/nodes/.
 
 import (
@@ -9,10 +9,6 @@ import (
 
 func (db *DB) AssignNodeToStation(nodeID int64, stationID string) error {
 	return nodes.AssignStation(db.DB, nodeID, stationID)
-}
-
-func (db *DB) UnassignNodeFromStation(nodeID int64, stationID string) error {
-	return nodes.UnassignStation(db.DB, nodeID, stationID)
 }
 
 func (db *DB) ListStationsForNode(nodeID int64) ([]string, error) {

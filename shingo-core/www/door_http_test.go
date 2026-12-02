@@ -61,91 +61,49 @@ func (h *Handlers) apiBinLoad(w http.ResponseWriter, r *http.Request) {
 	serveDoor(w, r, errText, h.doors().binLoad)
 }
 
-// apiBinCount records a count an operator made at the LINE, against the bin at
-// a node. POST /api/telemetry/bin-count
-//
-// This is the missing half of a channel that ran one way. A count only ever
-// travels with a DECLARATION — somebody or some lifecycle event deciding a
-// number — and Core had two doors for declaring one downward (clear/load, and
-// the cycle count on the bins page) while the Edge had none for declaring one
-// upward except as a rider on an order release. An operator at the line who
-// noticed a carrier's count was wrong outside a release had nowhere to say so,
-// and the number that IS authoritative — the one at the line, next to the
-// carrier — could not reach Core's ledger.
-//
-// It is the same act as the cycle count on the bins page and it goes through
-// the same service, so it lands the same audit rows, clears the same
-// go-count-this flag, and enqueues the same UOPAdjustments to the stations the
-// landing's rule addresses, inside the count's transaction. (Until the
-// record-count fence it broadcast nothing, and this comment said it did.) The
-// only difference is who is standing where when they say it.
-//
-// On the ask the reply carries the asking station's fence (as_of_net,
-// as_of_seq, as_of_station) along with the count and epoch, so that station
-// rebases on the same point in its stream as the announcement to it will,
-// whichever of the two it applies second. Writing the reply's number over its
-// count would lose the ticks it consumed while the request was out. This
-// adapter has no asking station (the HTTP request names none), so its reply
-// carries no fence; the ask's is TestLineCount_BroadcastsFencedAndRepliesWithTheFence.
-//
-// Not an epoch bump; see store/bins.RecordCount for why.
-//
-// The adapter over Doors.binCount, which the bin.count ask answers through too.
+// apiBinCount records a count an operator made at the line, against the bin at
+// a node: POST /api/telemetry/bin-count, the adapter over Doors.binCount (the
+// bin.count ask answers through it too). It is the bins page's cycle count, said
+// at the line: the same service, audit rows, go-count-this flag clear and
+// UOPAdjustments to the stations the landing's rule addresses, inside the
+// count's transaction; not an epoch bump (store/bins.RecordCount). The ask's
+// reply carries the asking station's fence (as_of_net, as_of_seq,
+// as_of_station) so it rebases where the announcement will; this adapter names
+// no station, so its reply carries none.
+// PIN: TestLineCount_BroadcastsFencedAndRepliesWithTheFence
 func (h *Handlers) apiBinCount(w http.ResponseWriter, r *http.Request) {
 	serveDoor(w, r, errText, func(req protocol.BinCountRequest) asks.Result {
 		return h.doors().binCount("", req)
 	})
 }
 
-// apiBinClear clears the manifest on the bin at a node, resetting it to empty.
-// POST /api/telemetry/bin-clear
+// apiBinClear clears the manifest on the bin at a node: POST
+// /api/telemetry/bin-clear, the adapter over Doors.binClear (the bin.clear ask
+// answers through it too). An optional bin_type_code re-types the carrier in
+// the clear's transaction (an unknown code is 400; it is not checked against
+// the node's types); absent leaves bin_type_id alone. An optional layers is the
+// declared height: the tote count is written as layers × the type's totes per
+// layer, with a ledger row; a negative height is 400 before any write. Two carts
+// ignore the code and are stamped in the transaction (bins.ResolveBareStampTx):
+//   - at a stage 1 window, the cart takes its type's bare marker; a stage 1
+//     with nowhere to send the cart is refused 409 before the clear.
+//   - a bare cart anywhere else takes its carrier back, even from an older
+//     Edge that still posts PUSH AS <type>.
 //
-// Optional bin_type_code: when present the carrier's bin_type_id is updated
-// atomically with the manifest clear (dunnage floating — operator declared
-// which dunnage type they just loaded). An unknown code returns 400; the code
-// is not checked against the types the node admits. Absent → bin_type_id is
-// unchanged (existing behaviour).
-//
-// Optional layers: the height the person declared, in layers of totes. The
-// cart's count of totes is written as layers × its own type's totes per layer
-// after the clear and any stamp, in the clear's transaction, with a ledger
-// row; a type that says no totes per layer gets no write. A negative height is
-// refused with 400 before anything is written. Absent → nothing is declared
-// and the clear is the statements it always was.
-//
-// TWO CARTS IGNORE THE CODE, and are stamped inside the clear's transaction
-// instead (bins.ResolveBareStampTx):
-//   - at a window of a stage 1 (a loader naming a second stage) the cart takes
-//     its own type's bare marker. A stage 1 never re-types a cart to a real
-//     type, and several cart types run through one stage 1 with nothing
-//     configured. A stage 1 with nowhere to send the cart is refused with 409
-//     BEFORE the clear: after it, the Edge's empty-out has no destination and a
-//     bare cart would sit on the window.
-//   - a bare cart anywhere else (stage 2's SEND ON) takes its carrier back. An
-//     older Edge still posts PUSH AS <type> here; the cart gets its own type
-//     regardless, because a bare cart is a known cart.
-//
-// cleared_bin_type_code in the answer is the cart's type as an operator knows
-// it — the carrier, never a marker.
-//
-// The adapter over Doors.binClear, which the bin.clear ask answers through too.
+// cleared_bin_type_code is the cart's type as an operator knows it, never a marker.
 func (h *Handlers) apiBinClear(w http.ResponseWriter, r *http.Request) {
 	serveDoor(w, r, errText, h.doors().binClear)
 }
 
-// apiClearHome clears a dedicated loader's home: Core declares the carrier on
-// it empty and brings a buffer partial of the home's part to it, choosing how
-// (engine.ClearLoaderHome).
-// POST /api/telemetry/clear-home
-//
-// 200 carries the arm, the clear's parent uuid, and the carrier's id and new
-// delta epoch — the arm "none", with the sentence in detail, when the zero is
-// recorded and no job could take the carrier. The only 409 is a second clear
-// of a home whose clear is live; a request naming no clearable home is 400.
-//
-// The adapter over Doors.clearHome, for the station the body names; the
-// clear_home ask answers through the same body for its envelope's station,
-// and its request carries none.
+// apiClearHome clears a dedicated loader's home: Core declares its carrier
+// empty and brings a buffer partial of the home's part to it, choosing how
+// (engine.ClearLoaderHome). POST /api/telemetry/clear-home, the adapter over
+// Doors.clearHome for the station the body names (the clear_home ask answers
+// through it for its envelope's station). 200 carries the arm, the clear's
+// parent uuid and the carrier's id and new delta epoch (arm "none", with the
+// sentence in detail, when the zero is recorded and no job could take the
+// carrier). The only 409 is a second clear of a home whose clear is live; a
+// request naming no clearable home is 400.
 func (h *Handlers) apiClearHome(w http.ResponseWriter, r *http.Request) {
 	type stationed struct {
 		protocol.ClearHomeRequest

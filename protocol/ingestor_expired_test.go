@@ -7,14 +7,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // captureLog redirects the standard logger for one test.
 //
-// Restores the PREVIOUS writer, never nil: log.SetOutput(nil) leaves the global
-// logger writing to a nil io.Writer and the next log call in the process
-// segfaults. That is not hypothetical here — it is how the plant.claims docker
-// crash was caused.
+// It restores the previous writer, not nil: log.SetOutput(nil) leaves the
+// global logger writing to a nil io.Writer, and the next log call in the
+// process segfaults, which is how the plant.claims docker crash was caused.
 func captureLog(t *testing.T, w io.Writer) func() {
 	t.Helper()
 	prev := log.Writer()
@@ -27,23 +28,14 @@ func captureLog(t *testing.T, w io.Writer) func() {
 	}
 }
 
-// ingestor_expired_test.go — the expiry drop is counted and names its subject.
-//
-// This was the larger of the two silent loss channels and nothing observed it:
-// one log line carrying an envelope UUID and `type=data`, no counter anywhere.
-// Springfield discarded 797 envelopes on 2026-08-20 and 544 on 2026-08-21 with
-// no signal, while the sending edge recorded every one as published.
-
+// expiredRawEnvelope is a data envelope on subject whose ExpiresAt lapsed age
+// ago.
 func expiredRawEnvelope(t *testing.T, subject string, age time.Duration) []byte {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{"bin_id": 27, "delta": -3})
-	if err != nil {
-		t.Fatalf("marshal body: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal body")
 	payload, err := json.Marshal(&Data{Subject: subject, Body: body})
-	if err != nil {
-		t.Fatalf("marshal payload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal payload")
 	now := time.Now().UTC()
 	env := Envelope{
 		Version:   Version,
@@ -56,12 +48,17 @@ func expiredRawEnvelope(t *testing.T, subject string, age time.Duration) []byte 
 		Payload:   payload,
 	}
 	raw, err := json.Marshal(&env)
-	if err != nil {
-		t.Fatalf("marshal envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal envelope")
 	return raw
 }
 
+// TestIngestor_ExpiredDropIsCounted pins that an expired envelope never reaches
+// Dispatch and adds one to ExpiredDrops, the number /status shows.
+//
+// Scar: the expiry drop was the larger of the two silent loss channels, one
+// log line with an envelope UUID and type=data and no counter. Springfield
+// discarded hundreds of envelopes a day this way with no signal while the
+// sending Edge recorded each as published.
 func TestIngestor_ExpiredDropIsCounted(t *testing.T) {
 	before := ExpiredDrops()
 
@@ -104,9 +101,9 @@ func TestSubjectOf(t *testing.T) {
 	}
 }
 
-// TestIngestor_ExpiredDropLogsSubject is the regression guard for the log line
-// itself: it used to carry only the UUID and type, which is why the Springfield
-// investigation could count the drops but never say what was lost.
+// TestIngestor_ExpiredDropLogsSubject pins that the drop's log line names the
+// subject and how late the message was: with the UUID and type alone, the
+// drops can be counted but not what was lost.
 func TestIngestor_ExpiredDropLogsSubject(t *testing.T) {
 	var buf strings.Builder
 	defer captureLog(t, &buf)()

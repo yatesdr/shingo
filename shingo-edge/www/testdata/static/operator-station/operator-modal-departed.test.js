@@ -1,22 +1,15 @@
-// Unit tests for cellCardAction (operator-modal.js) — which ONE button a swap
-// cell's card offers, and specifically what a DEPARTED leg does to that choice.
+// operator-modal-departed.test.js, a case of TestJSUnits: which ONE button a
+// swap cell's card offers (cellCardAction, operator-modal.js), and what a
+// DEPARTED leg does to that choice. A departed leg is still LISTED (the
+// operator sees the tote leaving, labelled TO MARKET) and drives NOTHING:
+// control goes, information stays, as operator-modal-lane-held.test.js holds
+// for RELEASE. The real functions run in a vm.
 //
-// WHY THIS IS PINNED. The bug the departed-leg work exists for was a HIDDEN
-// BUTTON, not a wrong backend answer. Springfield press trial 2026-09-02: under
-// the refill_by flip (Robot 2), R1 clears the press and drives the full tote to
-// the supermarket while R2 puts the fresh carrier on. Every position the cell
-// needs was filled, the backend would have accepted the next swap — and the
-// card computed `inFlight` over every non-terminal order at the node, found the
-// departed R1, and rendered a disabled ROBOT IN TRANSIT for the length of a
-// supermarket round trip.
-//
-// The rule this pins: a departed leg is still LISTED (the operator can see the
-// tote leaving, labelled TO MARKET) and drives NOTHING. Control goes,
-// information stays — the same split the lane-held test pins for RELEASE.
-//
-// Runs under plain Node (no npm): extracts the real functions out of
-// operator-modal.js in a vm. Exit 0 = pass, 1 = any failure. Run via the Go
-// wrapper operator_modal_departed_test.go.
+// Scar: in a Springfield press trial one robot cleared the press and drove the
+// full tote to the supermarket while the other set the fresh carrier on. The
+// cell was filled and the next swap would have been accepted, but the card
+// counted the departed leg as in flight and showed a disabled ROBOT IN TRANSIT
+// for the length of a supermarket round trip.
 
 'use strict';
 
@@ -215,17 +208,13 @@ ok(btn.label.indexOf('CONFIRM') < 0,
     'an UNDEPARTED auto-confirm leg in its delivered window offers no CONFIRM either — the ' +
     'predicate belongs on both terms, not just the fallback');
 
-// WHERE IT LANDS INSTEAD, and why that is the acceptable answer rather than the
-// ideal one. Unlike its departed twin, this leg is NOT filtered out of `active`
-// — it has not departed — so it reaches the inFlight arm and renders a disabled
-// ROBOT IN TRANSIT for the second before it self-confirms.
-//
-// That is a downgrade from an actionable-but-wrong button to an inert one, on a
-// leg that closes itself: no receipt can be taken against the wrong tote, and
-// the window ends without anyone doing anything. Getting REQUEST SWAP here
-// instead would mean teaching the inFlight arm that a delivered auto-confirm
-// leg is not a robot in transit, which is a real change to what `active` means
-// and not this fix's business.
+// WHERE IT LANDS INSTEAD, the acceptable answer rather than the ideal one.
+// This leg has not departed, so it stays in `active` and reaches the inFlight
+// arm: a disabled ROBOT IN TRANSIT for the second before it self-confirms. An
+// inert button on a leg that closes itself takes no receipt against the
+// wrong tote; REQUEST SWAP here would mean teaching the inFlight arm that a
+// delivered auto-confirm leg is not a robot in transit, a change to what
+// `active` means.
 eq(btn.label, 'ROBOT IN TRANSIT',
     'it falls to the inFlight arm — inert for ~1s, not a receipt on the wrong leg');
 eq(btn.enabled, false, 'and it is not tappable, so the window cannot be acted on wrongly');

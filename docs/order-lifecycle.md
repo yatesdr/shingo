@@ -1,6 +1,6 @@
 # Order Status Lifecycle
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 **What this is:** the order lifecycle status vocabulary — every status × who
 writes it × who reads it × what the operator sees — then the swap modes that
@@ -113,7 +113,7 @@ derived, not hand-maintained): **confirmed, failed, cancelled, skipped**.
 | `confirmed` | shared | **yes** | `ConfirmReceipt`, `CompleteCompound` | operator confirm (`ConfirmDelivery`), or `ApplyCoreStatus` force (Core-side confirm) | yes (receipt Edge→Core) | disappears (done) |
 | `faulted` | shared | no | `MarkFaulted` (RDS FAILED, grace period) | **`ApplyCoreStatus`** (live push + snapshot) | yes (`order.update` + snapshot) | amber left-edge border on the orders list |
 | `failed` | shared | **yes** | `Fail` | `ReplyError` (`order.error`) | yes (`order.error`) | stays visible (retry/ack) |
-| `cancelled` | shared | **yes** | `CancelOrder` | operator abort + `ReplyCancelled` | yes (both directions) | disappears |
+| `cancelled` | shared | **yes** | `CancelOrder` | Core's word (`order.update` cancelled) for an order Core has told; the cancel door (`AskCancel`) asks and ends nothing itself, except an order no word of Core's has reached, which it ends at the tap | yes (both directions) | disappears |
 | `reshuffling` | shared | no | `BeginReshuffle` | snapshot arm only | snapshot at reconnect | Core filter chip; HMI mostly n/a |
 | `skipped` | shared | **yes** | `Skip` (no source bins) | `HandleSkipped` (`order.skipped`) | yes (`order.skipped`) | "Auto-skipped" chip, not an alarm |
 
@@ -398,20 +398,43 @@ of Order A at the line goes out (`ensureSequentialBackfill`), not before, and
 delivers the replacement from the inbound source in two steps
 (`BuildSequentialBackfillSteps`).
 
+A Sequential position with no partner (`paired_core_node` blank) is a **one-node
+line**: the same two orders at its own node, which stands empty from Order A's
+lift until Order B sets the next bin down. Nothing on it flips or parks; every
+count tick is charged to its bin. Its changeover is one order at the node, as
+a pair's active side: wait for the release, lift, drop at the outbound
+destination, fetch the incoming style's carrier, set it down
+(`buildSequentialPerPositionSwap`); a drop or an add is the plain one. The
+save takes the blank with a one-line warning, the guard against a partner
+forgotten on a real A/B line.
+
 **Two Robot** (`two_robot`) — Two robots work concurrently. Robot A (resupply)
 picks the replacement from the inbound source, drops it at inbound staging, and
 holds *there*; Robot B (removal) drives to lineside and holds. Edge releases B
-first, then A (`BuildTwoRobotSwapSteps`). `buildSwapDispatch` refuses the pair
-without an outbound destination: the evac leg's dropoff is unrecoverable once
-the supply leg has shipped.
+first, then A (`BuildTwoRobotSwapSteps`). With **No staging** (inbound staging
+blank) Robot A drives to the inbound source and holds under the replacement,
+lifting it there at the release (rule 6, `normalWaitsAt`); a source that is a
+node group is waited at the member Core resolves for the pickup after the wait.
+The save refuses it where the source is a lane or a keep-staged spot is set
+(`CoreNodeKinds.NoStagingRefusal`), and stores a staging equal to the source as
+blank. Core can hold that wait at a node group: a station wait followed by a
+pickup at the same group takes the slot the pickup resolves to, one lookup by
+the pickup's rules (an empty on a produce line, stock of the part on a consume
+line), so the robot waits at the member it lifts at (`waitHeldAtPickup`,
+`shingo-core/dispatch/plan/complex_steps.go`). When that slot is in a lane, the
+wait is the lane entry: the robot stands at the group's waiting spot until the
+lane is clear, then goes in to wait under the bin (`spliceLaneWait`); a bin
+behind a blocker is dug out first, the order waiting in `reshuffling` with
+nothing sent. A pickup or a wait naming a lane itself is refused at Core's door,
+in the save's words (`MsgLaneIsNotASource`). `BuildSwapDispatch` refuses
+the pair without an outbound destination: the evac leg's dropoff is
+unrecoverable once the supply leg has shipped.
 
-**Two Robot Press Index** (`two_robot_press_index`) — A press with two or three
+**Two Robot Press Index** (`two_robot_press_index`) — A press with two
 positions, where bins index forward through the press rather than swapping in
 place. Requires `paired_core_node` (the back position) and an outbound
-destination. Two-position layout: R1 `wait(A) → pickup(A) → dropoff(outbound) →
-pickup(source) → dropoff(B)`, R2 `wait(B) → pickup(B) → dropoff(A)`.
-Three-position layout adds `second_paired_core_node` as C: R1 backfills C, and
-R2 runs `wait(B) → pickup(B) → dropoff(A) → pickup(C) → dropoff(B)`. Both robots
+destination. R1 `wait(A) → pickup(A) → dropoff(outbound) → pickup(source) →
+dropoff(B)`, R2 `wait(B) → pickup(B) → dropoff(A)`. Both robots
 fire on operator release; the fleet manager handles cross-leg sequencing on
 shared nodes (`BuildTwoRobotPressIndexSwapSteps`). The `refill_by` flip (Robot 2,
 `index_robot`) moves the supermarket trip from R1 to R2 without moving the press
@@ -470,25 +493,47 @@ by a leg that does not auto-confirm (the confirm rule is under
 offered whether or not `auto_reorder` is on. What the cell's count reads once
 the replacement lands is the UOP model's: [uop-architecture.md](uop-architecture.md).
 
+### Releasing a swap pair
+
+A two-robot pair (`two_robot` or `two_robot_press_index`, `store.ReleasesAsPair`) is released as one: the board shows
+its RELEASE from `store.ComputeSwapReady`, and the click runs `Engine.ReleaseStagedOrders` (`/release-staged`). Both
+resolve the pair through `store.ResolveSwapPair`, so the button and the click name the same two legs: the runtime
+row's `StagedOrderID` and `ActiveOrderID`; else the node's two staged legs, linked to each other by
+`sibling_order_id`; else the changeover task's `OldMaterialReleaseOrderID`, with the missing half read off the found
+leg's sibling pointer. A node with no linked pair (a drop, a single leg) reads not ready, and the click is refused.
+
+The resolver's names are positional: the staged slot is the evac and the active slot the supply. That is
+`two_robot`'s shape, and it is inverted for `two_robot_press_index`, where R1 (the first leg) clears the press and R2
+indexes the fresh bin on; a `refill_by` flip moves the supermarket trip between the legs, not the press pickup and
+dropoff. `ComputeSwapReady` does not care which is which: for press-index, either staged leg shows the button. The
+release does care, because the evac carries the operator's disposition: `Engine.loadPairLegs` relabels the legs from
+their steps (`Engine.classifyLegs`: the leg that places a bin on the process node is the supply) and keeps the
+positional names only when the steps cannot tell.
+
+Guards: `TestResolveSwapPair_FindsThePairFromTheDurableRecord`, `TestComputeSwapReady_AnswersFromTheClicksResolver`,
+`TestComputeSwapReady_PressIndex_EitherLegStaged`, `TestClassifySwapLegsBySteps_ClassifiesAWellFormedPair`,
+`TestReleaseStagedOrders_FullDispositionGoesToTheEvacLeg`.
+
 ### Node configuration
 
 Each swap mode reads a set of node assignments off the claim. Nodes can be
 configured as a specific node, a node group (Core resolves to a physical node),
 or left blank for Core's global fallback. What each mode makes of each field is
-`flowspec.Steady` (`shingo-edge/domain/flowspec`): a **required** field left
+`claimrules.Steady` (`shared/claimrules`, which the Edge reads as `flowspec.Steady`
+in `shingo-edge/domain/flowspec`): a **required** field left
 blank is refused at save, on the field (`validateSwapModeRouting`: "*mode*
 requires *field*"); a **forbidden** one is cleared at save; a **used** one is
-saved as entered. `buildSwapDispatch` refuses the staging, paired and
-destination blanks again at dispatch.
+saved as entered. `BuildSwapDispatch` refuses the staging, paired and
+destination blanks again at dispatch (`requireOutboundDestination`,
+`normalSwapNeeds`).
 
 | Claim field | Sequential | Two Robot | 2-Robot Press Index | Single Robot |
 |---|---|---|---|---|
 | `inbound_source` | **required** | used | used | used |
-| `inbound_staging` | forbidden | **required** | used | **required** |
-| `outbound_staging` | forbidden | forbidden | used | **required** |
+| `inbound_staging` | used (a tool change) | used (blank: No staging, waits at the source) | used | used (both or neither: No staging, the direct trip) |
+| `outbound_staging` | forbidden | forbidden | used | used (both or neither) |
 | `outbound_destination` | **required** | **required** | **required** | **required** |
-| `paired_core_node` | **required** | forbidden | **required** (back position) | forbidden |
-| `second_paired_core_node` | forbidden | forbidden | used (3-position layout) | forbidden |
+| `paired_core_node` | used (blank: one node) | forbidden | **required** (back position) | forbidden |
 | `payload_code` | **required** | **required** | **required** | **required** |
 
 - **Inbound source**: where replacement bins come from (e.g. a supermarket node
@@ -504,6 +549,47 @@ destination blanks again at dispatch.
   carrier of another part is sent to its own claim's outbound by Core, which
   holds the bin, when it is lifted (`otherPartHome`,
   `shingo-core/dispatch/place_by_contents.go`).
+
+### A drop onto the slot a committed lift vacates
+
+A swap leg's drop may land on a node a lift committed to happen first empties: its own earlier pickup there, or
+its sibling's. Every site that asks "will this node be clear when this set-down reaches it" asks
+`plan.Planner.ClearAtStep`: the loader park's spot (`placeSetDown`), its vacated arm (`placeVacated`), the
+final-drop gate, the exclusive-dropoff gate and the group arm (`plan.VacatedGroupChild`). It answers with a
+`plan.Credit` naming why (`plan.CreditBy`):
+
+| Credit | The node is clear because |
+|---|---|
+| Empty | nothing stands on it at the step |
+| Own | the leg's own earlier pickups there take every bin (`plan.BinsAtStep`) |
+| Sent | the one bin left is lifted by the sibling's pickup there, sent to the fleet at dispatch |
+| Standing | the one bin left is lifted by the sibling after it waits standing on that node |
+
+For Sent and Standing the sibling is live, the bin is held by it or by nobody, and the sibling's last pickup or
+drop at the node is the lift of that bin: a sibling that lifts, sets back down and lifts again vacates nothing
+until then. A lift after a wait at another node is no credit. A synthetic node, a lane or a lane slot is not
+credited: lane holds are per order, and two orders on one mouth deadlock.
+
+- **What each asker takes.** The park's spot takes any clear credit. An asker that re-points a drop or passes a
+  gate takes what grants: an own lift of the one bin, or a Sent lift by a sibling in this pass that holds it. Every
+  Sent credit the sibling holds and Core can hold is stamped (`plan.StampOf`), so Core holds the set-down's
+  release until the fleet reports the lift; an own lift is stamped only on a fungible drop. Both gates, the group
+  arm and the group pick's swap rung also take a Standing credit, unstamped: it rides the step in memory
+  (`Step.Credit`) and the hand's slot claim credits the sibling's bin.
+- **Asked only where the answer would be a wait**, but for the swap rung: every other asker keeps its answer and
+  asks this only in the branch that would park, so a free slot wins. The swap rung is asked first, of a member
+  pinned to the cart's part.
+- **Mutual stamps do not wedge:** a Sent lift is sent at dispatch, before either leg's first wait. Mutual Standing
+  waits are possible (two legs each standing on the node the other sets down on); at a storage node the hand
+  cannot take them, so they wait.
+- **The stamp validates itself.** A Sent grant is a promise about order that the fleet does not keep, so Core keeps
+  it: a station release whose segment drops on a stamped node whose bin has not left is held
+  (`dispatch.CoreOwnsWaitAt`), and Core appends the segment once the bin is lifted off
+  (`shingo-core/dispatch/vacate_hold.go`). A stamp is honoured only while its step still drops on its node
+  (`plan.StampHonoured`), so a writer that re-points a drop and forgets to clear the stamp leaves one that no
+  longer counts. The sibling stamp (`plan.VacateKindSibling`) and a home clear's stamp (Partner 0) are not grants.
+- The planner decides and writes nothing: the dispatcher stamps the persisted plan, logs the grant and asks its
+  own in-flight question.
 
 ---
 
@@ -542,6 +628,13 @@ reader while the position it just filled still reads empty to Core telemetry —
 the level sweep downgrades to a bare move, and the move arrives at a full
 position and holds forever. That is the double-supply race, re-entered from the
 other side, and closing it is what the conjunction is for.
+
+**The placement witness is node-scoped**: the cell's runtime shows a bin at
+`claim.CoreNodeName` (`cellPlacementOutstanding`). That is unambiguous because
+exactly one leg per cycle places at the line, which
+`TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement` fails the build over. An
+order-scoped witness would need `OrderUUID` on `protocol.UOPAdjustment`, a wire
+change no call site needs yet.
 
 **Three proof events**, not two:
 
@@ -598,22 +691,27 @@ CONFIRM is the cycle's only receipt.
 
 **CONFIRM belongs to the leg that placed on the press**: a leg auto-confirms iff
 it leaves no bin on `claim.CoreNodeName`. Exactly one receipt per cycle, every
-mode, both flip states. `confirmPolicy` derives each leg's
-`AutoConfirmA`/`AutoConfirmB` from that leg's steps, never from which robot it
+mode, both flip states. `confirmPolicy` derives each order's
+`AutoConfirm` (`SwapOrder`) from that order's steps, never from which robot it
 is: the `refill_by` flip moves the supermarket trip between R1 and R2,
 so a flag set by position would ask the operator to sign for a tote standing at
 the supermarket.
+
+A changeover's legs all auto-confirm (`assignSwap`), whatever `confirmPolicy` would say of a supply that ends on
+the line. Its receipt is the cutover, and `openPostCutoverVerify` after it, which watches the press's live CATID
+against the entering style and puts a mismatch in front of the operator. The shared Ready wait is a release: it
+holds the robots until the operator starts them and signs for nothing.
 
 A new swap mode is a new step builder and inherits all of it for free, or it
 fails one of three walkers in `shingo-edge/engine/swap_leg_standard_test.go`:
 `TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement` (departure provable +
 exactly one receipt) and `TestEveryChangeoverLegDepartsProvably` walk
-`ConfigurableSwapModes` x both flip states x 2- and 3-position, and
+`ConfigurableSwapModes` x both flip states, and
 `TestOnlySingleRobotDepartsWhileItStillOwesAPlacement` pins WHICH legs both
 place at the line and depart by pickup — the shape the conjunction exists for.
 That set is `{single_robot leg A}` in steady state and
-`buildSingleRobotChangeoverSwap`'s leg B (reached by `single_robot` and, through
-the default arm, `manual_swap`) at changeover. A builder that joins the set has
+a `single_robot` line's one changeover order (`swap.singleRobot`, in the evac
+slot, B); a type with no changeover trip of its own is refused by name. A builder that joins the set has
 to come to that test and say so.
 
 The honest fixes for a red build on the departure half: end the leg at the cell,
@@ -652,7 +750,7 @@ reconcile.
 **Edge → Core:**
 
 - Order submission (the envelope in Edge's outbox).
-- `order.cancel` (operator abort), `order.redirect` (delivery-node change),
+- `order.cancel` (a cancel; it asks, `OrderCancel.Intent`, for an order Core has told), `order.redirect` (delivery-node change),
   `order.release` (release-from-staging), and the delivery receipt
   (`order.receipt`, confirmed with final count).
 

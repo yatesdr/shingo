@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/loaders"
@@ -14,18 +15,17 @@ import (
 	"shingocore/store/payloads"
 )
 
-// dedicatedHome wires a dedicated_positions loader with the given (payload-pinned)
-// home positions and no buffer, returning the loader id and the created position
-// nodes in order. A nil/"" payload makes an UNPINNED home (kind=home, blank).
+// dedicatedHome wires a dedicated_positions loader with the given home
+// positions, each pinned to its payload, and no buffer, returning the loader id
+// and the created position nodes in order. A "" payload makes an UNPINNED home
+// (kind=home, blank).
 func dedicatedHome(t *testing.T, db *store.DB, role string, names []string, payloads_ []string) (int64, []*nodes.Node) {
 	t.Helper()
 	loaderID, err := db.CreateLoader(store.Loader{
 		Name: "LD-" + role + "-" + names[0], Role: role,
 		Layout: loaders.LayoutDedicatedPositions, Replenishment: "operator",
 	})
-	if err != nil {
-		t.Fatalf("create loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create loader")
 	var out []*nodes.Node
 	for i, nm := range names {
 		n := &nodes.Node{Name: nm, Enabled: true}
@@ -42,18 +42,13 @@ func dedicatedHome(t *testing.T, db *store.DB, role string, names []string, payl
 	return loaderID, out
 }
 
-// TestPlanRetrieve_DedicatedLoaderPool_HomeFullNoBuffer_SourcesHome is the M6
-// characterization / zero-regression proof: a dedicated home with a fresh full of
-// X and NO buffer sources that home bin (parity with the legacy path, which also
-// resolved the lone X). The only intended behavior change vs legacy is the
-// concrete-node→queue fix, covered separately by ...NoPartInPoolQueues.
+// TestPlanRetrieve_DedicatedLoaderPool_HomeFullNoBuffer_SourcesHome: a
+// dedicated home with a fresh full of X and no buffer sources that home bin.
 func TestPlanRetrieve_DedicatedLoaderPool_HomeFullNoBuffer_SourcesHome(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	_, lineNode, _ := testdb.SetupTestData(t, db)
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}); err != nil {
-		t.Fatalf("create payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}), "create payload")
 	_, pos := dedicatedHome(t, db, "consume", []string{"HX-P1"}, []string{"PART-X"})
 
 	homeFull := makeLoaderBin(t, db, "PART-X", pos[0].ID, "home-full", 10, time.Now().UTC())
@@ -70,11 +65,9 @@ func TestPlanRetrieve_DedicatedLoaderPool_HomeFullNoBuffer_SourcesHome(t *testin
 	}
 }
 
-// TestPlanRetrieve_DedicatedLoaderPool_OlderFullBeatsNewerPartial pins the Drain
-// "no partial-first tier" contract at the PLANNER level (not just the pure ranker):
-// an OLDER full of X at the home outranks a NEWER partial of X in the buffer, so
-// plain FIFO consumes the genuinely-older bin first. If a tier were ever
-// reintroduced in the wiring, this would flip and fail.
+// TestPlanRetrieve_DedicatedLoaderPool_OlderFullBeatsNewerPartial pins the
+// dedicated pool's plain FIFO at the planner level, not just the pure ranker:
+// an older full of X at the home outranks a newer partial of X in the buffer.
 func TestPlanRetrieve_DedicatedLoaderPool_OlderFullBeatsNewerPartial(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -99,16 +92,14 @@ func TestPlanRetrieve_DedicatedLoaderPool_OlderFullBeatsNewerPartial(t *testing.
 }
 
 // TestPlanRetrieve_DedicatedLoaderPool_MultiHomeSamePayload sources the oldest X
-// across TWO homes pinned to the same payload (the locked O2 config). The pool is
-// the loader's whole member set, so a cell bound to one home consumes the oldest
-// bin even when it sits at the sibling home.
+// across two homes pinned to the same payload: the pool is the loader's whole
+// member set, so a cell bound to one home consumes the oldest bin even when it
+// sits at the sibling home.
 func TestPlanRetrieve_DedicatedLoaderPool_MultiHomeSamePayload(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	_, lineNode, _ := testdb.SetupTestData(t, db)
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}); err != nil {
-		t.Fatalf("create payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}), "create payload")
 	_, pos := dedicatedHome(t, db, "consume", []string{"MX-P1", "MX-P2"}, []string{"PART-X", "PART-X"})
 
 	now := time.Now().UTC()
@@ -127,36 +118,26 @@ func TestPlanRetrieve_DedicatedLoaderPool_MultiHomeSamePayload(t *testing.T) {
 	}
 }
 
-// TestPlanRetrieve_SharedWindowLoader_LayoutGatedFromPool is the M3 market-loader
-// guard: a shared_window loader's window node ALSO lives in bin_loader_homes, but
-// the layout gate keeps it out of the dedicated flat-pool ranker. A retrieve whose
-// SourceNode is that window is sourced as the concrete node it is: the matching
-// full standing ON the window, never the pool. So with an empty window and a
-// global X present, the order waits on the window as finder-node-empty — a
-// pool-sourced window would have queued finder-pool-empty instead. (It used to
-// fall through to the global finder and take the global bin; a named concrete
-// source no longer widens — TestNamedSourcePin_ConcreteSourceStaysOnTheNode.)
+// TestPlanRetrieve_SharedWindowLoader_LayoutGatedFromPool: a shared_window
+// loader's window node also lives in bin_loader_homes, but the layout gate
+// keeps it out of the dedicated pool ranker. A retrieve whose SourceNode is
+// that window is sourced as the concrete node it is: with an empty window and
+// a global X present, it waits as finder-node-empty (a pool-sourced window
+// would queue finder-pool-empty), and a named concrete source does not widen
+// (TestNamedSourcePin_ConcreteSourceStaysOnTheNode).
 func TestPlanRetrieve_SharedWindowLoader_LayoutGatedFromPool(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	storageNode, lineNode, _ := testdb.SetupTestData(t, db)
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}); err != nil {
-		t.Fatalf("create payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}), "create payload")
 	// shared_window loader with a window node registered in bin_loader_homes.
 	loaderID, err := db.CreateLoader(store.Loader{
 		Name: "SW-1", Role: "produce", Layout: loaders.LayoutSharedWindow, Replenishment: "operator",
 	})
-	if err != nil {
-		t.Fatalf("create shared loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create shared loader")
 	window := &nodes.Node{Name: "SW-W1", Enabled: true}
-	if err := db.CreateNode(window); err != nil {
-		t.Fatalf("create window: %v", err)
-	}
-	if err := db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: window.ID, Kind: loaders.HomeKindHome}); err != nil {
-		t.Fatalf("upsert window: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(window), "create window")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: window.ID, Kind: loaders.HomeKindHome}), "upsert window")
 	// The only PART-X bin is at a global storage node (NOT at the window).
 	globalFull := makeLoaderBin(t, db, "PART-X", storageNode.ID, "global-full", 10, time.Now().UTC())
 

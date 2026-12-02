@@ -10,15 +10,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// NOTHING IS APPENDED TO A LEG THAT HAS ENDED.
-//
-// A gated leg waits at the lane's mark with a vendor order that has no tail. A
-// cancel can land while it waits; the lane then opens, and the append funnel
-// (appendGateTail) used to reload the row and ask IsGateStaged, which reads the
-// plan and the wait index, never the status. So it appended the tail to a
-// cancelled vendor order (sim R1: leg 94, 2 blocks, 5 ms after the fleet
-// cancelled it). The check is now a compare-and-set on the leg's status at the
-// fleet call.
+// Nothing is appended to a leg that has ended. A gated leg waits at the lane's
+// mark with a vendor order that has no tail, and a cancel can land while it
+// waits; IsGateStaged reads the plan and the wait index, never the status, so
+// the append (appendGateTail) compares-and-sets the leg's status at the fleet
+// call. In the sim a tail went to a vendor order 5 ms after the fleet
+// cancelled it.
 
 func cancelLeg(t *testing.T, d *Dispatcher, id int64) *orders.Order {
 	t.Helper()
@@ -30,7 +27,7 @@ func cancelLeg(t *testing.T, d *Dispatcher, id int64) *orders.Order {
 	return ended
 }
 
-// The valve's path in R1: the funnel is handed a row read before the cancel.
+// The valve's path: the funnel is handed a row read before the cancel.
 func TestGateAppend_ACancelledLegGetsNoTail(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

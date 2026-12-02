@@ -23,8 +23,7 @@ import (
 //   - a pickup that NAMES THE PART and is not Empty takes stock of it: loaded
 //     with it, confirmed, counted above 0 (binresolver.StockOnly), of a carrier
 //     the part may ride. An unstamped empty is not stock of anything, so a
-//     consume spare is a full and nothing else; it used to pass (an unstamped
-//     bin is no payload mismatch) and a consume press ran on nothing;
+//     consume spare is a full and nothing else;
 //   - an Empty pickup takes an unstamped empty and refuses a stamped one
 //     (binresolver.EmptyBinsOnly). Naming a part on the step, it takes an
 //     empty that part may ride (the produce spare, the changeover refill that
@@ -100,7 +99,7 @@ func TestSpotPickup_HowTheStepFlagJudgesTheBin(t *testing.T) {
 		step := r.step
 		step.Action = protocol.ActionPickup
 		step.Node = spot.Name
-		got, hadBins, err := d.allocator.findAvailableForNeed(complexPickups([]resolvedStep{step}, "")[0], resolvedStepPayload(step, r.order))
+		got, hadBins, err := d.allocator.findAvailableForNeed(complexPickups([]resolvedStep{step}, "")[0], resolvedStepPayload(step, r.order), d.db)
 		testutil.MustNoErr(t, err, r.name)
 		if !hadBins {
 			t.Fatalf("%s: fixture drift — the spot reads empty", r.name)

@@ -1,23 +1,9 @@
-// F' Phase 3 — two-robot changeover release scenario.
-//
-// Exercises a changeover node's release end-to-end through Edge's wire
-// encoding / decoding / dispatch surfaces. The unit tests in shingo-edge
-// already cover the engine logic; this scenario adds the layer they
-// miss: envelope marshal/unmarshal, ingestor routing, and handler
-// dispatch through the EdgeHandler the production binary wires.
-//
-// A two-robot changeover's release goes to both legs at the click: the evac
-// carries the operator's disposition, the supply carries none (the
-// manifest-preservation contract, order 682), and the evac's pickup sends
-// nothing more (S5 deleted the supply-at-pickup chain). Until 2026-10-16 this
-// ran on the "simple" mode, whose single-robot changeover then had a stage
-// leg; that changeover is one order now, with no supply leg to release.
-//
-// Doesn't drive Core. The picked-up signal that production gets from
-// Core's RDS poller is synthesized inline as a BinPickedUp envelope and
-// fed directly to Edge's ingestor — same path Core's published message
-// would take. Core-side coverage of the OrderRelease envelope shape is
-// already in partial_release_test.go.
+// A two-robot changeover's release end to end through the Edge's wire
+// encoding, decoding and dispatch: the release goes to both legs at the click,
+// the evac carrying the operator's disposition and the supply none, and the
+// evac's pickup sends nothing more. Core is not driven: the BinPickedUp Core's
+// lift would send is built inline and fed to the Edge's ingestor;
+// partial_release_test.go holds the OrderRelease's shape at Core.
 //
 //go:build docker
 
@@ -29,6 +15,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	"shingoedge/orders"
 	"shingoedge/store/processes"
@@ -67,11 +54,9 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 	const stationID = "edge.test"
 	edge := edgeharness.NewEdge(t, stationID)
 
-	// ── Seed: process + styles + node + claims for a Phase-3 swap ──
+	// ── Seed: process + styles + node + claims for a two-robot swap ──
 	processID, err := edge.DB.CreateProcess("P3-PROC", "phase3 swap test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "P3-NODE",
@@ -80,20 +65,12 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 	fromStyleID, err := edge.DB.CreateStyle("Style-P3-FROM", "from style", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := edge.DB.CreateStyle("Style-P3-TO", "to style", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
-	if err := edge.DB.SetActiveStyle(processID, &fromStyleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
+	testutil.MustNoErr(t, edge.DB.SetActiveStyle(processID, &fromStyleID), "set active style")
 	fromClaimID, err := upsertClaimLegacySimple(edge.DB, processes.NodeClaimInput{
 		StyleID:             fromStyleID,
 		CoreNodeName:        "P3-NODE",
@@ -105,9 +82,7 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 		InboundStaging:      "IN-STAGING",
 		OutboundDestination: "DEST-OLD",
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 	if _, err := upsertClaimLegacySimple(edge.DB, processes.NodeClaimInput{
 		StyleID:             toStyleID,
 		CoreNodeName:        "P3-NODE",
@@ -124,19 +99,13 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 	if _, err := edge.DB.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
-	if err := edge.DB.SetProcessNodeRuntime(nodeID, &fromClaimID, 50); err != nil {
-		t.Fatalf("set runtime: %v", err)
-	}
+	testutil.MustNoErr(t, edge.DB.SetProcessNodeRuntime(nodeID, &fromClaimID, 50), "set runtime")
 
-	// ── Start changeover; Phase-3 applier creates evac + supply orders ──
+	// ── Start changeover; it creates the evac and supply orders ──
 	changeover, err := edge.Engine.StartProcessChangeover(processID, toStyleID, "test", "scenario two-robot release")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := edge.DB.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.OldMaterialReleaseOrderID == nil || task.NextMaterialOrderID == nil {
 		t.Fatal("expected both evac+supply order legs created by Phase-3 swap")
 	}
@@ -148,12 +117,8 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 	// scenario has no fleet wiring, so we set it directly. Both must be
 	// past pre-dispatch (StatusPending / StatusSubmitted) so the
 	// Manager.ReleaseOrder pre-dispatch guard doesn't silently skip.
-	if err := edge.DB.UpdateOrderStatus(evacOrder.ID, string(orders.StatusStaged)); err != nil {
-		t.Fatalf("force evac staged: %v", err)
-	}
-	if err := edge.DB.UpdateOrderStatus(supplyOrder.ID, string(orders.StatusInTransit)); err != nil {
-		t.Fatalf("force supply in transit: %v", err)
-	}
+	testutil.MustNoErr(t, edge.DB.UpdateOrderStatus(evacOrder.ID, string(orders.StatusStaged)), "force evac staged")
+	testutil.MustNoErr(t, edge.DB.UpdateOrderStatus(supplyOrder.ID, string(orders.StatusInTransit)), "force supply in transit")
 
 	// Drain outbox so we count exactly what Step 1 emits.
 	drainOutbox(t, edge)
@@ -166,9 +131,7 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 		CalledBy:     "scenario-operator",
 	}
 	result, err := edge.Engine.ReleaseChangeoverWait(processID, disp)
-	if err != nil {
-		t.Fatalf("ReleaseChangeoverWait: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReleaseChangeoverWait")
 	if result.Released != 2 || result.Deferred != 0 || result.Pending != 0 {
 		t.Errorf("step 1 result Released=%d Deferred=%d Pending=%d, want 2, 0 and 0: one click releases both legs",
 			result.Released, result.Deferred, result.Pending)
@@ -186,8 +149,8 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 	if evacRel == nil || supplyRel == nil {
 		t.Fatalf("step 1: OrderRelease envelopes evac=%v supply=%v, want one each", evacRel != nil, supplyRel != nil)
 	}
-	// The supply's release advances its wait and touches nothing at Core
-	// (order 682, 2026-05-06): no disposition, no count, through the wire.
+	// The supply's release advances its wait and touches nothing at Core: no
+	// disposition, no count, through the wire.
 	if supplyRel.Disposition != nil || supplyRel.RemainingUOP != nil {
 		t.Errorf("step 1 supply OrderRelease carries disposition %+v / remaining %v, want neither",
 			supplyRel.Disposition, supplyRel.RemainingUOP)
@@ -210,11 +173,10 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 	drainOutbox(t, edge)
 
 	// ── Step 2: evac robot picks up old bin and goes in transit. ──
-	// Production: shingo-core/engine/wiring_block_completed.go publishes
-	// a BinPickedUp envelope to the Edge station via SendDataToEdge.
-	// Scenario: synthesize the envelope inline and feed it directly to
-	// Edge's ingestor — same wire path the Kafka subscription would
-	// dispatch into.
+	// Production: Core's lift (service BinService.Lift) queues a BinPickedUp
+	// to the Edge station in its transaction. Scenario: synthesize the
+	// envelope inline and feed it directly to Edge's ingestor — same wire
+	// path the Kafka subscription would dispatch into.
 	bpEnv, err := protocol.NewDataEnvelope(
 		protocol.SubjectBinPickedUp,
 		protocol.Address{Role: protocol.RoleCore},
@@ -226,13 +188,9 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 			PickedUpAt: time.Now().UTC(),
 		},
 	)
-	if err != nil {
-		t.Fatalf("build BinPickedUp envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build BinPickedUp envelope")
 	encoded, err := bpEnv.Encode()
-	if err != nil {
-		t.Fatalf("encode BinPickedUp envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode BinPickedUp envelope")
 	if got, err := edge.DB.GetOrder(evacOrder.ID); err != nil || got.Departed {
 		t.Fatalf("step 2: before its BinPickedUp the evac reads departed (err %v), want not yet", err)
 	}
@@ -259,26 +217,18 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 func pendingReleases(t *testing.T, edge *edgeharness.Edge) []protocol.OrderRelease {
 	t.Helper()
 	msgs, err := edge.DB.ListPendingOutbox(100)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	var out []protocol.OrderRelease
 	for _, m := range msgs {
 		if m.MsgType != protocol.TypeOrderRelease {
 			continue
 		}
 		var env protocol.Envelope
-		if err := json.Unmarshal(m.Payload, &env); err != nil {
-			t.Fatalf("unmarshal envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "unmarshal envelope")
 		var rel protocol.OrderRelease
-		if err := env.DecodePayload(&rel); err != nil {
-			t.Fatalf("decode OrderRelease: %v", err)
-		}
+		testutil.MustNoErr(t, env.DecodePayload(&rel), "decode OrderRelease")
 		out = append(out, rel)
-		if err := edge.DB.AckOutbox(m.ID); err != nil {
-			t.Fatalf("ack outbox: %v", err)
-		}
+		testutil.MustNoErr(t, edge.DB.AckOutbox(m.ID), "ack outbox")
 	}
 	return out
 }
@@ -288,13 +238,9 @@ func pendingReleases(t *testing.T, edge *edgeharness.Edge) []protocol.OrderRelea
 func drainOutbox(t *testing.T, edge *edgeharness.Edge) {
 	t.Helper()
 	msgs, err := edge.DB.ListPendingOutbox(1000)
-	if err != nil {
-		t.Fatalf("list outbox for drain: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox for drain")
 	for _, m := range msgs {
-		if err := edge.DB.AckOutbox(m.ID); err != nil {
-			t.Fatalf("ack outbox during drain: %v", err)
-		}
+		testutil.MustNoErr(t, edge.DB.AckOutbox(m.ID), "ack outbox during drain")
 	}
 }
 

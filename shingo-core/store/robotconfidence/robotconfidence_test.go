@@ -7,17 +7,16 @@ import (
 )
 
 // buildFleet constructs the confound the residual exists to remove, in the
-// shape it was actually measured in at Hopkinsville on 2026-08-05: robots
-// parked in one area read 0.95–0.97 while robots parked in another read
-// 0.67–0.79, and the gap is the FLOOR, not the robots.
+// shape it was measured in: robots in one area read 0.95–0.97 and in another
+// 0.67–0.79, and the gap is the floor, not the robots.
 //
 //   - "good" segments sit at a fleet base of 0.95
 //   - "bad" segments sit at a fleet base of 0.70
 //   - AMR-SICK works only good segments, but is 0.10 below its peers there
 //   - AMR-FINE works only bad segments, and matches its peers exactly
 //
-// Raw mean ranks AMR-FINE (0.70) below AMR-SICK (0.85) — precisely backwards.
-// A correct residual has to invert that.
+// Raw mean ranks AMR-FINE (0.70) below AMR-SICK (0.85), backwards; a correct
+// residual inverts that.
 func buildFleet() (baseline map[string]map[string]CellStat, sick, fine map[string]CellStat) {
 	const (
 		goodBase = 0.95
@@ -250,13 +249,13 @@ func TestSegmentKeyRoundTrip(t *testing.T) {
 	}
 }
 
-// The two directed rows of a reciprocal pair are ONE lane.
+// TestSegmentLane_ReciprocalTwinsShareOneKey: the two directed rows of a
+// reciprocal pair key as one lane.
 //
-// This is the correctness bug. scene_edges stores every drivable lane twice —
-// 405 directed rows at Springfield are 212 physical lanes — and the twins
-// have identical geometry, so which one a sample snapped to was decided by
-// float noise. LM73-LM14 showed 48 readings and LM14-LM73 showed 116, and
-// they are one piece of floor.
+// Scar: at Springfield 405 directed rows are 212 lanes; keyed on the directed
+// name, LM73-LM14 showed 48 readings and LM14-LM73 116, one piece of floor,
+// and 81.7% of samples had a second-best directed edge within 5 cm of the
+// best (23.6% once merged to the lane).
 func TestSegmentLane_ReciprocalTwinsShareOneKey(t *testing.T) {
 	fwd := Segment{Area: "a", Instance: "LM73-LM14", FromName: "LM73", ToName: "LM14",
 		FromX: 0, FromY: 0, ToX: 5, ToY: 0}
@@ -282,12 +281,13 @@ func TestSegmentLane_ReciprocalTwinsShareOneKey(t *testing.T) {
 	}
 }
 
-// A curved lane is measured along its curve, and the difference is metres.
+// TestSegmentIndex_CurvedLaneIsMeasuredAlongItsCurve: LM10-LM113, the widest
+// bow in the Springfield scene, a DegenerateBezier 1.302 m off its 7.17 m
+// chord; the class name says nothing (most DegenerateBezier rows are straight
+// lines spelled as a cubic), the geometry does.
 //
-// LM10-LM113 is the widest bow in the Springfield scene: a DegenerateBezier
-// sitting 1.302 m off its own 7.17 m chord. The class name says nothing —
-// 292 of 405 segments are called DegenerateBezier and most of those are
-// straight lines spelled as a cubic. Only the geometry knows.
+// Scar: measured against the chord, 20.3% of Springfield's samples snapped to
+// a different segment than the one they were on.
 func TestSegmentIndex_CurvedLaneIsMeasuredAlongItsCurve(t *testing.T) {
 	f := func(v float64) *float64 { return &v }
 	curved := Segment{
@@ -315,12 +315,10 @@ func TestSegmentIndex_CurvedLaneIsMeasuredAlongItsCurve(t *testing.T) {
 	}
 }
 
-// Partial or non-finite handles are not a curve.
-//
-// Three of four coordinates describe no cubic, and the renderer would have to
-// invent the fourth. The same rule dashboard-map.js applies, applied here, so
-// the drawn lane and the measured lane cannot disagree about which segments
-// are curved.
+// TestSegment_PartialHandlesAreNotACurve: three of four handle coordinates
+// describe no cubic. Segment.Curved checks presence only; the map's rule,
+// shared/scene-net.js handlesOf, also refuses a non-finite handle, a case this
+// test does not hold.
 func TestSegment_PartialHandlesAreNotACurve(t *testing.T) {
 	f := func(v float64) *float64 { return &v }
 	base := Segment{Area: "a", FromName: "A", ToName: "B", FromX: 0, FromY: 0, ToX: 10, ToY: 0}
@@ -342,15 +340,11 @@ func TestSegment_PartialHandlesAreNotACurve(t *testing.T) {
 	}
 }
 
-// The chord prune must never change an answer.
-//
-// Nearest resolves the best chord candidate first and then skips any segment
-// whose chordDist-deviation cannot beat it. That is only sound because the
-// true distance to a curve differs from the distance to its chord by at most
-// the curve's own maximum departure. This test asserts the property directly
-// against brute force over a spread of geometry — if the bound is ever wrong,
-// the failure is a silently mis-attributed sample, which is exactly the class
-// of bug this whole commit exists to fix.
+// TestSegmentIndex_PruneAgreesWithBruteForce: the chord prune changes no
+// answer. Nearest resolves the best chord candidate and skips a segment whose
+// chord distance minus its deviation cannot beat it, sound because the true
+// distance to a curve differs from the chord's by at most the curve's own
+// departure; asserted against brute force over a spread of geometry.
 func TestSegmentIndex_PruneAgreesWithBruteForce(t *testing.T) {
 	f := func(v float64) *float64 { return &v }
 	var segs []Segment
@@ -424,15 +418,9 @@ func indexOf(segs []Segment, instance string) int {
 	return -1
 }
 
-// An edge with no endpoint names cannot be keyed, and must not pretend to be.
-//
-// scene_edges declares from_name/to_name NOT NULL with an empty default, so
-// an older sync leaves them blank. The tempting fallbacks are both wrong in
-// the same way: keying on the directed instance name puts those rows at
-// 405-lane granularity in a table where everything else is at 212, and
-// sorting two empty names merges the whole plant into one aggregate. Either
-// produces a number that looks measured and is not comparable to the row
-// beside it.
+// TestSegment_UnnamedEndpointsAreNotKeyable: an edge with no endpoint names
+// cannot be keyed, and Lane returns "" rather than a fallback (Segment.Keyable
+// says why both fallbacks are wrong).
 func TestSegment_UnnamedEndpointsAreNotKeyable(t *testing.T) {
 	named := Segment{Area: "a", Instance: "LM1-LM2", FromName: "LM1", ToName: "LM2"}
 	if !named.Keyable() || named.Lane() == "" {

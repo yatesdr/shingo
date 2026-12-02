@@ -12,42 +12,25 @@ import (
 	"time"
 )
 
-// STATION PULL: what each station drew and made, against what it should have.
-//
-// A sim's work is pulled by its stations: a cell consumes its supply a unit per
-// cycle, a press produces into its bins a unit per stroke. A station that was
-// starved or blocked shows as one that drew or made fewer units than it should.
-// That is how packed's loss on b6880b5d was found (one weld cell stopped, every
-// other station unchanged), and it took a hand-written query over the dump.
-//
-// UNITS, NOT ORDERS. A station's orders are its swaps, and a swap lasts as long
-// as the bin it delivered: a cell fed fuller bins asks less often for the same
-// draw. Counted in orders, two healthy packed runs (2026-10-08) read ALN_006 at
-// 77% of its pull while it consumed 105% of the baseline's units, so an order
-// count says nothing about whether a station was ever short. The unit ledger
-// (bin_uop_ledger's consume_tick and produce_tick rows, stamped with the node)
-// is the station's own count of what it did.
-//
-// THE "SHOULD" IS OBSERVED, NOT MODELLED. simcalc counts swaps per station, and
-// the Edge's choreographies turn a swap into one, two or a combined pair of
-// orders, so its per-station figure misses the sim by 0.3x to 2.5x. Until it
-// models the choreographies, the baseline is a certified run's own rates
-// (-pull-out writes them), and a run is read against it (-pull). Without a
-// baseline the section still prints each station's units and rate.
-//
-// A station is a node with ledger ticks, with its kind: a node that both draws
-// and makes is two rows. Bins ticked while riding a robot (the _TRANSIT node)
-// belong to no station and are left out.
+// measurePull is [S.1] STATION PULL: each station's units drawn and made,
+// against what it should have; a starved or blocked station draws or makes
+// fewer. Units, not orders: a station's orders are its swaps, and a cell fed
+// fuller bins asks less often for the same draw, so only the unit ledger's
+// consume and produce ticks, stamped with the node, say whether it was short.
+// The "should" is observed: simcalc counts swaps, not the orders the Edge
+// makes of them, so the baseline is a certified run's own rates (-pull-out
+// writes them, -pull reads a run against them; with none, units and rates
+// only). A station is a node with ticks, one row per kind; _TRANSIT is none.
+// Scar: soakstat-pull-units-not-orders
 const measurePull = "[S.1] STATION PULL"
 
 // pullBelow is the fraction of its baseline a station may fall to before it is
-// called below its pull: wider than one run's spread at a station (two healthy
-// packed runs read every station within 10% of a third), narrower than a
-// station that stopped (the wedged weld cell read 49%).
-//
-// The shortfall must also exceed pullNoise standard deviations of a Poisson
-// count at the expected number of units, so a station that makes a handful of
-// units is not called short on one bin's difference.
+// called below its pull: wider than a healthy run's spread at a station,
+// narrower than a station that stopped. The shortfall must also exceed
+// pullNoise standard deviations of a Poisson count at the expected units, so a
+// station that makes a handful is not called short on one bin's difference.
+// PIN: TestStationPull_ABaselineFlagsAStationThatFellShortAndOneThatStopped
+// PIN: TestStationPull_AQuietStationsNoiseIsNotAShortfall
 const (
 	pullBelow = 0.85
 	pullNoise = 2.0

@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: admin-user CRUD lives in store/admin/. This file
+// Delegate file: admin-user CRUD lives in store/admin/. This file
 // preserves the *store.DB method surface so external callers don't need
 // to change.
 

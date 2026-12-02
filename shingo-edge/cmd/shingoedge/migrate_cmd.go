@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"strconv"
 
 	"shingoedge/backup"
 	"shingoedge/config"
@@ -16,23 +17,27 @@ import (
 // migrateUsage is printed on stderr for a migrate command line this does not
 // read.
 const migrateUsage = `Usage: shingoedge migrate [-config PATH] check
+       shingoedge migrate [-config PATH] down N
 
   check    say what this build's start would do to the database, writing
            nothing: exit 0 and "database v<cur> -> v<target>" on stdout when
            the Edge would start on it; exit 1 and the refusal on stderr when it
            would refuse it, or a restore staged for that start; exit 2 and the
            error when either cannot be read
+  down N   run the down step of version N, the newest recorded; exit 0 on success
 
   -config PATH   config file path (default: shingoedge.yaml); it must exist
                  A relative database_path is read from the working directory,
                  as the Edge reads it.
 `
 
-// runMigrate is shingoedge migrate check, the installer's question before
-// it stops the service (install-edge.sh). It returns the process's exit code.
-// Exit 2 is a command line it does not read, a config file that is not there,
-// a file it cannot read, or a panic: exit 1 is only ever a refusal, which
-// install-edge.sh reads as "this build will not start on the database".
+// runMigrate is `shingoedge migrate ...`: the installer's question before it
+// stops the service (install-edge.sh) and the rollback's first step, as
+// `shingocore migrate` is Core's. It returns the process's exit code. Exit 2
+// is a command line it does not read, a config file that is not there, a file
+// it cannot read, or a panic: exit 1 is only ever a refusal, which
+// install-edge.sh reads as "this build will not start on the database", or a
+// down step that did not run.
 func runMigrate(args []string, stdout, stderr io.Writer) (code int) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -50,7 +55,18 @@ func runMigrate(args []string, stdout, stderr io.Writer) (code int) {
 		fmt.Fprint(stderr, migrateUsage)
 		return 2
 	}
-	if rest := fs.Args(); len(rest) != 1 || rest[0] != "check" {
+	rest := fs.Args()
+	var down int
+	switch {
+	case len(rest) == 1 && rest[0] == "check":
+	case len(rest) == 2 && rest[0] == "down":
+		n, err := strconv.Atoi(rest[1])
+		if err != nil || n <= 0 {
+			fmt.Fprint(stderr, migrateUsage)
+			return 2
+		}
+		down = n
+	default:
 		fmt.Fprint(stderr, migrateUsage)
 		return 2
 	}
@@ -65,6 +81,14 @@ func runMigrate(args []string, stdout, stderr io.Writer) (code int) {
 	if err != nil {
 		fmt.Fprintf(stderr, "load config: %v\n", err)
 		return 2
+	}
+	if down > 0 {
+		if err := store.MigrateDown(cfg.DatabasePath, down); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "migrate down %d: done\n", down)
+		return 0
 	}
 	answer := func(what string, err error) int {
 		var refusal *store.Refusal

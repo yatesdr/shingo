@@ -15,15 +15,15 @@ import (
 	"shingocore/store/payloads"
 )
 
-// swap_through_buffer_docker_test.go — a swap's supply picks its bin knowing
-// where the returning carrier lands (returnLiftFrom, plan.Need.LiftFrom).
+// A swap's supply picks its bin knowing where the returning carrier lands
+// (returnLiftFrom, plan.Need.LiftFrom): at a dedicated loader with a pinned
+// home per part and buffers, it lifts the incoming part's cart that frees a
+// spot the returning cart can take.
 //
-// Hopkinsville 4x2, 2026-10-26: a changeover from one part to another at a
-// dedicated loader with a pinned home per part and two buffers. FIFO lifted the
-// incoming part's oldest cart from its pinned home; that home will not take the
-// outgoing part, the outgoing part's home and both buffers were full, and the
-// pair waited until it was cancelled. The incoming part's other cart stood in a
-// buffer, and lifting that one gives the returning cart its spot.
+// At Hopkinsville a changeover lifted the incoming part's oldest cart from its
+// pinned home, which will not take the outgoing part, with the outgoing home
+// and both buffers full, and the pair waited until cancelled while the
+// incoming part's other cart stood in a buffer.
 
 // stbLoader is a dedicated consume loader with two pinned homes, one per part,
 // and two buffers.
@@ -73,7 +73,7 @@ func stbRecorded(t *testing.T, db *store.DB, orderID int64) int {
 	return n
 }
 
-// THE INCIDENT: the incoming part's cart in a buffer is taken over its older
+// The incident: the incoming part's cart in a buffer is taken over its older
 // cart in the pinned home, and the returning carrier lands on that buffer.
 func TestSwapThroughBuffer_ChangeoverTakesTheBufferCart(t *testing.T) {
 	t.Parallel()

@@ -3,6 +3,8 @@ package plantspec
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // kanban_press5_test.go — the master's [kanban5] section, the Kanban rig at five presses
@@ -11,18 +13,14 @@ import (
 func loadKanbanPress5(t *testing.T) *Plant {
 	t.Helper()
 	p, err := Load(masterPath)
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 	return p
 }
 
 func TestKanbanPress5Plant_ValidAndCleanAtBirth(t *testing.T) {
 	t.Parallel()
 	p := loadKanbanPress5(t)
-	if err := p.Validate(); err != nil {
-		t.Fatalf("plants/master.yaml invalid: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "plants/master.yaml invalid")
 	if c := p.CensusAtBirth(); !c.Clean() {
 		t.Errorf("census: %v", c.Findings())
 	}

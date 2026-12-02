@@ -16,20 +16,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// changeover_start_lift_only_test.go — an order that only LIFTS the bin of a
-// changing node, at changeover START.
-//
-// The start gate asked one question of a live order: does it place a bin at a
-// changing node. An order that only takes the node's bin away (a sequential
-// pair's removal: wait(N) pickup(N) dropoff(OUT)) answered no at every status,
-// so START passed it; the changeover then planned its own pickup of the same
-// bin, and whichever of the two lifted second waited for good (edge2 run
-// post-edge2c-c8a8cc21, PRS_010B).
-//
-// What START does with it is read from its steps and where it stands in them:
-// with its lift still ahead and not yet released towards it, it is cancelled,
-// whatever its status; released and not yet lifted, the bin is leaving and
-// START is refused for that moment; once lifted, it is left alone.
+// changeover_start_lift_only_test.go: an order that only lifts the bin of a
+// changing node (a sequential pair's removal, wait(N) pickup(N) dropoff(OUT)),
+// at changeover START. What START does with it is read from its steps and
+// where it stands in them: with its lift still ahead and not yet released
+// towards it, it is cancelled, whatever its status; released and not yet
+// lifted, the bin is leaving and START is refused for that moment; once lifted,
+// it is left alone. (A gate asking only whether an order places a bin let it
+// pass, and whichever of the two lifted second waited for good.)
 
 // seedLiftOnlyAt creates a lift-only order at coreNode, the sequential
 // removal's shape, and drives it to status.
@@ -122,18 +116,51 @@ func TestChangeoverStart_CancelsALiftOnlyOrderBeforeItsRelease(t *testing.T) {
 }
 
 // TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay: released and not
-// yet lifted, the bin is leaving. START is refused with the carrier sentence,
-// and the order is left exactly as it was.
+// yet lifted, the bin is leaving: START is refused with the carrier sentence,
+// and the order is left as it was. Whether the bin is still there is the one
+// answer (Core's record), not the seat: a produce RELEASE records the carrier
+// departed before the robot lifts it, and with Core still reading the bin
+// there START is refused as when the seat holds it.
 func TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		seat func(t *testing.T, eng *Engine, db *store.DB, nodeID int64)
+	}{
+		{"the seat holds the bin", func(t *testing.T, eng *Engine, db *store.DB, nodeID int64) {
+			bin := int64(41)
+			testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, &bin), "CO-NODE's seat holds its bin")
+		}},
+		{"the seat departed at the release, Core still reads the bin", func(t *testing.T, eng *Engine, db *store.DB, nodeID int64) {
+			testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, nil), "the seat's pointer cleared")
+			eng.recordLinesideCarrier(nodeID, "CO-NODE", domain.UnknownCarrier(), domain.CarrierDeparted)
+			coreReadsCoNode(t, eng, true)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			refusesWhileAReleasedLiftIsOnItsWay(t, tc.seat)
+		})
+	}
+}
+
+// coreReadsCoNode makes Core's bins record of CO-NODE current: a bin there, or
+// none.
+func coreReadsCoNode(t *testing.T, eng *Engine, occupied bool) {
+	t.Helper()
+	eng.binWatchSource = eng.stationService.WatchedBinNodes
+	testutil.MustNoErr(t, pushBins(eng, protocol.NodeBinsRow{Node: "CO-NODE", Occupied: occupied}), "Core's record of CO-NODE")
+}
+
+func refusesWhileAReleasedLiftIsOnItsWay(t *testing.T, seat func(t *testing.T, eng *Engine, db *store.DB, nodeID int64)) {
+	t.Helper()
 	db := testEngineDB(t)
 	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
 	eng := testEngine(t, db)
 
 	id := seedLiftOnlyAt(t, db, nodeID, "CO-NODE", "uuid-lift-released", orders.StatusPending)
 	releaseFromItsWait(t, db, id)
-	bin := int64(41)
-	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, &bin), "CO-NODE's seat holds its bin")
+	seat(t, eng, db, nodeID)
 
 	_, err := eng.StartProcessChangeover(processID, toStyleID, "test", "")
 	if err == nil {
@@ -156,7 +183,8 @@ func TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay(t *testing.T) {
 }
 
 // TestChangeoverStart_LeavesALiftOnlyOrderAloneAfterItsLift: the bin has left
-// the node, so the order neither blocks nor is cancelled.
+// the node (Core's record reads it empty), so the order neither blocks nor is
+// cancelled.
 func TestChangeoverStart_LeavesALiftOnlyOrderAloneAfterItsLift(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -165,10 +193,12 @@ func TestChangeoverStart_LeavesALiftOnlyOrderAloneAfterItsLift(t *testing.T) {
 
 	id := seedLiftOnlyAt(t, db, nodeID, "CO-NODE", "uuid-lift-lifted", orders.StatusPending)
 	releaseFromItsWait(t, db, id)
-	// The lift, as the seat records it: the pointer cleared and the carrier
-	// recorded as gone (carrierLeft).
+	// The lift: Core's record reads CO-NODE empty (the one answer, binOnNode),
+	// and the seat records it too: the pointer cleared and the carrier recorded
+	// as gone (carrierLeft).
 	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, nil), "the seat's pointer cleared")
 	eng.recordLinesideCarrier(nodeID, "CO-NODE", domain.UnknownCarrier(), domain.CarrierDeparted)
+	coreReadsCoNode(t, eng, false)
 
 	if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", ""); err != nil {
 		t.Fatalf("START refused after the order lifted CO-NODE's bin: %v — the bin has left", err)
@@ -178,35 +208,58 @@ func TestChangeoverStart_LeavesALiftOnlyOrderAloneAfterItsLift(t *testing.T) {
 	}
 }
 
-// TestApplyNodeState_EmptyIsAdd_ThreeAnswers: a Swap whose seat says its carrier has
-// gone is planned as a refill only, and so is one press position's tooling
-// Evacuate (the fan-out's per-position diff); a seat holding a bin, or one that
-// cannot say, leaves either as it is. A whole claim's Evacuate and a Drop are
-// not touched.
+// TestApplyNodeState_EmptyIsAdd_ThreeAnswers: at an empty node (the one answer,
+// NodeState.Empty: Core's record and no landing just now, never the seat alone)
+// a Swap is planned as a refill only, and so is one position's tooling Evacuate
+// (a split press's position, or a marked position of a one-position claim on
+// any line); a Drop orders nothing and stays a changing node (NothingToTake). A
+// node holding a bin, or one the answer is unsure of, keeps the lift. A whole
+// press's Evacuate is not touched.
 func TestApplyNodeState_EmptyIsAdd_ThreeAnswers(t *testing.T) {
 	t.Parallel()
+	from := &processes.NodeClaim{CoreNodeName: "N", PayloadCode: "OLD"}
 	to := &processes.NodeClaim{CoreNodeName: "N", PayloadCode: "NEW"}
 	position := &processes.NodeClaim{CoreNodeName: "N", PayloadCode: "NEW", SwapMode: pressPositionSwapMode}
+	press := &processes.NodeClaim{CoreNodeName: "N", PairedCoreNode: "N_B", PayloadCode: "NEW",
+		SwapMode: protocol.SwapModeTwoRobotPressIndex}
+	empty := NodeState{Seat: SeatEmpty, Empty: true}
 	for _, tc := range []struct {
 		name      string
 		situation ChangeoverSituation
-		claim     *processes.NodeClaim
-		seat      Seat
+		from, to  *processes.NodeClaim
+		st        NodeState
 		want      ChangeoverSituation
+		nothing   bool // NothingToTake: planned Unchanged, still a changing node
 	}{
-		{"swap, no bin", SituationSwap, to, SeatEmpty, SituationAdd},
-		{"swap, a bin", SituationSwap, to, SeatBin, SituationSwap},
-		{"swap, unknown", SituationSwap, to, SeatUnknown, SituationSwap},
-		{"a position's evacuate, no bin", SituationEvacuate, position, SeatEmpty, SituationAdd},
-		{"a position's evacuate, a bin", SituationEvacuate, position, SeatBin, SituationEvacuate},
-		{"a position's evacuate, unknown", SituationEvacuate, position, SeatUnknown, SituationEvacuate},
-		{"a claim's evacuate, no bin", SituationEvacuate, to, SeatEmpty, SituationEvacuate},
-		{"drop, no bin", SituationDrop, to, SeatEmpty, SituationDrop},
+		{"swap, empty", SituationSwap, from, to, empty, SituationAdd, false},
+		{"swap, a bin", SituationSwap, from, to, NodeState{Seat: SeatBin}, SituationSwap, false},
+		{"swap, unsure", SituationSwap, from, to, NodeState{}, SituationSwap, false},
+		// The one answer, not the seat: a seat that reads empty while Core's
+		// record or a landing just now says otherwise keeps the lift; a seat still
+		// bound while Core reads the node empty (and no landing just now) is empty.
+		{"swap, the seat empty, the answer not", SituationSwap, from, to, NodeState{Seat: SeatEmpty}, SituationSwap, false},
+		{"swap, the seat bound, the answer empty", SituationSwap, from, to, NodeState{Seat: SeatBin, Empty: true}, SituationAdd, false},
+		{"a position's evacuate, empty", SituationEvacuate, from, position, empty, SituationAdd, false},
+		{"a position's evacuate, a bin", SituationEvacuate, from, position, NodeState{Seat: SeatBin}, SituationEvacuate, false},
+		{"a position's evacuate, unsure", SituationEvacuate, from, position, NodeState{}, SituationEvacuate, false},
+		// A marked position of a one-position claim on any line (a weld cell's
+		// own node) and a Drop skip the lift when the node is empty.
+		{"a claim's evacuate, empty", SituationEvacuate, from, to, empty, SituationAdd, false},
+		{"a claim's evacuate, unsure", SituationEvacuate, from, to, NodeState{}, SituationEvacuate, false},
+		{"a whole press's evacuate, empty", SituationEvacuate, from, press, empty, SituationEvacuate, false},
+		{"drop, empty", SituationDrop, from, nil, empty, SituationUnchanged, true},
+		{"drop, a bin", SituationDrop, from, nil, NodeState{Seat: SeatBin}, SituationDrop, false},
+		{"drop, unsure", SituationDrop, from, nil, NodeState{Seat: SeatEmpty}, SituationDrop, false},
 	} {
-		diffs := []ChangeoverNodeDiff{{CoreNodeName: "N", Situation: tc.situation, ToClaim: tc.claim}}
-		got := ApplyNodeState(diffs, func(string) NodeState { return NodeState{Seat: tc.seat} })[0].Situation
-		if got != tc.want {
-			t.Errorf("%s: situation %s, want %s", tc.name, got, tc.want)
+		diffs := []ChangeoverNodeDiff{{CoreNodeName: "N", Situation: tc.situation, FromClaim: tc.from, ToClaim: tc.to}}
+		got := ApplyNodeState(diffs, func(string) NodeState { return tc.st })[0]
+		if got.Situation != tc.want || got.NothingToTake != tc.nothing {
+			t.Errorf("%s: situation %s, nothing to take %v; want %s, %v", tc.name, got.Situation, got.NothingToTake,
+				tc.want, tc.nothing)
+		}
+		if got.NothingToTake && !changesNode(got) {
+			t.Errorf("%s: a drop with nothing to take is no longer a changing node: START would leave the leaving "+
+				"style's orders there alone", tc.name)
 		}
 	}
 }

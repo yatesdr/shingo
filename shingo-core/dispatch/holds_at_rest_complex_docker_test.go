@@ -10,19 +10,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestHoldsAtRest_ComplexLaneWaitIsHeldAtTheMarkWithItsCause — a complex order
+// TestHoldsAtRest_ComplexLaneWaitIsHeldAtTheMarkWithItsCause: a complex order
 // whose pickup is in a lane another order is inside is sent to the lane's mark
-// and held there, and its row says why.
+// and held there, a dispatched order whose bins are its hand's, and its row
+// carries the valve's refusal (CauseLaneOccupied). The fixture: the pickup is
+// at the mouth of a lane another order is inside (an occupancy row, as the
+// create seam leaves for a robot in the lane); the drop is a line node.
 //
-// It used to pin the PRE-dispatch shape: refused at the lane, holding its bins
-// soft. Every lane is marked now, so the wait is the gate's, after dispatch: the
-// robot is committed to the mark and the order's bins are its hand's. What stays
-// is the half an operator reads: the valve's refusal is on the row (F2). It was
-// not, for complex orders: the create cleared the cause after the valve wrote it.
-//
-// The fixture: the order picks up at the mouth of a lane another order is inside
-// (an occupancy row, as the create seam leaves for a robot in the lane), and
-// drops at a line node.
+// Scar: the create once cleared the cause the valve had written for complex
+// orders, so the row said nothing about why the order waited.
 func TestHoldsAtRest_ComplexLaneWaitIsHeldAtTheMarkWithItsCause(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -59,8 +55,8 @@ func TestHoldsAtRest_ComplexLaneWaitIsHeldAtTheMarkWithItsCause(t *testing.T) {
 
 	after, err := db.GetOrder(cplx.ID)
 	testutil.MustNoErr(t, err, "db.GetOrder(cplx.ID)")
-	// Every lane is marked: the order is sent to the mark and held there, a
-	// dispatched order whose robot is committed, so its bins are its hand's.
+	// The order is sent to the mark and held there, a dispatched order whose
+	// robot is committed, so its bins are its hand's.
 	if !IsGateStaged(after) || after.QueueCause != string(CauseLaneOccupied) {
 		t.Fatalf("the complex order is %q under %q (vendor %q, gate-staged %v), want it held at the "+
 			"lane's mark under %s", after.Status, after.QueueCause, after.VendorOrderID, IsGateStaged(after),

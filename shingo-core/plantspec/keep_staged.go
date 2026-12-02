@@ -2,20 +2,18 @@ package plantspec
 
 import (
 	"fmt"
-	"slices"
 
 	"shingo/protocol"
+	"shingo/shared/claimrules"
 )
 
 // keepStagedFindings is the twin of the Edge's dedicated-spot check
-// (shingo-edge store/processes.CheckKeepStagedSpots), over the spec's claims.
-//
-// WHY A TWIN. seeddev writes claims with a raw INSERT, because it cannot
-// import the Edge module, so a seeded plant never meets the Edge's check. The
-// rule is restated here and run before anything is seeded:
+// (shingo-edge store/processes.CheckKeepStagedSpots), over the spec's claims:
+// seeddev writes claims with a raw INSERT, so a seeded plant would not meet it.
 //
 //   - keep_staged_node is for the four swap modes, the ones that fetch a
-//     fresh carrier for a swap;
+//     fresh carrier for a swap (the shared table's answer, claimrules.Steady:
+//     Forbidden on every other row);
 //   - a claim's spot is its keep_staged_node, and no other claim in the same
 //     style, or in a style of another process, may name that node in any
 //     routing column; another style of the SAME process may name it as
@@ -48,12 +46,13 @@ func (p *Plant) keepStagedFindings() []string {
 			where: fmt.Sprintf("claim[%d] %s/%s", i, c.CoreNode, c.Style),
 			style: c.Style, process: processOf[c.Style], spot: c.KeepStagedNode,
 		}
-		if c.KeepStagedNode != "" && !slices.Contains(protocol.ConfigurableSwapModes(), protocol.SwapMode(c.SwapMode)) {
+		if has, _ := c.tableHas(claimrules.KeepStagedNode); has && claimrules.Steady(protocol.ClaimRole(c.Role),
+			protocol.SwapMode(c.SwapMode))[claimrules.KeepStagedNode] == claimrules.Forbidden {
 			out = append(out, fmt.Sprintf("%s: keep_staged_node applies to the swap modes only", r.where))
 		}
 		for _, cn := range [][2]string{
 			{"core_node", c.CoreNode}, {"inbound_staging", c.InboundStaging}, {"outbound_staging", c.OutboundStaging},
-			{"paired_core_node", c.PairedCoreNode}, {"second_paired_core_node", c.SecondPairedCoreNode},
+			{"paired_core_node", c.PairedCoreNode},
 			{"inbound_source", c.InboundSource}, {"outbound_destination", c.OutboundDestination},
 			{"keep_staged_node", c.KeepStagedNode},
 		} {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 )
 
@@ -17,13 +18,9 @@ import (
 func seedOutboxRow(t *testing.T, db *store.DB, msgType string, exhausted bool) int64 {
 	t.Helper()
 	id, err := db.EnqueueOutbox([]byte(`{"x":1}`), msgType)
-	if err != nil {
-		t.Fatalf("enqueue outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "enqueue outbox")
 	if exhausted {
-		if err := db.MarkOutboxExhausted(id, "seeded by test"); err != nil {
-			t.Fatalf("mark exhausted: %v", err)
-		}
+		testutil.MustNoErr(t, db.MarkOutboxExhausted(id, "seeded by test"), "mark exhausted")
 	}
 	return id
 }
@@ -45,15 +42,14 @@ func getStatus(t *testing.T, h *Handlers, r *chi.Mux) map[string]any {
 	return body
 }
 
-// TestStatus_ReportsDeadLettersAndLastPublish is the regression guard for the
-// gap that made the 2026-08-21 Springfield loss invisible.
+// TestStatus_ReportsDeadLettersAndLastPublish pins that /status reports
+// dead_letters beside outbox_depth, exhausted rows outside the depth, and the
+// last publish's outcome and time, while kafka_connected keeps its name.
 //
-// /status called itself the on-call surface and reported kafka_connected: true
-// throughout an outage — the field is "a writer exists", and Connect() does no
-// I/O, so it cannot go false once set. Meanwhile outbox_depth counts only rows
-// under the retry cap, so as messages exhausted their retries the depth FELL,
-// and a depth returning to zero looked like recovery. 120 messages were
-// permanently lost while every field on this endpoint read healthy.
+// Scar: through an outage at Springfield, /status read healthy while 120
+// messages were lost for good: kafka_connected only says a writer exists, so
+// it stayed true, and the depth fell back to zero as rows exhausted their
+// retries, which looked like recovery.
 func TestStatus_ReportsDeadLettersAndLastPublish(t *testing.T) {
 	t.Parallel()
 	h, r := newTestHandlers(t)
@@ -110,8 +106,8 @@ func TestStatus_ReportsDeadLettersAndLastPublish(t *testing.T) {
 	}
 }
 
-// TestStatus_NoPublishYetOmitsTimestamp pins the freshly-booted case: an Edge
-// that has not published anything must not report a failure it never had.
+// TestStatus_NoPublishYetOmitsTimestamp pins the freshly booted case: before
+// any publish, kafka_last_publish_at is absent and kafka_last_publish_ok false.
 func TestStatus_NoPublishYetOmitsTimestamp(t *testing.T) {
 	t.Parallel()
 	h, r := newTestHandlers(t)

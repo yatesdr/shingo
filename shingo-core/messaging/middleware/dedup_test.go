@@ -10,12 +10,10 @@ import (
 	"shingocore/messaging/middleware"
 )
 
-// TestInboxDedup_DuplicateReplay_DroppedSecondCall replaces
-// TestInboxDedup_HandleOrderRequest_GatedByDedup, deleted in
-// `refactor(protocol): Phase 3 router cutover (3.2–3.5)`: when the same
-// envelope ID hits the middleware twice, the second call is dropped
-// and next() is not invoked. RecordInboundMessage's UNIQUE-on-id
-// constraint is the gate.
+// TestInboxDedup_DuplicateReplay_DroppedSecondCall pins that the same
+// envelope ID through the middleware twice runs next() once: the first call
+// writes its inbox row after next() returns, and the second call's read
+// (InboundSeen) finds it.
 func TestInboxDedup_DuplicateReplay_DroppedSecondCall(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -39,11 +37,10 @@ func TestInboxDedup_DuplicateReplay_DroppedSecondCall(t *testing.T) {
 	}
 }
 
-// TestInboxDedup_EmptyEnvelopeID_AlwaysForwards preserves the pre-
-// middleware quirk: an envelope with no ID skips the inbox write and
-// always forwards. This lets internally-synthesized envelopes (tests,
-// CLI harnesses) through without pretending they have uniqueness.
-// db is nil because the empty-ID path doesn't touch it.
+// TestInboxDedup_EmptyEnvelopeID_AlwaysForwards pins that an envelope with no
+// ID forwards every time and touches no inbox row, so an envelope built in
+// process (a test, a CLI harness) passes without claiming a uniqueness it
+// lacks. db is nil because that path never reads it.
 func TestInboxDedup_EmptyEnvelopeID_AlwaysForwards(t *testing.T) {
 	t.Parallel()
 	mw := middleware.NewInboxDedup(nil, nil)
@@ -66,9 +63,7 @@ func TestInboxDedup_EmptyEnvelopeID_AlwaysForwards(t *testing.T) {
 	}
 }
 
-// TestInboxDedup_NilEnvelope_AlwaysForwards covers the defensive nil
-// branch. The pre-middleware decorator handled it the same way; this
-// pins parity.
+// TestInboxDedup_NilEnvelope_AlwaysForwards pins that a nil envelope forwards.
 func TestInboxDedup_NilEnvelope_AlwaysForwards(t *testing.T) {
 	t.Parallel()
 	mw := middleware.NewInboxDedup(nil, nil)
@@ -110,9 +105,9 @@ func TestInboxDedup_DistinctIDs_BothForward(t *testing.T) {
 	}
 }
 
-// TestInboxDedup_DuplicateLogged exercises the dbg parameter — when
-// supplied, a duplicate replay logs the dropped envelope so ops can
-// see it. Captured via a closure rather than the global log writer.
+// TestInboxDedup_DuplicateLogged pins that a duplicate replay is logged
+// through dbg when one is given, captured by a closure rather than the
+// global log writer.
 func TestInboxDedup_DuplicateLogged(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

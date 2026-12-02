@@ -11,41 +11,17 @@ import (
 )
 
 // station_naming_census_test.go — the station naming rule over the committed
-// snapshot, with every column that breaks it today named with what it becomes.
-//
-// THE RULE (the clean column model's): a column holds a station uid if and
-// only if it is named station_uid or ends _station_uid; no column is named
-// station_id or bare station; and station appears in a column name otherwise
-// only in stationNamesAllowed. Which columns hold a uid is not in a name, so the
-// end state says it: endStateUIDColumns.
-//
-// It is red on any tree that breaks the rule. knownNamingViolations lists every
-// way today's snapshot breaks it, each with the name the column gets (or that
-// it goes), and the test passes only when the snapshot's violations are
-// exactly those: a migration that fixes one without striking it, or a column
-// that breaks the rule anew, fails. The list empties as the migration lands; an
-// empty list is the rule itself.
-//
-// knownStationIndexNames does the same for index and constraint names, whose
-// names follow their columns: each one that covers a column on that list, or
-// whose name breaks the column rule (indexNameBreaksRule), is listed until the
-// migration renames it. A name that carries no column (a _pkey) is listed only
-// while it covers a listed column, so it leaves the list with that column.
-//
-// An end-state uid column that today holds its uid under another name (a
-// column that does not say station: cell_part_events.cell_id,
-// bin_uop_delta_daily.actor, orders.projects_to) is found from the list's own
-// rename: which column holds a uid is the end-state table's word, not a
-// name's. That is the one place the list is trusted rather than checked.
-//
-// PARTITIONS: the snapshot is dumped from a freshly migrated database, which
-// has no partition children (they are created per range at runtime, by
-// store/heartbeat and store/robotconfidence); a child would be a CREATE TABLE …
-// PARTITION OF, or an ALTER … ATTACH PARTITION, and is skipped, its parent
-// carrying the columns. The parents are read like any table.
+// baseline. A column holds a station uid if and only if it is named
+// station_uid or ends _station_uid (endStateUIDColumns lists them); no column
+// is named station_id or bare station; and station appears in a column name
+// otherwise only in stationNamesAllowed. Index and constraint names follow
+// their columns (indexNameBreaksRule). knownNamingViolations and
+// knownStationIndexNames list the ways the baseline breaks the rule, each with
+// its new name; both are empty, and the tests pass only when the violations
+// are exactly the lists. Partition children are made at runtime, not dumped;
+// one in the baseline would be skipped, its parent carrying the columns.
 
-// endStateUIDColumns is every table.column that holds a station uid at the
-// end state (the round-2 end-state table with its decided names).
+// endStateUIDColumns is every table.column that holds a station uid.
 var endStateUIDColumns = []string{
 	"bin_loaders.station_uid",
 	"bin_uop_delta_daily.station_uid",
@@ -78,10 +54,10 @@ const (
 	nameAdded        = "(added)"
 )
 
-// knownNamingViolations is every column that breaks the rule in today's
-// snapshot, as table.column, with the column it becomes ("table.column",
+// knownNamingViolations is every column that breaks the rule in the
+// baseline, as table.column, with the column it becomes ("table.column",
 // nameDropped or nameTableDropped), and every end-state uid column the
-// snapshot lacks that no rename makes (nameAdded).
+// baseline lacks that no rename makes (nameAdded).
 var knownNamingViolations = map[string]string{}
 
 // knownStationIndexNames is every index or constraint that covers a column
@@ -107,7 +83,7 @@ func TestStationNaming_TheSnapshotFollowsTheRule(t *testing.T) {
 	}
 	for _, col := range want {
 		if !gotCols[col] {
-			t.Errorf("knownNamingViolations names %s (-> %s), and the snapshot no longer breaks the rule there: "+
+			t.Errorf("knownNamingViolations names %s (-> %s), and the baseline no longer breaks the rule there: "+
 				"strike it from the list.", col, knownNamingViolations[col])
 		}
 	}
@@ -123,7 +99,7 @@ func TestStationNaming_TheSnapshotFollowsTheRule(t *testing.T) {
 		switch {
 		case to == nameAdded:
 			if snap.columns[col] || !declared[col] {
-				t.Errorf("%s is listed as added: it must be an end-state uid column the snapshot lacks", col)
+				t.Errorf("%s is listed as added: it must be an end-state uid column the baseline lacks", col)
 			}
 		case strings.HasPrefix(to, "("):
 		case !strings.HasPrefix(to, table+"."):
@@ -183,9 +159,9 @@ func indexNameBreaksRule(name, table string) bool {
 
 type namingViolation struct{ column, why string }
 
-// stationNamingViolations is every way the snapshot breaks the rule: a
+// stationNamingViolations is every way the baseline breaks the rule: a
 // column named against it, a column ending station_uid that holds no uid at
-// the end state, and an end-state uid column the snapshot lacks.
+// the end state, and an end-state uid column the baseline lacks.
 func stationNamingViolations(snap snapshotShape) []namingViolation {
 	declared := map[string]bool{}
 	for _, c := range endStateUIDColumns {
@@ -204,7 +180,7 @@ func stationNamingViolations(snap snapshotShape) []namingViolation {
 			out = append(out, namingViolation{col, "says station and is not one of " + strings.Join(stationNamesAllowed, ", ")})
 		}
 	}
-	// An end-state uid column the snapshot lacks is held today by the column
+	// An end-state uid column the baseline lacks is held today by the column
 	// the list says is renamed to it, which is then the violation (holding a
 	// uid under another name) whatever its name says; with none, the missing
 	// column itself is. Which column holds the uid is the end-state table's
@@ -225,13 +201,13 @@ func stationNamingViolations(snap snapshotShape) []namingViolation {
 		case held[c] != "" && !seen[held[c]]:
 			out = append(out, namingViolation{held[c], "holds the station uid that the end state names " + c})
 		case held[c] == "":
-			out = append(out, namingViolation{c, "holds a station uid at the end state and is not in the snapshot"})
+			out = append(out, namingViolation{c, "holds a station uid at the end state and is not in the baseline"})
 		}
 	}
 	return out
 }
 
-// snapshotShape is the snapshot's columns ("table.column"), indexes and
+// snapshotShape is the baseline's columns ("table.column"), indexes and
 // constraints, and the partition children it skipped.
 type snapshotShape struct {
 	tables     int
@@ -255,13 +231,14 @@ var (
 	inlineConRe   = regexp.MustCompile(`^CONSTRAINT (\w+) `)
 )
 
-// readSnapshotShape parses schema.snapshot.sql statement by statement.
+// readSnapshotShape parses baseline.sql, the shipped schema, statement by
+// statement; its rows and comments are not shape and are read past.
 func readSnapshotShape(t *testing.T) snapshotShape {
 	t.Helper()
-	const path = "schema.snapshot.sql"
+	const path = "baseline.sql"
 	b, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read %s: %v (this census is the only reader of the naming rule; repoint it if the snapshot moved)", path, err)
+		t.Fatalf("read %s: %v (this census is the only reader of the naming rule; repoint it if the baseline moved)", path, err)
 	}
 	shape := snapshotShape{columns: map[string]bool{}}
 	attached := map[string]bool{}

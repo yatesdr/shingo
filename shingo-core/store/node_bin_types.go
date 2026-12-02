@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: SetNodeBinTypes and ListBinTypesForNode live in
+// Delegate file: SetNodeBinTypes and ListBinTypesForNode live in
 // store/bins/ (as the junction-table-driven queries return *bins.BinType).
 // GetEffectiveBinTypes is a cross-aggregate composition method: it reads a
 // node property to pick the resolution mode, then consults the bins aggregate.

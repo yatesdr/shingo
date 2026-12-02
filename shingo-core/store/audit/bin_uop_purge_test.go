@@ -8,14 +8,15 @@ import (
 
 	"database/sql"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/audit"
 )
 
-// The D6 retention purge: delta rows past the window go; everything else —
-// fresh deltas, old NON-delta rows (bump ops feed the epoch derivation, the
-// rare observations are forensic) — stays.
-
+// TestPurgeOldBinUOPDelta_DeletesOnlyExpiredDeltaRows: the retention purge
+// deletes delta rows past the window; everything else (fresh deltas, old
+// non-delta rows: bump ops feed the epoch derivation, the rare observations are
+// forensic) stays.
 func TestPurgeOldBinUOPDelta_DeletesOnlyExpiredDeltaRows(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -34,24 +35,20 @@ func TestPurgeOldBinUOPDelta_DeletesOnlyExpiredDeltaRows(t *testing.T) {
 	mustAppendOverride(t, db.DB, 1, 50, 50, audit.OpStaleEpochDropped, old)
 
 	n, err := audit.PurgeOldBinUOPDelta(db.DB, 90, now)
-	if err != nil {
-		t.Fatalf("purge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "purge")
 	if n != 1 {
 		t.Fatalf("purged %d rows, want 1 (the expired delta only)", n)
 	}
 
 	var deltas, bumps, obs, freshDeltas int
-	if err := db.QueryRow(`SELECT
+	testutil.MustNoErr(t, db.QueryRow(`SELECT
 		count(*) FILTER (WHERE op='bin_uop_delta' AND applied_at < $1),
 		count(*) FILTER (WHERE op = $2),
 		count(*) FILTER (WHERE op = $3),
 		count(*) FILTER (WHERE op='bin_uop_delta' AND applied_at >= $1)
 		FROM bin_uop_ledger WHERE bin_id=1`,
 		now.Add(-90*24*time.Hour), audit.OpSetForProduction, audit.OpStaleEpochDropped).
-		Scan(&deltas, &bumps, &obs, &freshDeltas); err != nil {
-		t.Fatalf("read: %v", err)
-	}
+		Scan(&deltas, &bumps, &obs, &freshDeltas), "read")
 	if deltas != 0 {
 		t.Errorf("expired deltas remaining = %d, want 0", deltas)
 	}
@@ -64,18 +61,15 @@ func TestPurgeOldBinUOPDelta_DeletesOnlyExpiredDeltaRows(t *testing.T) {
 
 	// Idempotent: a second run finds nothing.
 	n2, err := audit.PurgeOldBinUOPDelta(db.DB, 90, now)
-	if err != nil {
-		t.Fatalf("second purge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second purge")
 	if n2 != 0 {
 		t.Errorf("second purge deleted %d rows, want 0", n2)
 	}
 }
 
-// The daily roll-up (RollupBinUOPDeltaDay), the permanent half of the D6 trade
-// beside the purge above. These three replace store's v94 migration tests:
-// the backfill they compared the job against is gone with the chain, so the
-// job's grain is pinned on its own.
+// The daily roll-up (RollupBinUOPDeltaDay), the permanent record beside the
+// purge above: its grain, epoch carry and per-day idempotency, held on the job
+// itself.
 
 // dailyRow is one bin_uop_delta_daily row as the roll-up writes it.
 type dailyRow struct {
@@ -92,22 +86,16 @@ func readDaily(t *testing.T, db *sql.DB, bins ...int64) []dailyRow {
 	rows, err := db.Query(`SELECT to_char(day,'YYYY-MM-DD'), bin_id, epoch_seq, reason, station_uid, ticks, consumed, added,
 		       first_uop, last_uop, min_uop, crossings
 		FROM bin_uop_delta_daily WHERE bin_id = ANY($1) ORDER BY day, bin_id, epoch_seq, reason`, bins)
-	if err != nil {
-		t.Fatalf("read roll-up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read roll-up")
 	defer rows.Close()
 	var got []dailyRow
 	for rows.Next() {
 		var r dailyRow
-		if err := rows.Scan(&r.day, &r.binID, &r.epoch, &r.reason, &r.station, &r.ticks,
-			&r.consumed, &r.added, &r.first, &r.last, &r.min, &r.crossings); err != nil {
-			t.Fatalf("scan roll-up: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&r.day, &r.binID, &r.epoch, &r.reason, &r.station, &r.ticks,
+			&r.consumed, &r.added, &r.first, &r.last, &r.min, &r.crossings), "scan roll-up")
 		got = append(got, r)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("roll-up rows: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "roll-up rows")
 	return got
 }
 
@@ -126,9 +114,8 @@ func seedRollupDelta(t *testing.T, db *sql.DB, binID int64, before, after int, p
 // TestRollupBinUOPDeltaDay_AggregatesAtTheReviewedGrain: one row per (day,
 // bin, epoch, payload, reason, station_uid); ticks, consumed and added summed;
 // first, last and min taken in order; crossings counted; epoch 0 and epoch 1
-// of one day not folded together; a second day's rows split by reason. It is
-// the runtime half of store's deleted TestV94_BackfillAggregatesAtTheReviewedGrain,
-// run through the job over the same two-day history:
+// of one day not folded together; a second day's rows split by reason; over
+// this two-day history:
 //
 //	day D, epoch 0 (before any bump):     100 → 90  consume_tick
 //	day D, epoch 1 (after a bump):          0 → 300 set_for_production (the bump)
@@ -184,9 +171,7 @@ func TestRollupBinUOPDeltaDay_AggregatesAtTheReviewedGrain(t *testing.T) {
 // TestRollupBinUOPDeltaDay_TheEpochCarriesAcrossDays: the epoch window is the
 // bin's whole stream, not the day, so day 2's only delta, which follows the
 // day-1 bump, lands in epoch 1. A day-scoped window would number it 0,
-// disagreeing with NextBinUOPEpochSeq. It replaces store's
-// deleted TestV94_RollupJobMatchesBackfill, whose body it keeps; the backfill that
-// test's name compared against is gone with the chain.
+// disagreeing with NextBinUOPEpochSeq.
 func TestRollupBinUOPDeltaDay_TheEpochCarriesAcrossDays(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -201,34 +186,26 @@ func TestRollupBinUOPDeltaDay_TheEpochCarriesAcrossDays(t *testing.T) {
 	seedRollupDelta(t, db.DB, bin1, -7, -30, "PART-A", "consume_tick", "STN-1", day.Add(26*time.Hour))
 
 	n, err := audit.RollupBinUOPDeltaDay(db.DB, day)
-	if err != nil {
-		t.Fatalf("rollup day 1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "rollup day 1")
 	if n != 2 {
 		t.Fatalf("day-1 rollup wrote %d rows, want 2 (epoch 0 + epoch 1)", n)
 	}
 	n2, err := audit.RollupBinUOPDeltaDay(db.DB, day.AddDate(0, 0, 1))
-	if err != nil {
-		t.Fatalf("rollup day 2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "rollup day 2")
 	if n2 != 1 {
 		t.Fatalf("day-2 rollup wrote %d rows, want 1", n2)
 	}
 	var day2Epoch int64
-	if err := db.QueryRow(`SELECT epoch_seq FROM bin_uop_delta_daily
-		WHERE bin_id=$1 AND day=$2::date`, bin1, day.AddDate(0, 0, 1).Format("2006-01-02")).Scan(&day2Epoch); err != nil {
-		t.Fatalf("read day-2 epoch: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT epoch_seq FROM bin_uop_delta_daily
+		WHERE bin_id=$1 AND day=$2::date`, bin1, day.AddDate(0, 0, 1).Format("2006-01-02")).Scan(&day2Epoch), "read day-2 epoch")
 	if day2Epoch != 1 {
 		t.Fatalf("day-2 delta landed in epoch %d, want 1 (the day-1 bump must carry across days)", day2Epoch)
 	}
 
 	var ticks, cons, first, last, min, cross int
-	if err := db.QueryRow(`SELECT ticks, consumed, first_uop, last_uop, min_uop, crossings
+	testutil.MustNoErr(t, db.QueryRow(`SELECT ticks, consumed, first_uop, last_uop, min_uop, crossings
 		FROM bin_uop_delta_daily WHERE bin_id=$1 AND epoch_seq=1 AND day=$2::date`,
-		bin1, day.Format("2006-01-02")).Scan(&ticks, &cons, &first, &last, &min, &cross); err != nil {
-		t.Fatalf("read job row: %v", err)
-	}
+		bin1, day.Format("2006-01-02")).Scan(&ticks, &cons, &first, &last, &min, &cross), "read job row")
 	if ticks != 2 || cons != 307 || first != 300 || last != -7 || min != -7 || cross != 1 {
 		t.Errorf("job epoch-1 row: ticks=%d consumed=%d first=%d last=%d min=%d crossings=%d, want 2/307/300/-7/-7/1",
 			ticks, cons, first, last, min, cross)
@@ -237,8 +214,7 @@ func TestRollupBinUOPDeltaDay_TheEpochCarriesAcrossDays(t *testing.T) {
 
 // TestRollupBinUOPDeltaDay_IsIdempotentPerDay re-runs the job over an
 // unchanged day and requires the same single row set: ON CONFLICT DO UPDATE,
-// not a second copy and not a sum of two runs. It replaces store's
-// deleted TestV94_RollupJobIsIdempotentPerDay.
+// not a second copy and not a sum of two runs.
 func TestRollupBinUOPDeltaDay_IsIdempotentPerDay(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -254,18 +230,16 @@ func TestRollupBinUOPDeltaDay_IsIdempotentPerDay(t *testing.T) {
 		}
 	}
 	var n, ticks, cons int
-	if err := db.QueryRow(`SELECT count(*), sum(ticks), sum(consumed)
-		FROM bin_uop_delta_daily WHERE bin_id=$1`, bin1).Scan(&n, &ticks, &cons); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*), sum(ticks), sum(consumed)
+		FROM bin_uop_delta_daily WHERE bin_id=$1`, bin1).Scan(&n, &ticks, &cons), "count")
 	if n != 1 || ticks != 2 || cons != 25 {
 		t.Fatalf("after two rollups: rows=%d ticks=%d consumed=%d, want 1/2/25", n, ticks, cons)
 	}
 }
 
 // mustAppend writes one bin_uop_ledger row at a controlled time. bin_id is
-// planted directly (no FK on bin_uop_ledger.bin_id? it has none — the audit
-// stream deliberately keeps rows whose bin is gone).
+// planted directly: bin_uop_ledger.bin_id has no FK, so the audit stream keeps
+// rows whose bin is gone.
 func mustAppend(t *testing.T, db *sql.DB, binID int64, before *int, after int, op string, at time.Time) {
 	t.Helper()
 	var b any

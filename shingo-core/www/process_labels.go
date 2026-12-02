@@ -30,11 +30,16 @@ func (p processLabels) node(name string) string {
 	return strings.Join(p[name], " / ")
 }
 
-// order is the process an order serves: its line node when it has one, else
-// where it delivers, else where it picks up. A loader refill to a window names
-// the loader's process; an order between two supermarket slots names none.
+// order is the process an order serves: its line node's when it has one,
+// blank when no process names that node, never the drop's (a guess that names
+// whoever owns the window). An order with no line node takes where it
+// delivers, else where it picks up: a loader refill to a window names the
+// loader's process; an order between two supermarket slots names none.
 func (p processLabels) order(o *domain.Order) string {
-	for _, n := range []string{o.ProcessNode, o.DeliveryNode, o.SourceNode} {
+	if o.ProcessNode != "" {
+		return p.node(o.ProcessNode)
+	}
+	for _, n := range []string{o.DeliveryNode, o.SourceNode} {
 		if label := p.node(n); label != "" {
 			return label
 		}

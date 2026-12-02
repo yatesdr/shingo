@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 	"shingoedge/store/stations"
 )
@@ -19,13 +20,9 @@ func TestHandleUOPAdjustment_ValidUpdate(t *testing.T) {
 		CoreNodeName:      "ALN_001",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	_, err = db.EnsureProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("ensure runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ensure runtime")
 	binID := int64(42)
 	db.UpdateProcessNodeUOP(nodeID, 500)
 	db.SetProcessNodeRuntimeWithBin(nodeID, nil, &binID, 500)
@@ -46,9 +43,7 @@ func TestHandleUOPAdjustment_ValidUpdate(t *testing.T) {
 	})
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if rt.RemainingUOPCached != 800 {
 		t.Errorf("RemainingUOPCached = %d, want 800", rt.RemainingUOPCached)
 	}
@@ -68,13 +63,9 @@ func TestHandleUOPAdjustment_MismatchedBin(t *testing.T) {
 		CoreNodeName:      "ALN_002",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	_, err = db.EnsureProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("ensure runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ensure runtime")
 	activeBinID := int64(42)
 	wrongBinID := int64(99)
 	db.UpdateProcessNodeUOP(nodeID, 500)
@@ -89,9 +80,7 @@ func TestHandleUOPAdjustment_MismatchedBin(t *testing.T) {
 	})
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if rt.RemainingUOPCached != 500 {
 		t.Errorf("RemainingUOPCached = %d, want 500 (unchanged)", rt.RemainingUOPCached)
 	}
@@ -134,9 +123,7 @@ func TestHandleUOPAdjustment_ReleasedClearsActiveBin(t *testing.T) {
 		CoreNodeName:      "ALN_003",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err = db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
@@ -160,9 +147,7 @@ func TestHandleUOPAdjustment_ReleasedClearsActiveBin(t *testing.T) {
 	})
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if rt.ActiveBinID != nil {
 		t.Errorf("ActiveBinID = %v, want nil (bin moved away → released)", rt.ActiveBinID)
 	}
@@ -239,9 +224,7 @@ func TestHandleUOPAdjustment_StagedUnboundBinBindsOnCorrection(t *testing.T) {
 		CoreNodeName:      "ALN_006",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err = db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
@@ -261,26 +244,15 @@ func TestHandleUOPAdjustment_StagedUnboundBinBindsOnCorrection(t *testing.T) {
 		CoreNodeName: "ALN_006",
 		NewRemaining: 150,
 		Epoch:        5,
-		// THE VALUE CORE ACTUALLY SENDS, and the only field in this message
-		// that decides whether the bind below happens at all. It read "admin",
-		// which no Core door stamps — every human door resolves through
-		// www.resolveActor, which substitutes AuditActorUI. Both strings are
-		// non-lifecycle so the test passed either way, which is precisely the
-		// problem: it pinned the branch under a value nothing produces, and
-		// would have gone on passing if Core's side of the contract changed.
-		//
-		// The sibling tests in this file keep "admin" deliberately. Their
-		// branches are selected before the actor is consulted (Bound short-
-		// circuits, Released short-circuits, a bound or mismatched slot never
-		// reaches the lifecycle guard), so the string is scenery there and
-		// changing it would say this value mattered to them.
+		// The value Core sends, and the field that decides whether the bind below
+		// happens: every human Core door resolves through www.resolveActor, which
+		// substitutes AuditActorUI. The sibling tests keep "admin": their branches
+		// are chosen before the actor is consulted, so the string is scenery there.
 		Actor: protocol.AuditActorUI,
 	})
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if rt.ActiveBinID == nil || *rt.ActiveBinID != binID {
 		t.Errorf("ActiveBinID = %v, want %d (staged bin bound by the correction)", rt.ActiveBinID, binID)
 	}
@@ -309,9 +281,7 @@ func TestHandleUOPAdjustment_CorrectionForBinBoundElsewhereRejected(t *testing.T
 		CoreNodeName:      "ALN_007",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err = db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
@@ -329,9 +299,7 @@ func TestHandleUOPAdjustment_CorrectionForBinBoundElsewhereRejected(t *testing.T
 	})
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if rt.ActiveBinID == nil || *rt.ActiveBinID != presentBin {
 		t.Errorf("ActiveBinID = %v, want %d (present bin must not be evicted)", rt.ActiveBinID, presentBin)
 	}
@@ -355,9 +323,7 @@ func TestHandleUOPAdjustment_BoundSetsActiveBin(t *testing.T) {
 		CoreNodeName:      "ALN_004",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err = db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
@@ -381,9 +347,7 @@ func TestHandleUOPAdjustment_BoundSetsActiveBin(t *testing.T) {
 	})
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if rt.ActiveBinID == nil || *rt.ActiveBinID != binID {
 		t.Errorf("ActiveBinID = %v, want %d (bin moved in → bound)", rt.ActiveBinID, binID)
 	}
@@ -413,9 +377,7 @@ func TestHandleUOPAdjustment_BoundOverwritesStaleBin(t *testing.T) {
 		CoreNodeName:      "ALN_005",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err = db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
@@ -434,9 +396,7 @@ func TestHandleUOPAdjustment_BoundOverwritesStaleBin(t *testing.T) {
 	})
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if rt.ActiveBinID == nil || *rt.ActiveBinID != movedBinID {
 		t.Errorf("ActiveBinID = %v, want %d (bind overwrites stale pointer)", rt.ActiveBinID, movedBinID)
 	}

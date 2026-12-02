@@ -21,7 +21,7 @@ func robotsInLane(sim *Sim, lane string) int {
 // TestModeShare_PressPairCoOccupy: two same-kind (inbound) stores legally
 // co-occupy one single-file lane — leader deep, follower shallow, no pass-through
 // — so BOTH are physically inside at once, and both complete with no violation.
-// This is the store-behind-store / press-pair sharing capacity-1 could not model.
+// This is the store-behind-store and press-pair sharing capacity-1 cannot model.
 func TestModeShare_PressPairCoOccupy(t *testing.T) {
 	sc := plantScene(t) // 3-slot lane A1: S0 S1 S2
 	sim := New(sc, Options{Watchdog: 400})
@@ -86,8 +86,8 @@ func runSoakSeed(t *testing.T, seed, slots int, share bool, violCount *int) int 
 
 // TestModeShare_ThroughputVsCapacity1: over the same 200 random store streams,
 // BOTH admission modes stay clean, and mode-share drains no slower than capacity-1
-// (usually faster, from same-kind co-occupancy). This is the menu-pinning
-// evidence — what sharing buys over the conservative one-at-a-time baseline.
+// (usually faster, from same-kind co-occupancy): what sharing buys over the
+// conservative one-at-a-time baseline.
 func TestModeShare_ThroughputVsCapacity1(t *testing.T) {
 	const seeds = 200
 	const slots = 4

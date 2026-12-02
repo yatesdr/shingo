@@ -66,19 +66,17 @@ export function renderHeader() {
     // no cell buttons, and its acts are its cards and its board bar.
     if (isBoard(claimedNodes())) return;
 
-    // The stale sign and the dot derived from it (staleSign): the dot read
-    // health_status, which only the station's own stream writes, so it was
-    // "online" by construction (a bug fixed).
+    // The stale sign and the dot derived from it (staleSign), not
+    // health_status, which only the station's own stream writes, so it would
+    // read online by construction.
     const sign = stationSign();
     headerActions.appendChild(el('span', { className: 'os-health-badge ' + sign.dot }));
     headerActions.appendChild(el('span', { className: 'os-stale-sign os-stale-sign--' + sign.dot, textContent: sign.words.join(' · ') }));
 
-    // Active style chip — sits next to the changeover button so the operator
-    // can see which style is running. During changeover shows "current → target".
-    // The chip that names the running style is also the door to the picture
-    // of its flow (operator-flow.js): a tap opens the read-only cell picture
-    // over the board, its Board button comes back. No new button on the
-    // board for it.
+    // The active style chip, beside the changeover button: the running style,
+    // or "current → target" during a changeover. It is also the door to the
+    // picture of its flow (operator-flow.js): a tap opens the read-only cell
+    // picture over the board, and its Board button comes back.
     const styleChip = el('div', { className: 'os-header-style os-header-style--tap' + (targetName ? ' changing' : ''), role: 'button', tabIndex: 0 });
     styleChip.setAttribute('aria-label', 'Show the flow of ' + styleName);
     styleChip.appendChild(el('span', { className: 'os-header-style-label', textContent: 'STYLE' }));
@@ -90,26 +88,11 @@ export function renderHeader() {
     mountFlowPanel();
     syncFlowPanel(view);
 
-    // A station that mixes loader and press tiles keeps the node grid and
-    // this header (boardLayout's header).
-    //
-    // HMI Tier 2 (post-F'-Phase-2): the changeover-wide RELEASE header
-    // button was removed. Each node tile is the release surface during
-    // changeover — operator clicks the tile, gets the same production
-    // release modal, picks disposition (or accepts the auto-detected
-    // pre-fill), submits. Phase 2's deferred-supply chain auto-releases
-    // the supply leg when the evac robot picks up.
-    //
-    // CUTOVER button: ALWAYS shown during an active changeover.
-    //
-    // It used to be hidden when the process had PLC-driven cutover enabled,
-    // on the reasoning that a manual button would create ambiguity about who
-    // owns cutover. That reasoning assumed the PLC path worked. It never did
-    // — no plant wired Changeover_Active — so enabling the flag removed the
-    // operator's only way to finish a changeover and put nothing in its
-    // place, stranding it with neither an automatic nor a manual completion.
-    // PLC-driven cutover is now removed entirely; CATID auto-arm handles the
-    // START side and the operator always owns the FINISH.
+    // A station mixing loader and press tiles keeps the node grid and this
+    // header (boardLayout's header). In a changeover each node tile is the
+    // release surface (no changeover-wide RELEASE here), and CUTOVER shows on
+    // every active changeover: the operator owns the finish, CATID auto-arm
+    // the start, and no PLC-driven cutover hides it.
     const header = boardLayout(claimedNodes()).header;
     if (header === 'pull-full-from-home') {
         // A dedicated home loader beside a press: the header's act is a home's
@@ -119,13 +102,11 @@ export function renderHeader() {
     } else if (header === 'changeover') {
         if (view.active_changeover) {
             headerActions.appendChild(headerBtn('CUTOVER', 'cutover', confirmCutover));
-            // CANCEL during active changeover: aborts every in-flight evac+
-            // supply order on the process's node tasks, marks the changeover
-            // row cancelled, and resets the process back to active_production
-            // on the from-style. Core handles safe resolution of orders
-            // already mid-route (queued → disappears, loaded robot → store-
-            // order rerouted to a safe drop). Operator wraps this in a
-            // confirmation modal because the action is destructive.
+            // CANCEL during an active changeover aborts every in-flight evac
+            // and supply order on the process's node tasks, marks the
+            // changeover row cancelled and puts the process back to
+            // active_production on the from-style; Core resolves orders already
+            // mid-route. It is destructive, so it confirms first.
             headerActions.appendChild(headerBtn('CANCEL', 'cancel-changeover', confirmCancelChangeover));
         } else {
             headerActions.appendChild(headerBtn('CHANGEOVER', 'changeover', openComposerPicker));
@@ -174,15 +155,12 @@ function confirmAutoReorderFlip(turnOn) {
     showOverlay(overlay);
 }
 
-// CHANGEOVER OPENS THE PICK-A-PART MODAL on every station (pick-a-part U4):
-// tap the part, say one off or two, Start. It is the only changeover entry —
-// the flat style list that used to be its load fallback went with it.
-//
-// The modal's JS and CSS are not in the boot payload; the first tap fetches
-// them and every tap after that is synchronous (composer-boot.js). A load
-// that failed says so and the next tap tries again — a Pi that lost one
-// request is not left without a changeover until it is rebooted.
-// Exported for the part-change prompt's Start changeover (operator.js).
+// openComposerPicker is CHANGEOVER on every station, its only changeover
+// entry: the pick-a-part modal (tap the part, one off or two, Start). The
+// modal's JS and CSS load on the first tap (composer-boot.js); a load that
+// failed says so and the next tap tries again, so a Pi that lost one request
+// is not left without a changeover until it is rebooted. Exported for the
+// part-change prompt's Start changeover (operator.js).
 export function openComposerPicker(targetStyleID) {
     return ensureComposer().then(function (ui) {
         if (ui) ui.openPicker(getView(), targetStyleID || 0);
@@ -246,9 +224,9 @@ async function confirmCutover() {
 }
 
 // showOverlay puts a confirm or picker on screen in place of any other one
-// open (a second activation of a still-focused card stacked a second confirm
-// for the same request). The supply refusal's question is not a confirm and
-// stays. Pinned by operator-safe-taps.test.js.
+// open, so a second activation of a still-focused card does not stack a second
+// confirm for the same request. The supply refusal's question is not a confirm
+// and stays. PIN: TestJSUnits/operator-safe-taps.test.js
 function showOverlay(overlay) {
     document.querySelectorAll('.os-co-picker-overlay').forEach(function(o) {
         if (!o.classList.contains('os-refusal-overlay')) o.remove();
@@ -265,9 +243,9 @@ function headerBtn(label, cls, onClick) {
 // ─── Grid ───
 
 // boardActs is the board's door to each panel (operator-board.js): an act from
-// boardModel opens what the old boards' tap opened, so it posts what it posted.
-// The board bar's two requests post once a tap: busy(act) is true while one is
-// in flight, and the bar draws its button disabled (operator-safe-taps.test.js).
+// boardModel opens its panel. The board bar's two requests post once a tap:
+// busy(act) is true while one is in flight, and the bar draws its button
+// disabled. PIN: TestJSUnits/operator-safe-taps.test.js
 const barPosting = new Set();
 function barKey(a) { return a.kind + ':' + a.node; }
 function postFromBar(a, url, body) {
@@ -376,7 +354,7 @@ function confirmUnloadHeld(nodeID, line, count, stageTwo, pack, part) {
         overlay.remove();
         const ratio = ratioFor((getView() || {}).load_templates, null, part);
         openKeypad(nodeID, count || 0, {
-            // OWNER-WORDS: above a ratio of 1 the box takes parts.
+            // Above a ratio of 1 the box takes parts.
             title: ratio > 1 ? 'Count on this carrier (parts)' : 'Count on this carrier',
             note: function(qty) { return typedNote(qty, ratio, pack); },
             onOk: function(_n, qty) {
@@ -406,62 +384,40 @@ function confirmUnloadHeld(nodeID, line, count, stageTwo, pack, part) {
     document.body.appendChild(overlay);
 }
 
-// confirmUnloadSwap gates the unloader swap behind an explicit operator
-// confirmation. The swap (clear-bin) is irreversible mid-shift — it confirms
-// the inbound full was received, sends the empty back, and pulls the next full
-// — so the operator must declare the full pulled / bin empty before it fires.
-// Reuses the os-co-picker overlay styling already used by the changeover/cutover
-// confirmations so the look is consistent.
-//
-// carriers is the tile's carrier list (loader.carriers): the bin types Core's
-// catalog gives the window's parts, or every type in the catalog when its parts
-// match none, so the operator is never stuck in front of an empty menu on a
-// node nobody has finished configuring (service carriersFor). Empty when Core
-// sent no catalog: the panel then asks no type.
-//
-// discarding is the count the clear is about to throw away — the Edge's own
-// remaining_uop_cached for the carrier in the window. The overlay says the
-// number because the clear does not refuse on it and should not: an unloader
-// clears full finished bins by design, and Core records the discard durably in
-// bin_uop_ledger as clear_for_reuse. What was missing was the operator seeing
-// what they were discarding at the moment they discarded it. Pass 0 or null
-// when there is nothing to say and the line is omitted.
-//
-// leavesBare is the tile's loader.leaves_bare: true only at a window of the
-// stage-1 half of a two-stage unloader. There the cart goes on to stage 2 with
-// no bin on it, so there is nothing to pick — the CLEAR is one tap, BIN OFF,
-// and posts a blank code; Core stamps the cart from its own type. The panel
-// names no type: the marker Core stamps is bookkeeping, never an operator's word.
-//
-// lit is the choice the board's card says to send back, {bin_type, layers?}
-// (clearHighlight): that button is lit, every button still tappable.
-//
-// cartType is the type of the cart at the window: the panel offers the types of
-// its family, and lit (clearChoices).
-//
-// HEIGHTS (clearChoices): a type the empties group wants heights of shows the
-// bin's name (the plain type, posting no layers), the bin's name with each
-// wanted height ("TOTE-1 · 3 high"), and, where the group has a "Tops &
-// bottoms" row, "TOTE-1 · tops & bottoms" (layers 0); each height posts the
-// CLEAR with its type and layers. A type with no wanted heights keeps its one
-// button and posts no layers, as before. Pinned by
-// operator-render-clear-panels.test.js.
-//
-// Exported for the node modal's CLEAR BIN on an unloader, which goes through
-// this panel (operator-modal.js).
 // discardWords is the clear's discard line: the slot's count at its bin's
 // part's ratio (the view's load templates; count-words.js countBracketed),
 // "This slot still counts 50 UoP (404 parts)." above a ratio of 1, the count
-// alone at 1, as it always read.
+// alone at 1.
 function discardWords(nodeID, discarding) {
     const view = getView() || {};
     const tile = (view.nodes || []).find(n => n.node && n.node.id === nodeID);
     const part = tile && tile.bin_state ? tile.bin_state.payload_code || '' : '';
     const said = countBracketed(discarding, ratioFor(view.load_templates, null, part), String(discarding), '');
-    // OWNER-WORDS
     return 'This slot still counts ' + said + '. Confirming writes it to zero.';
 }
 
+// confirmUnloadSwap confirms the unloader swap (clear-bin) before it fires: it
+// confirms the inbound full was received, sends the empty back and pulls the
+// next full, and cannot be undone mid-shift. Exported for the node modal's
+// CLEAR BIN on an unloader (operator-modal.js).
+//   carriers    the tile's carrier list (loader.carriers, service carriersFor):
+//               the bin types Core's catalog gives the window's parts, or every
+//               type when its parts match none, so no empty menu; empty when
+//               Core sent no catalog, and the panel asks no type.
+//   discarding  the Edge's remaining_uop_cached for the carrier, which the
+//               clear writes to zero and Core records in bin_uop_ledger as
+//               clear_for_reuse; the panel says it (discardWords), and the clear
+//               does not refuse on it. 0 or null says nothing.
+//   leavesBare  loader.leaves_bare, a stage-1 window of a two-stage unloader:
+//               one tap, BIN OFF, a blank code that Core stamps from the cart's
+//               own type; the panel names no type (confirmFullOff).
+//   lit         the choice the board's card says to send back, {bin_type,
+//               layers?} (clearHighlight): lit, every button still tappable.
+//   cartType    the cart's type: the panel offers its family's types, and lit.
+// A type the empties group wants heights of shows the plain type (no layers),
+// the type with each wanted height ("TOTE-1 · 3 high") and, with a "Tops &
+// bottoms" row, "TOTE-1 · tops & bottoms" (layers 0) (clearChoices).
+// PIN: TestJSUnits/operator-render-clear-panels.test.js
 export function confirmUnloadSwap(nodeID, carriers, discarding, leavesBare, lit, cartType) {
     if (leavesBare) {
         confirmFullOff(nodeID, discarding);
@@ -526,15 +482,11 @@ function clearBody(choice) {
 
 // oneTapPanel is the two-stage unloader's panel: a title, what to do, one
 // button that posts clear-bin with a blank code, the line saying what happens
-// next, and CANCEL. No type appears on it anywhere — Core stamps the cart from
-// its own type, so there is nothing for the operator to pick or read.
-//
-// heights, when given, are the wanted heights offered beside the one button
-// (stage 2's Send on for a type the group wants heights of): the label alone,
-// posting no layers as it always has, then the label with each height ("Send
-// on · 3 high", "Send on · tops & bottoms"), each posting the CLEAR with its
-// layers and still no type, so no type is named on the panel.
-//
+// next, and CANCEL. It names no type: Core stamps the cart from its own type.
+// heights, when given, are the wanted heights beside the one button (stage 2's
+// Send on for a type the group wants heights of): the label alone, posting no
+// layers, then the label with each height ("Send on · 3 high", "Send on · tops
+// & bottoms"), each posting the CLEAR with its layers and still no type.
 // extras, when given, are more acts after them, each {label, act}: a stage 2's
 // FULL ON and PARTIAL ON (confirmStageTwoOn); each closes the panel and runs act.
 function oneTapPanel(nodeID, title, subtitles, label, after, heights, lit, extras) {
@@ -665,29 +617,11 @@ function confirmPushEmpty(nodeID, carriers, bare, lit, stageTwo, cartType) {
     });
     panel.appendChild(push);
 
-    // ── RE-CLEAR: SAY WHAT THIS CARRIER IS, ON THE WAY OUT ──────────────────
-    //
-    // The swap panel has always let the operator declare the dunnage type,
-    // because a clear is where that gets recorded. This panel is the SAME
-    // window one state later — the carrier is already empty — and it had no way
-    // to say anything about the carrier at all. So a carrier Core has typed
-    // wrong leaves typed wrong, and the operator standing in front of it, who
-    // can see what it is, has no way to correct the record.
-    //
-    // It posts the CLEAR endpoint, not push-empty, and that is the whole
-    // mechanism: a clear on an already-empty carrier discards nothing (Core
-    // records "discarded 0 parts"), writes the declared bin type (and, for a
-    // wanted height, the height), and fires the same empty-out move push-empty
-    // would have. Re-clearing IS pushing empty, plus the one fact this panel was
-    // missing.
-    //
-    // THE OPERATOR IS ASSERTING, NOT GUESSING. This is the same reading
-    // RecoverTransitAnomaly takes — a person looking at the thing is believed —
-    // and it is NOT a way to argue with the Allowed Bin Types fence. Declaring
-    // a carrier's real type is a correction; retyping a carrier so a refused
-    // order will go through would be a lie about a physical object, and this
-    // panel offers the types the node's payloads use (or the whole catalog when
-    // they match none, service carriersFor), on the cart's floor.
+    // RE-CLEAR: say what this carrier is, on the way out. It posts the CLEAR,
+    // not push-empty: on an empty carrier a clear discards nothing, writes the
+    // declared bin type (and a wanted height), and fires push-empty's move, so
+    // a carrier Core typed wrong leaves typed right. The operator asserts, as
+    // RecoverTransitAnomaly believes a person, from the cart's family's types.
     const choices = clearChoices(getView(), carriers, cartType, lit);
     if (choices.length > 0) {
         panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
@@ -737,16 +671,14 @@ function confirmPush(nodeID, binID, payload, cartType) {
     showOverlay(overlay);
 }
 
-// confirmClearLoaderHome shows the confirm for a home's clear. The driver
-// pulls the full first, then taps: one request, and Core records the zero and
-// decides what brings the partial home (a waiting pull, an open buffer spot, or
-// not yet); the server answers with one sentence saying which
-// (handlers_operator_bins.go). From the
-// board's card the confirm names the home and the spot the partial stands on
+// confirmClearLoaderHome shows the confirm for a home's clear. The driver pulls
+// the full first, then taps: one request, and Core records the zero and decides
+// what brings the partial home (a waiting pull, an open buffer spot, or not
+// yet), saying which in one sentence (apiClearLoaderHome). From the board's
+// card it names the home and the spot the partial stands on
 // (tile.buffer_partial); the header's picker names no spot. The buttons go at
-// the tap, so the tap sends one request. Recorded, the confirm closes and the
-// sentence is the board's success toast; refused, the confirm stays and shows
-// the refusal in place of its buttons.
+// the tap, so a tap sends one request. Recorded, it closes and the sentence is
+// the board's success toast; refused, it stays and shows the refusal.
 export function confirmClearLoaderHome(nodeID, home, spot, partial) {
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
@@ -755,8 +687,7 @@ export function confirmClearLoaderHome(nodeID, home, spot, partial) {
     panel.appendChild(el('div', { className: 'os-co-picker-title',
         textContent: (partial ? 'Partial' : 'Full') + ' bin off ' + (home || 'this home') + '?' }));
     // The words say the bin comes off by hand first, and that the cart then
-    // leaves recorded empty (SPR SMN_029, 2026-11-17: the bin stayed on, and
-    // 800 parts rode off as an empty).
+    // leaves recorded empty. PIN: TestJSUnits/operator-loader-station.test.js
     panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
         textContent: home && spot
             ? 'Take the ' + held + ' bin off the cart first. CONFIRM marks the cart empty: a robot takes it away and brings the partial from ' + spot + ' here.'
@@ -790,12 +721,11 @@ export function confirmClearLoaderHome(nodeID, home, spot, partial) {
     showOverlay(overlay);
 }
 
-// openPullFullFromHomePicker is the header entry point to a home's clear. It
-// lists ONLY the homes the board offers the clear on — a loaded home ("full")
-// whose loader buffer holds a matching partial (the same gate as the Clear
-// partials card). Tapping one opens the clear's confirm. It is
-// offered on a dedicated loader beside a press (the node grid); the
-// board says the same in its Bring partials home cards.
+// openPullFullFromHomePicker is the header entry point to a home's clear: it
+// lists the homes the board offers the clear on, a loaded home ("full") whose
+// loader buffer holds a matching partial (the Clear partials card's gate), and
+// a tap opens the clear's confirm. It is the node grid's door on a dedicated
+// loader beside a press; the board says the same in Bring partials home.
 function openPullFullFromHomePicker() {
     var eligible = claimedNodes().filter(function(n) {
         var bs = (n && n.bin_state) || {};
@@ -836,22 +766,19 @@ function openPullFullFromHomePicker() {
     showOverlay(overlay);
 }
 
-// showPullFromMarketPicker fetches bins currently sitting in the loader's
-// outbound supermarket and presents a picker so the operator can pull one back
-// to the loader window. Used during cell launches to recover bins from the
-// market before resuming normal empty-request / load-full flow.
 // marketBinContents is the pull-back picker's word for what a market bin
 // holds, from its row in the bins table (stocked, partial), as the Production
 // page's bin modal says it.
 function marketBinContents(b) {
-    // OWNER-WORDS
     if (!b.stocked) return 'Empty';
-    // OWNER-WORDS
     if (b.partial) return 'Partial';
-    // OWNER-WORDS
     return b.uop_capacity > 0 ? 'Full' : 'Has parts';
 }
 
+// showPullFromMarketPicker fetches the bins sitting in the loader's outbound
+// supermarket and offers them, so the operator can pull one back to the loader
+// window (a cell launch recovering bins from the market before the normal
+// empty-request and load-full flow).
 function showPullFromMarketPicker(nodeID) {
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
@@ -871,8 +798,8 @@ function showPullFromMarketPicker(nodeID) {
     overlay.addEventListener('click', evt => { if (evt.target === overlay) overlay.remove(); });
     showOverlay(overlay);
 
-    // Bounded so a severed connection trips the .catch below ("Could not load
-    // market bins.") instead of leaving the picker stuck on "Loading…" forever.
+    // Bounded, so a severed connection trips the .catch below ("Could not load
+    // market bins.") rather than leaving the picker on "Loading…".
     fetchWithTimeout('/api/process-nodes/' + nodeID + '/market-bins', { credentials: 'same-origin' })
         .then(function(r) { return r.json(); })
         .then(function(bins) {
@@ -895,7 +822,7 @@ function showPullFromMarketPicker(nodeID) {
                 payloadEl.style.cssText = 'font-size:17px;font-weight:600;margin-top:5px;';
 
                 // The bins table says whether the bin holds parts and fewer
-                // than its part's capacity, never how many (marketBinContents).
+                // than its part's capacity, not how many (marketBinContents).
                 var uopEl = el('div', { textContent: marketBinContents(b) });
                 uopEl.style.cssText = 'font-size:13px;margin-top:3px;opacity:0.7;';
 
@@ -918,10 +845,9 @@ function showPullFromMarketPicker(nodeID) {
 
 function gridDimensions() {
     var w = window.innerWidth;
-    // Columns per screen size — 7": 2, 10": 3, 15"+: 4 — and rows that hold
-    // every tile, two at least. A fixed two rows put a tile past them in an
-    // implicit row the grid gives no height, where it drew over itself (the
-    // HOP 4X2's fifth tile at 1024x768).
+    // Columns per screen size (7": 2, 10": 3, 15"+: 4) and rows that hold
+    // every tile, two at least, so no tile falls into an implicit row the grid
+    // gives no height. PIN: TestJSUnits/operator-loader-station.test.js (section 22)
     var cols = w <= 1024 ? 2 : w <= 1400 ? 3 : 4;
     var count = claimedNodes().length || 1;
     return { cols: cols, rows: Math.max(2, Math.ceil(count / cols)) };
@@ -945,33 +871,25 @@ function createNodeButton(entry) {
     const remaining = runtime.remaining_uop_cached != null ? runtime.remaining_uop_cached : 0;
     const capacity = claim ? claim.uop_capacity : 0;
 
-    // Tile background by priority: release-ready (blue) > changeover
-    // (orange) > in-transit (purple) > fill state (full/mid/low/empty).
-    // Higher-priority states replace the underlying state color so the
-    // operator gets a single clear cue per tile rather than a stack of
-    // overlays. Replenishing stays as an inset ring (separate "robot in
-    // motion" signal that doesn't compete with the click-to-act vs
-    // CO-context cues). In-transit covers staged too — staged is a
-    // robot parked at its wait point during a two-robot swap, still
-    // inbound from the operator's POV; hiding purple at staged would
-    // make the tile flicker color right when the robot is closest.
+    // Tile background by priority: release-ready (blue) > changeover (orange)
+    // > in-transit (purple) > fill state, one cue per tile, not a stack of
+    // overlays; replenishing stays an inset ring. In-transit covers staged (a
+    // robot parked at its wait point in a two-robot swap, still inbound), so
+    // the tile does not flicker colour as the robot comes closest.
     const releaseReady = isReleaseReady(entry);
     const inChangeover = !!entry.changeover_task;
-    // Dispatched is inbound too: a robot is being sent. It was purple when its
-    // waybill wrote in_transit, and stays purple now that Core tells dispatched.
+    // Dispatched is inbound too (a robot is being sent), so it is purple.
     const inboundOrders = (entry.orders || []).filter(o =>
         o.status === 'in_transit' || o.status === 'staged' || o.status === 'dispatched'
     );
     const unloaderWindow = isUnloaderWindow(entry);
     let stateClass;
     if (unloaderWindow) {
-        // An unloader window owns its OWN palette (idle/awaiting/ready); the
-        // generic order-state colors below are loader/press semantics. Critically,
-        // an in_transit order there is the OUTbound empty (U2) leaving after a
-        // clear, NOT a full arriving — so 'os-in-transit' (purple = inbound) would be
-        // a lie. unloaderWindowColour maps any active order to amber 'awaiting'. (An
-        // AMR-fed unloader's inbound U1 also reads as amber 'awaiting' — the
-        // palette's intent.)
+        // An unloader window owns its palette (idle/awaiting/ready): an
+        // in_transit order there is the outbound empty leaving after a clear,
+        // not a full arriving, so purple (inbound) would be a lie.
+        // unloaderWindowColour maps any active order to amber 'awaiting', an
+        // AMR-fed unloader's inbound full included.
         stateClass = unloaderWindowColour(entry);
     } else if (releaseReady) {
         stateClass = 'os-release-ready';
@@ -1028,13 +946,11 @@ function createNodeButton(entry) {
         btn.appendChild(ks);
     }
 
-    // The position's automatic ask is held: its reorder point and the cause,
-    // the server's words verbatim (auto_reorder_chip, domain.ReorderHoldChip),
-    // "REORDER AT 110: LINE IDLE". None for a person's off where the header
-    // carries the line's switch: the header says it. Amber like the keeper's
-    // chip, below the tile's name (and the keeper's chip). The sentence
-    // (auto_reorder_note) is in the tile's panel. Informational: REQUEST asks
-    // as ever.
+    // The position's automatic ask is held: its reorder point and the cause in
+    // the server's words (auto_reorder_chip, domain.ReorderHoldChip), "REORDER
+    // AT 110: LINE IDLE". None for a person's off where the header carries the
+    // line's switch. Amber, below the tile's name and the keeper's chip; the
+    // sentence (auto_reorder_note) is in the panel, and REQUEST asks as ever.
     if (entry.auto_reorder_chip) {
         const ar = el('span', { className: 'os-node-alarm', textContent: entry.auto_reorder_chip });
         ar.style.cssText = 'position:absolute;left:4px;top:32px;font-size:11px;' +
@@ -1052,12 +968,11 @@ function createNodeButton(entry) {
         btn.appendChild(waits);
     }
 
-    // CONTAINED chip — the bin on this tile carries a payload whose quality
-    // containment flag is ACTIVE: its next FG-bound delivery diverts to the
-    // hold spot automatically. Red, and it does not ask anyone to do
-    // anything — the state is the system working — but an operator watching
-    // the tile sees the divert coming instead of being surprised by a robot
-    // headed somewhere unexpected. What it means is in the tile's panel.
+    // CONTAINED chip: the bin on this tile carries a payload whose quality
+    // containment flag is active, so its next FG-bound delivery diverts to the
+    // hold spot. Red, and it asks nothing of anyone (the system working), so an
+    // operator watching the tile sees the divert coming; what it means is in
+    // the tile's panel.
     if (entry.containment_flagged) {
         const chip = el('span', {
             className: 'os-node-alarm',
@@ -1106,12 +1021,10 @@ function createNodeButton(entry) {
             btn.appendChild(el('span', { className: 'os-node-payload', textContent: 'Manual Swap' }));
         }
     } else {
-        // NO BIN, not 0. A claimed node with no carrier bound has nothing to
-        // count, and a bare 0 reads as a slot that has run out — the operator
-        // acts on those. The switch used to paper over this window by seeding
-        // the claim's capacity into the count, which put a policy number in a
-        // field Core reads as a physical measurement (SwitchNode); saying what
-        // is true is the replacement for inventing a number.
+        // NO BIN, not 0: a claimed node with no carrier bound has nothing to
+        // count, and a bare 0 reads as a slot that has run out, which the
+        // operator acts on. The claim's capacity is not put in the count: Core
+        // reads that field as a physical measurement (SwitchNode).
         const noCarrier = claim && runtime.active_bin_id == null;
         // The count and the pack in UoP above a ratio of 1, the parts under
         // them; at 1 the tile as it always was (tileCount).
@@ -1156,6 +1069,9 @@ function createNodeButton(entry) {
 }
 
 // Renders one pill per inbound order, by its state:
+//   - this station's cancel sent       → "Cancel sent" (the order keeps
+//     Core's status until Core's word ends it)
+//   - Core refused the cancel          → "Not cancelled", Core's sentence its title
 //   - dispatched                       → the robot's name, "Dispatched" until the
 //     fleet names one (Core tells dispatched before any robot moves)
 //   - in_transit + no bin at this node → ETA countdown ("ETA: ~3 min")
@@ -1177,7 +1093,14 @@ function appendETAPills(btn, inboundOrders, binState) {
     const binAtNode = !!(binState && binState.occupied);
     const pills = [];
     inboundOrders.forEach(o => {
-        if (o.status === 'dispatched') {
+        if (o.cancel_sent) {
+            // This station's cancel is out; the order keeps Core's status
+            // until Core's word ends it (or says it cannot).
+            pills.push({ text: 'Cancel sent', overdue: false });
+        } else if (o.cancel_refused) {
+            // Core said it cannot cancel; its sentence is the pill's title.
+            pills.push({ text: 'Not cancelled', overdue: true, title: o.cancel_refused });
+        } else if (o.status === 'dispatched') {
             pills.push({ text: o.robot_id || 'Dispatched', overdue: false });
         } else if (o.status === 'staged' && o.release_sent) {
             // Released here and sent; the robot leaves when Core says so.
@@ -1200,25 +1123,19 @@ function appendETAPills(btn, inboundOrders, binState) {
         row.appendChild(el('span', {
             className: 'os-node-eta-pill' + (p.overdue ? ' overdue' : ''),
             textContent: p.text,
+            title: p.title,
         }));
     });
     btn.appendChild(row);
 }
 
-// formatETA moved to operator-util.js — the modal's waiting label needs the
-// same phrasing, and importing the tile renderer for one pure formatter was
-// the wrong dependency direction.
-
 // isReleaseReady drives the os-release-ready blue glow.
-//
 // Production: swap_ready (store.ComputeSwapReady), the pair released as one.
-//
 // Changeover: a leg parked at a station wait of a changeover purpose (ready,
-// tooling done), from the server's release_purposes (SHAPE 3.8). The act at
-// the click decides what goes and what holds, and a supply that cannot go yet
-// is held with an intent that goes by itself, so the glow no longer waits on
-// the supply. A node the changeover leaves unchanged keeps its production glow
-// (L10): it used to take this branch, find no evac on its task, and go dark.
+// tooling done), from the server's release_purposes. The act at the click
+// decides what goes and what holds, and a supply that cannot go yet is held
+// with an intent that goes by itself, so the glow does not wait on the supply.
+// A node the changeover leaves unchanged keeps its production glow.
 function isReleaseReady(entry) {
     if (entry.swap_ready) return true;
     const task = entry.changeover_task;
@@ -1284,8 +1201,8 @@ export function renderFooter() {
         footerStatus.textContent = co.from_style_name + ' \u2192 ' + co.to_style_name +
             ' [' + done + '/' + coNodes.length + ' nodes]';
     } else {
-        // UI text says screen, never station (docs/terminology.md, Operator
-        // Station). Pinned by operator-render-state-words.test.js.
+        // UI text says screen, not station (docs/terminology.md, Operator
+        // Station). PIN: TestJSUnits/operator-render-state-words.test.js
         footerStatus.textContent = 'Operator screen ready';
     }
 
@@ -1306,22 +1223,13 @@ export { fillColor };
 
 
 // ─── The customer's side of a supply refusal ─────────────────────────────
-//
-// A modal, once, on arrival. It fires when the poll first returns a node with an
-// unanswered refusal for a part that node has an outstanding call for.
-//
-// NO TIMERS, and that is the rule from e7e12622 rather than a preference: the
-// modal's visibility is a pure function of server state (refused, and not yet
-// answered), recomputed on the poll the board already runs. There is no
-// setTimeout, no countdown and no local dismissal flag — reload the HMI mid
-// question and the question is still there, which is correct, because it has not
-// been answered.
-//
-// TWO BUTTONS AND NO THIRD. No close, no ✕, no click-outside. Both are real
-// answers to a real question and one of them must be given. That is what makes a
-// modal defensible after four rounds argued against one: the objection was never
-// "don't interrupt", it was that a dismiss policy is an invented snooze interval.
-// There is no interval when dismissing IS answering.
+// maybeShowRefusalModal shows a modal, once, on arrival: when the poll first
+// returns a node with an unanswered refusal for a part that node has a call out
+// for. No timers: its visibility is a function of server state (refused, not
+// yet answered), recomputed on the poll the board already runs, with no
+// countdown and no local dismissal flag, so a reload mid-question shows it
+// again. Two buttons and no third (no close, no ✕, no click-outside): both are
+// answers, one must be given, and dismissing would be an invented snooze.
 function maybeShowRefusalModal() {
     const view = getView();
     if (!view || !view.nodes) return;
@@ -1338,10 +1246,9 @@ function maybeShowRefusalModal() {
     const overlay = el('div', { className: 'os-co-picker-overlay os-refusal-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
 
-    // Attribution does the honest work. Not "there are no parts" — nothing in
-    // this system can make that claim, because Shingo's coverage is a subset of
-    // the greater Martinrea system. A PERSON told you, and they are named and
-    // timed.
+    // Attribution does the work: not "there are no parts", which nothing here
+    // can claim (Shingo sees only part of the plant), but a person told you,
+    // named and timed.
     panel.appendChild(el('div', {
         className: 'os-co-picker-title',
         textContent: refusal.loader_node + ' CANNOT SUPPLY ' + refusal.payload_code,
@@ -1365,8 +1272,8 @@ function maybeShowRefusalModal() {
             payload_code: refusal.payload_code,
             choice: choice,
         }, loadViewRef).then(function (ok) {
-            // A refused or unanswered ack leaves the question up and live:
-            // it has not been answered (operator-safe-taps.test.js).
+            // A refused or unanswered ack leaves the question up and live: it
+            // has not been answered. PIN: TestJSUnits/operator-safe-taps.test.js
             if (!ok) {
                 answering = false;
                 wait.disabled = false;
@@ -1394,9 +1301,9 @@ function maybeShowRefusalModal() {
     document.body.appendChild(overlay);
 }
 
-// shortTime renders an ISO timestamp as wall-clock for the operator. Computed at
-// render from server state, never held in a timer. Plant-timezone pinned —
-// the operator station must agree with every other surface's clock.
+// shortTime renders an ISO timestamp as wall-clock for the operator, at render
+// from server state, not held in a timer, in the plant's timezone (formatClock)
+// so the station agrees with every other surface's clock.
 function shortTime(iso) {
     try {
         return formatClock(iso);

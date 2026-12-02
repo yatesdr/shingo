@@ -9,38 +9,15 @@ import (
 	"shingocore/domain"
 )
 
-// demand_episode_detail_view.go — origin-indexed forensics (Stage 5.12, N2).
-//
-// ONE DEMAND, EVERY ORDER IT SPAWNED. The list page answers "which demands cost
-// the most"; this answers "what did THIS one actually do", which is the question
-// an engineer has when a row on that page looks wrong. Each child links to its
-// existing mission detail, so the transitions, legs and logs are one click away
-// rather than duplicated here — /missions/{orderID} already renders them and a
-// second copy would be a second thing to keep true.
-//
-// Same discipline as demand_episodes_view.go, and it applies harder here:
-//
-//  1. EVERYTHING IS A PURE FUNCTION OF (episode, children, read outcome, clock,
-//     constants). No database, no time.Now, no template.
-//
-//  2. THE THREE ABSENCE STATES STAY APART. Reused verbatim — Cell, Value, NoData
-//     and NA are defined once in demand_episodes_view.go and not re-invented,
-//     because two implementations of "render nothing" is how two of the three
-//     collapse into each other.
-//
-//  3. A READ FAILURE IS NOT AN EMPTY RESULT, AND ON A DETAIL PAGE THAT IS THE
-//     WHOLE RISK. An episode with zero orders against it is the worst thing the
-//     demand grain can show — a place asked for material and nothing was ever
-//     created. An episode whose child query failed looks EXACTLY THE SAME if the
-//     error is dropped: an empty table under a real demand. One sends someone to
-//     the floor, the other sends them to the wrong floor. BuildEpisodeDetail
-//     takes the read error as a PARAMETER so it cannot be lost on the way in.
-//
-//  4. NO NEW DISPLAY CONSTANT. Every threshold this page renders against
-//     (worry, concern, ramp steps, the minimum denominator) already exists in
-//     config.DisplayConfig with a provenance record. The only number this page
-//     introduces is a query cap, which is not a display constant in the
-//     provenance sense — see childOrderLimit in handlers_demand_episode_detail.go.
+// Origin-indexed forensics: one demand and every order it spawned. The list
+// page answers "which demands cost the most"; this answers "what did this one
+// do". Each child links to its /missions/{orderID} detail rather than copying
+// its transitions, legs and logs. Pure functions of (episode, children, read
+// outcome, clock, constants), reusing demand_episodes_view.go's Cell, Value,
+// NoData and NA. A read failure is not an empty result: zero orders against a
+// demand is the worst finding, and a dropped child-query error looks exactly
+// like it, so BuildEpisodeDetail takes the error as a parameter. No new display
+// constant: the one number here is a query cap (childOrderLimit).
 
 // ChildOrderRow is one order this episode spawned, rendered.
 //
@@ -164,17 +141,6 @@ type EpisodeDetail struct {
 	ChildrenLimit     int
 }
 
-// BuildEpisodeDetail renders one episode and its children into display form.
-//
-// childErr IS A PARAMETER, NOT AN EARLY RETURN AT THE CALL SITE. A handler that
-// bailed on the child error would lose the header — and the header is exactly
-// what tells you whether the missing children matter, because it carries the
-// expectation. So the page renders with the header intact and says plainly that
-// the child list is unknown.
-//
-// `now` is a parameter for the same reason it is one on BuildEpisodeRow: an open
-// episode's duration depends on it, and a function that reads the clock cannot
-// be tested at a boundary.
 // showInUoP restates a threshold episode's level at open and its threshold
 // above its part's ratio of 1 (countShown): both are the in-loop count, in
 // parts, the threshold monitor read (engine/threshold_episodes.go). A kanban
@@ -194,6 +160,12 @@ func (d *EpisodeDetail) showInUoP(o domain.DemandOrigin, ratio int) {
 	d.ThresholdParts = tparts
 }
 
+// BuildEpisodeDetail renders one episode and its children into display form.
+// childErr is a parameter, not an early return at the call site, so the page
+// keeps its header (which carries the expectation that says whether the
+// missing children matter) and says plainly that the child list is unknown.
+// now is a parameter, as on BuildEpisodeRow: an open episode's duration
+// depends on it.
 func BuildEpisodeDetail(
 	o domain.DemandOrigin,
 	children []*domain.Order,
@@ -313,12 +285,9 @@ func buildChildOrderRow(o *domain.Order, episodeOpened time.Time) ChildOrderRow 
 	// same row, and that is worth showing rather than normalising away.
 	r.OriginClassDisagrees = o.OriginClass != protocol.OriginClassAttached
 
-	// ── Robot: all three states, and the discriminator is a FACT, not a guess ──
-	//
-	// vendor_order_id is written when the order is handed to the fleet. Keying on
-	// it rather than on the status set means the answer stays right for an order
-	// that has already run to completion, where "is it currently vendor-active"
-	// is false and tells you nothing.
+	// Robot: all three states, keyed on vendor_order_id (written when the order
+	// is handed to the fleet), not on the status set, so the answer stays right
+	// for an order that has run to completion.
 	switch {
 	case o.RobotID != "":
 		r.Robot = Value(o.RobotID)
@@ -329,13 +298,10 @@ func buildChildOrderRow(o *domain.Order, episodeOpened time.Time) ChildOrderRow 
 			"handed to the fleet as %s, but no robot was recorded against it", o.VendorOrderID))
 	}
 
-	// ── Offset from the demand opening ───────────────────────────────────────
-	//
-	// SIGNED. An order created before its own episode opened is a real
-	// possibility — Edge and Core clocks are independent, and an order stamped
-	// forward from a parent can carry an origin minted after it. Clamping the
-	// negative to zero, which FormatDuration does for display durations, would
-	// erase exactly the anomaly someone opened this page to find.
+	// Offset from the demand opening, signed: Edge and Core clocks are
+	// independent, and an order stamped forward from a parent can carry an
+	// origin minted after it. Clamping the negative to zero would erase the
+	// anomaly someone opened this page to find.
 	switch delta := o.CreatedAt.Sub(episodeOpened); {
 	case episodeOpened.IsZero():
 		r.SinceOpen = NoData("the episode has no opening time to measure from")
@@ -386,11 +352,10 @@ func EpisodeDetailHref(originID string) string {
 
 // OriginClassLabel renders orders.origin_class for display.
 //
-// SAME DEFAULT RULE AS CloseReasonLabel AND FOR THE SAME REASON: an unrecognised
-// value renders as itself. This vocabulary is three values today and it is the
-// subject of an open plan item (5.7, the orphan lane), so it is a vocabulary
-// actively expected to move. A default of "Unknown" would turn its next addition
-// into a silent data-loss bug on the one page built to notice.
+// Same default rule as CloseReasonLabel, for the same reason: an unrecognised
+// value renders as itself. This vocabulary is three values and expected to
+// grow (the orphan lane), and a default of "Unknown" would turn its next
+// addition into silent data loss on the page built to notice.
 func OriginClassLabel(class string) string {
 	switch class {
 	case "":

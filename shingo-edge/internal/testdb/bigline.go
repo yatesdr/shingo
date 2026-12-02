@@ -8,21 +8,16 @@ import (
 	"shingo/shared/scenefixtures"
 )
 
-// bigline.go — a big line for tests that must be checked at a real press's
-// size: 23 positions on two screens, 108 plant nodes with four groups, 46
-// parts and 13 styles. It is Press 6's shape at Springfield with every name
-// invented (BIG-PRESS, BPN_*, BUN_*, BSM_*, BP-PART-*).
-//
-// WHY. The Processes page's 23-row wall shipped because every pin was taken
-// on a line of four to twelve positions. A slice of the one-process-page build
-// is checked on this line before and after.
-//
-// THE NODE HARNESS HAS ITS TWIN. www/testdata/process-setup-harness/bigline.js
-// builds the same line for the page pins under node (same names, same
-// counts); a change here is made there too. The recipes (3, in 12 versions),
-// the two light curtains, the part set and the one Next carrier are not in
-// this plant: the shots harness adds them through the real API, so the real
-// handlers validate them.
+// The big line, for tests that must be checked at a real press's size: 23
+// positions on two screens, 108 plant nodes with four groups, 46 parts and 13
+// styles, Springfield's Press 6 shape with every name invented (BIG-PRESS,
+// BPN_*, BUN_*, BSM_*, BP-PART-*). The Processes page shipped a 23-row wall
+// while every pin ran on a line of four to twelve positions.
+// www/testdata/process-setup-harness/bigline.js builds the same line for the
+// node page pins (same names and counts); a change here is made there too.
+// The recipes, the two light curtains, the part set and the Next carrier are
+// not in this plant: the shots harness adds them through the real API, so the
+// real handlers validate them.
 
 // BigLineMain is the main screen's 21 positions; BigLineUnloader the unloader
 // screen's two. Their order is the plant's sequence.

@@ -14,17 +14,16 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// TestVacantPickupPin_AnOnDeckEmptyTakenWhileParkedIsFetchedFromTheInboundSource
-// is DESIGN-D2 §7 and D2.0(iii), ruled into Lane 0 item 3 (F9): a produce
-// press-index pair's index leg names its on-deck empty by node (the Edge's R2:
-// wait at the paired position, pick up its empty, drop it at the press). The
-// empty was taken while the pair waited, the node is vacant, and nothing re-plans
-// the leg: widenSupplyPickups skips empty pickups, replay re-resolves only steps
-// still naming a group, and the reserve holds a partial set for ever, retried
-// every pass (carry-edge2's order 346 held its set 8,662 times).
+// TestVacantPickupPin_AnOnDeckEmptyTakenWhileParkedIsFetchedFromTheInboundSource:
+// a produce press-index pair's index leg names its on-deck empty by node (the
+// Edge's R2: wait at the paired position, pick up its empty, drop it at the
+// press). The empty is taken while the pair waits, so the node is vacant, and
+// neither widenSupplyPickups (it skips empty pickups) nor replay (it re-resolves
+// only steps still naming a group) re-plans the leg; the leg asks the planner
+// for an empty from its claim's inbound source and goes.
 //
-// The leg asks the planner for an empty from its claim's inbound source and
-// goes. RED at 545b8b57: it holds under reserve-holding pass after pass.
+// Scar: a sim run's leg held a partial set under reserve-holding, retried every
+// pass, 8,662 times.
 func TestVacantPickupPin_AnOnDeckEmptyTakenWhileParkedIsFetchedFromTheInboundSource(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

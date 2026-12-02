@@ -14,18 +14,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestHoldsAtRest_TheInstrumentIsSelective proves the soak's holds-at-rest check
-// and its PAIR count against real rows before a sim pair leans on them.
-//
-// HARD is the claim columns plus CONFIRMED slot, mouth and occupancy
-// reservations; a PENDING reservation is the soft hold a waiting order keeps and
-// never counts. So five waiting orders are seeded, one per kind of hard hold,
-// and all five are reported. Four orders must NOT be: one that has reached
+// TestHoldsAtRest_TheInstrumentIsSelective proves the soak's holds-at-rest
+// check and its PAIR count against real rows before a sim pair leans on them.
+// Hard is the claim columns plus confirmed slot, mouth and occupancy rows; a
+// pending reservation is the soft hold a waiting order keeps. Five waiting
+// orders, one per kind of hard hold, are all reported. Four are not: one at
 // `dispatched` (the hold is what the fleet call is for), a compound leg (born
-// holding its part of the parent's hand, excepted until that moves), a terminal
-// order (a leak, which checkTerminalOrderReservations owns), and a waiting order
-// whose only reservation is pending. A check that flagged all nine would say
-// nothing.
+// holding its part of the parent's hand), a terminal order (a leak,
+// checkTerminalOrderReservations's) and a waiting order holding only a
+// pending row. A check that flagged all nine would say nothing.
 func TestHoldsAtRest_TheInstrumentIsSelective(t *testing.T) {
 	t.Parallel()
 	testdb.DisableWedgeSweep(t, "pins the holds-at-rest detector: its rows are the violations it must find")
@@ -50,7 +47,7 @@ func TestHoldsAtRest_TheInstrumentIsSelective(t *testing.T) {
 		testutil.MustNoErr(t, err, "seed a "+state+" "+kind+" reservation")
 	}
 
-	// (C1: the waiting holders rest in `queued`; `sourcing` is no longer a status.)
+	// The waiting holders rest in `queued`.
 	waitingBin := order(protocol.StatusQueued, nil)
 	holdBin(waitingBin, "HAR-SOAK-WAIT-BIN")
 	waitingSlot := order(protocol.StatusQueued, nil)

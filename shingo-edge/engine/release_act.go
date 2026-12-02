@@ -1,7 +1,7 @@
 package engine
 
-// release_act.go — the act's commit, its loads, and the intent worker's
-// plumbing (S5, SHAPE §3.5-3.6).
+// release_act.go: the act's commit, its loads, and the intent worker's
+// plumbing.
 
 import (
 	"errors"
@@ -20,7 +20,7 @@ import (
 
 // ── The act's commit ──────────────────────────────────────────────────────
 
-// commitAct carries out an act's plan, in SHAPE §3.6's order:
+// commitAct carries out an act's plan, in this order:
 //
 //  1. a refused act changes nothing;
 //  2. the press: an operator's act declares what it declares whether its legs
@@ -272,10 +272,12 @@ func (e *Engine) SetReleasePointSource(src interface {
 
 // ── The intent worker ─────────────────────────────────────────────────────
 
-// heldIntent is one leg a node's intents hold, with its choices.
+// heldIntent is one leg a node's intents hold, with its choices and the row
+// they were read from, which the act takes instead of reading it again (P5).
 type heldIntent struct {
 	orderID int64
 	disp    ReleaseDisposition
+	order   *storeorders.Order
 }
 
 func (e *Engine) heldIntentLegs(nodeID int64) []heldIntent {
@@ -297,7 +299,7 @@ func (e *Engine) heldIntentLegs(nodeID int64) []heldIntent {
 		if err != nil || in == nil || in.Sent() {
 			continue
 		}
-		out = append(out, heldIntent{orderID: id, disp: ReleaseDisposition{
+		out = append(out, heldIntent{orderID: id, order: o, disp: ReleaseDisposition{
 			Mode: ReleaseDispositionMode(in.Choices.Mode), LinesideCapture: in.Choices.Captures,
 			PartialCount: in.Choices.PartialCount, CalledBy: in.CalledBy,
 		}})
@@ -310,7 +312,7 @@ type intentQueue struct {
 	mu      lockcheck.Mutex[lockorder.IntentQueue]
 	order   []int64
 	why     map[int64]string
-	running bool          // a worker goroutine drains it
+	running bool          // a worker goroutine drains it: true from start until the worker leaves at Stop
 	signal  chan struct{} // the worker's wake
 }
 
@@ -391,8 +393,24 @@ func (e *Engine) lockOrderNode(orderID int64) func() {
 	return e.lockNodes(nil)
 }
 
-// wakeIntents asks the worker to re-plan a node's held intents.
+// stopping reports whether Stop has begun: the stop channel is closed.
+func (e *Engine) stopping() bool {
+	select {
+	case <-e.stopChan:
+		return true
+	default:
+		return false
+	}
+}
+
+// wakeIntents asks the worker to re-plan a node's held intents. On a stopped
+// engine it does nothing: the intents are rows, and the next start's boot
+// sweep wakes every node that holds one (startIntentWorker). PIN:
+// TestIntentWorker_AStoppedEngineReleasesNothing.
 func (e *Engine) wakeIntents(nodeID int64, why string) {
+	if e.stopping() {
+		return
+	}
 	q := &e.intents
 	q.mu.Lock()
 	if q.why == nil {
@@ -420,7 +438,8 @@ func (e *Engine) wakeIntents(nodeID int64, why string) {
 }
 
 // drainIntentsInline runs the queued wakes on this goroutine, when no worker
-// goroutine runs them (tests, and an engine not started).
+// goroutine runs them (tests, and an engine not started). On a stopped engine
+// nothing is queued (wakeIntents) and the drain returns at once.
 func (e *Engine) drainIntentsInline() {
 	q := &e.intents
 	q.mu.Lock()
@@ -432,9 +451,15 @@ func (e *Engine) drainIntentsInline() {
 	e.drainIntents()
 }
 
+// drainIntents re-plans each queued node in turn. A stop ends it between
+// nodes: the act in flight finishes, and the wakes still queued are dropped
+// with the process (the next start's boot sweep wakes those nodes again).
 func (e *Engine) drainIntents() {
 	q := &e.intents
 	for {
+		if e.stopping() {
+			return
+		}
 		q.mu.Lock()
 		if len(q.order) == 0 {
 			q.mu.Unlock()
@@ -454,7 +479,11 @@ func (e *Engine) drainIntents() {
 const intentFloor = 15 * time.Second
 
 // startIntentWorker runs the worker goroutine, the 15 s floor, and the boot
-// sweep of every node holding an intent.
+// sweep of every node holding an intent. Both goroutines run on the engine's
+// group and leave on the stop channel, and Stop waits for them: a stopped
+// engine releases nothing from its floor. The leaving is
+// PIN: TestIntentWorker_AStoppedEngineReleasesNothing, the wait
+// PIN: TestEngineStop_WaitsForTheLoopsStartLaunched.
 func (e *Engine) startIntentWorker() {
 	q := &e.intents
 	q.mu.Lock()
@@ -466,18 +495,34 @@ func (e *Engine) startIntentWorker() {
 	if e.watch != nil {
 		turnover = e.watch.Loop("the release intent worker")
 	}
-	go func() {
-		for range q.signal {
-			turnover.Turn(e.drainIntents)
+	e.loops.spawn(func() {
+		// Gone with the stop: no goroutine drains the queue from here on.
+		defer func() {
+			q.mu.Lock()
+			q.running = false
+			q.mu.Unlock()
+		}()
+		for {
+			select {
+			case <-e.stopChan:
+				return
+			case <-q.signal:
+				turnover.Turn(e.drainIntents)
+			}
 		}
-	}()
-	go func() {
+	})
+	e.loops.spawn(func() {
 		t := time.NewTicker(intentFloor)
 		defer t.Stop()
-		for range t.C {
-			e.wakeIntentNodes("floor")
+		for {
+			select {
+			case <-e.stopChan:
+				return
+			case <-t.C:
+				e.wakeIntentNodes("floor")
+			}
 		}
-	}()
+	})
 	e.wakeIntentNodes("boot")
 }
 
@@ -552,10 +597,9 @@ func (e *Engine) wakeOrderNodes(o *storeorders.Order, why string) {
 // pickup handler's station-node filter: a lifter's lift is a held placer's
 // wake wherever it happened.
 //
-// IT TAKES THE ORDER, NOT ITS UUID. HandleBinPickedUp has just read the order
-// by uuid; this used to read it again, one more statement per pickup on the
-// one SQLite connection for an answer already in hand (DESIGN-H §9.3, pin
-// TestPinH_PickupHandlerReadsItsOrderOnce).
+// It takes the order, not its uuid: HandleBinPickedUp has just read the order
+// by uuid, and a second read is one more statement per pickup on the one
+// SQLite connection. PIN: TestPinH_PickupHandlerReadsItsOrderOnce.
 func (e *Engine) onPickupForIntents(o *storeorders.Order) {
 	if o != nil {
 		e.wakeOrderNodes(o, "lift")

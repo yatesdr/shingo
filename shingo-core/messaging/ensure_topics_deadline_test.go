@@ -7,6 +7,7 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
+	"shingo/protocol/testutil"
 	"shingocore/config"
 )
 
@@ -17,9 +18,7 @@ import (
 func TestEnsureTopics_ASilentBrokerDoesNotHoldIt(t *testing.T) {
 	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer ln.Close()
 	go func() {
 		for {
@@ -31,9 +30,7 @@ func TestEnsureTopics_ASilentBrokerDoesNotHoldIt(t *testing.T) {
 		}
 	}()
 	raw, err := net.Dial("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	conn := kafka.NewConn(raw, "", 0)
 	defer conn.Close()
 

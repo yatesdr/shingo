@@ -32,7 +32,7 @@ var toPartList = JSON.parse(toData.payloads || '[]');
 var toNodes = nodeSource(function() { return toNodeList; }, toNodeList);
 var toParts = partSource(function() { return toPartList; }, toPartList);
 var TO = {};
-['k-source-node', 'k-delivery-node', 'kc-location', 'kc-full-source', 'kc-staging1', 'kc-staging2', 'kc-outgoing', 'cx-location', 'cx-full-source', 'cx-staging1', 'cx-staging2', 'cx-outgoing'].forEach(function(id) {
+['k-source-node', 'k-delivery-node', 'kc-location', 'kc-paired', 'kc-full-source', 'kc-staging1', 'kc-staging2', 'kc-outgoing', 'cx-location', 'cx-paired', 'cx-full-source', 'cx-staging1', 'cx-staging2', 'cx-outgoing'].forEach(function(id) {
   var host = document.getElementById(id);
   TO[id] = nodePicker(host, toNodes, { rule: nodeWhy.any(nodeWhy.robot, nodeWhy.disabled) },
     { placeholder: host.dataset.placeholder || '' });
@@ -48,8 +48,9 @@ var TO = {};
 });
 
 // showOrderTab is this page's own tab handler, bound to its
-// data-action="switchTab:<name>" tabs. Not dom.js's switchTab (§22): its
-// panels are .to-tab-content, and its tabs carry no data-tab.
+// data-action="switchTab:<name>" tabs. Not dom.js's switchTab
+// (docs/ui-style-guide/22-tabs.md): its panels are .to-tab-content, and its
+// tabs carry no data-tab.
 function showOrderTab(name) {
   document.querySelectorAll('.tabs .tab').forEach(function(t) { t.classList.remove('active'); });
   document.querySelectorAll('.to-tab-content').forEach(function(c) { c.classList.remove('active'); });
@@ -154,8 +155,8 @@ function renderOrdersTable(orders, containerId, isKafka) {
   html += '</tr></thead><tbody>';
   for (var i = 0; i < orders.length; i++) {
     var o = orders[i];
-    // The orders a person might still act on: pre-fleet (pending, and queued,
-    // which is where the old `sourcing` rows rest since C1) and in flight.
+    // The orders a person might still act on: pre-fleet (pending, queued) and
+    // in flight. PIN: TestTestOrdersIsActiveIsTheNonTerminalSet (its known gap)
     var isActive = ['pending','queued','dispatched','in_transit','delivered'].indexOf(o.status) >= 0;
     var isDelivered = o.status === 'delivered';
     html += '<tr>';
@@ -177,7 +178,7 @@ function renderOrdersTable(orders, containerId, isKafka) {
         html += '<button class="to-btn-sm" data-action="openReceipt:' + escapeHtml(o.edge_uuid) + ':' + !isKafka + '" >Receipt</button>';
       }
       if (o.status === 'staged') {
-        html += '<button class="to-btn-sm" style="border-color:#ff9800;color:#ff9800;" data-action="releaseComplexOrder:' + escapeHtml(o.edge_uuid) + '">Release</button>';
+        html += '<button class="to-btn-sm" style="border-color:#ff9800;color:#ff9800;" data-action="releaseComplexOrder:' + escapeHtml(o.edge_uuid) + ':' + isKafka + '">Release</button>';
       }
       html += '</td>';
     }
@@ -320,38 +321,48 @@ async function sendReceipt() {
   if (receiptDirect) { refreshDirectOrders(); } else { refreshKafkaOrders(); }
 }
 
-// --- Kafka complex order ---
-function updateKafkaComplexFields() {
-  var mode = document.getElementById('kc-cycle-mode').value;
-  var staging1Wrap = document.getElementById('kc-staging1-wrap');
-  var staging2Wrap = document.getElementById('kc-staging2-wrap');
+// --- Complex orders (the Kafka form kc-, the direct form cx-) ---
+// SWAP_FIELDS is which of a form's optional fields each swap's orders name:
+// the Edge's steady legs as handlers_test_orders_helpers.go puts them onto
+// the form, which refuses a named field left blank. The others hide. leg is
+// Sequential A/B's Order A or Order B: the Edge makes B at A's release, so
+// the form sends each when asked.
+var SWAP_FIELDS = {
+  sequential: ['leg'],
+  two_robot: ['staging1'],
+  single_robot: ['staging1', 'staging2'],
+  two_robot_press_index: ['paired']
+};
 
-  if (mode === 'sequential') {
-    // Hide both staging fields
-    if (staging1Wrap) staging1Wrap.classList.add('hide');
-    if (staging2Wrap) staging2Wrap.classList.add('hide');
-  } else if (mode === 'two_robot') {
-    // Show staging1, hide staging2
-    if (staging1Wrap) staging1Wrap.classList.remove('hide');
-    if (staging2Wrap) staging2Wrap.classList.add('hide');
-  } else if (mode === 'single_robot') {
-    // Show both staging fields
-    if (staging1Wrap) staging1Wrap.classList.remove('hide');
-    if (staging2Wrap) staging2Wrap.classList.remove('hide');
-  }
+function showSwapFields(prefix) {
+  var named = SWAP_FIELDS[document.getElementById(prefix + '-cycle-mode').value] || [];
+  ['leg', 'paired', 'staging1', 'staging2'].forEach(function(f) {
+    var wrap = document.getElementById(prefix + '-' + f + '-wrap');
+    if (wrap) wrap.classList.toggle('hide', named.indexOf(f) < 0);
+  });
 }
 
-async function submitKafkaComplexOrder() {
-  var body = {
-    cycle_mode: document.getElementById('kc-cycle-mode').value,
-    location: TO['kc-location'].value(),
-    payload_code: TO['kc-payload'].value(),
-    inbound_source: TO['kc-full-source'].value(),
-    inbound_staging: TO['kc-staging1'].value(),
-    outbound_staging: TO['kc-staging2'].value(),
-    outbound_destination: TO['kc-outgoing'].value(),
-    priority: parseInt(document.getElementById('kc-priority').value) || 0
+function complexBody(prefix) {
+  var mode = document.getElementById(prefix + '-cycle-mode').value;
+  return {
+    cycle_mode: mode,
+    role: document.getElementById(prefix + '-role').value,
+    leg: (SWAP_FIELDS[mode] || []).indexOf('leg') >= 0 ? document.getElementById(prefix + '-leg').value : '',
+    location: TO[prefix + '-location'].value(),
+    paired_core_node: TO[prefix + '-paired'].value(),
+    payload_code: TO[prefix + '-payload'].value(),
+    inbound_source: TO[prefix + '-full-source'].value(),
+    inbound_staging: TO[prefix + '-staging1'].value(),
+    outbound_staging: TO[prefix + '-staging2'].value(),
+    outbound_destination: TO[prefix + '-outgoing'].value(),
+    priority: parseInt(document.getElementById(prefix + '-priority').value) || 0
   };
+}
+
+function updateKafkaComplexFields() { showSwapFields('kc'); }
+
+async function submitKafkaComplexOrder() {
+  var body = complexBody('kc');
   if (!body.location) { toast('Lineside location is required', 'warning'); return; }
   var r = await ask('POST', '/api/test-orders/submit/complex', body);
   if (!r.ok) { refused(r, function(m) { toast('Error: ' + m, 'error'); }); return; }
@@ -376,37 +387,10 @@ async function submitDirectOrder() {
 
 // --- Complex order actions ---
 
-function updateComplexFields() {
-  var mode = document.getElementById('cx-cycle-mode').value;
-  var staging1Wrap = document.getElementById('cx-staging1-wrap');
-  var staging2Wrap = document.getElementById('cx-staging2-wrap');
-
-  if (mode === 'sequential') {
-    // Hide both staging fields
-    if (staging1Wrap) staging1Wrap.classList.add('hide');
-    if (staging2Wrap) staging2Wrap.classList.add('hide');
-  } else if (mode === 'two_robot') {
-    // Show staging1, hide staging2
-    if (staging1Wrap) staging1Wrap.classList.remove('hide');
-    if (staging2Wrap) staging2Wrap.classList.add('hide');
-  } else if (mode === 'single_robot') {
-    // Show both staging fields
-    if (staging1Wrap) staging1Wrap.classList.remove('hide');
-    if (staging2Wrap) staging2Wrap.classList.remove('hide');
-  }
-}
+function updateComplexFields() { showSwapFields('cx'); }
 
 async function submitComplexOrder() {
-  var body = {
-    cycle_mode: document.getElementById('cx-cycle-mode').value,
-    location: TO['cx-location'].value(),
-    payload_code: TO['cx-payload'].value(),
-    inbound_source: TO['cx-full-source'].value(),
-    inbound_staging: TO['cx-staging1'].value(),
-    outbound_staging: TO['cx-staging2'].value(),
-    outbound_destination: TO['cx-outgoing'].value(),
-    priority: parseInt(document.getElementById('cx-priority').value) || 0
-  };
+  var body = complexBody('cx');
   if (!body.location) { toast('Lineside location is required', 'warning'); return; }
   var r = await ask('POST', '/api/test-orders/direct/complex', body);
   if (!r.ok) { refused(r, function(m) { toast('Error: ' + m, 'error'); }); return; }
@@ -415,11 +399,19 @@ async function submitComplexOrder() {
   refreshDirectOrders();
 }
 
-async function releaseComplexOrder(orderUUID) {
-  var r = await ask('POST', '/api/test-orders/direct/release', { order_uuid: orderUUID });
+// releaseComplexOrder releases a staged order's station wait through the
+// route of the tab that sent it: Core owns an order by its sender, so a Kafka
+// order (core-test) released through the direct route (core-direct) was
+// refused. isKafka arrives as the string "true"/"false" from the
+// data-action="releaseComplexOrder:<uuid>:<bool>" colon-arg dispatch, as
+// openReceipt's does.
+async function releaseComplexOrder(orderUUID, isKafka) {
+  var kafka = isKafka === true || isKafka === 'true';
+  var url = kafka ? '/api/test-orders/release' : '/api/test-orders/direct/release';
+  var r = await ask('POST', url, { order_uuid: orderUUID });
   if (!r.ok) { refused(r, function(m) { toast('Error: ' + m, 'error'); }); return; }
-  toast('Released: ' + orderUUID, 'success');
-  refreshDirectOrders();
+  toast((kafka ? 'Release sent: ' : 'Released: ') + orderUUID, 'success');
+  if (kafka) { refreshKafkaOrders(); } else { refreshDirectOrders(); }
 }
 
 // --- Robot command actions ---
@@ -497,12 +489,10 @@ async function viewHistory(orderId) {
 }
 
 // --- SSE ---
-// Subscribed on the shared onSSE bus (shared/bus.js); the handler receives
-// the parsed payload (the bus does JSON.parse + reconnect). Replaces the
-// retired app.js IIFE window.onOrderUpdate dispatch (Q-002).
-//
-// A failed order arrives on its own, so its toast is sticky (style guide §11:
-// the engineer may be looking elsewhere); the page's own copy gave it 6 s.
+// Subscribed on the shared onSSE bus (shared/bus.js), which hands the handler
+// the parsed payload. A failed order arrives on its own, so its toast is sticky
+// (docs/ui-style-guide/11-dialog-ux-confirmation-prompt-toast.md): the engineer
+// may be looking elsewhere.
 onSSE('order-update', function(data) {
   refreshKafkaOrders();
   refreshDirectOrders();
@@ -524,12 +514,9 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 // ─── delegated event handlers ─────────────────────────
-// All page-level data-action verbs route through delegateActions
-// on document.body. Multiple event types share the same handler
-// map — most handlers are click-only but a few (e.g. updatePreview)
-// are referenced via data-action-change / data-action-input too,
-// so binding the map across every event type keeps the page wiring
-// single-source.
+// The page's data-action verbs route through one delegateActions map on
+// document.body, bound across every event type its attributes use
+// (data-action-change, data-action-input, ...), so the wiring is one list.
 delegateActions(document.body, {
     cancelCommand,
     cancelOrder,

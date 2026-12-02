@@ -1,26 +1,15 @@
-// lead_time_queries.go — order_history-derived lead-time helpers for the
-// UOP-threshold replenishment calculator, ported to Core (loader refactor:
-// thresholds and their calculator move to Core-owned config).
+// lead_time_queries.go — order_history-derived lead-time reads for the
+// UOP-threshold replenishment calculator: durations by EXTRACT(EPOCH FROM ...)
+// and PERCENTILE_CONT in SQL, as dispatch/eta/medians.go does, with 0 for no
+// signal in the window. The pairs:
 //
-// The Edge original (shingo-edge/store/orders/lead_time_queries.go) reads the
-// Edge SQLite with julianday() duration math and pulls median/p95 samples into
-// Go (SQLite has no percentile aggregate). This Postgres port uses
-// EXTRACT(EPOCH FROM ...) for durations and PERCENTILE_CONT in-SQL — the same
-// idiom Core already uses for ETA medians (dispatch/eta/medians.go). The
-// state-transition pairs, central-tendency choices per signal, and the
-// "0 = no signal in the window" contract are IDENTICAL to the Edge; see that
-// file's header for the rationale.
+//	l1_queue_seconds       first acquiring row → dispatched  (mean,   retrieve_empty)
+//	l1_transit_seconds     in_transit → delivered            (mean,   retrieve_empty)
+//	l2_load_seconds        delivered → confirmed             (median, retrieve_empty)
+//	market_to_cell_seconds in_transit → delivered            (p95,    retrieve)
 //
-// State-transition pairs:
-//
-//	l1_queue_seconds       queued → dispatched      (mean,   retrieve_empty)
-//	l1_transit_seconds     in_transit → delivered   (mean,   retrieve_empty)
-//	l2_load_seconds        delivered → confirmed    (median, retrieve_empty)
-//	market_to_cell_seconds in_transit → delivered   (p95,    retrieve)
-//
-// Column note: Core order_history names the status column `status`; the Edge
-// names it `new_status`. MAX(created_at) per (order_id, transition) so error/
-// retry transitions don't double-count, matching the Edge.
+// One span per order and pair (transitionsSQL), so a retried transition does
+// not count twice.
 
 package orders
 
@@ -40,25 +29,15 @@ type LeadTimeRange struct {
 	End   time.Time
 }
 
-// AvgL1QueueSeconds returns the mean elapsed seconds from the order's FIRST
-// acquiring row → dispatched for L1 retrieve_empty orders in the window.
-// payloadCode "" means all payloads.
-//
-// IT ENDED AT `acknowledged`, AND CORE NEVER WRITES ONE — see FlowDwellPairs in
-// domain/telemetry.go for the arm and why it is dead. This helper was therefore
-// structurally zero, and its zero was not harmless: the threshold calculator
-// adds it to the L1 lead time, so every reorder point in the plant was computed
-// as if waiting in the line took no time at all. `dispatched` is the honest end
-// of that wait — the fleet call made, armor on.
-//
-// AND IT STARTS AT domain.AcquiringEntryStatuses, THE SAME SEAM THE DWELL PAIR
-// USES. It began at `queued` alone, which is a rung an order need not ever stand
-// on: an order its first hand takes goes pending → dispatched and writes no
-// queued row (and complex orders, born `sourcing` before C1, wrote none either),
-// so it would vanish from this mean without appearing as a gap. The whole reason this helper is
-// worth getting right is that its answer becomes a reorder point, and a reorder
-// point computed from a silently-narrowed population is wrong in the direction
-// that under-replenishes.
+// AvgL1QueueSeconds returns the mean seconds from an L1 retrieve_empty order's
+// first acquiring row (domain.AcquiringEntryStatuses, its birth row included)
+// to its `dispatched`, over the window; payloadCode "" means all payloads. It
+// feeds the threshold calculator's L1 lead time, so a narrowed population or a
+// lost segment sets every reorder point too low. Its from-side is the
+// time_to_dispatch dwell pair's (domain.FlowDwellPairs).
+// PIN: TestAvgL1QueueSeconds_EveryRung
+// PIN: TestQueueWaitMetrics_MeasureATransitionCoreActuallyWrites
+// PIN: TestAcquiringEntrySeamIsSpelledOnce
 func AvgL1QueueSeconds(db *sql.DB, payloadCode string, r LeadTimeRange) (float64, error) {
 	return avgTransition(db, domain.AcquiringEntryStatuses(), true, "dispatched", payloadCode, "retrieve_empty", r)
 }
@@ -109,26 +88,17 @@ type (
 )
 
 // DwellStats returns p50, p95 and a sample count for each requested transition
-// over the window. payloadCode / orderType "" mean "all".
+// over the window, where an order's time goes between being asked for and being
+// confirmed; payloadCode and orderType "" mean all. One round trip per pair
+// through transitionCTE, cheaper at plant table sizes than the machinery to
+// avoid it. Before reading a number:
 //
-// This is the per-state dwell answer — where an order's time goes between
-// being asked for and being confirmed — and it needs no new query engine:
-// transitionCTE below already computes any-state-to-any-state durations, and
-// has had exactly one caller (the threshold calculator) since it was written.
-// The four named helpers above are its other users and are untouched.
-//
-// One round trip per pair. At five pairs against a 3k-row orders table that is
-// cheaper than the machinery to avoid it — transitionCTE runs in ~1.5ms and
-// the design explicitly refused the (status, created_at) index on that basis.
-//
-// Inherited semantics, worth knowing before reading a number:
-//
-//   - MAX(from)→MAX(to) per order, so an order that visits a state twice is
-//     measured across the OUTERMOST span, and one whose last to-state precedes
-//     its last from-state drops out entirely (the WHERE to_ts > from_ts
-//     filter). This is the existing collapse-retries behaviour, not new.
-//   - The window bounds the FROM transition. A transition that starts inside
-//     the window and ends after it is still counted, at its full duration.
+//   - One span per order: the last from-row that has a to-row at or after it
+//     (the first, with FromEarliest) to the last such to-row. An order that
+//     visits a state twice is measured once, and a to-row at the instant of its
+//     from-row drops out (to_ts > from_ts).
+//   - The window bounds the from-row: a transition that starts inside it and
+//     ends after it counts at its full duration.
 func DwellStats(db *sql.DB, pairs []DwellPair, payloadCode, orderType string, r LeadTimeRange) ([]DwellStat, error) {
 	return DwellStatsScoped(db, pairs, OrderScope{PayloadCode: payloadCode, OrderType: orderType}, r)
 }
@@ -175,12 +145,10 @@ func DwellStatsScoped(db *sql.DB, pairs []DwellPair, scope OrderScope, r LeadTim
 // window" CTE plus its args in placeholder order. Callers append the final
 // projection (AVG / PERCENTILE_CONT).
 //
-// fromStates is a SET, and fromEarliest picks which of an order's from-rows
-// anchors the span. MAX(from)→MAX(to) per order is the inherited collapse and
-// stays the default for every pair; the one caller that passes fromEarliest is
-// the wait-in-the-line measurement, where the honest start is when the order
-// JOINED the line rather than the last time it was seen standing in it. To is
-// always the LAST matching row at or after the anchor.
+// fromStates is a set, and fromEarliest picks which of an order's from-rows
+// anchors the span: the last by default, the first for the wait in the line,
+// whose start is when the order joined the line rather than the last time it
+// stood in it. To is the last matching row at or after the anchor.
 func transitionCTE(fromStates []string, fromEarliest bool, toState, payloadCode, orderType string, r LeadTimeRange) (string, []any) {
 	return transitionCTEScoped(fromStates, fromEarliest, toState, OrderScope{PayloadCode: payloadCode, OrderType: orderType}, r)
 }
@@ -270,11 +238,12 @@ type LeadTimeInputs struct {
 // "0 = no signal" contract as AvgL1QueueSeconds, AvgL1TransitSeconds,
 // MedianL2LoadSeconds, P95MarketToCellSeconds and the two
 // CountCompletedOrdersInWindow coverage counts, grouped by payload instead of
-// filtered to one (pinned against them). It also returns each payload's median
-// positive rate from tte_samples, reached per monitored binding through
-// idx_tte_samples_place_time, so the /inventory page can turn the rate into a
-// cycle without a statement per row. A payload absent from the map had no
-// signal in the window.
+// filtered to one. It also returns each payload's median positive rate from
+// tte_samples, reached per monitored binding through idx_tte_samples_place_time,
+// so the /inventory page can turn the rate into a cycle without a statement per
+// row. A payload absent from the map had no signal in the window.
+// PIN: TestInventoryPin_CalculatorOnePair
+// PIN: TestLeadTimesByPayload_RateIsTheRunningRate
 func LeadTimesByPayload(db *sql.DB, r LeadTimeRange) (map[string]LeadTimeInputs, error) {
 	var args []any
 	var ctes []string

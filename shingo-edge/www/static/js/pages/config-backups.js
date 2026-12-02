@@ -1,14 +1,10 @@
-// config-backups.js — the Configuration page's backup list, restore action
-// and the Backups section's live words, built from explicit inputs so a node
-// test can drive them (TestConfigBackupsJS). No imports: the page passes
-// in el / formatClock / the request and prompt functions it already has.
-//
-// E5. The restore button used to be built as
-//     data-action="stageRestore:"<key>")"
-// so the handler received the key with its quotes and a stray bracket, and a
-// restore posted a key that matched no backup. The key now rides in data-key,
-// set through the DOM (never through an HTML string), and the handler reads
-// it from the element it was clicked on.
+// config-backups.js: the Configuration page's backup list, restore action and
+// the Backups section's live words, built from explicit inputs so a node test
+// can drive them (PIN: TestJSUnits/config-backups.test.js). No imports: the
+// page passes in el, formatClock and the request and prompt functions. A
+// Restore button's key rides in data-key, set through the DOM rather than an
+// HTML string, and the handler reads it from the element clicked, so a key
+// with quotes or brackets in it posts as itself.
 
 // formatBytes: 1536 → "1.5 KB".
 export function formatBytes(bytes) {
@@ -45,15 +41,15 @@ export function backupRow(item, el, fmt) {
 // post(url, body) → Promise<{ok, body, shown}>, done(message, ok). shown: the
 // HTTP door already put the failure on the notice (a lapsed session's
 // "Signed out" with its Sign-in link), so the message adds nothing to it.
-// The typed-station-ID confirmation stays (U3).
+// The typed-station-ID confirmation stays.
 export function makeStageRestore(deps) {
     return async function stageRestore(...args) {
         // delegateActions passes (…verb args, element, event).
         const node = args.length >= 2 ? args[args.length - 2] : this;
         const key = node && node.dataset ? node.dataset.key : '';
         if (!key) return null;
-        // As before U3: the box opens holding the station ID, and anything
-        // else typed (or Cancel) stops the restore.
+        // The box opens holding the station ID, and anything else typed (or
+        // Cancel) stops the restore.
         const typed = await deps.prompt('Type the station ID to confirm restore.', { value: deps.stationID });
         if (typed !== deps.stationID) {
             deps.done('Restore cancelled: station ID mismatch.', false);

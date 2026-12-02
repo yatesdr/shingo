@@ -6,23 +6,16 @@ import (
 	"shingo/protocol"
 )
 
-// HandleBinEpochRefresh adopts a new generation stamp for the carrier already
-// bound at a node. It writes nothing else.
-//
-// Core sends this when it discards a count for carrying a generation that has
-// ended. That discard is the one moment in the system that holds all four
-// facts at once — which carrier, which generation is current, which station is
-// behind, and proof that it is behind — so it is where the repair belongs. The
-// Edge adopts the stamp and its next count lands.
-//
-// The count is deliberately absent, and the handler must keep it that way. The
-// Edge is the authority on how many parts are in the carrier; Core is holding a
-// copy that is behind by exactly the counts it discarded. Writing Core's number
-// back down here would overwrite the good number with the bad one.
-//
-// The shape is the one at operator_changeover_cancel.go's reconcile — ask what
-// Core says about this node and adopt it — with the trigger widened from
-// "somebody cancelled a changeover" to "the evidence says this node is behind".
+// HandleBinEpochRefresh adopts the generation stamp Core names for the
+// carrier bound at a node, and writes nothing else. Core sends it when it
+// discards a count stamped with an ended generation (protocol.BinEpochRefresh),
+// the one moment that knows the carrier, its current generation and that this
+// station is behind; the Edge's next count then lands. The count stays the
+// Edge's: Core's copy is behind by the counts it discarded, so writing it back
+// would replace the good number with the bad. A refresh naming a carrier not
+// bound here is ignored, and an older stamp never walks the node's back.
+// PIN: TestBinEpochRefresh_AdvancesTheStampAndLeavesTheCountAlone, TestBinEpochRefresh_IgnoredWhenTheCarrierIsNotBoundHere,
+// TestBinEpochRefresh_NeverWalksTheStampBackwards
 func (e *Engine) HandleBinEpochRefresh(r protocol.BinEpochRefresh) {
 	node, err := e.db.GetProcessNodeByCoreNodeName(r.CoreNodeName)
 	if err != nil || node == nil {

@@ -12,7 +12,7 @@ import (
 // atNodeSQL matches the bin's node (alias n) against a location as
 // nodes.GetByDotName resolves it: a name with no dot whole, else the child
 // named after the first dot under the parent named before it. $2 is the child,
-// $3 the parent (” for a bare name).
+// $3 the parent (blank for a bare name).
 const atNodeSQL = `n.name = $2 AND ($3 = '' OR n.parent_id = (SELECT id FROM nodes WHERE name = $3))`
 
 func splitDotName(location string) (child, parent string) {
@@ -40,8 +40,8 @@ func StandingAt(db *sql.DB, ids []int64, claimedBy int64, location string) ([]*B
 }
 
 // InHandAmong is the cart among ids the robot of order orderID holds now: claimed
-// by the order and standing on _TRANSIT or a robot's carrier node — a fact about
-// the plant, never stamped on a row. Of several, the one lifted last is the one
+// by the order and standing on _TRANSIT or a robot's carrier node: a fact read
+// off the plant, not a stamped column. Of several, the one lifted last is the one
 // in the forks (an earlier set-down whose block was lost leaves the other there
 // too). ok=false when none is. One statement.
 func InHandAmong(db *sql.DB, ids []int64, orderID int64) (int64, bool, error) {

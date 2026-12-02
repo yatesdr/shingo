@@ -2,11 +2,9 @@ package protocol
 
 import "testing"
 
-// TestIsWaitingIsQueued and the acquiring set: who is asked again, and whose
-// cause describes a present wait (BRIEF C1.1.4).
-//
-// RED at 647b65af: IsAcquiring is {queued, sourcing}; IsWaiting does not exist
-// (so this file does not build there — the red is the compile).
+// TestIsWaitingIsQueued pins the acquiring set (who is asked again: pending
+// and queued) and the waiting set (whose cause describes a present wait:
+// queued), with their SQL lists.
 func TestIsWaitingIsQueued(t *testing.T) {
 	for _, s := range AllStatuses() {
 		if got, want := IsWaiting(s), s == StatusQueued; got != want {

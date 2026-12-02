@@ -10,11 +10,9 @@ import (
 	"shingoedge/store/processes"
 )
 
-// capture_pins_test.go — the release-click capture, end to end through the real
-// Mutator and the real schema: which pile rows the capture leaves, and what the
-// accumulator puts on the wire for them (the pile's level and the bin's
-// capture_reduction). Pinned before the bucket-level change; each test names
-// the expected change it flipped under, or says it stays.
+// The tests in this file drive a release click's capture end to end through
+// the real Mutator and schema: which pile rows it leaves, and what the flush
+// puts on the wire for them (the pile's level and the bin's capture_reduction).
 
 type captureFixture struct {
 	db       *store.DB
@@ -72,10 +70,9 @@ func (f *captureFixture) flushed(t *testing.T) ([]protocol.LinesideBucketLevel, 
 	return levels, bins
 }
 
-// A fresh capture makes one active pile, and the flush carries its level (12,
-// active) and a -qty capture_reduction for the released bin.
-// Flipped under change #1: the pile has no style stamp, and the bucket message
-// is the row's level instead of a +qty capture_fill delta. The bin half stays.
+// TestCaptureToLineside_FreshCaptureSendsLevelAndBinDelta: a fresh capture
+// makes one active pile with no style stamp, and the flush carries its level
+// (12, active) and a -qty capture_reduction for the released bin.
 func TestCaptureToLineside_FreshCaptureSendsLevelAndBinDelta(t *testing.T) {
 	t.Parallel()
 	f := newCaptureFixture(t, "CAP-FRESH")
@@ -98,9 +95,9 @@ func TestCaptureToLineside_FreshCaptureSendsLevelAndBinDelta(t *testing.T) {
 	}
 }
 
-// A second capture of the same part folds into the one active pile; the flush
-// carries the pile's level.
-// Flipped under change #1: the message is the row's level (20), not +8.
+// TestCaptureToLineside_SecondCaptureSendsThePilesLevel: a second capture of
+// the same part folds into the one active pile; the flush carries the pile's
+// level (20), not the capture's +8.
 func TestCaptureToLineside_SecondCaptureSendsThePilesLevel(t *testing.T) {
 	t.Parallel()
 	f := newCaptureFixture(t, "CAP-MERGE")
@@ -122,11 +119,12 @@ func TestCaptureToLineside_SecondCaptureSendsThePilesLevel(t *testing.T) {
 	}
 }
 
-// Captures made while the process runs different styles fold into the same
-// one active pile: there is one (seat, part) identity.
-// Flipped under change #1: the capture used to re-stamp the pile with the new
-// style and send +5 under it, which split Core's copy by style (FINDINGS §2);
-// the capture has no style now and the message is the level 17.
+// TestCaptureToLineside_CapturesAcrossStylesAreOnePile: captures made while
+// the process runs different styles fold into one active pile, since there is
+// one (seat, part) identity, and the message is the level 17.
+//
+// Scar: the capture once re-stamped the pile with the new style and sent +5
+// under it, which split Core's copy of the pile by style.
 func TestCaptureToLineside_CapturesAcrossStylesAreOnePile(t *testing.T) {
 	t.Parallel()
 	f := newCaptureFixture(t, "CAP-XSTYLE")
@@ -153,8 +151,9 @@ func TestCaptureToLineside_CapturesAcrossStylesAreOnePile(t *testing.T) {
 // A capture never revives a stranded pile of the same part: the stranded row
 // keeps its qty, the pull makes a new active pile, and the flush sends only the
 // active level.
-// Flipped under change #2: the capture used to fold the inactive 30 back into
-// the active pile (34) and send only +4, so the revived 30 reached Core nowhere.
+//
+// Scar: the capture once folded a stranded 30 back into the active pile (34)
+// and sent only +4, so the revived 30 reached Core nowhere.
 func TestCaptureToLineside_NeverRevivesAStrandedPile(t *testing.T) {
 	t.Parallel()
 	f := newCaptureFixture(t, "CAP-REVIVE")
@@ -178,10 +177,12 @@ func TestCaptureToLineside_NeverRevivesAStrandedPile(t *testing.T) {
 	}
 }
 
-// A release no longer touches the node's other piles: they stay active until
-// the cutover, and the flush sends only the captured pile's level.
-// Flipped under change #2: DeactivateOtherStyles is deleted. A release used to
-// flip other-style piles inactive and send nothing for them.
+// TestCaptureToLineside_ReleaseLeavesOtherPilesActive: a release does not touch
+// the node's other piles, which stay active until the cutover; the flush sends
+// only the captured pile's level.
+//
+// Scar: a release once flipped the node's other-style piles inactive and sent
+// nothing for them, so Core's mirror never heard of the flip.
 func TestCaptureToLineside_ReleaseLeavesOtherPilesActive(t *testing.T) {
 	t.Parallel()
 	f := newCaptureFixture(t, "CAP-DEACT")
@@ -208,9 +209,9 @@ func TestCaptureToLineside_ReleaseLeavesOtherPilesActive(t *testing.T) {
 
 // The supply leg of a two-robot swap (SuppressBinDelta) captures nothing: no
 // pile, no level, no capture_reduction. No bin paid for the parts.
-// Flipped under change #4: it used to make the pile and send its capture_fill
-// while sending no capture_reduction, so parts appeared on the bench that no bin
-// paid for.
+//
+// Scar: the supply leg once made the pile and sent its fill with no
+// capture_reduction, so parts appeared on the bench that no bin paid for.
 func TestCaptureToLineside_SupplyLegMakesNoPile(t *testing.T) {
 	t.Parallel()
 	f := newCaptureFixture(t, "CAP-SUPPLY")

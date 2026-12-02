@@ -71,9 +71,9 @@ func TestUpsertPart_RefusesADifferentCATID(t *testing.T) {
 	}
 }
 
-// TestSetPartCATID_IsTheAnswerToTheConflict: the override exists, deliberately,
-// as its own call. An ordinary manifest save cannot reach it, so a part's
-// controls identity never changes as a side effect of editing a payload.
+// TestSetPartCATID_IsTheAnswerToTheConflict: the override is its own call
+// (the parts registry's /parts/catid), which a manifest save does not reach,
+// so a payload save can fill a part's blank cat id but not overwrite one.
 func TestSetPartCATID_IsTheAnswerToTheConflict(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t).DB

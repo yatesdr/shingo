@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
@@ -16,25 +17,15 @@ import (
 	"shingoedge/store/stations"
 )
 
-// station_view_golden_test.go — a whole-payload pin for BuildView.
+// The golden in this file is a whole-payload pin for BuildView: it holds that
+// the build wires each field onto the right tile, which per-field tests one
+// layer down (ComputeSwapReady) cannot, and it fails on any field that moves,
+// asserted or not. The fixture carries no supply refusal. Regenerate with
 //
-// BuildView assembles ~15 fields across five sequential sections, and before
-// this test the coverage was per-field and thin: SupplyRefusedForMe,
-// SupplyRefusals, LinesideActive/Inactive, LastReleaseError and SwapReady had
-// no assertion through BuildView at all. Several of them have unit tests one
-// layer down — ComputeSwapReady is tested directly — but nothing checked that
-// BuildView wires the result onto the right tile, and the WIRING is what a
-// restructuring of a 189-statement function breaks.
+//	go test ./service/ -run TestBuildView_Golden -update
 //
-// A golden file is the right shape for that: it fails on any field that moves,
-// including ones nobody thought to assert, which is exactly the failure mode a
-// hand-written assertion set cannot cover.
-//
-// Regenerate with:  go test ./service/ -run TestBuildView_Golden -update
-//
-// ALWAYS read the diff before accepting a regeneration. A golden that is updated
-// reflexively pins nothing; the point is that an unexplained field change stops
-// somebody.
+// and read the diff before accepting it: a golden updated by reflex pins
+// nothing.
 
 var updateGolden = os.Getenv("UPDATE_GOLDEN") != "" ||
 	func() bool {
@@ -51,20 +42,13 @@ var updateGolden = os.Getenv("UPDATE_GOLDEN") != "" ||
 // several layers it does not own, so scrubbing is the honest boundary.
 var rfc3339 = regexp.MustCompile(`"(\d{4}-\d{2}-\d{2}T[^"]*)"`)
 
-// THE CELL PICTURE'S VERSION IS SCRUBBED FOR THE SAME REASON, and it is worth
-// saying why rather than leaving it beside the timestamps as if it were one.
-//
-// The version is a hash over the picture's inputs, and two of those inputs are
-// generation counters SEEDED FROM THE CLOCK at process start
-// (store/processes.NodeGeneration, engine.PlantGeneration) — deliberately, so
-// a browser holding a version cannot be handed a repeat of it across a
-// restart. That makes the string different on every run by design, which a
-// golden cannot pin and should not try to.
-//
-// What holds the version instead: domain/cell_picture_version_test.go (it
-// moves on every door, and not on claim order) and composer_budget_pins_test.go
-// (the poll carries one, and carries no picture). What the golden still holds
-// here is that the FIELD is present and the picture is not.
+// cellVersionField scrubs the cell picture's version too: it hashes two
+// generation counters seeded from the clock at process start
+// (processes.NodeGeneration, engine.PlantGeneration), so a browser is never
+// handed a repeat across a restart, and it differs on every run by design.
+// The version is held by TestCellPictureVersion_MovesOnEveryDoor and
+// TestStationView_CarriesAVersionAndNoPicture; the golden holds that the field
+// is present and the picture is not.
 var cellVersionField = regexp.MustCompile(`"cell_version": "[^"]*"`)
 
 // goldenScenario is deliberately awkward. Each element is here because it
@@ -73,8 +57,7 @@ var cellVersionField = regexp.MustCompile(`"cell_version": "[^"]*"`)
 //   - a press node whose runtime carries a STAGED order with a rolled-back
 //     release error -> LastReleaseError, which is read per tile
 //   - a stationless press-index position adopted onto this station through its
-//     owning task -> the child-tile wiring, on the shape that used to render
-//     nowhere
+//     owning task -> the child-tile wiring
 //   - an active changeover -> the header fields and the task map
 //   - a consume node with no runtime at all -> the nil-runtime arms of every
 //     enrichment, which is what most tiles on a real board actually look like
@@ -83,32 +66,24 @@ func goldenScenario(t *testing.T) (db *store.DB, stationID int64) {
 	db = testdb.Open(t)
 
 	processID, err := db.CreateProcess("GOLD-PROC", "golden", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	stationID, err = db.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "GOLD-ST", Name: "Golden Station", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 
 	pressNodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &stationID,
 		CoreNodeName: "PLN_G1", Code: "PLNG1", Name: "Press G1", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create press node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create press node")
 	// No station: adopted onto this board via its owning task, the press-index
 	// extension-position shape.
 	positionNodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "PLN_G2", Code: "PLNG2", Name: "Press G2 Position", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create position node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create position node")
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &stationID,
 		CoreNodeName: "WLN_G3", Code: "WLNG3", Name: "Weld G3", Sequence: 3, Enabled: true,
@@ -118,22 +93,14 @@ func goldenScenario(t *testing.T) (db *store.DB, stationID int64) {
 
 	// The release-error path: a staged order whose rollback wrote its sentence
 	// to release_held, which the chip reads (release_render.go). The history
-	// rows stay, as a rollback writes them; the chip no longer reads them.
+	// rows stay, as a rollback writes them; the chip does not read them.
 	orderID, err := db.CreateOrder("gold-order-1", protocol.OrderTypeRetrieve, &pressNodeID,
 		false, 1, "PLN_G1", "", "SMN_01", protocol.Height{}, false, "PAY-1", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
-	if err := db.InsertOrderHistory(orderID, "pending", "staged", "ordinary transition"); err != nil {
-		t.Fatalf("insert history: %v", err)
-	}
-	if err := db.InsertOrderHistory(orderID, "staged", "staged",
-		"Manifest sync failed at Core: bin 42 is claimed by another order"); err != nil {
-		t.Fatalf("insert release-error history: %v", err)
-	}
-	if err := db.SetOrderReleaseHeld(orderID, "Manifest sync failed at Core: bin 42 is claimed by another order"); err != nil {
-		t.Fatalf("set release held: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
+	testutil.MustNoErr(t, db.InsertOrderHistory(orderID, "pending", "staged", "ordinary transition"), "insert history")
+	testutil.MustNoErr(t, db.InsertOrderHistory(orderID, "staged", "staged",
+		"Manifest sync failed at Core: bin 42 is claimed by another order"), "insert release-error history")
+	testutil.MustNoErr(t, db.SetOrderReleaseHeld(orderID, "Manifest sync failed at Core: bin 42 is claimed by another order"), "set release held")
 	// EnsureProcessNodeRuntime first: UpdateProcessNodeRuntimeOrders is a bare
 	// UPDATE ... WHERE process_node_id=?, and runtime rows are created lazily on
 	// read -- so without the row it succeeds having changed nothing, and the
@@ -141,30 +108,22 @@ func goldenScenario(t *testing.T) (db *store.DB, stationID int64) {
 	if _, err := db.EnsureProcessNodeRuntime(pressNodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
-	if err := db.UpdateProcessNodeRuntimeOrders(pressNodeID, nil, &orderID); err != nil {
-		t.Fatalf("set runtime staged order: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(pressNodeID, nil, &orderID), "set runtime staged order")
 	rt, err := db.GetProcessNodeRuntime(pressNodeID)
-	if err != nil {
-		t.Fatalf("reload runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload runtime")
 	if rt == nil || rt.StagedOrderID == nil || *rt.StagedOrderID != orderID {
 		t.Fatalf("fixture did not attach the staged order to the press runtime: %+v", rt)
 	}
 
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state, called_by)
 		VALUES (?, 1, 'active', 'golden')`, processID)
-	if err != nil {
-		t.Fatalf("insert changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert changeover")
 	changeoverID, _ := res.LastInsertId()
 
 	tres, err := db.Exec(`INSERT INTO changeover_node_tasks
 		(process_changeover_id, process_node_id, situation, state)
 		VALUES (?, ?, 'swap', 'swap_required')`, changeoverID, pressNodeID)
-	if err != nil {
-		t.Fatalf("insert task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert task")
 	taskID, _ := tres.LastInsertId()
 
 	for _, p := range []struct {
@@ -188,45 +147,32 @@ func goldenScenario(t *testing.T) (db *store.DB, stationID int64) {
 func TestBuildView_Golden(t *testing.T) {
 	db, stationID := goldenScenario(t)
 	svc := NewStationService(db)
-	// A SCENE AND A GROUP MAP, WIRED (P4). They reach nothing on the view
-	// today — the cell picture left it — and that is exactly why they are
-	// here: the golden's blind spot was a fixture with no scene, so anything
-	// derived from one could grow onto the poll unobserved. Wired, the golden
-	// fails the day something scene-shaped comes back.
+	// A scene and a group map, wired, though they reach nothing on the view:
+	// the golden then fails if anything derived from them reaches the poll.
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return goldenGeometry(t) })
 	svc.SetCoreNodeGroupResolver(func() map[string][]string {
 		return map[string][]string{"SMN_01": {"SMN_01_A", "SMN_01_B"}}
 	})
 
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 
 	got, err := json.MarshalIndent(view, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal view: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal view")
 	got = rfc3339.ReplaceAll(got, []byte(`"<ts>"`))
 	got = cellVersionField.ReplaceAll(got, []byte(`"cell_version": "<version>"`))
 	got = append(got, '\n')
 
 	path := filepath.Join("testdata", "station_view_golden.json")
 	if updateGolden {
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
-			t.Fatalf("mkdir testdata: %v", err)
-		}
-		if err := os.WriteFile(path, got, 0o644); err != nil {
-			t.Fatalf("write golden: %v", err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll("testdata", 0o755), "mkdir testdata")
+		testutil.MustNoErr(t, os.WriteFile(path, got, 0o644), "write golden")
 		t.Logf("golden regenerated at %s — READ THE DIFF before committing", path)
 		return
 	}
 
 	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read golden (regenerate with UPDATE_GOLDEN=1): %v", err)
-	}
+	testutil.MustNoErr(t, err, "read golden (regenerate with UPDATE_GOLDEN=1)")
 	if string(got) != string(want) {
 		t.Errorf("BuildView payload changed.\n\nIf the change is intended, regenerate with\n"+
 			"  UPDATE_GOLDEN=1 go test ./service/ -run TestBuildView_Golden\n"+
@@ -242,9 +188,7 @@ func TestBuildView_StagedReleaseErrorReachesItsTile(t *testing.T) {
 	svc := NewStationService(db)
 
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 
 	var press *domain.StationNodeView
 	for i := range view.Nodes {
@@ -283,8 +227,6 @@ func goldenGeometry(t *testing.T) *domain.SceneGeometry {
 			{InstanceName: "PLN_G2", ClassName: "GeneralLocation", PosX: at(2), PosY: at(1)},
 			{InstanceName: "WLN_G3", ClassName: "GeneralLocation", PosX: at(3), PosY: at(1)},
 		}, nil)
-	if err != nil {
-		t.Fatalf("golden scene: %v", err)
-	}
+	testutil.MustNoErr(t, err, "golden scene")
 	return g
 }

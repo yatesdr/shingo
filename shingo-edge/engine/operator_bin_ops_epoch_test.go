@@ -12,15 +12,16 @@ import (
 	"shingoedge/store"
 )
 
-// TestRegression_LoadBin_SeedsActiveBinEpochFromCoreResponse pins the fix in
-// 6630c85: engine.LoadBin must thread Core's LoadBin DeltaEpoch into the runtime
-// write rather than drop it. Pre-fix, manually-loaded bins landed at epoch 0, so
-// Core rejected their BinUOPDelta messages via the epoch-aware dedup guard.
+// TestRegression_LoadBin_SeedsActiveBinEpochFromCoreResponse: engine.LoadBin
+// threads Core's LoadBin DeltaEpoch into the runtime write rather than drop it.
 //
 // This exercises the fallback (ManualLoad) path — no L1 retrieve_empty is in
 // flight — and asserts the epoch reached the inventory-delta sink. Downstream L2
 // side-cycle creation is out of scope; ManualLoad is invoked before any L2 work,
 // so the assertion doesn't depend on LoadBin's overall return.
+//
+// Scar: manually-loaded bins landed at epoch 0, so Core rejected their
+// BinUOPDelta messages via the epoch-aware dedup guard.
 func TestRegression_LoadBin_SeedsActiveBinEpochFromCoreResponse(t *testing.T) {
 	t.Parallel()
 
@@ -96,9 +97,7 @@ func TestClearBin_TakesTheEpochCoreReturns(t *testing.T) {
 		t.Fatalf("ensure runtime: %v", err)
 	}
 	bin := clearedBin
-	if err := db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, boundEpoch, 25); err != nil {
-		t.Fatalf("bind the carrier at its current stamp: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, boundEpoch, 25), "bind the carrier at its current stamp")
 
 	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "ClearBin")
 
@@ -149,9 +148,7 @@ func TestClearBin_IgnoresTheEpochWhenADifferentCarrierIsBound(t *testing.T) {
 		t.Fatalf("ensure runtime: %v", err)
 	}
 	bin := boundBin
-	if err := db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, boundEpoch, 25); err != nil {
-		t.Fatalf("bind a different carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, boundEpoch, 25), "bind a different carrier")
 
 	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "ClearBin")
 

@@ -27,9 +27,7 @@ func TestReservations_AcquireConflict(t *testing.T) {
 
 	o1 := testdb.CreateOrder(t, db)
 	o2 := testdb.CreateOrder(t, db)
-	if err := reservations.Acquire(db, o1.ID, o1.ID, bin.ID, "test"); err != nil {
-		t.Fatalf("first Acquire: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Acquire(db, o1.ID, o1.ID, bin.ID, "test"), "first Acquire")
 	// A different order acquiring the same bin must conflict.
 	if err := reservations.Acquire(db, o2.ID, o2.ID, bin.ID, "test"); err != reservations.ErrReservationConflict {
 		t.Fatalf("second Acquire: wanted ErrReservationConflict, got %v", err)
@@ -47,23 +45,15 @@ func TestReservations_AcquireConfirmRelease(t *testing.T) {
 
 	o1 := testdb.CreateOrder(t, db)
 	o2 := testdb.CreateOrder(t, db)
-	if err := reservations.Acquire(db, o1.ID, o1.ID, bin.ID, "test"); err != nil {
-		t.Fatalf("Acquire: %v", err)
-	}
-	if err := reservations.Confirm(db, o1.ID, bin.ID); err != nil {
-		t.Fatalf("Confirm: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Acquire(db, o1.ID, o1.ID, bin.ID, "test"), "Acquire")
+	testutil.MustNoErr(t, reservations.Confirm(db, o1.ID, bin.ID), "Confirm")
 	// Confirmed row still blocks a new order.
 	if err := reservations.Acquire(db, o2.ID, o2.ID, bin.ID, "test"); err != reservations.ErrReservationConflict {
 		t.Fatalf("Acquire after Confirm: wanted ErrReservationConflict, got %v", err)
 	}
-	if err := reservations.Release(db, o1.ID, bin.ID); err != nil {
-		t.Fatalf("Release: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Release(db, o1.ID, bin.ID), "Release")
 	// After release the bin is acquirable.
-	if err := reservations.Acquire(db, o2.ID, o2.ID, bin.ID, "test"); err != nil {
-		t.Fatalf("Acquire after Release: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Acquire(db, o2.ID, o2.ID, bin.ID, "test"), "Acquire after Release")
 	_ = reservations.Release(db, o2.ID, bin.ID)
 }
 
@@ -114,17 +104,12 @@ func TestReservations_ConcurrentAcquire(t *testing.T) {
 	}
 }
 
-// TestReapOrphaned_OwnerLiveness pins the owner-liveness reaper contract: holds are
-// reaped on OWNER LIVENESS, never age. A hold aged far past the retired 60s TTL SURVIVES
-// while its order is non-terminal (pending) — the reaping churn window is closed. Once
-// the order goes terminal, BOTH its pending and confirmed holds are reaped on the next
-// sweep — the backstop behind TerminalizeOrder (which releases in-tx) for crashed/bypassed
-// paths.
-//
-// The "order gone" leg (order_id NOT IN orders) is structurally UNREACHABLE and so cannot
-// be exercised here: reservations.order_id is a RESTRICT foreign key (migrations.go v42, no
-// ON DELETE) and orders are never hard-deleted, so a reservation can never outlive its
-// order row. It stays as one-clause insurance against a future ON DELETE CASCADE.
+// TestReapOrphaned_OwnerLiveness pins the reaper keying on the owner: a hold
+// survives while its order is live (pending); once the order goes terminal by a
+// raw status write (a crash or bypass past TerminalizeOrder), both its pending
+// and confirmed holds are reaped on the next sweep. The "order gone" arm cannot
+// be exercised: reservations_order_id_fkey keeps a reservation from outliving
+// its order row.
 func TestReapOrphaned_OwnerLiveness(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -132,24 +117,16 @@ func TestReapOrphaned_OwnerLiveness(t *testing.T) {
 	binPending := testdb.CreateBinAtNode(t, db, "PART-A", sd.StorageNode.ID, "BIN-REAP-P")
 	binConfirmed := testdb.CreateBinAtNode(t, db, "PART-A", sd.StorageNode.ID, "BIN-REAP-C")
 
-	// An order legitimately pending (acquiring), holding one pending + one confirmed bin, both
-	// stamped with an expiry an hour in the PAST — far beyond the retired 60s TTL.
+	// An order legitimately pending (acquiring), holding one pending and one
+	// confirmed bin.
 	o := testdb.CreateOrder(t, db, func(o *orders.Order) { o.Status = protocol.StatusPending })
-	if err := reservations.Acquire(db, o.ID, o.ID, binPending.ID, "test"); err != nil {
-		t.Fatalf("acquire pending: %v", err)
-	}
-	if err := reservations.Acquire(db, o.ID, o.ID, binConfirmed.ID, "test"); err != nil {
-		t.Fatalf("acquire confirmed: %v", err)
-	}
-	if err := reservations.Confirm(db, o.ID, binConfirmed.ID); err != nil {
-		t.Fatalf("confirm: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Acquire(db, o.ID, o.ID, binPending.ID, "test"), "acquire pending")
+	testutil.MustNoErr(t, reservations.Acquire(db, o.ID, o.ID, binConfirmed.ID, "test"), "acquire confirmed")
+	testutil.MustNoErr(t, reservations.Confirm(db, o.ID, binConfirmed.ID), "confirm")
 
 	// Sweep 1 — the order is alive (pending). Age is irrelevant: NOTHING is reaped.
 	n, err := reservations.ReapOrphaned(db)
-	if err != nil {
-		t.Fatalf("ReapOrphaned (live order): %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReapOrphaned (live order)")
 	if n != 0 {
 		t.Fatalf("reaped %d rows under a live pending order — holds are sacred no matter how old (owner-liveness, not age)", n)
 	}
@@ -164,9 +141,7 @@ func TestReapOrphaned_OwnerLiveness(t *testing.T) {
 
 	// Sweep 2 — owner is terminal: BOTH the pending and the confirmed hold are reaped.
 	n, err = reservations.ReapOrphaned(db)
-	if err != nil {
-		t.Fatalf("ReapOrphaned (terminal order): %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReapOrphaned (terminal order)")
 	if n != 2 {
 		t.Fatalf("reaped %d rows, want 2 (pending + confirmed under a terminal order)", n)
 	}
@@ -176,16 +151,12 @@ func TestReapOrphaned_OwnerLiveness(t *testing.T) {
 
 	// Both bins are re-acquirable — no active reservation lingers to brick them.
 	other := testdb.CreateOrder(t, db)
-	if err := reservations.Acquire(db, other.ID, other.ID, binPending.ID, "test"); err != nil {
-		t.Fatalf("re-acquire previously-pending bin: %v", err)
-	}
-	if err := reservations.Acquire(db, other.ID, other.ID, binConfirmed.ID, "test"); err != nil {
-		t.Fatalf("re-acquire previously-confirmed bin: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Acquire(db, other.ID, other.ID, binPending.ID, "test"), "re-acquire previously-pending bin")
+	testutil.MustNoErr(t, reservations.Acquire(db, other.ID, other.ID, binConfirmed.ID, "test"), "re-acquire previously-confirmed bin")
 }
 
-// TestReservations_HasPendingReservation verifies the 1b domain field is correctly
-// populated by BinJoinQuery: true while a pending row exists, false once released.
+// TestReservations_HasPendingReservation verifies domain.Bin.HasPendingReservation
+// as BinJoinQuery fills it: true while a pending row exists, false once released.
 func TestReservations_HasPendingReservation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -199,9 +170,7 @@ func TestReservations_HasPendingReservation(t *testing.T) {
 		t.Fatal("HasPendingReservation should be false before any Acquire")
 	}
 
-	if err := reservations.Acquire(db, o.ID, o.ID, bin.ID, "test"); err != nil {
-		t.Fatalf("Acquire: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Acquire(db, o.ID, o.ID, bin.ID, "test"), "Acquire")
 
 	got, _ = db.GetBin(bin.ID)
 	if !got.HasPendingReservation {
@@ -210,17 +179,13 @@ func TestReservations_HasPendingReservation(t *testing.T) {
 
 	// After Confirm the field is checked against state='pending' only — confirmed
 	// rows do not set it. The bin is now physically claimed, not reservation-pending.
-	if err := reservations.Confirm(db, o.ID, bin.ID); err != nil {
-		t.Fatalf("Confirm: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Confirm(db, o.ID, bin.ID), "Confirm")
 	got, _ = db.GetBin(bin.ID)
 	if got.HasPendingReservation {
 		t.Fatal("HasPendingReservation should be false after Confirm (only checks state=pending)")
 	}
 
-	if err := reservations.Release(db, o.ID, bin.ID); err != nil {
-		t.Fatalf("Release: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Release(db, o.ID, bin.ID), "Release")
 	got, _ = db.GetBin(bin.ID)
 	if got.HasPendingReservation {
 		t.Fatal("HasPendingReservation should be false after Release")
@@ -252,9 +217,7 @@ func TestReservations_ReleaseByOrder(t *testing.T) {
 		}
 	}
 
-	if err := reservations.ReleaseByOrder(db, orderID); err != nil {
-		t.Fatalf("ReleaseByOrder: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.ReleaseByOrder(db, orderID), "ReleaseByOrder")
 
 	for _, b := range []*bins.Bin{bin1, bin2} {
 		got, _ := db.GetBin(b.ID)
@@ -288,12 +251,8 @@ func TestReservations_SwapSiblingCancel(t *testing.T) {
 		OrderType: "move", Status: "pending", Quantity: 1,
 		DeliveryNode: sd.LineNode.Name,
 	}
-	if err := db.CreateOrder(supply); err != nil {
-		t.Fatalf("create supply order: %v", err)
-	}
-	if err := db.CreateOrder(evac); err != nil {
-		t.Fatalf("create evac order: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateOrder(supply), "create supply order")
+	testutil.MustNoErr(t, db.CreateOrder(evac), "create evac order")
 	if _, err := db.LinkOrderSiblingsByEdgeUUID(supply.EdgeUUID, evac.EdgeUUID); err != nil {
 		t.Fatalf("link siblings: %v", err)
 	}
@@ -301,12 +260,8 @@ func TestReservations_SwapSiblingCancel(t *testing.T) {
 	binSupply := testdb.CreateBinAtNode(t, db, "PART-A", sd.StorageNode.ID, "BIN-SWP-SUPPLY")
 	binEvac := testdb.CreateBinAtNode(t, db, "PART-A", sd.StorageNode.ID, "BIN-SWP-EVAC")
 
-	if err := reservations.Acquire(db, supply.ID, supply.ID, binSupply.ID, "test"); err != nil {
-		t.Fatalf("Acquire supply: %v", err)
-	}
-	if err := reservations.Acquire(db, evac.ID, evac.ID, binEvac.ID, "test"); err != nil {
-		t.Fatalf("Acquire evac: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Acquire(db, supply.ID, supply.ID, binSupply.ID, "test"), "Acquire supply")
+	testutil.MustNoErr(t, reservations.Acquire(db, evac.ID, evac.ID, binEvac.ID, "test"), "Acquire evac")
 
 	// Sanity: both bins show reserved before cancel.
 	for _, b := range []*bins.Bin{binSupply, binEvac} {
@@ -338,19 +293,15 @@ func TestReservations_SwapSiblingCancel(t *testing.T) {
 	var count int
 	err := db.QueryRow(`SELECT COUNT(*) FROM reservations WHERE order_id IN ($1,$2)`,
 		supply.ID, evac.ID).Scan(&count)
-	if err != nil {
-		t.Fatalf("count residual reservations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "count residual reservations")
 	if count != 0 {
 		t.Errorf("residual reservation rows = %d, want 0 after swap pair cancel", count)
 	}
 }
 
-// ── v44 schema tests (commit 1) ──────────────────────────────────────────────
-// These exercise the migration directly via raw SQL (the kind-threaded Acquire
-// API arrives in commit 2), so they pin the schema shape independent of the Go
-// surface: resource_kind, node_id, the exactly-one-of + domain CHECKs, and the
-// per-kind partial unique indexes.
+// The TestV44_ tests write raw SQL, so they pin the schema shape apart from the
+// Go surface: resource_kind, node_id, the exactly-one-of and domain CHECKs, and
+// the per-kind partial unique indexes.
 
 // TestV44_SlotAndBinReservationsCoexistOnOneNode: a bin reservation and a slot
 // reservation may both be active on the SAME node — different resource kinds
@@ -439,8 +390,6 @@ func TestV44_CheckRejectsMalformedRows(t *testing.T) {
 	}
 }
 
-// ── commit 2: slot store surface (kind-agnostic) ─────────────────────────────
-
 // TestAcquireSlot_ExactlyOneWinner pins two things: a slot reservation is
 // one-active-per-node (the slot dual of the bin index), AND — the make-or-break
 // property — a slot is reservable even while it PHYSICALLY HOLDS A BIN. Occupancy
@@ -456,9 +405,7 @@ func TestAcquireSlot_ExactlyOneWinner(t *testing.T) {
 	o1 := testdb.CreateOrder(t, db)
 	o2 := testdb.CreateOrder(t, db)
 
-	if err := reservations.AcquireSlot(db, o1.ID, node.ID, "test"); err != nil {
-		t.Fatalf("AcquireSlot on an OCCUPIED node must succeed (occupancy is not read at reserve): %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireSlot(db, o1.ID, node.ID, "test"), "AcquireSlot on an OCCUPIED node must succeed (occupancy is not read at reserve)")
 	if err := reservations.AcquireSlot(db, o2.ID, node.ID, "test"); err != reservations.ErrReservationConflict {
 		t.Fatalf("second AcquireSlot on the same node: want ErrReservationConflict, got %v", err)
 	}
@@ -474,23 +421,17 @@ func TestReapOrphaned_ReapsSlotUnderTerminalOwner(t *testing.T) {
 	db := testdb.Open(t)
 	sd := testdb.SetupStandardData(t, db)
 	o := testdb.CreateOrder(t, db)
-	if err := reservations.AcquireSlot(db, o.ID, sd.StorageNode.ID, "test"); err != nil {
-		t.Fatalf("AcquireSlot: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireSlot(db, o.ID, sd.StorageNode.ID, "test"), "AcquireSlot")
 	testdb.SeedOrderStatus(t, db, o.ID, string(protocol.StatusFailed), "reaper slot test")
 
 	n, err := reservations.ReapOrphaned(db)
-	if err != nil {
-		t.Fatalf("ReapOrphaned: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReapOrphaned")
 	if n < 1 {
 		t.Fatalf("ReapOrphaned reaped %d rows, want >= 1 (the slot row under the terminal owner)", n)
 	}
 	// The slot freed → another order can reserve it.
 	other := testdb.CreateOrder(t, db)
-	if err := reservations.AcquireSlot(db, other.ID, sd.StorageNode.ID, "test"); err != nil {
-		t.Fatalf("slot must be re-acquirable after reap: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireSlot(db, other.ID, sd.StorageNode.ID, "test"), "slot must be re-acquirable after reap")
 }
 
 // TestReleaseByOrder_DropsBothKindsOneCall proves ReleaseByOrder is kind-agnostic —
@@ -503,16 +444,10 @@ func TestReleaseByOrder_DropsBothKindsOneCall(t *testing.T) {
 	bin := testdb.CreateBinAtNode(t, db, "PART-A", sd.StorageNode.ID, "BIN-BOTHKINDS")
 	o := testdb.CreateOrder(t, db)
 
-	if err := reservations.Acquire(db, o.ID, o.ID, bin.ID, "test"); err != nil {
-		t.Fatalf("Acquire bin: %v", err)
-	}
-	if err := reservations.AcquireSlot(db, o.ID, sd.StorageNode.ID, "test"); err != nil {
-		t.Fatalf("AcquireSlot: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Acquire(db, o.ID, o.ID, bin.ID, "test"), "Acquire bin")
+	testutil.MustNoErr(t, reservations.AcquireSlot(db, o.ID, sd.StorageNode.ID, "test"), "AcquireSlot")
 	held, err := reservations.ListByOrder(db, o.ID)
-	if err != nil {
-		t.Fatalf("ListByOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByOrder")
 	if len(held) != 2 {
 		t.Fatalf("held %d reservations, want 2 (bin + slot)", len(held))
 	}
@@ -530,28 +465,22 @@ func TestReleaseByOrder_DropsBothKindsOneCall(t *testing.T) {
 		t.Fatalf("ListByOrder kinds wrong: sawBin=%v sawSlot=%v held=%+v", sawBin, sawSlot, held)
 	}
 
-	if err := reservations.ReleaseByOrder(db, o.ID); err != nil {
-		t.Fatalf("ReleaseByOrder: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.ReleaseByOrder(db, o.ID), "ReleaseByOrder")
 	held2, _ := reservations.ListByOrder(db, o.ID)
 	if len(held2) != 0 {
 		t.Fatalf("after ReleaseByOrder, held %d, want 0 (both kinds dropped in one call)", len(held2))
 	}
 }
 
-// TestReleaseByNode_DropsSlotReservation pins the new slot-dual of ReleaseByBin:
-// the delivery-arrival coupling (commit 4) frees a slot by node.
+// TestReleaseByNode_DropsSlotReservation pins ReleaseByNode, the slot dual of
+// ReleaseByBin: it frees a slot's reservation by node.
 func TestReleaseByNode_DropsSlotReservation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	sd := testdb.SetupStandardData(t, db)
 	o := testdb.CreateOrder(t, db)
-	if err := reservations.AcquireSlot(db, o.ID, sd.StorageNode.ID, "test"); err != nil {
-		t.Fatalf("AcquireSlot: %v", err)
-	}
-	if err := reservations.ReleaseByNode(db, sd.StorageNode.ID); err != nil {
-		t.Fatalf("ReleaseByNode: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireSlot(db, o.ID, sd.StorageNode.ID, "test"), "AcquireSlot")
+	testutil.MustNoErr(t, reservations.ReleaseByNode(db, sd.StorageNode.ID), "ReleaseByNode")
 	held, _ := reservations.ListByOrder(db, o.ID)
 	if len(held) != 0 {
 		t.Fatalf("after ReleaseByNode, held %d, want 0", len(held))
@@ -586,27 +515,15 @@ func digRaceLane(t *testing.T, db *store.DB, name string, depth int) (*nodes.Nod
 	return lane, slots
 }
 
-// TestAcquire_RefusesABinInsideAForeignDugLane is the 27-millisecond window that
-// wedged demo.yaml on 2026-08-31, and the reason the dig-lock question needed a
-// FIFTH reader that is not a filter.
+// TestAcquire_RefusesABinInsideAForeignDugLane pins acquire's dig arm: a claim
+// refuses a bin inside a lane a foreign dig holds, with ErrLaneDugByAnother,
+// and the digger is not refused. Lock first, claim second: the reverse is what
+// the find-time filters cover. MUTATION: drop the `dug` CTE; this returns nil.
 //
-// ── THE MEASURED SEQUENCE ─────────────────────────────────────────────────
-//
-//	20:00:27.505  order 43 resolves Lane_03; it carries no dig row yet
-//	20:00:27.583  order 42 takes MOUTH/dig on Lane_03
-//	20:00:27.610  order 43 is GRANTED bin 21, which stands in Lane_03
-//
-// Every dig-lock reader before this one answers at FIND time, so all of them
-// answered correctly at :505 and none of them could speak at :610. Order 43 then
-// owned the one bin 42's dig had to relocate, inside a corridor 43 could never be
-// admitted to (lane-dig-active). 42 waited for 43; 42's own lock was what stopped
-// 43. Both robots stood 122 sim-minutes and BRKT — the only payload behind order
-// 42 — raised nothing for the rest of the run.
-//
-// The test drives that order exactly: lock FIRST, claim SECOND. Reversing the two
-// is the case the find-time filters already covered.
-//
-// MUTATION (verified): drop the `dug` CTE from acquire and this returns nil.
+// Scar: in a sim run order 43 resolved a lane with no dig row, order 42 took the
+// lane for a dig 78 ms later, and 43 was granted a bin inside it 27 ms after
+// that. 43 owned the one bin 42's dig had to move, in a corridor 43 could never
+// enter; both robots stood 122 sim-minutes and the payload behind 42 went dark.
 func TestAcquire_RefusesABinInsideAForeignDugLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -623,10 +540,8 @@ func TestAcquire_RefusesABinInsideAForeignDugLane(t *testing.T) {
 	// THE LOCK LANDS FIRST. This is the whole point: at the moment the foreigner
 	// asks, the lane is already dug and every find-time filter would have hidden
 	// it — but the foreigner did its finding before this line.
-	if err := reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
-		reservations.ByExcavation, lane.ID); err != nil {
-		t.Fatalf("acquire the dig lock: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
+		reservations.ByExcavation, lane.ID), "acquire the dig lock")
 
 	err := reservations.Acquire(db, foreigner.ID, foreigner.ID, blocker.ID, "test")
 	if err != reservations.ErrLaneDugByAnother {
@@ -671,10 +586,8 @@ func TestAcquire_ADigsOwnChildMayClaimInsideItsParentsLane(t *testing.T) {
 	parent := testdb.CreateOrder(t, db)
 	child := testdb.CreateOrder(t, db, func(o *orders.Order) { o.ParentOrderID = &parent.ID })
 
-	if err := reservations.AcquireLanes(db.DB, parent.ID, reservations.ModeDig,
-		reservations.ByExcavation, lane.ID); err != nil {
-		t.Fatalf("acquire the parent's dig lock: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, parent.ID, reservations.ModeDig,
+		reservations.ByExcavation, lane.ID), "acquire the parent's dig lock")
 
 	// laneOwner is the PARENT — what laneOwnerFor resolves for a compound child.
 	if err := reservations.Acquire(db, child.ID, parent.ID, blocker.ID, "test"); err != nil {

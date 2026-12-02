@@ -10,19 +10,16 @@ import (
 
 // The Robots page's Fleet tab, history half: per robot, today and the days
 // before it, summed from the hourly record (robot_hours, robot_alarm_onsets).
-//
-// The day is the PLANT's, computed here at read time in the zone the handler
-// passes (Q-004); the record itself is UTC hours. Nothing about laser frames is
-// in here on purpose: robot_lidar_hours is meant to be read per robot against
-// itself (no code reads it yet; the purge is its only reader), and a fleet table
-// would put single frames side by side across robots, which is the comparison
-// the record calls invalid (DATA-laser-frame-gauge.md §3).
+// The day is the plant's, computed at read time in the zone the handler
+// passes; the record is UTC hours. Laser frames are left out on purpose:
+// robot_lidar_hours is meant to be read per robot against itself (only the
+// purge reads it), and a fleet table would compare single frames across
+// robots, which the record does not support.
 
-// Alarm codes the Fleet tab counts onsets of. The set is the lidar
-// contamination sweep's (FINDINGS-lidar-contamination-sweep-2026-10-06.md):
-// 54901 is the recognition camera failing to find its target (the film gauge),
-// 52101 is a laser frame with every point invalid, and 50401 is the fatal
-// "battery too low, robot will shut down", the sweep's battery-fatal row.
+// Alarm codes the Fleet tab counts onsets of, the lidar contamination
+// sweep's set: 54901 is the recognition camera failing to find its target
+// (the film gauge), 52101 is a laser frame with every point invalid, and 50401
+// is the fatal "battery too low, robot will shut down".
 const (
 	AlarmFilmRecognition = 54901
 	AlarmLaserInvalid    = 52101

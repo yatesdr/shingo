@@ -12,7 +12,7 @@ import (
 func ApplyBaselineForTest(db *DB, baseline string) error { return applyBaseline(db.DB, baseline) }
 
 // StealSoftHoldsForTest runs a dig child's steal of a bin's soft holds in its
-// own transaction (LOCKS.md §3: its lock order against a terminalize).
+// own transaction, to pin its lock order against a terminalize.
 func (db *DB) StealSoftHoldsForTest(binID, childID, parentID int64) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -26,7 +26,7 @@ func (db *DB) StealSoftHoldsForTest(binID, childID, parentID int64) error {
 }
 
 // StealSoftHoldsInTx is stealSoftHolds in the caller's transaction, so a test
-// can hold it open at its writes (LOCKS.md §3, the dig race).
+// can hold it open at its writes (the dig race).
 func StealSoftHoldsInTx(tx *sql.Tx, binID, childID, parentID int64) error {
 	_, _, err := stealSoftHolds(tx, binID, childID, parentID, "")
 	return err

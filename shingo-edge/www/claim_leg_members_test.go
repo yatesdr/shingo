@@ -19,8 +19,8 @@ import (
 // list never holds). Where Core picks (a claim's source and destination legs,
 // a routing row's source and destination, an API order's source and
 // destination) a line names the group or a node in no group; a staging spot
-// names the exact node, a member or not (owner, 2026-11-11). The lane census
-// beside this one is claim_leg_writers_test.go.
+// names the exact node, a member or not. The lane census beside this one is
+// claim_leg_writers_test.go.
 
 const (
 	memberSlot = "LL-SLOT"    // a member of LL-GRP
@@ -78,10 +78,10 @@ func storedOn(t *testing.T, db *store.DB, sid int64, leg, name string) bool {
 	return false
 }
 
-// TestContainmentSetting_AMemberOrALaneSlotIsRefused: the order-1208 shape at
-// its source. A containment destination that is a member of a group, or a slot
-// inside a lane, is a drop the group resolver and the lane gate move off, and
-// the arrival hold then misses the carrier. The group itself saves.
+// TestContainmentSetting_AMemberOrALaneSlotIsRefused: a containment
+// destination that is a member of a group, or a slot inside a lane, is a drop
+// the group resolver and the lane gate move off, and the arrival hold then
+// misses the carrier. The group itself saves.
 func TestContainmentSetting_AMemberOrALaneSlotIsRefused(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)

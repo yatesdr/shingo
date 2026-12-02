@@ -1,7 +1,5 @@
-// handlers_plc.go — PLC / WarLink admin endpoints and reporting-point
-// CRUD. Reporting points are PLC-bound (plc_name + tag_name) and their
-// add/remove tag-publishing cascade goes through the same WarLink
-// machinery, so they group with PLC rather than living elsewhere.
+// handlers_plc.go — the PLC / WarLink admin reads: the PLC list, WarLink's
+// status, a PLC's tags, and one tag's value.
 
 package www
 

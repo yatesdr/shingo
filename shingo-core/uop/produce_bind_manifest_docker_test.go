@@ -16,21 +16,13 @@ import (
 )
 
 // A produce tick that binds or rebinds a bin's payload leaves payload_code and
-// the manifest naming the same thing.
-//
-// Both produce-tick arms in ApplyBinUOPDelta (the zero-count first-delta bind
-// and the rebind-with-inventory) used to write payload_code alone. Every other
-// payload_code writer on bins writes the manifest in the same statement, so a
-// bound bin read as one payload by its code and as another (or as nothing) by
-// its manifest: NULL on a blank carrier, the stale label's parts on a relabel.
-// Readers key parts off the manifest (CMS derivation, the inventory page), so
-// the split was a silent wrong answer, not a cosmetic one.
-//
-// THE ORACLE IS THE LOAD PATH, not a literal. A second bin loaded through
-// BinManifestService.SetFromTemplate with the same payload is what "the
-// manifest for this payload" means everywhere else; the tick-bound bin must
-// match it exactly (jsonb equality, so line ORDER is pinned too — the template
-// lines are inserted out of alphabetical order on purpose).
+// the manifest naming the same thing, as every other payload_code writer on
+// bins does in its one statement; readers key parts off the manifest (CMS
+// derivation, the inventory page). The oracle is the load path, not a literal:
+// a second bin loaded through BinManifestService.SetFromTemplate with the same
+// payload is what "the manifest for this payload" means, and the tick-bound bin
+// must match it exactly (jsonb equality, so line order is pinned too: the
+// template lines are inserted out of sort order on purpose).
 
 // payloadWithTwoLines creates a payload whose code matches none of its lines,
 // with two template lines whose insertion order differs from their sort order.
@@ -71,6 +63,12 @@ func assertManifestMatchesLoadPath(t *testing.T, db *store.DB, mani *service.Bin
 	}
 }
 
+// TestApplyBinUOPDelta_FirstDeltaBindWritesTheManifest pins the zero-count
+// first-delta bind's manifest; its twin below pins the rebind's.
+//
+// Scar: both produce-tick arms once wrote payload_code alone, so a bound bin
+// read as one payload by its code and another by its manifest: NULL on a blank
+// carrier, the stale label's parts on a relabel.
 func TestApplyBinUOPDelta_FirstDeltaBindWritesTheManifest(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

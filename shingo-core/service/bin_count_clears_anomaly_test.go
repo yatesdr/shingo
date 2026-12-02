@@ -23,14 +23,12 @@ func countableBin(t *testing.T, db *store.DB, sd *testdb.StandardData) *bins.Bin
 	return got
 }
 
-// TestRecordCount_ClearsTheAnomalyFlag closes a ratchet found in live plant data.
+// TestRecordCount_ClearsTheAnomalyFlag pins that a cycle count clears
+// anomaly_at, which means "this carrier has had counts refused; go count it".
 //
-// anomaly_at means "this carrier has had counts refused — go cycle count it".
-// The count did not clear it, so the flag only ever accumulated. At Hopkinsville
-// on 2026-08-02 every one of the ten bins carried it, seven of them counted
-// AFTER being flagged and still flagged, the oldest since May. A marker set on
-// everything and cleared by nothing tells an operator which carrier to go count
-// only in the sense that the answer is "all of them".
+// Scar: the count did not clear it, so the flag only accumulated: at
+// Hopkinsville every one of ten bins carried it, seven of them counted after
+// being flagged, the oldest for months.
 func TestRecordCount_ClearsTheAnomalyFlag(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -63,14 +61,10 @@ func TestRecordCount_ClearsTheAnomalyFlag(t *testing.T) {
 	}
 }
 
-// TestRecordCount_DoesNotBumpTheEpoch pins the deliberate non-change beside the
-// fix above.
-//
-// A count corrects the number inside a carrier; it does not end that carrier's
-// load lifecycle. Bumping delta_epoch here would stale-drop every count message
-// the station had in flight when the count was written, and both sides would
-// stay high by them; the record-count fence splices those windows in instead
-// (see store/bins.RecordCount).
+// TestRecordCount_DoesNotBumpTheEpoch pins that a count corrects the number in
+// a carrier without ending its load lifecycle: a bump would stale-drop every
+// count message the station had in flight, leaving both sides high by them;
+// the count's fence splices those windows in instead (bins.RecordCount).
 func TestRecordCount_DoesNotBumpTheEpoch(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

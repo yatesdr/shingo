@@ -3,6 +3,7 @@ package engine
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/plc"
 	"shingoedge/store"
@@ -33,16 +34,10 @@ func seedRig(t *testing.T) (eng *Engine, db *store.DB, proc, s1, s2, rpID int64)
 	if s2, err = db.CreateStyle("S2", "", proc); err != nil {
 		t.Fatalf("create style: %v", err)
 	}
-	if err := db.SetActiveStyle(proc, &s1); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
-	if err := eng.syncPrimaryPoint(proc, "", ""); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(proc, &s1), "set active style")
+	testutil.MustNoErr(t, eng.syncPrimaryPoint(proc, "", ""), "sync")
 	rp, err := db.GetReportingPointByTag(seedPLC, seedTagA)
-	if err != nil {
-		t.Fatalf("reporting point for s1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reporting point for s1")
 	if wrote, err := db.UpdateReportingPointCounter(rp.ID, seedPLC, seedTagA, 100); err != nil || !wrote {
 		t.Fatalf("read the counter: written=%t %v", wrote, err)
 	}
@@ -52,9 +47,7 @@ func seedRig(t *testing.T) (eng *Engine, db *store.DB, proc, s1, s2, rpID int64)
 func reportingPoints(t *testing.T, db *store.DB) []counters.ReportingPoint {
 	t.Helper()
 	rps, err := db.ListReportingPoints()
-	if err != nil {
-		t.Fatalf("list reporting points: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list reporting points")
 	return rps
 }
 
@@ -64,12 +57,8 @@ func TestCounterSeed_StyleRepointOnTheSameTagKeepsCounting(t *testing.T) {
 	t.Parallel()
 	eng, db, proc, _, s2, rpID := seedRig(t)
 
-	if err := db.SetActiveStyle(proc, &s2); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
-	if err := eng.syncPrimaryPoint(proc, seedPLC, seedTagA); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(proc, &s2), "set active style")
+	testutil.MustNoErr(t, eng.syncPrimaryPoint(proc, seedPLC, seedTagA), "sync")
 
 	rps := reportingPoints(t, db)
 	if len(rps) != 1 {
@@ -91,12 +80,8 @@ func TestCounterSeed_TagChangeSeeds(t *testing.T) {
 	t.Parallel()
 	eng, db, proc, s1, _, rpID := seedRig(t)
 
-	if err := db.SetProcessCounter(proc, seedPLC, seedTagB, true, "", false); err != nil {
-		t.Fatalf("update process: %v", err)
-	}
-	if err := eng.syncPrimaryPoint(proc, seedPLC, seedTagA); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessCounter(proc, seedPLC, seedTagB, true, "", false), "update process")
+	testutil.MustNoErr(t, eng.syncPrimaryPoint(proc, seedPLC, seedTagA), "sync")
 
 	rps := reportingPoints(t, db)
 	if len(rps) != 1 {

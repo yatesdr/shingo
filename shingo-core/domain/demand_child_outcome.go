@@ -1,4 +1,5 @@
-// demand_child_outcome.go — the read shape behind Stage 5.2's cause column.
+// demand_child_outcome.go — the read shape behind the demand causes view's
+// per-child column (www's ClassifyChild).
 //
 // Here rather than in store/ for the depguard reason the rest of the demand
 // grain is: www may not import shingocore/store, so a row shape a handler names
@@ -23,16 +24,13 @@ type ChildStatusCount struct {
 	// make.
 	Status string
 
-	// ReachedVendor is whether vendor_order_id is non-empty, i.e. whether the
-	// fleet vendor ever acknowledged this order.
-	//
-	// THIS IS THE ONLY PRE-DISPATCH DISCRIMINATOR THE SCHEMA HAS. There is no
-	// dispatched_at, no cancelled_at and no cancel_reason on `orders`, and a
-	// cancelled order's current status is `cancelled` — so nothing else on the
-	// row can say which side of dispatch a cancel happened on. It is sound in
-	// one direction only: false proves the vendor never had it, but false does
-	// NOT prove the cancel was a re-arm. See www.ClassifyChild, which names its
-	// categories after that limit instead of past it.
+	// ReachedVendor is whether vendor_order_id is non-empty: whether the fleet
+	// vendor ever took the order. It is the one thing on a finished order's row
+	// that says which side of dispatch it ended on (orders has no dispatched or
+	// cancelled stamp, and asked_vendor_order_id is blank once the fleet
+	// answers), and it is sound one way only: false proves the vendor never had
+	// it, not that a cancel was a re-arm. www.ClassifyChild names its
+	// categories after that limit.
 	ReachedVendor bool
 
 	Count int

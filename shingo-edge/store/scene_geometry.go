@@ -1,14 +1,13 @@
 package store
 
-// Edge persistent cache of the vendor map's geometry — the coordinates of
-// every scene point and the shape of every drivable segment, delivered by
-// Core on the node-list sync when the Edge's revision is stale. Persistent for
-// the same reason core_loaders is: an Edge that reboots during a Core
-// partition keeps the map it last held, so the station's picture does not go
-// blank until Core is reachable again. Replaced wholesale, in one transaction,
-// and only by a response domain.NewSceneGeometry accepted as complete — that
-// check runs in front of this write, so a name-only or half-read response
-// never reaches it.
+// scene_geometry.go: the Edge's persistent cache of the vendor map's geometry,
+// the coordinates of every scene point and the shape of every drivable
+// segment, delivered by Core on the node-list sync when the Edge's revision is
+// stale. On disk for core_loaders' reason: an Edge that reboots during a Core
+// partition keeps the map it last held. Replaced wholesale in one transaction,
+// by a response domain.NewSceneGeometry accepted as complete: the engine checks
+// before it writes, so a name-only or half-read response does not reach it.
+// PIN: TestSceneGeometry_HotCopyFollowsTheCompleteOrNothingRule
 
 import (
 	"database/sql"
@@ -67,7 +66,8 @@ func (db *DB) ReplaceSceneGeometry(g *domain.SceneGeometry) error {
 // LoadSceneGeometry reads the cached scene, or nil when no complete response
 // has ever been cached. nil, not an empty scene: an empty scene has a blank
 // revision the heartbeater would quote and Core would honour with names only,
-// and the picture would never get its geometry.
+// and the picture would not get its geometry.
+// PIN: TestSceneGeometry_EmptyCacheLoadsAsNil
 func (db *DB) LoadSceneGeometry() (*domain.SceneGeometry, error) {
 	var revision string
 	err := db.QueryRow(`SELECT revision FROM scene_geometry_meta WHERE id = 1`).Scan(&revision)

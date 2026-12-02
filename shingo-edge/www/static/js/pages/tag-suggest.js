@@ -7,8 +7,7 @@
 // whether another field is already configured on it, its live value when
 // WarLink sent one, and whether it is published; a member offered by
 // convention carries no value, since reading one would publish it. The typed
-// value always wins: an option only saves keystrokes. A classic script, so
-// its Node test loads it.
+// value is what saves; an option saves keystrokes. A classic script, for its Node test.
 (function () {
     'use strict';
 

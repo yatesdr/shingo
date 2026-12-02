@@ -25,9 +25,7 @@ func TestBinService_RecordCount_WarnsAndAcceptsAboveCapacity(t *testing.T) {
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-CAP-HI", "CAP-TEST", 500)
 	res, err := svc.RecordCount(bin, 1201, "admin")
-	if err != nil {
-		t.Fatalf("above-capacity count must be accepted, got error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "above-capacity count must be accepted, got error")
 	if res.Actual != 1201 {
 		t.Errorf("Actual = %d, want 1201", res.Actual)
 	}
@@ -62,11 +60,9 @@ func TestBinService_RecordCount_OverCapacityWritesAuditLine(t *testing.T) {
 		suggested int // before_uop carries the payload capacity
 		actual    int // after_uop carries the operator's count
 	)
-	if err := db.QueryRow(`SELECT COUNT(*), COALESCE(MAX(before_uop),0), COALESCE(MAX(after_uop),0)
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*), COALESCE(MAX(before_uop),0), COALESCE(MAX(after_uop),0)
 		FROM bin_uop_ledger WHERE bin_id=$1 AND op='cycle_count_over_capacity'`,
-		bin.ID).Scan(&count, &suggested, &actual); err != nil {
-		t.Fatalf("query over-capacity audit: %v", err)
-	}
+		bin.ID).Scan(&count, &suggested, &actual), "query over-capacity audit")
 	if count != 1 {
 		t.Fatalf("over-capacity audit rows = %d, want 1", count)
 	}
@@ -102,9 +98,7 @@ func TestBinService_RecordCount_AcceptsZero(t *testing.T) {
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-CAP-ZERO", "CAP-ZERO", 500)
 	res, err := svc.RecordCount(bin, 0, "admin")
-	if err != nil {
-		t.Fatalf("RecordCount(0): %v", err)
-	}
+	testutil.MustNoErr(t, err, "RecordCount(0)")
 	if res.Actual != 0 {
 		t.Errorf("Actual = %d, want 0", res.Actual)
 	}
@@ -125,9 +119,7 @@ func TestBinService_RecordCount_AcceptsAtCapacity(t *testing.T) {
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-CAP-FULL", "CAP-FULL", 500)
 	res, err := svc.RecordCount(bin, 1200, "admin")
-	if err != nil {
-		t.Fatalf("RecordCount(1200): %v", err)
-	}
+	testutil.MustNoErr(t, err, "RecordCount(1200)")
 	if res.Actual != 1200 {
 		t.Errorf("Actual = %d, want 1200", res.Actual)
 	}

@@ -9,72 +9,19 @@ import (
 	"shingocore/domain"
 )
 
-// material_flags_view.go — Stage 5.11's view model.
+// The material-flags page's view model: three sections, each with its own
+// heading, selector and owner, and no combined score.
 //
-// ── WHAT THIS ROW IS, AFTER TWO CORRECTIONS ──────────────────────────────────
+//   - episodes:   an open demand episode past the worry line (SelectMaterialFlags)
+//   - bindings:   a bound carrier whose binding is old or unknowable (BuildBindingRows)
+//   - undeclared: a carrier holding a payload its type does not declare (SelectUndeclaredCarriers)
 //
-// PLAN-master calls 5.11 "the material-downtime flag". The name outlived the
-// reading behind it and the page does not use it. TWO CORRECTIONS, in order:
-//
-//  1. THE DOWNTIME READING OF A NEGATIVE LEDGER IS REFUTED, logically and
-//     empirically. Logically: a negative can only deepen while Core is up,
-//     because each step IS an applied row. Empirically, Springfield 2026-07-27:
-//     across the 93.9-hour excursion that reached −5,401 (bin 18, 07-16 20:02Z
-//     to 07-20 17:54Z) Core wrote in 62 of the 94 hours; and the −10,214
-//     excursion (bin 39) lasted 23.4 SECONDS, not the 71 hours a depth ÷ takt
-//     estimator predicts. Depth measures BINDING STALENESS, and not always
-//     that. Nothing on this page converts a ledger into minutes.
-//
-//  2. A NEGATIVE UOP IS A CYCLE COUNT, NOT AN OUTAGE. It means an overpacked
-//     carrier — more parts went in than were declared — or parts that arrived
-//     off the books. The old wording sent every one of these to the wrong owner.
-//     It also must not suppress replenishment: the reading is too LOW, so the
-//     honest response is to keep ordering and get the carrier counted.
-//
-// ── THE ONE STRUCTURAL RULE OF THIS FILE ─────────────────────────────────────
-//
-// THE FLAG COMES FROM THE EPISODE. THE LEDGER IS A SEPARATE READING AND NEVER
-// THE SELECTOR. If the flag hangs off "uop_remaining < 0" it inherits the
-// ledger's noise, and the Springfield dump refutes that selector in BOTH
-// directions at once. Bindings segmented at audit.EpochBumpOps, 531 of them over
-// 82.2 days:
-//
-//   - THE SELECTOR MISSES. The longest binding in the dump — bin 27, 22.99 days
-//     on SYN-PART01E.06 — carries a ledger of −774 against a 4,500-unit
-//     capacity: 0.17 of one binload, indistinguishable from an ordinary
-//     overpack. A depth filter never sees the stalest binding on the plant.
-//   - THE SELECTOR FIRES ANYWAY. The deepest ledger in the dump — bin 39,
-//     −10,214, 10.2 binloads — sat on a binding 1.6 HOURS old. Bin 18's −7,000
-//     (11.7 binloads) on one 4.9 hours old.
-//   - AND IT IS MOSTLY SHORT. Of 191 negative bindings, 166 lasted under three
-//     days. Depth against binding age correlates at Pearson 0.553 — related,
-//     nowhere near the same axis.
-//
-// So the two halves of this page are selected on two different columns, sit
-// under two different headings, and go to two different people. They are not
-// merged into one indicator and there is no combined score, because a combined
-// score is exactly the artefact that sent the flags to the wrong owner.
-//
-// ── THE FOUR BINDING CONSTRAINTS, AND WHERE EACH ONE LIVES ───────────────────
-//
-//  1. FLAG, NEVER ATTRIBUTION. Nothing here names a cause. The episode half says
-//     a place has been asking for material and for how long; it does not say why
-//     nothing came, because the data does not record that.
-//  2. NO METRIC GRADING ANYONE. There is DELIBERATELY no duration total anywhere
-//     on this surface — see MaterialFlagSummary. Summing durations is the single
-//     step that turns a flag into a downtime-minutes scorecard, and this data
-//     cannot support one.
-//  3. STATE CONFIDENCE HONESTLY. Every Cell that stands for an absence carries a
-//     required reason, and the copy says which readings are measured and which
-//     are not recorded anywhere.
-//  4. A DOOR, NOT A VERDICT. Every row links out — the episode to
-//     /demand-episodes/{originID}, the carrier to /bins — so the page ends in
-//     somewhere to look rather than in a conclusion.
-//
-// Everything below is a pure function of (rows, now, constants): no database, no
-// time.Now, no template. Same discipline as demand_episodes_view.go, and for the
-// same reason — these are the rules most likely to be got wrong and least likely
-// to be noticed.
+// The ledger selects nothing: a negative UOP is a cycle count (an overpacked
+// carrier, or parts off the books), not downtime, and its depth does not track
+// binding age. No row names a cause, no summary sums durations, every absence
+// carries its reason, and every row links somewhere to look. All pure functions.
+// PIN: TestBindingSelectionIgnoresTheLedgerSign
+// PIN: TestNoDurationTotalOnTheSummary
 
 // ── The episode half: the flag ────────────────────────────────────────────────
 
@@ -105,15 +52,10 @@ type MaterialFlagSummary struct {
 // SelectMaterialFlags returns the open episodes past the worry line, longest
 // first, plus the summary over the whole open population.
 //
-// TAKES ALREADY-BUILT EpisodeRows rather than domain episodes, so the duration,
-// band, ramp step and every absence state on the row are the SAME values
-// /demand-episodes renders. A second construction path for the same row is how
-// two surfaces start disagreeing about how long an episode has been open.
-//
-// CLOSED EPISODES ARE NOT FLAGS. A flag is a thing to walk to; an episode that
-// closed is history, and it lives on the browser. Filtering here rather than in
-// SQL keeps the summary's denominator honest — OpenTotal counts what was open,
-// including the calm ones this list does not show.
+// It takes already-built EpisodeRows, so the duration, band, ramp step and
+// every absence are the values /demand-episodes renders. Closed episodes are
+// not flags; filtering here rather than in SQL keeps OpenTotal counting every
+// open episode, including the calm ones this list does not show.
 func SelectMaterialFlags(rows []EpisodeRow) ([]EpisodeRow, MaterialFlagSummary) {
 	var s MaterialFlagSummary
 	out := make([]EpisodeRow, 0, len(rows))
@@ -197,9 +139,8 @@ func (r LedgerReading) Label() string {
 	case ReadingUnsized:
 		return "Cannot size"
 	default:
-		// The unrecognised-value rule (5.5) applied to this vocabulary too. A
-		// reading this build does not know renders as itself, never as settled —
-		// settled is the reassuring one.
+		// A reading this build does not know renders as itself, never as
+		// settled, the reassuring one.
 		return humanizeUnknown(string(r))
 	}
 }
@@ -266,9 +207,8 @@ type BindingRow struct {
 	LastCounted Cell
 
 	// Anomaly is the applier's own flag: deltas refused, or a payload rebound
-	// over inventory. A MEASURED "None" when clear, not an absence — this is the
-	// number doctrine's "do not over-rotate" rider, and dashing out a real
-	// negative result would hide the finding from the other direction.
+	// over inventory. A measured "None" when clear, not an absence: dashing out
+	// a real negative result hides the finding from the other direction.
 	Anomaly Cell
 
 	// SortGroup floats the rows the age column cannot rank. See sortBindings.
@@ -316,24 +256,15 @@ type BindingSummary struct {
 }
 
 // BuildBindingRows turns the carrier population into the candidate list and its
-// summary.
-//
-// ── THE SELECTION RULE, IN ONE PLACE ─────────────────────────────────────────
-//
-// A carrier is a candidate when it is BOUND and either
+// summary. A carrier is a candidate when it is bound and either
 //
 //   - its binding is at least k.StaleBindingAfter old, or
-//   - its binding age is not knowable.
+//   - its binding age is not knowable (the bind predates the audit trail).
 //
-// THE LEDGER APPEARS NOWHERE IN THAT RULE. It is rendered on every row, sized
-// and named, as the thing a person reads once the row has already been selected
-// — because it says what KIND of cycle count to expect, and it says nothing
-// reliable about staleness (see the file header for the measurements).
-//
-// The second clause is the one that is easy to leave out. A carrier whose bind
-// predates the audit trail has an age this page cannot compute, and excluding it
-// would mean the surface silently under-reports on exactly the carriers whose
-// history is thinnest. Included, floated to the top, and labelled as unknowable.
+// The ledger appears nowhere in that rule: it is rendered on every row, as what
+// kind of cycle count to expect, and says nothing reliable about staleness. The
+// unknowable rows are included, floated to the top and labelled, so the surface
+// does not under-report the carriers whose history is thinnest.
 func BuildBindingRows(cs []domain.CarrierBinding, now time.Time, k config.DisplayConfig) ([]BindingRow, BindingSummary) {
 	var s BindingSummary
 	var oldest time.Duration
@@ -401,8 +332,7 @@ func buildBindingRow(c domain.CarrierBinding, age time.Duration, known bool, k c
 		Age:     age,
 		Ledger:  c.UOPRemaining,
 		// The ledger is NOT NULL on every carrier, so it is always a measurement.
-		// Zero prints as zero and a negative prints with its sign — the doctrine's
-		// "a real measured zero stays 0, plainly".
+		// Zero prints as zero and a negative prints with its sign.
 		LedgerCell: Value(FormatCount(c.UOPRemaining)),
 	}
 
@@ -434,14 +364,10 @@ func buildBindingRow(c domain.CarrierBinding, age time.Duration, known bool, k c
 		r.ReadingCell = Value(reading.Label())
 		r.Binloads = NA("the ledger is zero or positive, so there is no negative to size")
 	case ReadingUnsized:
-		// THE READING IS A VALUE AND THE FIGURE IS THE ABSENCE, not both.
-		// "Cannot size" is something this row KNOWS: the ledger is negative and
-		// the payload has no capacity to measure it against. An em dash here
-		// would read identically to "nothing was examined about this row", which
-		// is a different and much milder claim — and it would hide an
-		// unclassifiable negative behind the same mark a blank row carries. The
-		// absence belongs one column along, where the number genuinely does not
-		// exist.
+		// The reading is a value and the figure is the absence: "Cannot size" is
+		// something this row knows (a negative ledger, no capacity to measure it
+		// against). An em dash would read as "nothing was examined", so the
+		// absence sits one column along, where the number does not exist.
 		r.ReadingCell = Value(reading.Label())
 		r.ReadingCell.Title = fmt.Sprintf(
 			"the ledger reads %s, but %s has no UOP capacity recorded, so the depth cannot "+
@@ -477,10 +403,8 @@ func buildBindingRow(c domain.CarrierBinding, age time.Duration, known bool, k c
 			"payload over existing inventory (uop/applier.go). Visibility only — it gates " +
 			"no claim and no dispatch"
 	} else {
-		// A MEASURED NEGATIVE RESULT, printed plainly. Not an em dash: we looked,
-		// and the answer is none. Dashing this out would hide the finding from the
-		// other direction, which the number doctrine calls out as the same error
-		// mirrored.
+		// A measured negative result, printed plainly: we looked, and the answer
+		// is none ("Do not over-rotate", docs/ui-style-guide/06-data-visualization.md).
 		r.Anomaly = Value("None")
 	}
 
@@ -510,32 +434,12 @@ func sortBindings(rows []BindingRow) {
 
 // ── The carrier-rule half: findings the produce door recorded ────────────────
 //
-// A THIRD SECTION, AND IT EARNS ITS OWN HEADING THE SAME WAY THE OTHER TWO DO.
-// The rule against two grains under one heading is honoured by giving this its
-// own heading, its own selector and its own stated owner. It is on THIS page
-// rather than a fourth one because the question it answers is the question this
-// page exists for — "what should someone go and look at now" — and because its
-// row is a carrier, which is the grain the ledger half already established.
-//
-// It is NOT merged into the binding half, and that is the point. The binding
-// half selects on the AGE of a binding and says a count may have drifted; this
-// selects on a RULE and says a carrier cannot be fetched at all. Different
-// selector, different owner, different action. A combined "carrier problems"
-// score is exactly the artefact the page header refuses.
-//
-// ── WHY THERE IS ANYTHING TO LIST ────────────────────────────────────────────
-//
-// The carrier rule used to REFUSE a produce finalize onto an undeclared
-// carrier. That records a lie: by the time a cell reports a finalize, the parts
-// are in the bin, and a refusal writes down that something which happened did
-// not. So the produce door accepts and records a finding (owner, 2026-09-20) —
-// and a finding nobody sees is worse than the refusal was. This is where it is
-// seen.
-//
-// THE BIN IS UNFETCHABLE WHILE IT IS LISTED HERE. Every sourcing reader
-// composes helpers.BinSourceableSQL, whose bin-type arm refuses exactly this
-// carrier. So the stock counts and no robot will ever bring it — which is why
-// the row says what to do rather than merely what is true.
+// Its own heading, selector and owner: the binding half selects on a binding's
+// age (a count may have drifted); this selects on the carrier rule (a carrier
+// cannot be fetched). The produce door accepts a finalize onto an undeclared
+// carrier and records a finding, because the parts are already in the bin. The
+// bin is unfetchable while listed (the bin-type arm of
+// helpers.BinSourceableSQL), so the row says what to do.
 
 // UndeclaredCarrierRow is one carrier holding a payload its type is not
 // declared to carry, fully rendered.
@@ -582,20 +486,12 @@ type UndeclaredCarrierSummary struct {
 // SelectUndeclaredCarriers returns the flagged carriers, longest-standing
 // first, plus the summary over the whole carrier population.
 //
-// TAKES THE SAME []domain.CarrierBinding THE BINDING HALF TAKES. One read, two
-// selectors — a second construction path for "every carrier" is how two
-// sections of one page start disagreeing about how many there are.
-//
-// THE SELECTOR IS THE STAMP, NOT A RE-DERIVATION. bins.undeclared_carrier_at is
-// what the write door decided and what the inventory count and the sourcing
-// reason both read (helpers.BinInUndeclaredCarrierSQL). Re-deriving the rule
-// here would give this page a private opinion, and the day it differed from the
-// count on /inventory nobody would know which to believe.
-//
-// A PAYLOAD WITH NO DECLARED CARRIERS IS NEVER HERE. payload_bin_types is
-// sparsely populated — one payload of 128 has rows at Springfield — and a
-// payload with none constrains nothing, so it is never flagged and never
-// counted. That arm is pinned quiet.
+// It takes the same []domain.CarrierBinding the binding half takes: one read,
+// two selectors, so the sections cannot disagree about how many carriers exist.
+// It selects on the stamp, bins.undeclared_carrier_at, which /inventory's count
+// and the sourcing reason also read (helpers.BinInUndeclaredCarrierSQL); a
+// re-derived rule here would be a private opinion. A payload with no declared
+// carriers constrains nothing and is never flagged.
 func SelectUndeclaredCarriers(cs []domain.CarrierBinding, now time.Time) ([]UndeclaredCarrierRow, UndeclaredCarrierSummary) {
 	var s UndeclaredCarrierSummary
 	out := make([]UndeclaredCarrierRow, 0)
@@ -647,12 +543,10 @@ func buildUndeclaredCarrierRow(c domain.CarrierBinding, since time.Duration) Und
 	if c.DeclaredBinTypes != "" {
 		r.Declared = Value(c.DeclaredBinTypes)
 	} else {
-		// UNREACHABLE BY THE RULE, AND STATED ANYWAY. A flagged carrier's payload
-		// has declared carriers by definition — that is the EXISTS half of the
-		// rule. An empty set here means the flag and the table have parted (a
-		// rule edited outside payloads.SetBinTypes, which recomputes), and
-		// printing the carrier it is in with no alternative would read as "there
-		// is nowhere to put this".
+		// UNREACHABLE BY THE RULE, AND STATED ANYWAY: a flagged carrier's payload
+		// has declared carriers by definition. An empty set means the stamp and
+		// payload_bin_types have parted (a rule edited outside
+		// payloads.SetBinTypes, which recomputes).
 		r.Declared = NoData("the payload has no declared carriers, yet this carrier is " +
 			"flagged — the stamp and payload_bin_types have parted, which should not " +
 			"be possible; report it")

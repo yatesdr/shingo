@@ -10,18 +10,19 @@ import (
 )
 
 // Property is the node-property domain entity. The struct lives in
-// shingocore/domain as NodeProperty (Stage 2A); this alias keeps the
-// nodes.Property name used by SetProperty/ListProperties and the
-// outer store/ node_properties.go re-export (store.NodeProperty).
+// shingocore/domain as NodeProperty; this alias keeps the nodes.Property name
+// that SetProperty, ListProperties, the store's delegates
+// (store/node_properties.go) and service.NodeService use.
 type Property = domain.NodeProperty
 
-// SetProperty upserts a key-value property on a node.
+// SetProperty upserts a key-value property on a node. A write that leaves a
+// group with lanes no wait points is refused (refuseUnmarkingAGroupWithLanes).
 //
-// updated_at moves on every write, including a write that sets the same value
-// again. That is deliberate: the question the column answers is "when did
-// somebody last save this", and a no-op save is still a save. What CHANGED is
-// the audit_log's question, and it is answered there (old→new, unconditionally,
-// at the property endpoint) — the two are different facts and each has one home.
+// updated_at moves on every write, one of the same value included: it answers
+// "when did somebody last save this", and a no-op save is still a save. What
+// changed is the audit_log's question, answered at the property endpoint
+// (www's setNodePropertyAudited appends old and new when the value changes).
+// PIN: TestNodeProperties_UpsertMovesUpdatedAt
 func SetProperty(db *sql.DB, nodeID int64, key, value string) error {
 	if key == PropGroupWaitPoints {
 		if err := refuseUnmarkingAGroupWithLanes(db, nodeID, value); err != nil {
@@ -64,17 +65,13 @@ func ListProperties(db *sql.DB, nodeID int64) ([]*Property, error) {
 }
 
 // GetPropertyOrError returns a node property, distinguishing UNSET from
-// UNREADABLE. Unset is ("", nil); only a real read failure returns an error.
-//
-// GetProperty below collapses both to "", which is the right convenience for a
-// caller whose property is advisory. It is the wrong contract for one that
-// decides something: a fail-closed predicate reading "" cannot tell "this node
-// is not tagged" from "the database did not answer", and answers the first for
-// both. The CMS boundary walk is such a caller — a DB hiccup there would emit
-// zero inventory transactions for a real physical move.
-//
-// UNSET MUST NOT BE AN ERROR. Returning one for sql.ErrNoRows would make every
-// untagged node a failed walk, which is the same bug with the sign flipped.
+// UNREADABLE: unset is ("", nil), and a read failure returns its error.
+// GetProperty collapses both to "", right for an advisory property and wrong
+// for a caller that decides something: a fail-closed predicate reading "" cannot
+// tell "not tagged" from "the database did not answer". The CMS boundary walk
+// is such a caller; a DB hiccup there would emit no inventory transactions for
+// a real physical move. Unset is not an error: one for sql.ErrNoRows would make
+// every untagged node a failed walk, the same bug with the sign flipped.
 func GetPropertyOrError(db *sql.DB, nodeID int64, key string) (string, error) {
 	var value string
 	err := db.QueryRow(`SELECT value FROM node_properties WHERE node_id=$1 AND key=$2`, nodeID, key).Scan(&value)

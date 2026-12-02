@@ -91,9 +91,9 @@ func TestBuildInputsAndCompute_PoolPredicate(t *testing.T) {
 }
 
 // TestPoolBreakdownByPayload_ByLocation proves the page's "Free at" column data:
-// FREE bins are broken down by their real physical node, most-first, and Free is
-// the sum. Before this the column rendered the CLAIM node (where material feeds),
-// which is not where an operator goes to find a bin.
+// free bins are broken down by their physical node, most-first, and Free is the
+// sum, so the column names where an operator goes to find a bin, not the claim
+// node where material feeds.
 func TestPoolBreakdownByPayload_ByLocation(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -143,22 +143,13 @@ func TestPoolBreakdownByPayload_ByLocation(t *testing.T) {
 	}
 }
 
-// TestBuildInputs_CarriesTheCarrierRuleFindingBesideThePool.
-//
-// A bin in a carrier its payload is not declared to travel in is refused by
-// BinSourceableSQL, so it contributes nothing to Pool and the style goes RED —
-// beside an inventory page saying the parts are there. "No stock" and "stock in
-// the wrong carrier" have different actions, so BuildInputs carries the second
-// count and Compute hands it to the operator sentence.
-//
-// IT RIDES THE POOL QUERY. This runs on every recompute; a second round trip
-// for a number that is zero on a good day would be a per-tick cost. The pool
-// term became a FILTER over the same rows and must answer identically, which is
-// what the green half of this test is for.
-//
-// THE SPARSE ARM IS PINNED QUIET. payload_bin_types has rows for one payload of
-// 128 at Springfield; a payload with none constrains nothing and is never
-// counted.
+// TestBuildInputs_CarriesTheCarrierRuleFindingBesideThePool: a bin in a carrier
+// its payload is not declared to travel in is refused by BinSourceableSQL, so
+// the style goes red beside an inventory page saying the parts are there;
+// BuildInputs carries that count beside the pool, in the pool's own statement.
+// The green half checks the pool term, a FILTER over the same rows, answers as
+// before; the sparse arm is quiet: a payload with no payload_bin_types rows
+// constrains nothing and is not counted.
 func TestBuildInputs_CarriesTheCarrierRuleFindingBesideThePool(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)

@@ -1,16 +1,11 @@
 import { delegateActions } from '/static/shared/dom.js';
 import { confirm as uiConfirm } from '/static/shared/layer.js';
-// SIDE-EFFECT IMPORT, and the page's declaration that it needs the detail modal.
-// Nothing here calls into that module — what it needs is the module's delegated
-// handlers registered, because the node tiles this file filters carry
-// data-action="openNodeModal" and nodes-detail.js is what answers it.
-//
-// It is an IMPORT rather than a second <script> tag because the tag would load
-// the module a second time whenever the two URLs differ (the tags once carried a
-// per-render cache-bust query and the import below, and nodes-supermarket.js's,
-// carries none), and the browser instantiates the module twice. Declaring the
-// need here also keeps it off nodes-supermarket.js, which imports the same module for its
-// own reasons — if that import ever went away, the tiles must not stop working.
+// SIDE-EFFECT IMPORT, the page's declaration that it needs the detail modal:
+// nothing here calls into it, but the node tiles this file filters carry
+// data-action="openNodeModal" and nodes-detail.js's delegated handlers answer
+// it. An import, not a second <script> tag, which would instantiate the module
+// twice whenever the two URLs differ; declared here, not left to
+// nodes-supermarket.js's own import, so the tiles do not hang on that one.
 import '/static/pages/nodes-detail.js';
 
 // Page-level helpers for the nodes overview: fleet sync, accordion
@@ -19,28 +14,15 @@ import '/static/pages/nodes-detail.js';
 // under ES module scoping.
 
 // ── THE PAGE COMES BACK WHERE YOU LEFT IT ───────────────────────────────────
-//
 // Saving a node POSTs to /nodes/update, which answers 303 and navigates the
-// whole page; the four location.reload() calls in
-// nodes-supermarket.js do the same thing by another route. Every one of them
-// lands the operator at the TOP, and the node they were working on is a scroll
-// down a long tile map. On a floor edit that is the difference between changing
-// four nodes and changing one and giving up.
-//
-// ONE beforeunload HOOK, NOT FIVE CALL SITES. Every navigation off this page
-// goes through it — form.submit(), location.reload(), a plain link — so the
-// fix cannot be forgotten by the next thing that reloads. The alternative was
-// re-rendering the tiles in place on save, which no code here does: all four
-// existing sites reload, and inventing an in-place path for one of them would
-// leave the tile map showing pre-save state everywhere else.
-//
-// KEYED BY PATH AND FENCED BY TIME. Only a return to the SAME page restores,
-// and only within 30s, so this is the save-and-come-back round trip and not a
-// position remembered from a visit an hour ago. Browsers restore scroll on
-// back/forward themselves; a POST-redirect-GET is the case they do not cover.
-//
-// try/catch because sessionStorage throws outright in some privacy modes, and a
-// scroll convenience must never be the thing that stops the page loading.
+// whole page, and nodes-supermarket.js's location.reload() calls do the same;
+// each would land the operator at the top, a scroll away from the node they
+// were on. ONE beforeunload hook covers every navigation off the page, so the
+// next reload cannot forget it. KEYED BY PATH AND FENCED BY TIME: a return to
+// the same page within 30 s restores, the save-and-come-back round trip, which
+// browsers do not restore after a POST-redirect-GET. try/catch because
+// sessionStorage throws in some privacy modes, and a scroll convenience
+// should not stop the page loading.
 var SCROLL_KEY = 'nodes:scroll:' + location.pathname;
 
 window.addEventListener('beforeunload', function() {
@@ -106,18 +88,14 @@ function filterNodes() {
   document.getElementById('node-count').textContent = shown + ' nodes';
 }
 
-// Escape-closes the per-page modals; the close* handlers each live in
-// their owning module (nodes-detail.js, nodes-supermarket.js) and
-// register their own Escape handlers there. This file no longer
-// references them across module boundaries.
+// Escape closes the page's modals through the layer (shared/layer.js); their
+// close* handlers live in their owning modules (nodes-detail.js,
+// nodes-supermarket.js).
 
 // ─── delegated event handlers ─────────────────────────
-// All page-level data-action verbs route through delegateActions
-// on document.body. Multiple event types share the same handler
-// map — most handlers are click-only but a few (e.g. updatePreview)
-// are referenced via data-action-change / data-action-input too,
-// so binding the map across every event type keeps the page wiring
-// single-source.
+// The page's data-action verbs route through one delegateActions map on
+// document.body, bound across every event type its attributes use
+// (data-action-change, data-action-input, ...), so the wiring is one list.
 delegateActions(document.body, {
     filterNodes,
     syncFromFleet,

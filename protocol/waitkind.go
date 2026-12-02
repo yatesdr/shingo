@@ -8,14 +8,15 @@ import "time"
 // WaitKindStation marks a wait the STATION advances (the operator's RELEASE):
 // a swap choreography's wait, a tooling hold. The Edge stamps it on every wait
 // it authors.
+// PIN: TestEveryEdgeAuthoredWaitIsStamped
 const WaitKindStation = "station"
 
-// WaitKindLane marks a wait only Core's lane evaluator may advance. Core stamps
-// it on the lane waits it splices into a plan.
+// WaitKindLane marks a wait Core's lane evaluator advances, not a station. Core
+// stamps it on the lane waits it splices into a plan.
 const WaitKindLane = "lane"
 
 // WaitKindVacate marks a wait Core releases once a named bin has left a named
-// node — the vacate fact, read from the lift (bins.last_lift_at), never from
+// node: the vacate fact, read from the lift (bins.last_lift_at) and not from
 // the bin's recorded node alone. Core reaches it two ways
 // (dispatch.coreOwnsWait): stored on a wait of a plan Core authors, or
 // derived, when a station wait's next drop carries a held vacate stamp
@@ -34,31 +35,29 @@ const WaitKindVacate = "vacate"
 const WaitKindTurn = "turn"
 
 // IsCoreWaitKind reports whether a wait of this kind is Core's to release: a
-// lane wait, a vacate wait, a turn wait, and any kind this build does not
-// know. Untagged is
-// not: an older Core sends no kind, and the station keeps the point it last
-// recorded.
+// lane, vacate or turn wait, and any kind this build does not know. Untagged
+// is not: an older Core sends no kind, and the station keeps the point it last
+// recorded. It is the complement of IsStationWaitKind.
 //
-// AN UNKNOWN KIND IS CORE'S, NEVER THE STATION'S. Core and the Edge deploy at
-// different times, and a new kind is added on the side that releases it: an
-// Edge that read a newer Core's kind as station-owned would offer RELEASE on a
-// leg Core is holding, and its sim operator would press it. Reading it as
-// Core's costs only a button that waits for Core's next OrderStaged. So this
-// is the complement of IsStationWaitKind, and every kind is exactly one side's
-// (pinned by TestWaitKindsPartition).
+// An unknown kind is Core's because a new kind is added on the side that
+// releases it and Core and the Edge deploy at different times: an Edge that
+// read a newer Core's kind as its own would offer RELEASE on a leg Core holds,
+// where reading it as Core's costs a button that waits for Core's next
+// OrderStaged.
+// PIN: TestWaitKindsPartition
 func IsCoreWaitKind(kind string) bool {
 	return !IsStationWaitKind(kind)
 }
 
-// IsStationWaitKind reports whether a station may advance a wait of this kind.
+// IsStationWaitKind reports whether a station may advance a wait of this kind:
+// the station kind, and untagged.
 //
-// THE DRAIN WINDOW LIVES HERE, in one place, so there is exactly one thing to
-// change when it closes. Untagged reads as station-owned today — the
-// historical default, so no plan in flight changes meaning — and the drift
-// tests (TestEveryEdgeAuthoredWaitIsStamped, TestSplice_FenceHoldsOnASplicedPlan)
-// already fail on any NEW untagged wait from either author. When the last
-// pre-ruling order has drained, delete the `== ""` arm and an untagged wait
-// becomes what it should be: unowned, and refused by both fences.
+// Untagged is the drain window, held here alone so it closes in one place: it
+// reads as the station's, the default before waits were stamped, so no plan in
+// flight changes meaning, and TestEveryEdgeAuthoredWaitIsStamped and
+// TestSplice_FenceHoldsOnASplicedPlan fail on a new untagged wait from either
+// author. Once the last unstamped order has drained, deleting the `== ""` arm
+// makes an untagged wait unowned, refused by both fences.
 func IsStationWaitKind(kind string) bool {
 	return kind == WaitKindStation || kind == ""
 }
@@ -66,30 +65,27 @@ func IsStationWaitKind(kind string) bool {
 // VacateStamp is the vacate stamp on a dropoff: what Core must see leave a
 // node before the drop goes. Core writes it on the plans it persists
 // (plan.Vacate is this type) and reads it to decide who owns a wait
-// (dispatch.coreOwnsWait); it does not cross the wire, and the Edge sees only
-// its consequence, the kind WaitKindVacate on OrderStaged. It is declared here
-// beside the wait kinds so the kinds, the ownership predicate and the stamp
-// have one home (pinned by TestWaitOwnershipIsDeclaredOnce).
+// (dispatch.coreOwnsWait); it does not cross the wire, and the Edge sees its
+// consequence, the kind WaitKindVacate on OrderStaged. It is declared beside
+// the wait kinds so the kinds, the ownership predicate and the stamp share one
+// home.
+// PIN: TestWaitOwnershipIsDeclaredOnce
 //
-// It records what the vacated-slot rule counted when it admitted a drop, or
-// what Core must see leave a node (the sibling stamp, a home clear's moves).
-// Partner is 0 for an own-lift (a) grant, which is never held — one robot
-// lifts before it drops — and for a home clear's stamps, which Core holds
-// before dispatch (clearDropHeld) or at a trade leg's stored vacate wait
-// (shingo-core dispatch/clear_home.go).
+// Partner is 0 on an own-lift grant, which is not held (one robot lifts before
+// it drops), and on a home clear's stamps (dispatch.clearDropHeld).
 type VacateStamp struct {
 	Node    string `json:"node"`
 	Bin     int64  `json:"bin"`
 	Partner int64  `json:"partner,omitempty"`
 	// Kind is "" for the rule's grant and VacateKindSibling for the stamp Core
-	// writes at release on a grant's sibling. Only a grant admits a drop:
-	// plan.PartnerStamp, which the slot claim's partner arm reads, never
-	// returns a sibling stamp.
+	// writes at release on a grant's sibling. A sibling stamp admits no drop:
+	// plan.PartnerStamp, which the slot claim's partner arm reads, returns a
+	// grant and not a sibling stamp.
 	Kind string `json:"kind,omitempty"`
-	// StampedAt is when the stamp was written, on Core's clock — the clock the
-	// lift stamps bins.last_lift_at with. The vacate fact is a lift after it
-	// (bins.LeftSince). Set on a partner stamp only: an own-lift (a) grant is
-	// never held.
+	// StampedAt is when the stamp was written, on Core's clock, the clock the
+	// lift stamps bins.last_lift_at with; the vacate fact is a lift after it
+	// (bins.LeftSince). A partner grant, a held stamp and a home clear's stamps
+	// carry it; an own-lift grant, which is not held, carries none.
 	StampedAt *time.Time `json:"stamped_at,omitempty"`
 	// HeldAt is set when the station released the wait before this drop while
 	// the bin still stood on the node. From then the wait is Core's

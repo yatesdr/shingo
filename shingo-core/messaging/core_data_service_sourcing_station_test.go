@@ -11,9 +11,8 @@ import (
 	"shingocore/service"
 )
 
-// TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot is FeedSourcing on
-// the heartbeat compare, which replaced the snapshot on every (re)registration
-// and the 30-minute snapshot to every station:
+// TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot pins FeedSourcing on
+// the heartbeat compare:
 //   - a registration sends no sourcing report (the boot burst's heartbeat,
 //     one round trip later, does the work);
 //   - a heartbeat quoting a digest other than Core's for the station's own
@@ -91,10 +90,10 @@ func TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot(t *testing.T) {
 	}
 }
 
-// TestHandlePlantClaims_RecordsThePublishingStation: the plant.claims ingest
-// records the envelope's station against the process (process_styles.station_uid,
-// owner ruling 2026-09-25), and a second station publishing the same process
-// becomes the recorded one — the last writer.
+// TestHandlePlantClaims_RecordsThePublishingStation pins that the plant.claims
+// ingest records the envelope's station against the process
+// (process_styles.station_uid), and that a second station publishing the same
+// process becomes the recorded one: the last writer.
 func TestHandlePlantClaims_RecordsThePublishingStation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

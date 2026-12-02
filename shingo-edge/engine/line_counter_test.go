@@ -117,8 +117,8 @@ func TestProductionTick_LeavesABoundPositionToItsCounter(t *testing.T) {
 func TestLineTick_BoundNodeTurnedPairedCountsAsUnbound(t *testing.T) {
 	t.Parallel()
 	r := newPairRig(t)
-	a := r.consume("TP-A", "TP-B", "simple", true)
-	b := r.consume("TP-B", "TP-A", "simple", false)
+	a := r.consume("TP-A", "TP-B", "sequential", true)
+	b := r.consume("TP-B", "TP-A", "sequential", false)
 	lc := stationCounter(t, r.db, r.pid, a, b)
 	stationTick(r.eng, lc, r.pid, plc.TickIdentity{StyleID: r.style, Kind: plc.TickToday}, 3)
 	if got := []int{r.left(a), r.left(b)}; !(got[0] == 50 && got[1] == 50) {
@@ -132,7 +132,7 @@ func TestLineTick_BoundNodeTurnedPairedCountsAsUnbound(t *testing.T) {
 
 // TestLineTick_GapTickIsLogged: through the station path, station strokes in
 // the gap between the outgoing cart's lift and the incoming cart's landing are
-// logged at the position (decision 55), as the production walk logs them.
+// logged at the position, as the production walk logs them.
 func TestLineTick_GapTickIsLogged(t *testing.T) {
 	t.Parallel()
 	eng, db, pid, nodeID, from, _ := runOutRig(t)
@@ -154,7 +154,7 @@ func TestLineTick_GapTickIsLogged(t *testing.T) {
 // While the PLC runs today's part, the outgoing part's pile drains first; once
 // it runs the incoming part, the stroke is the target's and the outgoing pile
 // is left (it strands at the cutover), as is the outgoing cart: the stroke is
-// logged (decision 55).
+// logged.
 func TestStation_PileDrainsUnderTheTicksStyle(t *testing.T) {
 	t.Parallel()
 	eng, db, pid, nodeID, from, to := runOutRig(t)

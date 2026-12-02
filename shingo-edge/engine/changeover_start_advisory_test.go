@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // startLog starts a changeover on the add-node scenario with the sourcing feed
@@ -33,9 +34,7 @@ func startLog(t *testing.T, hold func(eng *Engine)) (int64, string) {
 		hold(eng)
 	}
 	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "stock advisory")
-	if err != nil {
-		t.Fatalf("the start must not refuse on stock, got: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the start must not refuse on stock, got")
 	if co == nil || co.ID == 0 || co.State.IsTerminal() {
 		t.Fatalf("start = %+v, want a live changeover", co)
 	}
@@ -54,15 +53,17 @@ func verdict(s protocol.SourcingState) func(eng *Engine) {
 }
 
 // TestStartChangeover_TheStockGateReadsTheFeed is the changeover start's stock
-// gate on the sourcing feed (owner's ruling, cleanup brief Phase 3). It asks
-// Core nothing and never refuses, where it refused when Core did not answer
-// its preflight ask (the arm the previous commit pinned at the base):
-//   - a red verdict naming the missing payload starts with that advisory, as
-//     the 2026-06-04 change made it (Springfield NF SPOT 3: refusing dead-ended
-//     the operator with idle robots); the supply legs queue as Awaiting Stock;
+// gate on the sourcing feed. It asks Core nothing and never refuses:
+//   - a red verdict naming the missing payload starts with that advisory;
+//     the supply legs queue as Awaiting Stock;
 //   - no verdict for the style, and a verdict from a copy past CurrentAt, start
 //     with "stock not checked";
 //   - a green verdict from a current copy starts with neither.
+//
+// Scar: at Springfield a changeover start refused for want of stock and dead-
+// ended the operator with idle robots. The start never refuses on stock: it
+// logs the advisory, and the supply legs queue as Awaiting Stock until the bins
+// are loaded.
 func TestStartChangeover_TheStockGateReadsTheFeed(t *testing.T) {
 	t.Parallel()
 	const missing, unchecked = "not yet in stock", "stock not checked"

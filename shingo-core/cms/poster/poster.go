@@ -1,37 +1,12 @@
-// Package poster drains cms_postings to the middleware.
-//
-// Drainer-shaped, after messaging/outbox: a doorbell for latency, a ticker as
-// the backstop, a mute to protect the retry budget, and a panic boundary per
-// posting. It borrows that SHAPE and none of its code — the Kafka outbox drops
-// a message after ten attempts, which docs/wire-protocol.md (Delivery
-// guarantees) calls "not a delay, a hole". An inventory ledger cannot have a
-// hole, so nothing here discards a posting: a row that runs out of attempts
-// becomes `failed` and stays for a person.
-//
-// AMR DISPATCH NEVER WAITS ON THIS. If the middleware is unreachable for a
-// shift, bins keep moving and rows accumulate; the backlog is a number on the
-// diagnostics page, not a brake on the plant.
-//
-// WHAT THE RECONCILER RESOLVES, AND WHAT IT DOES NOT.
-//
-// The reconciler is the only path out of `inflight`, and it works by asking the
-// middleware whether it holds a transaction id. That bounds it to rows that
-// HAVE an id, and in v1 exactly one after-send failure produces one: a POST
-// that returned 2xx and named an id, whose settling write then failed.
-// applyResult writes the id before the status precisely so that failure lands
-// resolvable instead of not.
-//
-// Every other route into inflight leaves no id — a 2xx whose body we could not
-// parse an id out of, a 5xx, a timeout mid-response, a crash between the send
-// and the acknowledgement. Those rows are NOT auto-resolved, and that is the
-// design rather than a gap: with no idempotency key on this API, re-sending may
-// double-book and marking them posted would invent a success. They age, count
-// as UnresolvableInflight on the health surface, and a person checks the
-// middleware and settles them by hand.
-//
-// The line moves when the middleware gains a dedup key. The client already
-// sends x-body-sha256; if Juan's side ever honours it, a re-send becomes safe
-// and the whole class resolves without anyone being asked to look.
+// Package poster drains cms_postings to the middleware: a doorbell for
+// latency, a ticker as the backstop, a mute to protect the retry budget, and
+// a panic boundary per posting, the shape of protocol/outbox's drainer and
+// none of its code. That outbox dead-letters a message after its last retry
+// (docs/wire-protocol.md, "The hole"); nothing here discards a posting, and
+// one out of attempts becomes `failed` and stays for a person. Dispatch does
+// not wait on this: a backlog is a number on the health surface. What the
+// reconciler can and cannot resolve, the bounds and the mute are in
+// shingo-core/docs/cms-integration.md ("Inflight state machine").
 package poster
 
 import (
@@ -90,7 +65,8 @@ type Config struct {
 	PollInterval time.Duration
 	MaxAttempts  int
 	SettleWindow time.Duration
-	// MaxRequeues bounds the reconciler's own loop. See applyReconcileMiss.
+	// MaxRequeues bounds how often the reconciler returns one posting to the
+	// queue (ReconcileOnce).
 	MaxRequeues int
 	Wire        wire.Config
 }
@@ -105,20 +81,16 @@ type Poster struct {
 	wake chan struct{}
 
 	mu lockcheck.Mutex[lockorder.CMSPoster]
-	// muted stops the drain until a configuration change or a restart. Set on
-	// a credential fault ONLY: with a bad key every queued posting fails
-	// identically, and letting them all burn their attempts turns a five-minute
-	// config fix into a table of `failed` rows somebody has to reason about.
+	// muted stops the drain and the sweep until a restart. It is set on a
+	// credential fault (applyResult): with a bad key every queued posting
+	// fails identically, and letting them all burn their attempts turns a
+	// five-minute config fix into a table of `failed` rows.
 	muted    bool
 	mutedWhy string
 }
 
-// The shipped defaults, and the ONLY place these numbers live.
-//
-// config's CMSDefaults and Validate read them from here. They used to be
-// spelled once in each — plus a fifth copy inside nextRetry — which is four
-// places to retune a value and three to forget, with nothing to say the copies
-// had drifted apart.
+// The shipped defaults: config's CMSDefaults and Validate read them from here,
+// and nextRetry falls back to DefaultPollInterval, so no copy can drift.
 const (
 	DefaultPollInterval = 30 * time.Second
 	DefaultMaxAttempts  = 12
@@ -178,10 +150,9 @@ func (p *Poster) Enqueue(txns []*cms.Transaction) error {
 		return fmt.Errorf("attach %d transactions to posting %d: %w", len(ids), posting.ID, err)
 	}
 	if attached != len(ids) {
-		// Some rows were already claimed. The posting still carries what it
-		// took, and the ones it did not take belong to someone else — but say
-		// so, because the only way this happens is two paths racing over the
-		// same transactions, which is worth knowing about.
+		// Some rows were already claimed (the attach takes only rows with no
+		// posting). The posting carries what it took, the rest are another's,
+		// and two paths racing over the same transactions is worth a line.
 		p.logf("cms poster: posting %d claimed %d of %d transactions — the rest were already attached",
 			posting.ID, attached, len(ids))
 	}
@@ -247,20 +218,13 @@ func (p *Poster) Run(ctx context.Context) {
 	}
 }
 
-// SweepOrphansOnce re-enqueues transactions that were recorded and never queued.
-//
-// THE RECONCILIATION HALF OF THE DOORBELL. Enqueue is called from the event
-// subscriber, and if it fails — CreateCMSPosting errors, AttachCMSPosting
-// errors, the process dies between the two — the transaction rows sit with
-// posting_id NULL forever. Nothing retries, because the only thing that would
-// have was the notification that already failed, and you cannot wire up an
-// absence. docs/ground-rules.md: pair every notification path with a sweep that checks the
-// condition directly, and the notification becomes a latency optimisation
-// rather than the guarantee.
-//
-// Until this existed, the only recovery was a person reading the health card's
-// unposted count and doing something by hand — and that count is precisely the
-// number this makes go down on its own.
+// SweepOrphansOnce re-enqueues transactions that were recorded and never
+// queued: the sweep beside the doorbell (docs/ground-rules.md, pair every
+// notification path with a sweep). Enqueue runs on the event subscriber, and
+// if it fails (the posting insert or the attach errors, or the process dies
+// between them) the rows sit with posting_id NULL, and the only thing that
+// would have retried is the notification that already failed.
+// PIN: TestSweep_ReenqueuesOrphanedTransactions
 func (p *Poster) SweepOrphansOnce(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -294,13 +258,9 @@ func (p *Poster) SweepOrphansOnce(ctx context.Context) {
 		"queued for posting — re-enqueueing them. Something went wrong in the event "+
 		"subscriber; this sweep is the backstop, not the mechanism.",
 		len(orphans), len(movements))
-	// ONE POSTING PER MOVEMENT, which is what the doorbell path already does —
-	// the subscriber calls Enqueue with one movement's rows. This used to hand
-	// the whole 500-row batch to a single Enqueue, so the recovery path, and
-	// only the recovery path, built bodies carrying many bins' movements under
-	// one ticket. Whether CMS tolerates that is an open question with IT, and a
-	// backstop that behaves differently from the mechanism it backs up is worth
-	// avoiding whatever the answer turns out to be.
+	// One posting per movement, as the subscriber's Enqueue sends: a
+	// backstop should not build bodies its mechanism never does.
+	// PIN: TestSweep_QueuesOnePostingPerMovement
 	for _, m := range movements {
 		if ctx.Err() != nil {
 			return
@@ -315,11 +275,11 @@ func (p *Poster) SweepOrphansOnce(ctx context.Context) {
 // preserving the order the rows arrived in.
 //
 // THE KEY IS (bin, order, created_at) and the last part is what makes it exact.
-// One movement's rows are inserted by one Create call inside one transaction,
-// and Postgres NOW() is transaction time — so every row of a movement carries
-// the identical timestamp, and two movements of the same bin on the same order
-// (a there-and-back) carry different ones. Grouping on bin and order alone
-// would merge those two into one body.
+// One movement's rows are inserted in one transaction, and created_at's
+// default NOW() is transaction time, so every row of a movement carries the
+// same timestamp, and two movements of the same bin on the same order (a
+// there-and-back) carry different ones; bin and order alone would merge them.
+// PIN: TestSweep_QueuesOnePostingPerMovement
 func groupByMovement(txns []*cms.Transaction) [][]*cms.Transaction {
 	type key struct {
 		bin, order int64
@@ -401,10 +361,10 @@ func (p *Poster) sendOne(ctx context.Context, posting *cms.Posting) {
 	}
 	sha := client.BodySHA(body)
 
-	// COMMITTED BEFORE THE SEND. A crash from here on leaves a row that says
-	// "we tried, we do not know" — which the reconciler can resolve. A row
-	// still saying "pending" while a POST was on the wire would be eligible for
-	// re-send with nothing recording that a copy had gone.
+	// COMMITTED BEFORE THE SEND: a crash from here on leaves a row saying "we
+	// tried, we do not know", where one still "pending" while a POST was on
+	// the wire could be sent again with nothing recording the first copy.
+	// PIN: TestDrain_MarksInflightBeforeSending
 	if err := p.store.MarkCMSPostingInflight(posting.ID, sha); err != nil {
 		// Another pass took it, or the row moved. Not an error worth shouting
 		// about; the row is somebody else's now.
@@ -432,13 +392,10 @@ func (p *Poster) applyResult(posting *cms.Posting, res client.PostResult) {
 
 	switch res.Class {
 	case client.ClassPosted:
-		// THE ID FIRST, THEN THE STATUS, AND THE ORDER IS THE WHOLE POINT.
-		// MarkPosted carries both, so a failure of that one statement used to
-		// lose the id and leave an inflight row with nothing to ask about —
-		// the one inflight state that has no safe automatic resolution.
-		// Written separately and in this order, the same failure leaves a row
-		// the reconciler can settle by asking the middleware, and it is the
-		// only after-send failure in v1 that it can.
+		// THE ID FIRST, THEN THE STATUS: if MarkPosted (which carries both)
+		// fails, the row stays inflight holding the id, which the reconciler
+		// can ask the middleware about.
+		// PIN: TestSendOne_MarkPostedFailurePersistsTxID
 		if res.TransactionID != "" {
 			if err := p.store.MarkCMSPostingTransactionID(posting.ID, res.TransactionID); err != nil {
 				// Not fatal to the attempt. On the path where the next call
@@ -467,20 +424,10 @@ func (p *Poster) applyResult(posting *cms.Posting, res client.PostResult) {
 		p.logf("cms poster: posting %d REJECTED (%d): %s", posting.ID, res.HTTPStatus, errText)
 
 	case client.ClassAuthFault:
-		// MUTE THE SENDER, REQUEUE THE ROW. Two different things are wrong-
-		// looking here and only one of them is: the configuration is broken,
-		// the posting is not.
-		//
-		// A 401/403 is positive evidence the middleware did NOT book this
-		// transaction, so the row is safe to send again — and it must be,
-		// because the fix is a key in a yaml file and a restart, after which
-		// this exact posting should go out. Failing it made the one row that
-		// happened to be first in the queue permanently a person's problem
-		// while its identical neighbours stayed pending, which is an arbitrary
-		// distinction between rows that differ only in ordering.
-		//
-		// The mute is what protects the rest of the queue; it does not need
-		// this row's corpse to do it.
+		// MUTE THE SENDER, REQUEUE THE ROW: the configuration is broken, not
+		// the posting. A 401/403 is evidence the middleware did not book it, so
+		// after the yaml fix and a restart it goes out with its neighbours.
+		// PIN: TestDrain_AuthFaultRequeuesTheFaultingPosting
 		if err := p.store.MarkCMSPostingPending(posting.ID, errText, nextRetry(attempts, p.cfg.PollInterval)); err != nil {
 			p.logf("cms poster: requeue posting %d after a credential fault: %v", posting.ID, err)
 		}
@@ -518,12 +465,10 @@ func (p *Poster) fail(posting *cms.Posting, why string) {
 	p.logf("cms poster: posting %d FAILED: %s", posting.ID, why)
 }
 
-// nextRetry is exponential backoff on the poll interval, capped.
-//
-// Capped rather than unbounded because the cap is what makes MaxAttempts a
-// bounded amount of TIME rather than an unbounded one: doubling twelve times
-// off a 30s base would put the last attempt a fortnight out, by which point
-// nobody is watching for it.
+// nextRetry is exponential backoff on the poll interval, capped at 15
+// minutes: the cap keeps MaxAttempts a bounded amount of TIME. Uncapped, the
+// twelfth attempt off a 30s base would wait about 17 hours, by which point
+// nobody is watching for it. PIN: TestNextRetry_GrowsAndIsCapped
 func nextRetry(attempts int, base time.Duration) time.Time {
 	if base <= 0 {
 		base = DefaultPollInterval
@@ -566,11 +511,11 @@ func (p *Poster) mute(why string) {
 	}
 }
 
-// ReconcileOnce resolves inflight postings whose fate is unknown.
-//
-// THE ONLY PATH FROM INFLIGHT BACK TO THE QUEUE, and it goes through asking the
-// middleware. A positive "I do not have it" is the only evidence that
-// re-sending is safe; anything else leaves the row where it is.
+// ReconcileOnce resolves inflight postings whose fate is unknown. It is the
+// path from inflight back to the queue, and it goes through asking the
+// middleware: a positive "I do not have it" is the evidence that re-sending
+// is safe, and anything else leaves the row where it is.
+// PIN: TestReconcile_ConfirmedMissIsTheOnlyThingThatRequeues
 func (p *Poster) ReconcileOnce(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -588,10 +533,10 @@ func (p *Poster) ReconcileOnce(ctx context.Context) {
 			return
 		}
 		if posting.TransactionID == "" {
-			// A crash between the send and the acknowledgement. There is no id
-			// to ask about, and NOTHING here may re-send it — an unmatched
-			// inflight row is exactly the state that has no safe automatic
-			// resolution. It ages, and step 17's health surface makes it loud.
+			// No id to ask about (every after-send failure but a lost settle
+			// write leaves none), and nothing here re-sends it: it ages, and the
+			// health surface counts it as UnresolvableInflight.
+			// PIN: TestReconcile_NoTransactionIDIsNeverAutoResolved
 			p.logf("cms poster: posting %d has been inflight since %s with no transaction id — "+
 				"it cannot be resolved automatically and needs a person to check the middleware",
 				posting.ID, inflightSince(posting))
@@ -613,17 +558,10 @@ func (p *Poster) ReconcileOnce(ctx context.Context) {
 			}
 			continue
 		}
-		// The middleware does not have it. This is the one positive signal that
-		// makes a re-send safe.
-		//
-		// BOUNDED, because this is a cycle and Commit 1 made it reachable: a
-		// send that fails after the bytes go out leaves the row inflight, the
-		// reconciler asks, the middleware says no, the row goes back to
-		// pending, and it can fail the same way again. requeue_count was
-		// already being incremented for exactly this and nothing read it — a
-		// bound with no ceiling is not a bound. attempts does not stop it
-		// either: a requeue deliberately preserves the attempt budget, so a
-		// loop that never sends successfully could turn forever.
+		// The middleware does not have it, so a re-send is safe, but BOUNDED:
+		// a requeued row can come back the same way, and a requeue keeps the
+		// attempt budget, so requeue_count is the loop's only ceiling.
+		// PIN: TestReconcile_RequeueLoopIsBounded
 		if posting.RequeueCount >= p.cfg.MaxRequeues {
 			p.fail(posting, fmt.Sprintf(
 				"the reconciler has returned this posting to the queue %d times and the "+

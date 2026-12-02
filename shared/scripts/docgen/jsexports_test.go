@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 const jsexportsFixture = `// ─── Section ───
@@ -28,9 +30,7 @@ export class Store {}
 func TestJSExports_ListsEveryExport(t *testing.T) {
 	root := gosrcWriteTree(t, map[string]string{"shared/fixture.js": jsexportsFixture})
 	got, err := jsexportsTable(root, "shared/fixture.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{
 		"| `sorted` | function | sorted sorts. |",
 		"| `escape` | function | Escapes HTML, e.g. ampersands. |",
@@ -59,9 +59,7 @@ func TestJSExports_TheRealModule(t *testing.T) {
 		"shared/http.js":     {"send", "http"},
 	} {
 		got, err := jsexportsTable(repoRoot, file)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		for _, name := range names {
 			if !strings.Contains(got, "| `"+name+"` |") {
 				t.Errorf("%s export %s is not listed", file, name)

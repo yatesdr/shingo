@@ -7,14 +7,9 @@ import (
 	"shingocore/store"
 )
 
-// HealthService exposes lightweight liveness checks used by the
-// dashboard and diagnostics handlers. Handlers call HealthService
-// instead of reaching through engine passthroughs to *store.DB.
-//
-// Absorbed from engine_db_methods.go as part of the Phase 3a closeout
-// (PR 3a.6). Fleet and messaging health remain on the engine (each
-// subsystem owns its own health surface); this service only covers the
-// database-side ping.
+// HealthService exposes the database-side liveness check used by the
+// dashboard and diagnostics handlers, so they do not reach *store.DB. Fleet
+// and messaging health stay on the engine, each subsystem owning its own.
 type HealthService struct {
 	db *store.DB
 }

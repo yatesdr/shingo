@@ -79,32 +79,22 @@ func seedHoldNode(t *testing.T, db interface {
 }, coreNode string) int64 {
 	t.Helper()
 	processID, err := db.CreateProcess("HOLD-PROC", "quality hold", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: coreNode, Code: "HN1", Name: "Hold Node", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	styleID, err := db.CreateStyle("HOLD-STYLE", "", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	var active = styleID
-	if err := db.SetActiveStyle(processID, &active); err != nil {
-		t.Fatalf("set active: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(processID, &active), "set active")
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: coreNode, Role: "produce",
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-HOLD", UOPCapacity: 30,
 		PairedCoreNode: coreNode + "-B", OutboundDestination: "FG-1",
 		ContainmentDestination: "CONT-1",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("runtime: %v", err)
 	}
@@ -123,9 +113,7 @@ func TestSendBinToQualityHold_HoldsThePresentBin(t *testing.T) {
 	holdActableBins(t, eng, protocol.NodeBinsRow{Node: "PLN-HOLD", BinID: 42, PayloadCode: "PART-HOLD", Occupied: true})
 
 	order, err := eng.SendBinToQualityHold(nodeID, "station-3")
-	if err != nil {
-		t.Fatalf("SendBinToQualityHold: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SendBinToQualityHold")
 	if order.SourceNode != "PLN-HOLD" || order.DeliveryNode != "CONT-1" {
 		t.Errorf("order = %s → %s, want PLN-HOLD → CONT-1", order.SourceNode, order.DeliveryNode)
 	}
@@ -176,9 +164,7 @@ func TestSendBinToQualityHold_RefusesWithoutRouteOrBin(t *testing.T) {
 	node2, err := eng.db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "PLN-NOROUTE", Code: "HN2", Name: "No Route", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	styleID, err := eng.db.CreateStyle("HOLD-STYLE-NOROUTE", "", processID)
 	testutil.MustNoErr(t, err, "create style")
 	var active = styleID
@@ -188,9 +174,7 @@ func TestSendBinToQualityHold_RefusesWithoutRouteOrBin(t *testing.T) {
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-X", UOPCapacity: 10,
 		PairedCoreNode: "PLN-NOROUTE-B", OutboundDestination: "FG-9",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	_, err = eng.db.EnsureProcessNodeRuntime(node2)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	// (the table holds a bin at PLN-NOROUTE, above)
@@ -212,15 +196,11 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	// The containment node is a registered process node too (the floor
 	// registers it; the release move is keyed on its process-node id).
 	parent, err := eng.db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("read seeded node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read seeded node")
 	contID, err := eng.db.CreateProcessNode(processes.NodeInput{
 		ProcessID: parent.ProcessID, CoreNodeName: "CONT-1", Code: "CN1", Name: "Containment", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create containment node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create containment node")
 	_, err = eng.db.EnsureProcessNodeRuntime(contID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 
@@ -228,9 +208,7 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
 		Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 42, PayloadCode: "PART-HOLD"}}})
 	order, err := eng.ReleaseFromContainment("CONT-1", 42, "quality")
-	if err != nil {
-		t.Fatalf("ReleaseFromContainment: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReleaseFromContainment")
 	if order.SourceNode != "CONT-1" || order.DeliveryNode != "FG-1" {
 		t.Errorf("order = %s → %s, want CONT-1 → FG-1", order.SourceNode, order.DeliveryNode)
 	}
@@ -261,15 +239,11 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 		PairedCoreNode: "PLN-OTHER-B", OutboundDestination: "FG-2",
 		ContainmentDestination: "CONT-1",
 	})
-	if err != nil {
-		t.Fatalf("upsert second producer's claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert second producer's claim")
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
 		Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 42, PayloadCode: "PART-HOLD"}}})
 	order2, err := eng.ReleaseFromContainment("CONT-1", 42, "quality")
-	if err != nil {
-		t.Fatalf("release through a shared group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "release through a shared group")
 	if order2.DeliveryNode != "FG-1" {
 		t.Errorf("shared-group release went to %s, want FG-1 (the bin's payload picks the outbound)", order2.DeliveryNode)
 	}
@@ -278,9 +252,7 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
 		Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 99, PayloadCode: "PART-OTHER"}}})
 	order3, err := eng.ReleaseFromContainment("CONT-1", 99, "quality")
-	if err != nil {
-		t.Fatalf("release the second payload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "release the second payload")
 	if order3.DeliveryNode != "FG-2" {
 		t.Errorf("PART-OTHER release went to %s, want FG-2", order3.DeliveryNode)
 	}

@@ -1,19 +1,13 @@
-// operator-flow.test.js — the read-only cell picture, rendered from station
-// views the Go side built over the Hopkinsville pull (operator_flow_test.go
-// writes them and passes their paths), plus synthetic cells for the shapes
-// that plant does not carry. What is asserted is what the operator would see
-// wrong: the order the modules stand in, the press rows the captions beside
-// the picture name, the dock, and the key-route strips.
-//
-// What lives elsewhere: the per-mode moves, card lines, dock notes and legend
-// in operator-flow.modes.test.js; every card inside its frame, no two
-// overlapping and every text inside its card in operator-flow.geometry.test.js.
-//
-// operator-flow.js imports the station's util/state modules and reads the
-// model off window. vm runs a script: the model first, then the flow module
-// with its imports stripped and the two local helpers it uses stubbed. No
-// scene-geom.js: operator-flow.js does not import it, and neither file names
-// any of its exports. Exit 0 = pass.
+// operator-flow.test.js, run by TestOperatorFlowRendersAWholePlantCell: the
+// read-only cell picture, rendered from station views the Go side builds and
+// passes by path, plus synthetic cells for the shapes that fixture lacks. It
+// asserts what the operator would see wrong: the order the modules stand in,
+// the press rows the captions name, the dock, and the key-route strips. The
+// per-mode moves, card lines, dock notes and legend are
+// operator-flow.modes.test.js's; frames and overlaps are
+// operator-flow.geometry.test.js's. vm runs the model, then the flow module
+// with its imports stripped and its two local helpers stubbed (no
+// scene-geom.js: neither file names any of its exports).
 
 'use strict';
 
@@ -56,14 +50,11 @@ function load() {
     const src = raw.replace(/^import[^;]+;\s*/mg, '').replace(/^export /mg, '');
     if (src === raw) throw new Error('operator-flow.js no longer starts its imports/exports at line start; update load()');
     vm.runInContext(src + '\n__out = { renderFlowPicture, pictureRows, CARD_W, CARD_H };', ctx);
-    // THE MODULE PICTURE, BY NAME. Every changeover cell here — plant A's
-    // press and the synthetic shapes — is drawn by relation on the board now
-    // (relationScope); what this file holds is the module picture's order,
-    // dock and route strips, which still draw every cell the gate leaves alone
-    // and every fallback. So every render asks for it (relation: false) on
-    // the caller's own opts object, which is where the picture reports its
-    // height, and so do the row words, which are the module picture's world Y
-    // here. The relation picture's pins are in operator-flow.geometry.test.js.
+    // THE MODULE PICTURE, BY NAME: the board draws a changeover cell by
+    // relation (relationScope, operator-flow.geometry.test.js's), and the
+    // module picture every cell the gate leaves alone and every fallback, so
+    // each render asks for it (relation: false) on the caller's opts, where
+    // the picture reports its height; the row words are its world Y.
     const draw = ctx.__out.renderFlowPicture;
     ctx.__out.renderFlowPicture = (view, opts) => {
         opts = opts || {};
@@ -119,6 +110,73 @@ function dockOf(svg) {
     return { x1: +ln[1], y: y, x2: +ln[3], rows: rows, deepest: Math.max(...rows) };
 }
 
+// ── a one-node Sequential A/B line ──────────────────────────────────────────
+//
+// A Sequential A/B position with no partner is one card with the pair's B
+// moves: the new bin up into it from the dock, Order B's (Robot 2), and the
+// old one out to the dock, Order A's (Robot 1).
+console.log('a one-node Sequential A/B line: one card, its moves in and out');
+{
+    const one = { geometry: false, positions: [{ core_node_name: 'ALN_01', sequence: 1, kind: 'front',
+        claim: { swap_mode: 'sequential', payload_code: 'PA', inbound_source: 'SMN_IN', outbound_destination: 'SMN_OUT' } }] };
+    const svg = m.renderFlowPicture({ cell: one, station: { name: 'SCREEN' } }, {});
+    const mods = modulesOf(svg);
+    check('one node: one module of one card', mods.length === 1 && mods[0].names.join() === 'ALN_01', JSON.stringify(mods));
+    const moves = [...svg.matchAll(/<g class="mv" data-from="([^"]+)" data-to="([^"]+)"><path class="sc r(\d)"/g)]
+        .map(x => x[1] + '>' + x[2] + '@' + x[3]);
+    check('one node: the new bin in from the dock on Robot 2, the old one out to it on Robot 1',
+        moves.join(' ') === 'dock>ALN_01@2 ALN_01>dock@1', moves.join(' '));
+}
+
+// ── a staging only where the swap reads it, on every picture ────────────────
+//
+// THE BOARD'S PICTURE ASKS THE SETUP SCREENS' ONE ANSWER (stagingShown).
+// The board draws from its claim view (domain.CellClaim), the setup screens
+// from pictureCells; renderFlowPicture hands every picture only the stagings
+// the type's own swap reads (the model's shownCell). A 2-Robot Swap's inbound
+// staging is a slot; its outbound staging (the carry-over's), an Index
+// Swap's and a Sequential A/B's inbound staging (a tool change's hold picks)
+// and an Index Swap's back's pick are drawn in neither picture, and nothing
+// captions a pick "Paired inbound".
+console.log('a staging only where the swap reads it: the board\'s claims, both pictures');
+{
+    const claim = (mode, o) => Object.assign({ swap_mode: mode, payload_code: 'P', inbound_source: 'SMN_IN', outbound_destination: 'SMN_OUT' }, o);
+    const positions = [
+        { core_node_name: 'PLN_01', sequence: 1, kind: 'front', x: 0, y: 0,
+            claim: claim('two_robot_press_index', { paired_core_node: 'PLN_02', inbound_staging: 'SLN_01', changeover_paired_staging: 'SLN_02' }) },
+        { core_node_name: 'PLN_02', sequence: 2, kind: 'back', x: 0, y: 0.6 },
+        { core_node_name: 'PLN_03', sequence: 3, kind: 'front', x: 3, y: 0,
+            claim: claim('sequential', { paired_core_node: 'PLN_04', inbound_staging: 'SLN_03' }) },
+        { core_node_name: 'PLN_04', sequence: 4, kind: 'front', x: 4.5, y: 0,
+            claim: claim('sequential', { paired_core_node: 'PLN_03', inbound_staging: 'SLN_04' }) },
+        { core_node_name: 'PLN_05', sequence: 5, kind: 'front', x: 6, y: 0,
+            claim: claim('sequential', { inbound_staging: 'SLN_05' }) },
+        { core_node_name: 'PLN_06', sequence: 6, kind: 'front', x: 7.5, y: 0,
+            claim: claim('two_robot', { inbound_staging: 'SLN_06', outbound_staging: 'SLN_07' }) },
+    ];
+    const lanes = ['SLN_01', 'SLN_02', 'SLN_03', 'SLN_04', 'SLN_05', 'SLN_06', 'SLN_07'];
+    // Each lane serves the claim naming it, as the station's CellPicture hands
+    // it (the claim view has no field for the back's pick).
+    const serves = { SLN_01: ['PLN_01'], SLN_02: [], SLN_03: ['PLN_03'], SLN_04: ['PLN_04'], SLN_05: ['PLN_05'],
+        SLN_06: ['PLN_06'], SLN_07: ['PLN_06'] };
+    const staging = lanes.map((n, i) => ({ core_node_name: n, x: i, y: -1.5, serves: serves[n] }));
+    const slot = (svg, n) => (svg.match(new RegExp('data-staging="' + n + '"[^]*?<\/g>')) || [''])[0];
+    const unread = lanes.filter(n => n !== 'SLN_06');
+    for (const [name, svg] of [
+        ['module picture', m.renderFlowPicture({ cell: { geometry: false, positions: positions, staging: staging }, station: { name: 'S' } }, {})],
+        ['relation picture', m.renderFlowPicture({ cell: { geometry: true, positions: positions, staging: staging }, station: { name: 'S' } }, { relation: true })],
+    ]) {
+        check(name + ': SLN_06, the 2-Robot Swap\'s inbound staging, is a slot captioned Inbound staging',
+            slot(svg, 'SLN_06').indexOf('>Inbound staging<') >= 0, slot(svg, 'SLN_06') || 'no slot');
+        for (const n of unread) {
+            check(name + ': ' + n + ', a staging its swap does not read, is not drawn as one',
+                !/>(Inbound|Outbound) staging</.test(slot(svg, n)) && !new RegExp('class="stage on[^"]*" data-staging="' + n + '"').test(svg),
+                slot(svg, n));
+        }
+        check(name + ': nothing is captioned "Paired inbound"', !/>Paired inbound</.test(svg), 'captioned');
+    }
+}
+
 // ── style 7 — PART SYN-A-S003, two index pairs ──────────────────────────────
 console.log('style 7 — PART SYN-A-S003, two index pairs');
 {
@@ -139,18 +197,11 @@ console.log('style 7 — PART SYN-A-S003, two index pairs');
     // glyph is a plain path, placed and rotated.
     check('no move is drawn with a <marker>', !svg.includes('marker'));
 
-    // THE ORDER PIN — it replaces "PLN_01 to PLN_02 is 1.772 m at 120 px/m".
-    //
-    // The spacing is gone with the to-scale layout; what that check's
-    // DISTANCE-NOT-DIRECTION note was protecting survives: the row the
-    // operator walks. Modules stand left to right by the world X of their
-    // lead position, on every row of the grid, and a mirrored world mirrors
-    // the row — so it is the world X deciding, not the sequence or the name.
-    //
-    // EVERY MODULE HERE IS LINE-SIDE. A back position goes after the line side
-    // only when no claim covers it and no other module draws it; this press's
-    // index positions stand in the back row but run claims, and their on-deck
-    // partners are drawn inside them, so the whole row orders by world X.
+    // THE ORDER: modules stand left to right by their lead's world X on
+    // every row, and a mirrored world mirrors the row, so world X decides, not
+    // the sequence or the name. Every module here is line-side (a back
+    // position goes after only when no claim covers it and no module draws
+    // it), so the whole row orders by world X.
     const worldX = {};
     for (const p of view7.cell.positions) worldX[p.core_node_name] = p.x;
     const inWorldOrder = mods => {
@@ -207,17 +258,14 @@ console.log('style 7 — PART SYN-A-S003, two index pairs');
 console.log('style 11 — PART SYN-A-S007, two staging moves');
 {
     const svg = m.renderFlowPicture(view11);
-    // THE SAME SENTENCE AS STYLE 7'S. The dock note used to read `new bins
-    // here` where style 7 read `new totes here`, from the payload's bin type —
-    // owner ruling R2 (2026-09-12) removed the word.
+    // THE SAME SENTENCE AS STYLE 7'S: the dock note names no bin type.
     check('no bin word survives on the picture', !/tote|Tote/.test(svg.replace(/Supermarket Empty Totes/g, '')),
         (svg.match(/[^<>]*[Tt]ote[^<>]*/g) || []).join(' | '));
-    // THE PRESS DID NOT CHANGE SHAPE when the style did: rows are geometry.
-    // THE FREE BACK POSITIONS GO AFTER THE LINE SIDE. PLN_02 and PLN_05 are
-    // the back-row positions PLN_03's and PLN_06's new bins wait in: each is
-    // drawn as its module's inbound slot and has no card of its own. The
-    // unclaimed PLN_01 and PLN_04, which no claim names, stand in the back row
-    // and go after the line side by world X.
+    // THE PRESS KEEPS ITS SHAPE when the style changes: rows are geometry.
+    // PLN_02 and PLN_05, where PLN_03's and PLN_06's new bins wait, are drawn
+    // as their modules' inbound slots, no cards of their own; the unclaimed
+    // PLN_01 and PLN_04 stand in the back row and go after the line side by
+    // world X.
     const leads11 = modulesOf(svg).map(md => md.lead).join(' ');
     check('order: the line side first, the free back positions after it by world X',
         leads11 === 'PLN_03 PLN_06 PLN_01 PLN_04', leads11);
@@ -438,11 +486,11 @@ console.log('the frame — the station keeps its own, the desktop asks for the c
         /<g class="stage off chip"[^>]*>(<title>[^<]*<\/title>)?<rect[^>]*\/><text class="nm"[^>]*>SLN_OFFERED</.test(desk),
         desk.match(/<g class="stage off chip"[^]*?<\/g>/g));
 
-    // A NODE A CLAIM NAMES IS USED, WHETHER OR NOT ITS MODULE HAS A SLOT. The
-    // index template draws no staging slot, but a press index's inbound
-    // staging is read by the staged tooling changeover — so a lane it names
-    // is in use, and the desktop must not list it as "not used by this flow".
-    // A lane in the routing set no claim names still is.
+    // A STAGING ITS SWAP DOES NOT READ IS HANDED TO NO PICTURE
+    // (stagingShown): a press index's inbound staging, read only by a tool
+    // change bringing the style in, is listed with the routing set's lanes the
+    // flow's swaps do not use, as the desktop lists it (pictureCells). A lane
+    // no claim names still is.
     const idx = {
         geometry: true,
         positions: [
@@ -455,8 +503,8 @@ console.log('the frame — the station keeps its own, the desktop asks for the c
     };
     const idxDesk = m.renderFlowPicture({ cell: idx, station: { name: 'SCREEN' } }, { editable: true, frame: { w: 1084 } });
     const idxChips = (idxDesk.match(/<g class="stage off chip"[^]*?<\/g>/g) || []).join('');
-    check('unused line: a press index\'s named inbound staging is not listed as unused',
-        !idxChips.includes('SLN_IDX'), idxChips);
+    check('unused line: a press index\'s inbound staging, read only by a tool change, is listed',
+        idxChips.includes('>SLN_IDX<'), idxChips);
     check('unused line: a routing-set lane no claim names is still listed',
         idxChips.includes('>SLN_FREE<'), idxChips);
 
@@ -465,12 +513,10 @@ console.log('the frame — the station keeps its own, the desktop asks for the c
     check('moves: the card says the robot moves in', flat.includes('>Robot 1 moves in<'));
     check('moves: the card says the robot clears the old bin', flat.includes('>Robot 1 clears old<'));
 
-    // ── THE ROUTE STRIP (owner, 2026-09-17) ──
-    //
-    // "The point of the LMs isn't to represent them to scale, it's to direct
-    // flow." So the picture draws no LM GEOGRAPHY: it draws the ORDER the robot
-    // is sent through, as a strip HANGING UNDER the slot that trip arrives at,
-    // rising into the slot's bottom edge. Order and direction are the content.
+    // ── THE ROUTE STRIP ──
+    // The picture draws no LM GEOGRAPHY: it draws the ORDER the robot is sent
+    // through, as a strip HANGING UNDER the slot that trip arrives at, rising
+    // into the slot's bottom edge. Order and direction are the content.
     const strip = svg.match(/<g class="lmroute [^]*?<\/g>/);
     check('route: the strip is drawn', !!strip, svg.match(/<g class="lmroute[^>]*/g));
     check('route: it is the trip’s robot colour', /<g class="lmroute r1"/.test(svg));
@@ -518,8 +564,7 @@ console.log('the frame — the station keeps its own, the desktop asks for the c
     })(), [...svg.matchAll(/<circle class="lmdot" cx="[-\d.]+" cy="([-\d.]+)"/g)].map(mm => mm[1]).join(','));
 
     // WHOSE TRIP IT IS, in words as well as colour — a colour alone is not a
-    // label. The words are the reference's strip, exactly: "Robot 1 via"
-    // (REFERENCE-module-picture-2026-10-05.html, the key-route strip).
+    // label. The strip's words: "Robot 1 via".
     check('route: it says whose trip it is', /<text class="lmvia"[^>]*>Robot 1 via<\/text>/.test(svg),
         svg.match(/<text class="lmvia"[^>]*>[^<]*/g));
     check('route: the strip does not touch the dock rule', (() => {
@@ -589,16 +634,10 @@ console.log('the frame — the station keeps its own, the desktop asks for the c
     };
     const want = [['PLN_03'], ['PLN_10', 'PLN_11'], ['PLN_06'], ['ALN_A', 'ALN_B'], ['PLN_09']];
     // ── a line that runs north-south reads north first ──
-    //
-    // SYNTHETIC, the Hopkinsville weld cell's shape: five spots 1.5 m apart
-    // north to south whose x drifts out of order. Sorted by world X alone the
-    // row read ALN_03, ALN_05, ALN_01, ALN_04, ALN_02 — a north-south line
-    // scrambled by its drift. The module picture orders along the station's
-    // longer axis: north first on a north-south one, west first on an
-    // east-west one (every cell above). Both ways it is drawn as modules: a
-    // cell the gate leaves alone (no claim), and a changeover cell asked for
-    // by name, which is what its fallback draws when two spots stand on one
-    // point of the map.
+    // Five spots 1.5 m apart north to south whose x drifts out of order: the
+    // module picture orders along the station's longer axis (north first
+    // here, west first on every cell above), for a cell the gate leaves alone
+    // and for a changeover cell's fallback (two spots on one map point).
     {
         const line = claimed => ({
             geometry: true,

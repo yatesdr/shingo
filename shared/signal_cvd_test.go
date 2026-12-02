@@ -6,39 +6,19 @@ import (
 	"testing"
 )
 
-// The Signal palette under colour-vision deficiency.
-//
-// status-classes.css promises that "an operator scanning a table of 20 orders
-// can distinguish dispatched / in_transit / staged / reshuffling at a glance
-// without reading the label". That promise is made entirely in hue, at one
-// deliberately flat lightness, and about one man in twelve does not receive
-// the hue it is sent in. The --viz-* palette was checked for this when it was
-// built — tokens.css records teal being inserted specifically to break up an
-// indigo/violet collapse under protanopia. Signal was never checked, and
-// Signal carries the riskier ramps: a warm sand -> orange -> red three-step,
-// and a cool blue -> cyan -> teal -> green four-step.
-//
-// NOTHING IS RE-HUED HERE. The palette is a floor-facing decision and the
-// deliverable of this pass is evidence. What the test does is make that
-// evidence a thing CI holds rather than a paragraph in a commit: every
-// adjacent pair in the declared lifecycle ramp has to clear a separation
-// floor, and each pair that does not is listed below WITH THE VALUE IT
-// ACTUALLY MEASURES. So a future re-hue cannot quietly make any of it worse,
-// cannot quietly fix one and leave the list lying, and cannot introduce a new
-// collapse without saying so.
+// The Signal palette under colour-vision deficiency. status-classes.css
+// promises an operator can tell dispatched, in_transit, staged and
+// reshuffling apart at a glance, a promise made in hue at one flat lightness,
+// which a dichromat does not receive. Every adjacent pair in the lifecycle
+// ramp clears a separation floor, and each pair that does not is listed in
+// knownCollapse with the value it measures, so a re-hue cannot make one worse,
+// fix one and leave the list stale, or add one unsaid.
 
 // distinctionFloor is the CIEDE2000 separation below which two status pills
-// are treated as the same colour.
-//
-// It is not a standards number — there is no WCAG criterion for "these two
-// hues are different from each other". 1.0 is a just-noticeable difference
-// between large patches touching under ideal light; these are small pills,
-// rows apart, on a shop-floor LCD under fluorescent tubes, being read by
-// somebody who is not looking for the difference. 5.0 is where this palette's
-// own distribution separates: across the 120 (theme x pair x vision)
-// combinations measured, the best-channel values run 1.6, 1.7, 2.8, 3.2, 3.3,
-// 4.2, 4.5, 4.6, 4.6, 4.6, 4.8, 4.9, 4.9, 4.96 and then jump to 5.1, 5.2, 5.4
-// and up. The floor sits in the gap rather than being imported from anywhere.
+// read as one colour. No standard sets it (1.0 is a just-noticeable difference
+// between large touching patches, and these are small pills rows apart on a
+// shop-floor LCD); 5.0 sits in the gap in this palette's own measured
+// best-channel values, which jump from 4.96 to 5.1.
 const distinctionFloor = 5.0
 
 // signalRamp is the lifecycle progression status-classes.css declares in its
@@ -60,12 +40,8 @@ var signalRamp = []string{
 // family, so a collapse between them is just as expensive. Adjacency in a
 // ramp is not the same thing as adjacency in colour space.
 var signalConcernPairs = [][2]string{
-	// (The warm ramp's two ends, sourcing against failed, stood here until C1:
-	// `sourcing` left the order ladder and its badge became an alias of
-	// queued's, so it has no colour of its own to separate.)
-	// teal vs green: "bin is at the destination, waiting for the next step"
-	// against "this order is finished". The most expensive confusion on the
-	// board — one means go and do something, the other means do nothing.
+	// teal vs green: "the bin is at the destination, waiting for the next
+	// step" against "this order is finished", go and act against do nothing.
 	{"staged", "delivered"},
 	// Both are quiet slate. skipped was deliberately kept off the cancelled
 	// grey; nothing checked it against pending.
@@ -88,13 +64,10 @@ type knownCollapse struct {
 	why         string
 }
 
-// The findings, in worst-first order. Thirteen of the 120 (theme x pair x
-// vision) combinations measured fail the floor on BOTH channels at once. Far
-// more fail on the background alone and are carried only by their label text
-// — the property the palette header says operators should not have to rely on
-// ("without reading the label"). Those are visible in the -v log's bg column
-// and are not listed here, because a list of thirty-one entries stops being
-// read; the two that matter most are written up where the pair is declared.
+// knownCollapses are the combinations that fail the floor on both channels at
+// once, worst first. More fail on the background alone and are carried by
+// their label text, which the palette header says operators should not need;
+// those show in the -v log's bg column and are not listed.
 var knownCollapses = []knownCollapse{
 	// ── The cool band under tritanopia. in_transit cyan, staged teal and
 	// delivered green all land on one colour: the band is four hues at one
@@ -106,16 +79,6 @@ var knownCollapses = []knownCollapse{
 	{"light", "staged", "delivered", "tritanopia", 3.205, "teal vs green; background alone is 1.17"},
 	{"dark", "dispatched", "in_transit", "tritanopia", 4.624, "blue vs cyan, the top of the same cool band"},
 	{"light", "dispatched", "in_transit", "tritanopia", 4.822, "blue vs cyan"},
-
-	// ── pending vs skipped was five entries here and is now none of them.
-	// It was the finding that needed no colour deficiency at all — two
-	// quiet slates 0.58 apart in light and 1.41 in dark for NORMAL vision,
-	// carried entirely by their labels. Fixed by re-stepping the pair on
-	// the slate ramp rather than re-hueing either one (see
-	// .badge-skipped in status-classes.css): backgrounds now separate by
-	// 7.4 in light and 6.1 in dark, and by almost exactly that same number
-	// under all three dichromacies, because lightness is the axis none of
-	// them remove. This test is what said the entries had gone stale.
 
 	// ── staged vs reshuffling under deuteranopia: teal against pink. Both
 	// are mid-lightness and both lose their distinguishing channel.
@@ -220,15 +183,17 @@ func TestCVDMathMatchesReference(t *testing.T) {
 	}
 }
 
-// TestSignalPaletteSeparatesUnderCVD is the B2 evidence, held by CI.
+// TestSignalPaletteSeparatesUnderCVD measures every adjacent pair of the
+// lifecycle ramp, plus signalConcernPairs, in both themes, under normal vision
+// and all three dichromacies, and holds each to the floor or to its
+// knownCollapses entry. A pair passes on its best channel, pill background or
+// label text, since either being distinct tells two rows apart. Run with -v to
+// print the whole table.
 //
-// It measures every adjacent pair of the lifecycle ramp, plus the three named
-// concern pairs, in both themes, under normal vision and all three
-// dichromacies. A pair passes on its BEST channel: pill background or label
-// text, whichever separates more, because either one being distinct is enough
-// to tell two rows apart.
-//
-// Run with -v to print the whole table; the log IS the report.
+// Scar: pending and skipped, two quiet slates, once sat 0.58 apart in light and
+// 1.41 in dark for normal vision, carried by their labels alone; re-stepping
+// the pair on the slate ramp separated them, and this test said the entries had
+// gone stale.
 func TestSignalPaletteSeparatesUnderCVD(t *testing.T) {
 	css := readShared(t, "status-classes.css")
 	light, dark := badgePalette(t, css)

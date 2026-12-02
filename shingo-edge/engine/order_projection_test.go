@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/orders"
 )
 
@@ -76,17 +77,13 @@ func TestReconcile_HealingIsIdempotent(t *testing.T) {
 		t.Fatalf("first apply: created=%v err=%v, want created", created, err)
 	}
 	created, err = eng.ApplyOrderProjection(p)
-	if err != nil {
-		t.Fatalf("second apply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second apply")
 	if created {
 		t.Error("the second apply reported a new row; the same order arrived twice and became two")
 	}
 
 	all, err := orders.List(eng.db.DB)
-	if err != nil {
-		t.Fatalf("list orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orders")
 	var n int
 	for _, o := range all {
 		if o.UUID == "healed-2" {
@@ -116,9 +113,7 @@ func TestProjection_UpdatesAnExistingRowWithoutErasingEdgeState(t *testing.T) {
 	}
 	// The Edge learns the bin while working the order.
 	binID := int64(4242)
-	if err := orders.UpdateBinID(eng.db.DB, row.ID, &binID); err != nil {
-		t.Fatalf("set bin: %v", err)
-	}
+	testutil.MustNoErr(t, orders.UpdateBinID(eng.db.DB, row.ID, &binID), "set bin")
 
 	// Core re-projects with a newer status.
 	p.Status = "in_transit"
@@ -169,9 +164,7 @@ func TestProjection_WritesNothingToTheOutbox(t *testing.T) {
 func outboxCount(t *testing.T, eng *Engine) int {
 	t.Helper()
 	var n int
-	if err := eng.db.DB.QueryRow(`SELECT COUNT(*) FROM outbox`).Scan(&n); err != nil {
-		t.Fatalf("count outbox: %v", err)
-	}
+	testutil.MustNoErr(t, eng.db.DB.QueryRow(`SELECT COUNT(*) FROM outbox`).Scan(&n), "count outbox")
 	return n
 }
 
@@ -186,9 +179,7 @@ func TestProjection_UnresolvableDeliveryNodeStillLandsTheRow(t *testing.T) {
 	p := projectionFixture("healed-6", "A-NODE-THIS-EDGE-HAS-NEVER-HEARD-OF")
 
 	created, err := eng.ApplyOrderProjection(p)
-	if err != nil {
-		t.Fatalf("apply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "apply")
 	if !created {
 		t.Fatal("no row created")
 	}

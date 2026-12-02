@@ -22,18 +22,12 @@ func bucketRow(node, payload string, qty int) string {
 	return fmt.Sprintf(`{"core_node_name":%q,"payload_code":%q,"bin_count":0,"bin_uop":0,"bucket_qty":%d}`, node, payload, qty)
 }
 
-// THE BUCKET ARM COMPARES CORE'S ACTIVE PILE, AND IGNORES THE CLAIMS. Core's
-// side of a (seat, part) is its active row; a stranded row of the same part is
-// not compared (the Edge's report carries active piles only). A part the
-// seat's active style does not consume (PART-B) is an active pile and is
-// compared.
-//
-// This was TestLinesideDivergence_BucketArmSumsEveryStyleRowAndIgnoresClaims,
-// whose fixture was two style rows for one pile (30 + 10 against an Edge 40).
-// FLIPPED BY BRIEF v7 EXPECTED CHANGE #1 as a fixture: one row per (node,
-// part, state), so the pile is one active row of 40, and the stranded 10 of
-// the same part beside it is the new half of the pin. PART-B stays compared
-// (#3: it is an active pile).
+// TestLinesideDivergence_BucketArmComparesTheActivePileAndIgnoresClaims pins
+// that the bucket arm compares Core's active pile and ignores the claims.
+// Core's side of a (seat, part) is its active row: the fixture's pile is one
+// active row of 40, and a stranded 10 of the same part beside it is not
+// compared (the Edge's report carries active piles only). A part the seat's
+// active style does not consume (PART-B) is an active pile and is compared.
 func TestLinesideDivergence_BucketArmComparesTheActivePileAndIgnoresClaims(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "BKTSUM")
@@ -50,14 +44,13 @@ func TestLinesideDivergence_BucketArmComparesTheActivePileAndIgnoresClaims(t *te
 	r.wantOne("bucket", 0, 20, 25)
 }
 
-// THE BUCKET ARM READS THE PILE WHOEVER LAST SENT IT. Core's mirror row is a
-// fact about the node; its station is the last reporter, so a row another
-// station last sent compares at its qty.
+// TestLinesideDivergence_BucketArmReadsThePileWhoeverLastSentIt pins that the
+// bucket arm reads the pile whoever last sent it: Core's mirror row is a fact
+// about the node, its station only the last reporter, so a row another station
+// last sent compares at its qty.
 //
-// This was TestLinesideDivergence_BucketArmReadsOnlyTheReportingStation
-// (`WHERE lb.station = $1`: another station's row compared as 0, and 40 vs 0
-// opened a divergence). Flipped by the U4 predicate drop in the checksum's
-// bucket arm (store/lineside_divergence.go), not by a numbered change.
+// Scar: the arm read only the reporting station's rows, so another station's
+// row compared as 0 and 40 against 0 opened a divergence.
 func TestLinesideDivergence_BucketArmReadsThePileWhoeverLastSentIt(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "BKTSTN")

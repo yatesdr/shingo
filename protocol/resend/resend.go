@@ -1,24 +1,14 @@
 // Package resend is the resend guard on a digest compare: the rule the side
 // that owns some data applies before sending it again to a side that quotes a
 // different digest. Core applies it to its feeds (shingo-core messaging
-// feeds.go compare), the Edge to what it owns and sends to Core, its plant
-// claims, its bins watch list and its cell catalog (shingo-edge engine
-// feeds.go sendDue).
+// feedState.compare), the Edge to its plant claims, bins watch list and cell
+// catalog (shingo-edge engine Engine.sendDue); it is shared because two
+// hand-kept copies drifted. Each caller keeps where the records live, the flag
+// text, the log line, and which of its sends are pushes (Pushed).
 //
 // A key is converging while each quote is the sender's current value or a copy
-// sent after the copy the previous quote proved. A quote is true of the moment
-// it was written, so the copies sent since are kept (Record). Remembering only
-// the last send flagged receivers that applied every copy, and believed one
-// frozen at the last push for ever. Pinned by
-// TestRecord_AQuoteProvesOneSendAndWhatPrecededIt and, in shingo-core
-// messaging, TestFeedReplay_TheSavedRunsFlagNothing.
-//
-// It is shared because the two copies drifted: the rule that a receiver
-// quoting what it was sent has converged (so a value that moves on every
-// heartbeat is not "stuck") was found on Core and mirrored to the Edge by
-// hand, and the Edge's copy read the wall clock where Core's read its book's.
-// Each caller keeps what is its own: where the records live, the flag text,
-// the log line, and which of its sends are pushes (Pushed).
+// sent after the copy the previous quote proved (Record keeps those copies).
+// PIN: TestRecord_AQuoteProvesOneSendAndWhatPrecededIt, TestFeedReplay_TheSavedRunsFlagNothing
 package resend
 
 import (

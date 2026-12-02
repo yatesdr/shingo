@@ -1,6 +1,6 @@
 // Unit tests for bins-keystrip.js, a family tab's key strip on the Bins page:
 // its three states (at rest, a field open, a key picked and not saved) and
-// Cancel. Run under plain Node via the Go wrapper bins_keystrip_view_test.go.
+// Cancel. Run under plain Node by TestJSUnits.
 // Exit 0 on pass, 1 on any failure.
 
 'use strict';

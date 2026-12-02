@@ -18,23 +18,15 @@ import (
 )
 
 // loader_window_arms_docker_test.go — what holds a loader window against a
-// person's ask, and which arm of the window choice (plan.LoaderWindows) sees
-// an order a plant process sends straight to a window.
-//
-// The manual retrieve page's ask at a loader window comes to Core as the
-// operator origin (www.Doors.AskLoaderRetrieve), in either direction. A window
-// with a carrier standing on it, or with a carrier of the ask's direction
-// already asked for there, orders nothing and is named in HeldBy: the sentence
-// the person reads is built from it.
-//
-// The two arms. The capacity verdict's in-flight arm (plan.DropoffCapacity,
+// person's ask (the operator origin, www.Doors.AskLoaderRetrieve, either
+// direction): a carrier standing on it, or one of the ask's direction already
+// asked for there, orders nothing and is named in HeldBy. Of the window choice's
+// two arms (plan.LoaderWindows), the capacity in-flight arm (plan.DropoffCapacity,
 // orders.InFlightForDropoffSQL) counts any order holding a claimed bin for the
-// window, of any type, whatever the ask's direction. The open-ask count
-// (orders.CountLiveCarrierRequestsByDeliveryNode) counts live orders of the
-// ask's own sourcing intent from birth, claim or none. So an order a claim
-// sends to a window is seen in both directions once it holds its bin, and
-// before that only by an ask of its own intent: a full retrieve by a full's
-// ask, and a move (intent local) by neither.
+// window, and the open-ask count (orders.CountLiveCarrierRequestsByDeliveryNode)
+// counts live orders of the ask's own intent from birth. So an order a claim sends
+// to a window is seen both ways once it holds its bin, and before that only by an
+// ask of its own intent (a full retrieve by a full's ask; a move by neither).
 
 // oneWindowLoader is a one-window shared loader for payload PART-R, fed from
 // its own market, stored as operator-driven: a person's ask at it.

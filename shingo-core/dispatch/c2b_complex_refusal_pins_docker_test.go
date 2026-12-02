@@ -11,13 +11,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// c2b_complex_refusal_pins_docker_test.go — C2b A.2 and Q6: the complex door's
-// failures go through the one door the plain path has (DemoteAfterFleetRefusal),
-// and `fleet_failed` is written for nothing the fleet never saw.
-//
-// Source: RULINGS-C2b-P0-2026-10-06.md §3 Q6 (flat bug, ships with A.2); the
-// fleet refusal itself is TestC2bPin_AComplexOrderTheFleetRefusesRequeues in
-// complex_dispatch_char_test.go.
+// The complex door's failures go through the plain path's one door
+// (DemoteAfterFleetRefusal), and `fleet_failed` is written for nothing the
+// fleet never saw. The fleet refusal itself is
+// TestC2bPin_AComplexOrderTheFleetRefusesRequeues (complex_dispatch_char_test.go).
 
 // c2bComplexOrder is a fully sourceable solo complex order: a pickup at storage
 // and a drop at a line, nothing gated.
@@ -48,15 +45,15 @@ func c2bComplexOrder(t *testing.T, uuid string) (*Dispatcher, *mockEmitter, *ord
 	return d, emitter, order, reload
 }
 
-// A LOST CAS IS ANOTHER CALLER'S ORDER. Between this pass's read and its hand,
-// a second dispatcher's hand takes the order: it opens its ask (the pre-hand
-// seam stands in for it). The hand's ask CAS loses and returns
-// ConcurrentTransition: nothing held, nothing sent. The plain path yields
-// (Scanner.yieldLostHand).
+// TestC2bPin_AComplexOrderThatLosesItsCASIsLeftToItsOwner: between this pass's
+// read and its hand, a second dispatcher's hand takes the order and opens its
+// ask (the pre-hand seam stands in for it). The hand's ask CAS loses and
+// returns ConcurrentTransition: nothing held, nothing sent, no failure emitted,
+// as the plain path yields (Scanner.yieldLostHand).
 //
-// It was red at the base: the complex door did not ask, fell through to
-// failOrderInternal("fleet_failed"), and emitted a failure for an order the
-// fleet never saw and another caller now owned (refuseComplexHandover now).
+// Scar: the complex door once fell through to failOrderInternal("fleet_failed")
+// and emitted a failure for an order the fleet never saw and another caller
+// owned.
 func TestC2bPin_AComplexOrderThatLosesItsCASIsLeftToItsOwner(t *testing.T) {
 	t.Parallel()
 	d, emitter, order, reload := c2bComplexOrder(t, "c2b-lost-cas")

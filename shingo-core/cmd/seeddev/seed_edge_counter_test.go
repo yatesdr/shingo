@@ -8,38 +8,22 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"shingo/protocol/testutil"
 	"shingocore/plantspec"
 )
 
-// seed_edge_counter_test.go — the process has to SAY it counts.
-//
-// `processes` carries counter_plc_name / counter_tag_name / counter_enabled, and
-// the seeder used to leave all three at their defaults while inserting the
-// reporting_points row that does the actual polling. The demo therefore counted
-// while every process on it declared no counter, and binDrainedAtCoreNode — which
-// gates on the PROCESS columns, not the reporting point — answered DrainUnknown
-// plant-wide.
-//
-// The tie from a reporting point to a process runs through the style:
-// plantspec.ReportingPoint.Style names a style, and plantspec.Style.Process
-// names the process — seedEdgeDB reads the second into its styleProc map.
-//
-// SYMBOLS, NOT LINES. This comment cited both of those by line number when it
-// was written. One rebase later ReportingPoint had moved ten lines and the
-// citation landed on Demand's doc instead — docs/ground-rules.md's "cite a symbol for
-// anything you expect to survive" earning itself inside the very branch that
-// exists to delete comments that stopped being true.
+// The process has to say it counts. `processes` carries counter_plc_name,
+// counter_tag_name and counter_enabled, which binDrainedAtCoreNode gates on,
+// beside the reporting_points row the poller reads. The tie from a reporting
+// point to a process runs through the style: plantspec.ReportingPoint.Style
+// names a style, plantspec.Style.Process its process (seedEdgeDB's styleProc).
 
 // loadFixture returns a fresh copy of the seed fixture for a test that mutates it.
 func loadFixture(t *testing.T) *plantspec.Plant {
 	t.Helper()
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")
-	if err != nil {
-		t.Fatalf("load seed fixture: %v", err)
-	}
-	if err := plant.Validate(); err != nil {
-		t.Fatalf("validate fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load seed fixture")
+	testutil.MustNoErr(t, plant.Validate(), "validate fixture")
 	return plant
 }
 
@@ -47,9 +31,7 @@ func loadFixture(t *testing.T) *plantspec.Plant {
 func freshEdgeDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "edge.db")+"?_foreign_keys=on")
-	if err != nil {
-		t.Fatalf("open edge sqlite: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open edge sqlite")
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(edgeDDL); err != nil {
 		t.Fatalf("apply edge DDL: %v", err)
@@ -60,6 +42,11 @@ func freshEdgeDB(t *testing.T) *sql.DB {
 // TestSeedEdge_ProcessDeclaresItsCounter: after a seed, a process that owns a
 // reporting point says so in its own three columns, and one that owns none is
 // left alone.
+//
+// Scar: the seeder once wrote the reporting_points row and left the process's
+// counter columns at their defaults, so the demo counted while every process
+// declared no counter, and binDrainedAtCoreNode answered DrainUnknown
+// plant-wide.
 func TestSeedEdge_ProcessDeclaresItsCounter(t *testing.T) {
 	db, _, plant := openSeededEdge(t)
 
@@ -82,17 +69,13 @@ func TestSeedEdge_ProcessDeclaresItsCounter(t *testing.T) {
 	}
 
 	rows, err := db.Query(`SELECT name, counter_plc_name, counter_tag_name, counter_enabled FROM processes`)
-	if err != nil {
-		t.Fatalf("query processes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query processes")
 	defer rows.Close()
 	seen := map[string]bool{}
 	for rows.Next() {
 		var name, plc, tag string
 		var enabled int
-		if err := rows.Scan(&name, &plc, &tag, &enabled); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&name, &plc, &tag, &enabled), "scan")
 		w, owns := want[name]
 		if !owns {
 			if plc != "" || tag != "" || enabled != 0 {
@@ -109,9 +92,7 @@ func TestSeedEdge_ProcessDeclaresItsCounter(t *testing.T) {
 				name, plc, tag, enabled, w[0], w[1])
 		}
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("rows: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "rows")
 	for proc := range want {
 		if !seen[proc] {
 			t.Errorf("process %s owns a reporting point but no row came back for it", proc)

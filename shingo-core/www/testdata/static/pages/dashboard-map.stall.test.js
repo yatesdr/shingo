@@ -1,19 +1,15 @@
 // Unit tests for the robot-map dashboard's static route lane and the word on
-// motion it reads from Core. Run under plain Node via the Go wrapper
-// dashboard_map_stall_test.go. Exit 0 on pass, 1 on any assertion failure.
+// motion it reads from Core. Run under plain Node by TestJSUnits
+// (jsunits_test.go). Exit 0 on pass, 1 on any assertion failure.
 //
-// The lane's history, each step a regression these pin:
-//   1. It was drawn for any robot with an order that had not moved for five
-//      seconds (the chevron-flicker threshold), so every
-//      traffic-point wait, lift call and jack cycle painted a route across the
-//      plant.
-//   2. It then keyed off a 45 s stall threshold, and a robot stuck in traffic
-//      drew a highlighted route that read as something to act on (HOP,
-//      2026-11-12).
-//   3. Now a robot standing still draws no lane at all, however long. The lane
-//      is drawn only where a comet cannot carry the route: a blocked/faulted
-//      order, or prefers-reduced-motion. And a freshly loaded fleet standing
-//      still draws none.
+// A robot standing still draws no lane at all, however long. The lane is drawn
+// where a comet cannot carry the route: a blocked or faulted order, or
+// prefers-reduced-motion; a freshly loaded fleet standing still draws none.
+//
+// Scar: the lane was drawn for a robot five seconds still, so every
+// traffic-point wait, lift call and jack cycle painted a route across the
+// plant; then past a 45 s stall, and at Hopkinsville a robot stuck in traffic
+// drew a highlighted route that read as something to act on.
 //
 // Whether a robot is moving is Core's robot poll's word (`moving`, engine
 // robot_motion.go), pinned there; the page takes it as it comes.
@@ -40,18 +36,12 @@ function check(name, cond, detail) {
 }
 
 // --- harness -------------------------------------------------------------
-// dashboard-map.js is an IIFE, so its internals are not reachable the way
-// loaders.js's top-level functions are. Rather than strip the wrapper (which
-// would change scoping rules for every `var` in the file), inject one call to
-// a harness-supplied __export just before the IIFE closes. If the module's
-// shape changes so the injection no longer applies, load() throws with a
-// message naming what to fix rather than failing an assertion obscurely.
-//
-// Nothing below tests geometry, but dashboard-map.js builds its projector and
-// its comet layer at module scope from the shared scene modules, so the module
-// does not EVALUATE without them. vm runs a script, not a module:
-// shared-modules.js loads each shared file into the same context and binds the
-// page's imports to them. Same technique, spelled out, in
+// dashboard-map.js is an IIFE, so one call to a harness-supplied __export goes
+// in just before it closes, not a stripped wrapper (which would change the
+// scoping of every `var`); if the injection no longer applies, load() throws
+// naming what to fix. The module builds its projector and comet layer at
+// module scope from the shared scene modules, so shared-modules.js loads each
+// into the vm's context and binds the page's imports, as in
 // dashboard-map.curve.test.js.
 const SM = require(path.join(SRC_DIR, '..', '..', '..', '..', 'shared', 'testdata', 'js', 'shared-modules.js'));
 
@@ -139,8 +129,7 @@ console.log('laneVisible');
 
 (function standingStillDrawsNoLane() {
     const m = load();
-    // The HOP case: a robot with an order, still for ten minutes. It used to
-    // draw a highlighted route once it passed 45 s; it draws none now.
+    // A robot with an order, still for ten minutes, draws none.
     check('working order, not blocked, no reduced motion: no lane',
         m.laneVisible(false, false) === false);
 })();
@@ -189,8 +178,8 @@ console.log('restDisc');
 
 (function everyRestingRobotIsOneSize() {
     const m = load();
-    // HOP, 2026-11-12: AMR-12, paused on a park bay, drew larger than the
-    // ready robots parked in the same row.
+    // A paused robot on a park bay is the size of the ready robots parked in
+    // the same row (at Hopkinsville one drew larger).
     const nodeR = 0.5;
     const sizes = ['ready', 'paused', 'offline', 'error'].map(function (state) {
         return m.restDisc({ id: 'AMR-12', x: 3, y: 4, state: state }, nodeR).r;

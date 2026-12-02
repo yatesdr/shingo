@@ -1,15 +1,12 @@
-// composer-boot.test.js — the station's deferred loads: the composer's assets
-// (ensureComposer) and the composer model (ensureComposerModel), the one
-// loader the flow panel and the composer both wait on.
-//
-// composer-boot.js runs here whole, in a vm with a fake document: every tag
-// it appends is kept, and the test fires each one's load or error itself, so
-// what was requested, in what order, and what a failed request leaves behind
-// are all visible. Its `import()` of composer-render.js is the one line
-// rewritten (vm has no module loader): it records the URL and does what the
-// module's evaluation does, which is to set window.ComposerUI.
-//
-// Runs under plain Node (no npm). Exit 0 = pass. Run by composer_boot_test.go.
+// composer-boot.test.js, a case of TestJSUnits: the station's deferred loads,
+// the composer's assets (ensureComposer) and the composer model
+// (ensureComposerModel), the one loader the flow panel and the composer both
+// wait on. composer-boot.js runs whole in a vm with a fake document: every tag
+// it appends is kept and the test fires each one's load or error, so what was
+// requested, in what order, and what a failed request leaves are visible. Its
+// `import()` of composer-render.js is the one line rewritten (vm has no
+// module loader): it records the URL and sets window.ComposerUI, as the
+// module's evaluation does.
 
 'use strict';
 
@@ -126,12 +123,11 @@ const RENDER = '/static/operator-station/composer-render.js';
 (async function main() {
 
 // ── a request that failed is made again on the next tap ─────────────────────
+// A failed tag is taken out of <head>, so the next tap appends a new one.
 //
-// THE BUG (found on the way, fixed here). loadScript skipped a src whose tag
-// was already in <head>, and a tag whose load failed stayed there. So the
-// "tap again" every failed load asks for skipped the file it lost: a lost
-// flowspec-data.js opened the composer without the flowspec on the second
-// tap. A failed tag is taken out; the next tap appends a new one.
+// Scar: loadScript skipped a src whose tag was already in <head>, so the "tap
+// again" a failed load asks for skipped the file it lost, and a lost
+// flowspec-data.js opened the composer without the flowspec.
 console.log('a failed request is made again');
 {
     const b = load();
@@ -155,11 +151,9 @@ console.log('a failed request is made again');
 }
 
 // ── each tag asks for the hashed URL the page's import map holds ────────────
-//
-// VERSION (a ?v= read off this module's own URL) went with the query: tags
-// carry none now. The table is the page's import map, which lists the three
-// files this loads by tag; a hashed URL is cached for good. The module import
-// stays the plain literal, which the map itself resolves in the browser.
+// Tags carry no ?v= query: the table is the page's import map, which lists
+// the three files this loads by tag, and a hashed URL is cached for good. The
+// module import stays the plain literal, which the map resolves in a browser.
 console.log('the tags ask for the hashed URLs in the import map');
 {
     const hashedOf = u => u.replace(/\.(js|css)$/, '.0123456789abcdef.$1');

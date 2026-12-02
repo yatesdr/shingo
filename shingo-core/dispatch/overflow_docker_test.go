@@ -13,13 +13,9 @@ import (
 	"shingocore/store/orders"
 )
 
-// overflow_docker_test.go — MG6-1. A kanban at its level refuses the
-// push; if somebody named an overflow, the carrier goes there instead of
-// parking.
-//
-// CORE-SIDE ONLY. Edge keeps naming the group unconditionally — it has no level
-// to read and should not grow one — so this is Core answering "where does this
-// actually go" at admission, the same shape as every other placement decision.
+// A kanban at its level refuses the push; if somebody named an overflow, the
+// carrier goes there instead of parking. Core answers where the carrier goes at
+// admission; the Edge keeps naming the group (it has no level to read).
 
 // levelledGroup builds a kanban with one position, one declared level
 // of `want`, and `held` carriers of that type already standing in it.
@@ -71,19 +67,16 @@ func pushInto(t *testing.T, d *Dispatcher, db *store.DB, uuid, group string) str
 	return got.DeliveryNode
 }
 
-// NO OVERFLOW CONFIGURED: the push parks, holding its bin.
-//
-// STATED, NOT SOLVED. That is backpressure into whatever was pushing — an
-// unloader that cannot put its carrier down stops draining — and it is the
-// honest consequence of telling a group to hold exactly N and giving it nowhere
-// to send the N+1st.
+// TestOverflow_WithoutOneThePushParks: with no overflow configured the push
+// parks, holding its bin: backpressure into whatever was pushing (an unloader
+// that cannot put its carrier down stops draining), the consequence of a group
+// told to hold exactly N with nowhere to send the N+1st.
 func TestOverflow_WithoutOneThePushParks(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	_ = testdb.SetupStandardData(t, db)
-	// A REAL RESOLVER. newTestDispatcher passes nil, and resolveSyntheticDestination
-	// returns early on a nil resolver — so every case here would pass by never
-	// reaching the code under test.
+	// A real resolver: newTestDispatcher passes nil, and
+	// resolveSyntheticDestination returns early on a nil resolver.
 	d := NewDispatcher(db, testdb.NewSuccessBackend(), &mockEmitter{}, "core",
 		"shingo.dispatch", &DefaultResolver{DB: db})
 
@@ -99,18 +92,15 @@ func TestOverflow_WithoutOneThePushParks(t *testing.T) {
 	}
 }
 
-// A FULL OVERFLOW PARKS TOO — one hop, not a chain.
-//
-// A chain is a loop with extra steps the first time two groups name each other,
-// and "the carrier went three groups away from where anybody expected" is worse
-// than a park an operator can see.
+// TestOverflow_AFullOverflowDoesNotChain: a full overflow parks too, one hop
+// and no chain: two groups naming each other would loop, and a carrier three
+// groups away from where anybody expected is worse than a visible park.
 func TestOverflow_AFullOverflowDoesNotChain(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	_ = testdb.SetupStandardData(t, db)
-	// A REAL RESOLVER. newTestDispatcher passes nil, and resolveSyntheticDestination
-	// returns early on a nil resolver — so every case here would pass by never
-	// reaching the code under test.
+	// A real resolver: newTestDispatcher passes nil, and
+	// resolveSyntheticDestination returns early on a nil resolver.
 	d := NewDispatcher(db, testdb.NewSuccessBackend(), &mockEmitter{}, "core",
 		"shingo.dispatch", &DefaultResolver{DB: db})
 
@@ -131,18 +121,15 @@ func TestOverflow_AFullOverflowDoesNotChain(t *testing.T) {
 	}
 }
 
-// A MISCONFIGURED OVERFLOW PARKS RATHER THAN FAILING THE ORDER.
-//
-// The operator's action succeeds either way; the only difference is where the
-// carrier ends up. A typo in a config field must not be able to fail an order
-// that would otherwise have queued perfectly well.
+// TestOverflow_MisconfiguredOverflowStillParks: a misconfigured overflow parks
+// rather than failing the order: the operator's action succeeds either way,
+// and a typo in a config field cannot fail an order that would have queued.
 func TestOverflow_MisconfiguredOverflowStillParks(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	_ = testdb.SetupStandardData(t, db)
-	// A REAL RESOLVER. newTestDispatcher passes nil, and resolveSyntheticDestination
-	// returns early on a nil resolver — so every case here would pass by never
-	// reaching the code under test.
+	// A real resolver: newTestDispatcher passes nil, and
+	// resolveSyntheticDestination returns early on a nil resolver.
 	d := NewDispatcher(db, testdb.NewSuccessBackend(), &mockEmitter{}, "core",
 		"shingo.dispatch", &DefaultResolver{DB: db})
 
@@ -168,9 +155,9 @@ func TestOverflow_MisconfiguredOverflowStillParks(t *testing.T) {
 	}
 }
 
-// A PLAIN GROUP KEEPS ITS PROPERTY: no level, no kanbans row, and a full group's
-// push still takes the overflow_destination it names. A kanban has no overflow, whatever a stale
-// copy of the property says.
+// TestOverflow_APlainGroupKeepsItsProperty: a plain group (no level, no kanbans
+// row) that is full still sends a push to the overflow_destination it names; a
+// kanban has no overflow, whatever a stale copy of the property says.
 func TestOverflow_APlainGroupKeepsItsProperty(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -193,14 +180,13 @@ func TestOverflow_APlainGroupKeepsItsProperty(t *testing.T) {
 	}
 }
 
-// A KANBAN BELOW ITS LEVEL TAKES A STRANGER'S CART IN ITSELF.
+// TestOverflow_BelowLevelIsUnaffected: a kanban below its level takes a stranger's cart in itself.
 func TestOverflow_BelowLevelIsUnaffected(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	_ = testdb.SetupStandardData(t, db)
-	// A REAL RESOLVER. newTestDispatcher passes nil, and resolveSyntheticDestination
-	// returns early on a nil resolver — so every case here would pass by never
-	// reaching the code under test.
+	// A real resolver: newTestDispatcher passes nil, and
+	// resolveSyntheticDestination returns early on a nil resolver.
 	d := NewDispatcher(db, testdb.NewSuccessBackend(), &mockEmitter{}, "core",
 		"shingo.dispatch", &DefaultResolver{DB: db})
 

@@ -24,14 +24,14 @@ import (
 	"shingocore/store/payloads"
 )
 
-// TestThresholdMonitor_OnThresholdChanges_FiresImmediatelyWhenBelowThreshold
-// pins the Springfield 6883 fix: when a demand-registry sync newly adds
-// (or raises) a threshold for a payload whose current system UOP is
-// already below the new value, the monitor must fire
-// LoopBelowThresholdSignal during OnThresholdChanges — not wait for the
-// next bin/bucket delta. Before the fix, OnThresholdChanges only rebuilt
-// the cache and reset the debounce; a zero-stock payload (no upcoming
-// delta) stayed silent until Core restart.
+// TestThresholdMonitor_OnThresholdChanges_FiresImmediatelyWhenBelowThreshold:
+// when a demand-registry sync adds (or raises) a threshold for a payload whose
+// system UOP is already below the new value, the monitor makes its
+// replenishment decision (fireSignalCached) during OnThresholdChanges, not on
+// the next bin or bucket delta, which a zero-stock payload never gets.
+//
+// Scar: at Springfield a zero-stock payload stayed silent until a Core restart
+// while OnThresholdChanges only reset the debounce.
 func TestThresholdMonitor_OnThresholdChanges_FiresImmediatelyWhenBelowThreshold(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -56,10 +56,9 @@ func TestThresholdMonitor_OnThresholdChanges_FiresImmediatelyWhenBelowThreshold(
 		t.Fatalf("seed initial registry: %v", err)
 	}
 
-	// Snapshot outbox state pre-OnThresholdChanges so the assertion
-	// below distinguishes the new signal from anything the test engine
-	// emitted at startup. The 3s startup-sweep gate keeps the sweep
-	// out of this test's window, but we belt-and-brace anyway.
+	// Count the decisions before OnThresholdChanges, so the assertion below
+	// tells the new one from anything the startup sweep decided (its 3 s gate
+	// should keep it out of this window anyway).
 	fires := captureThresholdFires(t, eng)
 	preCount := fires.count(stationID)
 
@@ -75,9 +74,8 @@ func TestThresholdMonitor_OnThresholdChanges_FiresImmediatelyWhenBelowThreshold(
 		NewThreshold: 50,
 	}})
 
-	// SendDataToEdge is synchronous to the outbox (DB write inside
-	// SendDataToEdge), so a single re-read should suffice. Allow a
-	// small retry window for the rare CI scheduling jitter.
+	// OnThresholdChanges evaluates synchronously (evaluatePayloads), so one
+	// read should suffice; a small retry window covers CI scheduling jitter.
 	deadline := time.Now().Add(2 * time.Second)
 	var hit *firedBinding
 	for time.Now().Before(deadline) {
@@ -107,17 +105,14 @@ func TestThresholdMonitor_OnThresholdChanges_FiresImmediatelyWhenBelowThreshold(
 	}
 }
 
-// TestThresholdMonitor_ReadsAuthoritativeSum_NotAStaleCache replaces the old
-// cache-re-baseline and periodic-reconcile tests. Both existed to prove the
-// monitor could recover from a private tally that had drifted from DB truth.
-// That tally is deleted — the monitor now reads SystemUOPForPayload on every
-// evaluation — so the property to pin is simpler and stronger: an evaluation
-// always reflects DB truth, and there is no stale below-threshold belief that
-// could fire against a payload that is actually stocked.
+// TestThresholdMonitor_ReadsAuthoritativeSum_NotAStaleCache pins that an
+// evaluation reflects the database (SystemUOPForPayload), with no stale
+// below-threshold belief to fire against a stocked payload: threshold 50 and a
+// bin holding 200 UOP, so a delta must not fire.
 //
-// Setup: threshold 50, and a bin holding 200 UOP of the payload — the DB says
-// STOCKED. A delta arrives. Because the monitor reads the DB (200 >= 50) rather
-// than any cached number, it must NOT fire.
+// Scar: the monitor's private tally drifted from the database at Springfield:
+// stuck near 139 while the database read 31, so a threshold nudge fired
+// nothing, and stuck high after a direct-DB reassign, suppressing orders.
 func TestThresholdMonitor_ReadsAuthoritativeSum_NotAStaleCache(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -212,12 +207,11 @@ func TestThresholdMonitor_ReadsAuthoritativeSum_FiresWhenDBBelow(t *testing.T) {
 	}
 }
 
-// TestThresholdMonitor_SwapContradiction_RecordedWhenStocked pins P2-C9: a
+// TestThresholdMonitor_SwapContradiction_RecordedWhenStocked pins that a
 // manual swap request for a payload whose ledger reads fully stocked (>= its
 // max binding threshold) records the contradiction (the stamp that throttles
-// its manual_request_vs_ledger log) and creates NO signal — the SNF3
-// phantom-on-hand shape where the operator swaps while Core believes stocked.
-// (It also raised a Replenishment Health chip until that page went, 2026-10-29.)
+// its manual_request_vs_ledger log) and fires nothing: the phantom on-hand
+// shape, where the operator swaps while Core believes stocked.
 func TestThresholdMonitor_SwapContradiction_RecordedWhenStocked(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -306,19 +300,13 @@ func TestThresholdMonitor_SwapContradiction_NotRecordedWhenBelow(t *testing.T) {
 	}
 }
 
-// TestThresholdMonitor_ReportBelowTheLedger_HoldsAndOpensADivergence is the SNF3
-// shape under the ruling that decisions read Core's count (seat-count round 1
-// §5, S3). The ledger reads STOCKED (a bound carrier at 150, threshold 100)
-// while a fresh Edge report says that carrier drained to 10.
-//
-// INVERTED by lane A of the memory build. It was
-// TestThresholdMonitor_R1Live_FiresOffEdgeAdjustedTotal, which pinned that the
-// report arrival FIRED off the edge-adjusted total (150 + (10-150) = 10 < 100).
-// Now the report decides nothing: the arrival evaluates nothing, a delta judges
-// the payload against 150 and HOLDS, and the disagreement is where it belongs —
-// one open report_divergence episode for that carrier, Edge 10 against Core 150.
-// Nothing heals it automatically; a count correction through the front door
-// does (round 1 §5).
+// TestThresholdMonitor_ReportBelowTheLedger_HoldsAndOpensADivergence pins that
+// decisions read Core's count: the ledger reads stocked (a bound carrier at
+// 150, threshold 100) while a fresh Edge report says it drained to 10. The
+// report's arrival evaluates nothing, a delta judges the payload against 150
+// and holds, and the disagreement is one open report_divergence episode for
+// that carrier, Edge 10 against Core 150, which a count correction through
+// the front door heals.
 func TestThresholdMonitor_ReportBelowTheLedger_HoldsAndOpensADivergence(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -385,28 +373,20 @@ func TestThresholdMonitor_ReportBelowTheLedger_HoldsAndOpensADivergence(t *testi
 		FROM bin_uop_exception
 		WHERE kind = 'report_divergence' AND station_uid = $1 AND recovered_at IS NULL`, stationID).
 		Scan(&class, &epBin, &edge, &core)
-	if err != nil {
-		t.Fatalf("no open report_divergence episode for the carrier: %v", err)
-	}
+	testutil.MustNoErr(t, err, "no open report_divergence episode for the carrier")
 	if class != "count" || epBin != bin.ID || edge != 10 || core != 150 {
 		t.Errorf("episode = %s bin %d edge %d core %d, want count bin %d edge 10 core 150", class, epBin, edge, core, bin.ID)
 	}
 }
 
-// TestThresholdMonitor_NegativeTotal_StillEmitsSignal is the end-to-end half
-// of the suppression REVERSAL: with a negative in-loop total, a signal still
-// reaches the outbox.
+// TestThresholdMonitor_NegativeTotal_StillEmitsSignal pins, end to end, that a
+// negative in-loop total still fires: a count goes negative when a press
+// overpacks or parts arrive off the books, which is no reason to stop feeding
+// the line, and the reading is too low.
 //
-// It used to assert the opposite. The floor refused to signal on a negative
-// total, on the reasoning that a broken ledger must not arm replenishment —
-// and on a plant floor that is backwards. A count goes negative because a
-// press overpacked, or a fork truck delivered parts off the books, or someone
-// moved a bin by hand. None of those are a reason to stop feeding the line,
-// and the reading is too LOW, so the honest response is to order material.
-//
-// Suppressing paired a number saying the line is empty with a system that
-// ordered nothing — the first link in the 2026-07-21 chain, logged 1,119 times
-// a day at Springfield.
+// Scar: the monitor once refused to fire on a negative total; Springfield
+// logged that refusal 1,119 times a day, the first link of a chain that ended
+// with a changeover arming onto a dry source.
 func TestThresholdMonitor_NegativeTotal_StillEmitsSignal(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -514,27 +494,11 @@ func TestThresholdMonitor_Resync_EngagesAndFiresSeededBinding(t *testing.T) {
 	}
 }
 
-// ── what "it fired" means now ────────────────────────────────────────────────
-//
-// THIS SUITE CHANGED WHAT IT WATCHES, NOT WHAT IT ASSERTS. Every test here asks
-// the same question it always did — did the monitor decide to replenish this
-// binding, and with what reading — and every one still asks it. What moved is
-// where the answer is observed.
-//
-// It used to scan the outbox for a LoopBelowThresholdSignal envelope, because
-// the decision was a message to the Edge and the Edge then worked out how many
-// carriers were needed and where they went. That split is what the cutover
-// ended: Core makes the whole decision and creates the orders itself, so there
-// is no signal to scan for. Reading the outbox for orders instead would be the
-// obvious substitute and it is the wrong one — it would make every test in this
-// file depend on a full loader configuration, a payload capacity, and free
-// windows, none of which any of them is about, and a fixture gap would then
-// read as "the monitor did not fire" when the monitor fired perfectly.
-//
-// So the tests watch the fire decision directly, through the hook the monitor
-// already carries for exactly this. The reading, the threshold, the binding and
-// the reason are all on the decision; what happens downstream of it belongs to
-// ReplenishLoader's own tests.
+// The tests here watch the fire decision itself, through the monitor's hook:
+// did it decide to replenish this binding, and with what reading. Reading the
+// outbox for orders would tie every test to a full loader configuration, a
+// payload capacity and free windows, so a fixture gap would read as "did not
+// fire"; what happens downstream belongs to ReplenishLoader's own tests.
 
 // firedBinding is one decision the monitor made.
 type firedBinding struct {
@@ -600,17 +564,11 @@ func (f *fireLog) find(stationID string) *firedBinding {
 	return nil
 }
 
-// TestThresholdMonitor_StartupSweep_NegativeTotal_StillEmitsSignal pins the
-// same reversal on the RESTART path.
-//
-// Restart is the case that matters most here: restarting Core is the remedy an
-// operator reaches for BECAUSE the counts look wrong. Under the old floor the
-// sweep came up, saw a negative total, and deliberately ordered nothing — so
-// the one action a person took to fix a starving line guaranteed it stayed
-// starving.
-//
-// The sweep routes through checkBindings, so there is one fire decision with
-// one set of guards, and this pins that the decision is now "order".
+// TestThresholdMonitor_StartupSweep_NegativeTotal_StillEmitsSignal pins that
+// the boot pass orders on a negative total too: restarting Core is what an
+// operator reaches for because the counts look wrong, so a sweep that ordered
+// nothing would keep a starving line starving. The sweep routes through
+// checkBindings, one fire decision with one set of guards.
 func TestThresholdMonitor_StartupSweep_NegativeTotal_StillEmitsSignal(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -664,17 +622,15 @@ func seedBinWithUOP(t *testing.T, db *store.DB, payloadCode string, uop int) {
 	}(), "seed bin with uop")
 }
 
-// TestThresholdMonitor_AFlaggedCarrierAtTheLoaderDoesNotHoldOffTheRefill is
-// D33's chain at Core (D1 item 9). A press finishes the part onto a carrier the
-// part may not ride: the write lands and the carrier is flagged
-// undeclared_carrier_at (the lifecycle door, unchanged). No sourcing reader will
-// ever fetch that carrier, so its parts are not stock anything can deliver. They
-// used to count toward the reorder level, and at a threshold equal to the
-// carrier's count the total could never fall below it: the loader never refired
-// and the part left the plant (r7 demo before, orders 445/493/494).
+// TestThresholdMonitor_AFlaggedCarrierAtTheLoaderDoesNotHoldOffTheRefill pins
+// that a carrier flagged undeclared_carrier_at (a press finished the part onto
+// a carrier it may not ride) is not reorder stock: no sourcing reader fetches
+// it, so the total excludes it, the place reads below its threshold, and
+// replenishment fires at 0.
 //
-// The total excludes the flagged carrier, so the place is below its threshold
-// and replenishment fires at 0.
+// Scar: counted, at a threshold equal to the carrier's count the total could
+// never fall below it, so the loader never refired and the part left the
+// plant.
 func TestThresholdMonitor_AFlaggedCarrierAtTheLoaderDoesNotHoldOffTheRefill(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -747,8 +703,8 @@ func TestThresholdMonitor_AFlaggedCarrierAtTheLoaderDoesNotHoldOffTheRefill(t *t
 // loader's decision, the order and its acquire. The order is born while the
 // lock is still held, and acquired once it is let go.
 //
-// RED at 6bd55616: both handlers sat in AcquireOne until the lock was free, and
-// every message of every station behind them.
+// Scar: both handlers sat in AcquireOne until the lock was free, with every
+// message of every station behind them.
 func TestCountHandlers_ReturnWhileTheScanLockIsHeld(t *testing.T) {
 	t.Parallel()
 	const station = "edge.count-lock"

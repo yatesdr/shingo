@@ -1,9 +1,8 @@
 package orders
 
-// status_mirror_pin_test.go — the RELEASE tap's status write, pinned before the
-// mirror moves to one versioned applier. The pins of Core's messages and the
-// reconcile are engine/status_mirror_pin_test.go; this is the one write the
-// Edge makes on its own word.
+// The test in this file pins the RELEASE tap's status write on a version-0
+// order, the one status write the Edge makes on its own word. The pins of
+// Core's messages and the reconcile are engine/status_mirror_pin_test.go.
 
 import (
 	"encoding/json"
@@ -20,12 +19,8 @@ import (
 // queues one order.release naming that wait and stamps the intent's sent_at in
 // the same transaction, then moves the row to in_transit at the click, without
 // waiting for Core: a history row "released from staging" and an
-// EventOrderStatusChanged. (TestReleaseOrder_HappyPath asserts the in_transit
-// alone.)
-//
-// Expected to flip when the tap stops writing the status of an order whose
-// status Core versions: the outbox row and the sent_at stay, and the row reads
-// staged until Core's own in_transit.
+// EventOrderStatusChanged. A versioned order's tap writes no status
+// (ReleaseOrderWithDisposition).
 func TestStatusMirrorPin_TheReleaseTapWritesInTransit(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)

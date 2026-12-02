@@ -6,12 +6,9 @@ import "time"
 // state-changing actions across entities (bins, orders, nodes, etc.)
 // — the EntityType + EntityID pair points to the row that was
 // touched, OldValue/NewValue describe the diff, and Actor records who
-// performed the action.
-//
-// Stage 2A.2 lifted this struct out of shingo-core/store/audit so
-// www handlers can build response shapes that include audit entries
-// without importing the persistence sub-package. The store/audit
-// package re-exports the type via `type Entry = domain.AuditEntry`.
+// performed the action. It lives in domain so www handlers can build
+// response shapes that include audit entries without importing
+// shingo-core/store/audit, which aliases it as audit.Entry.
 type AuditEntry struct {
 	ID         int64     `json:"id"`
 	EntityType string    `json:"entity_type"`

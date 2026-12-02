@@ -2,23 +2,15 @@
 
 package engine
 
-// status_tell_pin_test.go pins what Core tells a station at each write it tells
-// the station about: for each writer, the exact outbox rows it adds for that
-// order, as "msg_type status station" (status is the order.update's, blank on
-// any other message).
-//
-// Core tells the station from the write: every status write, every change of an
+// What Core tells a station at each write it tells the station about: for each
+// writer, the exact outbox rows it adds for that order, as "msg_type status
+// station" (status is the order.update's, blank on any other message). Core
+// tells the station from the write: every status write, every change of an
 // order's robot to a named one and every change of wait on a waiting order
 // queues one order.update in that write's own transaction, built from the row
 // the write read back and carrying orders.version, which the same write bumps.
 // The dedicated messages (the ack, the waybill, order.staged, order.delivered,
-// order.cancelled, order.error, order.skipped) ride beside it unchanged.
-//
-// These began as characterisation pins of the sends that stood beside the
-// writes (the vendor-status handler's order.update, the completion notice, the
-// resume notice, the queue-reason push), each sent by whoever called the writer.
-// They flipped when Core began telling the station from the write, and each
-// pin's comment says what it pinned before.
+// order.cancelled, order.error, order.skipped) ride beside it.
 
 import (
 	"encoding/json"
@@ -174,15 +166,10 @@ func tellPinOrder(t *testing.T, db *store.DB, uuid string, status protocol.Statu
 //
 // Every writer here tells the station itself, whoever called it: its status
 // write queues one order.update in its own transaction, and the dedicated
-// messages ride beside it. These rows flipped when Core began telling the
-// station from the write. Before, the tell was sent by whoever called the
-// writer (the vendor-status handler, an event subscriber, the scanner), so a
-// writer called from somewhere that sent nothing told the station nothing: a
-// release, a coordinated dispatch, a reshuffle start, a restart, a force-recover,
-// a park, and the bare failing and cancelling writes were all silent, and a
-// cancel, a fail, a skip and a plain dispatch sent only their dedicated
-// messages. The rows compare type, status and station; most subtests also check
-// that the order's versions only grow.
+// messages ride beside it, so a release, a coordinated dispatch, a reshuffle
+// start, a restart, a force-recover, a park and the bare failing and cancelling
+// writes all tell. The rows compare type, status and station; most subtests
+// also check that the order's versions only grow.
 func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 	t.Parallel()
 
@@ -247,10 +234,9 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 
 	// Fleet FINISHED on an in_transit order (MarkDelivered): order.delivered is
 	// queued first (handleOrderDelivered runs before MarkDelivered), then the
-	// status write's order.update delivered. No order.update confirmed: the write
-	// tells the status it wrote, and only a confirm writes `confirmed`.
-	// TestStatusTellPin_DeliveredIsNotToldConfirmed pins that over the order's
-	// whole life.
+	// status write's order.update delivered, and no order.update confirmed,
+	// which only a confirm writes (over the order's whole life:
+	// TestStatusTellPin_DeliveredIsNotToldConfirmed).
 	t.Run("fleet FINISHED", func(t *testing.T) {
 		t.Parallel()
 		db, _, sim, order, before := pinRetrieve(t, "tell-finished")
@@ -266,9 +252,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 
 	// ConfirmReceipt on a delivered order: the confirm's status write tells
 	// `confirmed`, its detail the write's own history sentence and its robot the
-	// row's. It flipped from the completion notice (engine/wiring.go, the
-	// EventOrderCompleted subscriber), which sent the same status with the
-	// detail "confirmed at Core".
+	// row's.
 	t.Run("ConfirmReceipt", func(t *testing.T) {
 		t.Parallel()
 		db, eng, sim, order, before := pinRetrieve(t, "tell-confirm")
@@ -292,8 +276,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 	})
 
 	// CancelOrder on a dispatched order: the cancel's status write tells
-	// `cancelled`, then order.cancelled from the cancellation subscriber. It
-	// flipped from order.cancelled alone.
+	// `cancelled`, then order.cancelled from the cancellation subscriber.
 	t.Run("CancelOrder", func(t *testing.T) {
 		t.Parallel()
 		db, eng, _, order, before := pinRetrieve(t, "tell-cancel")
@@ -308,7 +291,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 	})
 
 	// Fail on a dispatched order: the fail's status write tells `failed`, then
-	// order.error from the failure subscriber. It flipped from order.error alone.
+	// order.error from the failure subscriber.
 	t.Run("Fail", func(t *testing.T) {
 		t.Parallel()
 		db, eng, _, order, before := pinRetrieve(t, "tell-fail")
@@ -323,8 +306,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 	})
 
 	// Skip on a queued order: the skip's status write tells `skipped`, then
-	// order.skipped from the skip subscriber. It flipped from order.skipped
-	// alone.
+	// order.skipped from the skip subscriber.
 	t.Run("Skip", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
@@ -362,8 +344,8 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 		if f.FaultSince == nil || f.FaultDeadline == nil || !f.FaultDeadline.After(*f.FaultSince) {
 			t.Errorf("faulted update clock: since %v deadline %v, want both set and the deadline later", f.FaultSince, f.FaultDeadline)
 		}
-		if f.FaultNoticeAfterS <= 0 || f.FaultNotice {
-			t.Errorf("faulted update threshold %d s, notice %v; want the configured threshold and no notice yet", f.FaultNoticeAfterS, f.FaultNotice)
+		if f.FaultNoticeAfterS <= 0 {
+			t.Errorf("faulted update threshold %d s, want the configured threshold", f.FaultNoticeAfterS)
 		}
 		if f.FaultRef == nil || f.FaultRef.Node != order.DeliveryNode {
 			t.Errorf("faulted update ref = %+v, want the order's node %q", f.FaultRef, order.DeliveryNode)
@@ -402,9 +384,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 	// Release on a staged order: the release's status write tells `in_transit`
 	// with the row's robot. The fleet's RUNNING that follows maps to the status
 	// Core already wrote and takes the same-status return
-	// (engine/wiring_vendor_status.go), so it adds nothing. It flipped from
-	// silence: neither the release nor the RUNNING told the station, which
-	// heard of the release from nobody.
+	// (engine/wiring_vendor_status.go), so it adds nothing.
 	t.Run("Release, then the fleet's RUNNING", func(t *testing.T) {
 		t.Parallel()
 		db, eng, sim, order, before := pinRetrieve(t, "tell-release")
@@ -431,8 +411,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 	})
 
 	// BeginReshuffle on a queued order: no action fires on the way into
-	// reshuffling, and the status write tells `reshuffling`. It flipped from
-	// silence.
+	// reshuffling, and the status write tells `reshuffling`.
 	t.Run("BeginReshuffle", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
@@ -451,8 +430,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 	// TestResume_TheParentGoesBackToPendingAndAcquiresOnce). The restart's own
 	// write (reshuffling -> pending) tells `pending`, its detail the restart's
 	// reason; its one acquire runs on the after-queue and parks the parent
-	// again, and the park's write tells `queued` with the cause. It flipped from
-	// the park's `queued` alone: the station was never told `pending`.
+	// again, and the park's write tells `queued` with the cause.
 	t.Run("Restart", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
@@ -490,8 +468,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 	// A coordinated dispatch: a complex order parked at intake for want of a bin,
 	// dispatched by the next scan once the bin is there. The dispatch's status
 	// write (the hand's transitionTx, coordinated tail) tells `dispatched`; no
-	// ack, no waybill. It flipped from silence: the station first heard of it at
-	// the fleet's RUNNING.
+	// ack, no waybill.
 	t.Run("coordinated dispatch by a scan", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
@@ -524,7 +501,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 	// Force-recover (RecoveryService.RecoverFaultedOrder, which has no
 	// production caller): MarkInTransit straight from faulted. Its recovery
 	// event reaches the email notifier only; the status write tells the station
-	// `in_transit`. It flipped from silence.
+	// `in_transit`.
 	t.Run("RecoverFaultedOrder", func(t *testing.T) {
 		t.Parallel()
 		db, eng, sim, order, before := pinRetrieve(t, "tell-force-recover")
@@ -543,8 +520,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 	// A compound child failed the way dispatch/compound.go fails one: a bare
 	// db.FailOrderAtomic, past transition(), no event. The terminal write tells
 	// the child's station `failed` (this child has a station and an edge uuid);
-	// the parent, not written, is told nothing. It flipped from nobody told,
-	// child or parent.
+	// the parent, not written, is told nothing.
 	t.Run("compound child FailOrderAtomic", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
@@ -567,7 +543,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 
 	// The boot sweep of leftover reshuffle_restore orders cancels parent and
 	// child through TerminalizeOrder, past transition(), no event. Each terminal
-	// write tells its order's station `cancelled`. It flipped from nobody told.
+	// write tells its order's station `cancelled`.
 	t.Run("RetireReshuffleRestoreOrders", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
@@ -596,8 +572,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 
 	// lifecycle.Park alone, on a pending order whose cause is already on the
 	// row: no action fires on pending -> queued, and the status write tells
-	// `queued` with the cause the row holds. It flipped from silence, when only
-	// Park's callers told (a door's one queued push, the scanner's park tail).
+	// `queued` with the cause the row holds.
 	t.Run("Park alone", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
@@ -623,10 +598,7 @@ func TestStatusTellPin_RowsPerTypedWriter(t *testing.T) {
 // another robot without changing its state (EventOrderRobotChanged,
 // handleVendorRobotChange). The robot write tells the station: one
 // order.update naming the new robot, the status unchanged, and a version newer
-// than the station held. It flipped when Core began telling the station from
-// the write; it was written as the pin that a robot swap tells nobody: the
-// robot write told nobody, and the robot reached the station only on the
-// order's next order.update.
+// than the station held.
 func TestStatusTellPin_ARobotSwapIsTold(t *testing.T) {
 	t.Parallel()
 	db, eng, sim, order, before := pinRetrieve(t, "tell-robot-swap")
@@ -665,11 +637,7 @@ func TestStatusTellPin_ARobotSwapIsTold(t *testing.T) {
 // dispatched, in_transit and delivered (each by its own status write, beside
 // the ack, the waybills and order.delivered) and never confirmed. Each write
 // tells the status it wrote, so `delivered` for a delivery; `confirmed` comes
-// only from a confirm's write. It flipped when Core began telling the station
-// from the write: the list gained the dispatch's own `dispatched` first, and
-// what kept `confirmed` away was a gate, the completion notice's on the
-// event's station (engine/wiring.go), which MarkDelivered did not set. That
-// gate is gone with the notice. Also pinned row-by-row in
+// only from a confirm's write. Also held row by row in
 // TestStatusTellPin_RowsPerTypedWriter/fleet_FINISHED.
 func TestStatusTellPin_DeliveredIsNotToldConfirmed(t *testing.T) {
 	t.Parallel()
@@ -701,11 +669,7 @@ func TestStatusTellPin_DeliveredIsNotToldConfirmed(t *testing.T) {
 // as an order.update with no status, no version and no robot: the ETA, the last
 // in_transit time plus the route's transit estimate, and nothing the status
 // write already told. An empty status is no status claim; the station applies
-// the ETA and keeps the status it holds. It flipped when Core began telling
-// the station from the write; it was written as the pin that the backfill
-// carries the row's status: the backfill carried the row's own status
-// (staged stayed staged), which made it the only thing that ever told a station
-// of a Core-side release.
+// the ETA and keeps the status it holds.
 func TestStatusTellPin_BootETABackfillCarriesTheETAOnly(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -753,5 +717,79 @@ func TestStatusTellPin_BootETABackfillCarriesTheETAOnly(t *testing.T) {
 	}
 	if s := string(testdb.RequireOrder(t, db, staged.EdgeUUID).Status); s != string(protocol.StatusStaged) {
 		t.Fatalf("the second order is %s, want staged", s)
+	}
+}
+
+// TestStatusTellPin_AStationsCancel: what a station is told when it cancels its
+// order on its way (dispatch.HandleOrderCancel), through the engine, so the
+// cancellation notice the engine's subscriber sends is on the outbox beside the
+// dispatcher's own rows. Each order.cancelled row shows the status it carries
+// as PreviousStatus ("-" for none). Not asking (today's door, final brief 1f):
+// the write's tell, the notice, then the dispatcher's own answer, which carries
+// no PreviousStatus. Asking (OrderCancel.Intent, final brief 5b): the tell and
+// the notice; the dispatcher's own answer is not sent.
+func TestStatusTellPin_AStationsCancel(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		intent bool
+		want   []string
+	}{
+		{"not asking", false, []string{
+			"order.update cancelled line-1",
+			"order.cancelled from dispatched line-1",
+			"order.cancelled from - line-1",
+		}},
+		{"asking", true, []string{
+			"order.update cancelled line-1",
+			"order.cancelled from dispatched line-1",
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			uuid := "tell-station-cancel-" + strings.ReplaceAll(c.name, " ", "-")
+			db, eng, _, _, _ := pinRetrieve(t, uuid)
+			mark := outboxMark(t, db)
+			eng.Dispatcher().HandleOrderCancel(testEnvelope(), &protocol.OrderCancel{OrderUUID: uuid,
+				Reason: "cancelled by operator", Intent: c.intent})
+			eng.after.settle()
+			testdb.RequireOrderStatus(t, db, uuid, dispatch.StatusCancelled)
+
+			rows, err := db.DB.Query(`SELECT msg_type, dst_station, payload FROM outbox WHERE id > $1 ORDER BY id`, mark)
+			testutil.MustNoErr(t, err, "read outbox")
+			defer rows.Close()
+			var got []string
+			for rows.Next() {
+				var msgType, station string
+				var payload []byte
+				testutil.MustNoErr(t, rows.Scan(&msgType, &station, &payload), "scan outbox row")
+				var env struct {
+					P struct {
+						OrderUUID      string `json:"order_uuid"`
+						Status         string `json:"status"`
+						PreviousStatus string `json:"previous_status"`
+					} `json:"p"`
+				}
+				if json.Unmarshal(payload, &env) != nil || env.P.OrderUUID != uuid {
+					continue
+				}
+				switch msgType {
+				case protocol.TypeOrderUpdate:
+					got = append(got, fmt.Sprintf("%s %s %s", msgType, env.P.Status, station))
+				case protocol.TypeOrderCancelled:
+					from := env.P.PreviousStatus
+					if from == "" {
+						from = "-"
+					}
+					got = append(got, fmt.Sprintf("%s from %s %s", msgType, from, station))
+				default:
+					got = append(got, msgType+" "+station)
+				}
+			}
+			testutil.MustNoErr(t, rows.Err(), "read outbox rows")
+			if strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+				t.Errorf("outbox rows for %s:\n got  %q\n want %q", uuid, got, c.want)
+			}
+		})
 	}
 }

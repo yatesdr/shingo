@@ -25,8 +25,7 @@ import (
 )
 
 // Characterization tests for handlers_config.go — handleConfig (renders the
-// config page) and apiConfigSave (PUT /api/config: the page's one save door,
-// which replaced the per-section form door POST /config/save in U2, R4).
+// config page) and apiConfigSave (PUT /api/config: the page's one save door).
 //
 // The save handler writes config.yaml to disk via draft.Save(ConfigPath()),
 // so we set ConfigPath to a temp file and assert the in-memory config.
@@ -41,7 +40,7 @@ func testHandlersWithConfigPath(t *testing.T) (*Handlers, *store.DB, string) {
 
 // testHandlersWithConfigAndDB is testHandlersWithConfigPath plus the
 // coordinates of the test container's database, for the database save, which
-// pings a real pool against what it is given (C3, R27).
+// pings a real pool against what it is given.
 func testHandlersWithConfigAndDB(t *testing.T) (*Handlers, *store.DB, string, *config.DatabaseConfig) {
 	t.Helper()
 
@@ -107,13 +106,13 @@ func TestHandleConfig_RendersHTML(t *testing.T) {
 	}
 }
 
-// --- apiConfigSave (re-pointed from the form door, U2) ----------------------
+// --- apiConfigSave ----------------------------------------------------------
 
-// L3 + R27: the database save pings the draft (C3), so it posts the test
-// container's own coordinates; the posted fields are applied to the config
-// and the file, and nothing swaps the live pool: the *sql.DB is the same object
-// afterwards and still answers, and every changed database field waits on a
-// restart.
+// TestPinConfig_R27_DatabaseSaveKeepsLivePool: the database save pings the
+// draft, so it posts the test container's own coordinates; the posted fields
+// are applied to the config and the file, and nothing swaps the live pool: the
+// *sql.DB is the same object afterwards and still answers, and every changed
+// database field waits on a restart.
 func TestPinConfig_R27_DatabaseSaveKeepsLivePool(t *testing.T) {
 	t.Parallel()
 	h, db, cfgPath, dbCfg := testHandlersWithConfigAndDB(t)
@@ -152,7 +151,7 @@ func TestPinConfig_R27_DatabaseSaveKeepsLivePool(t *testing.T) {
 	if got := pinYAML(t, cfgPath, "database.postgres.max_open_conns"); got != "42" {
 		t.Errorf("yaml max_open_conns: got %q", got)
 	}
-	// R27: the live pool is the one Core booted with, still open.
+	// The live pool is the one Core booted with, still open.
 	if db.DB != livePool {
 		t.Errorf("the live *sql.DB was replaced by a database save")
 	}
@@ -173,9 +172,9 @@ func TestPinConfig_R27_DatabaseSaveKeepsLivePool(t *testing.T) {
 	}
 }
 
-// C3 (L3's added case): an unreachable host is refused before anything is
-// written: 400, the file and the live config untouched, Core still on its
-// database.
+// TestHandleConfigSave_DatabaseDeadHostRefused: an unreachable host is refused
+// before anything is written: 400, the file and the live config untouched,
+// Core still on its database.
 func TestHandleConfigSave_DatabaseDeadHostRefused(t *testing.T) {
 	t.Parallel()
 	h, _, cfgPath := testHandlersWithConfigPath(t)
@@ -207,7 +206,8 @@ func TestHandleConfigSave_DatabaseDeadHostRefused(t *testing.T) {
 	}
 }
 
-// C3's Test connection opens and pings the draft, nothing more.
+// TestHandleConfigTestDatabase_RealContainer: the Test connection button opens
+// and pings the draft, nothing more.
 func TestHandleConfigTestDatabase_RealContainer(t *testing.T) {
 	t.Parallel()
 	h, _, cfgPath, dbCfg := testHandlersWithConfigAndDB(t)
@@ -372,9 +372,7 @@ func TestHandleConfigPassword_HappyPathRotatesTheHash(t *testing.T) {
 	cookie := loggedInSession(t, h)
 
 	before, err := h.engine.AdminService().GetUser("admin")
-	if err != nil {
-		t.Fatalf("GetUser before: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetUser before")
 
 	rec := postPassword(t, h, cookie,
 		`{"old_password":"admin","new_password":"a-new-password"}`)
@@ -383,9 +381,7 @@ func TestHandleConfigPassword_HappyPathRotatesTheHash(t *testing.T) {
 	}
 
 	after, err := h.engine.AdminService().GetUser("admin")
-	if err != nil {
-		t.Fatalf("GetUser after: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetUser after")
 	if after.PasswordHash == before.PasswordHash {
 		t.Error("password hash unchanged after a successful rotation")
 	}
@@ -404,9 +400,7 @@ func TestHandleConfigPassword_WrongCurrentPasswordIsRejected(t *testing.T) {
 	cookie := loggedInSession(t, h)
 
 	before, err := h.engine.AdminService().GetUser("admin")
-	if err != nil {
-		t.Fatalf("GetUser before: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetUser before")
 
 	rec := postPassword(t, h, cookie,
 		`{"old_password":"not-the-password","new_password":"whatever"}`)
@@ -415,9 +409,7 @@ func TestHandleConfigPassword_WrongCurrentPasswordIsRejected(t *testing.T) {
 	}
 
 	after, err := h.engine.AdminService().GetUser("admin")
-	if err != nil {
-		t.Fatalf("GetUser after: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetUser after")
 	if after.PasswordHash != before.PasswordHash {
 		t.Error("password hash changed despite a rejected current password")
 	}

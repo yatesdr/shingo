@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/schemadump"
 	"shingocore/store"
 )
@@ -112,17 +113,13 @@ func TestV185_EveryRowLandsPerTheMoveRules(t *testing.T) {
 	inst := start(ctx, t)
 
 	name := v184Database(ctx, t, inst, root)
-	if err := inst.ApplyRaw(ctx, name, v185Seed); err != nil {
-		t.Fatalf("seed the v184 rows: %v", err)
-	}
+	testutil.MustNoErr(t, inst.ApplyRaw(ctx, name, v185Seed), "seed the v184 rows")
 	seeded := openTest(t, inst, name)
 	original := v184Rows(t, seeded)
 	seeded.Close()
 	t0 := time.Now()
 	bootLog := captureLog(t)
-	if err := inst.Reboot(ctx, name); err != nil {
-		t.Fatalf("this build's boot (v185): %v", err)
-	}
+	testutil.MustNoErr(t, inst.Reboot(ctx, name), "this build's boot (v185)")
 	t.Logf("v185 up on the seeded database: %v", time.Since(t0).Round(time.Millisecond))
 	// The fold changes no row whose uid is set, but row 3's station_id is not
 	// its uid, and the readers v185 moves address it by the uid from now on:
@@ -143,9 +140,7 @@ func TestV185_EveryRowLandsPerTheMoveRules(t *testing.T) {
 	if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version = 185`); err != nil {
 		t.Fatal(err)
 	}
-	if err := inst.Reboot(ctx, name); err != nil {
-		t.Fatalf("v185 re-run on its own result: %v", err)
-	}
+	testutil.MustNoErr(t, inst.Reboot(ctx, name), "v185 re-run on its own result")
 	assertV185Rows(t, db)
 
 	for _, bad := range []struct{ sql, constraint string }{
@@ -186,21 +181,15 @@ func TestV185_EveryRowLandsPerTheMoveRules(t *testing.T) {
 		}
 	}
 	shape, err := inst.Dump(ctx, name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	ref := v184Database(ctx, t, inst, root)
 	refShape, err := inst.Dump(ctx, ref)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if a, b := schemadump.Canonical(schemadump.ExcludePartitions(shape)), schemadump.Canonical(schemadump.ExcludePartitions(refShape)); a != b {
 		t.Errorf("the database down 185 left is not the v184 shape:\n%s", shapeDiff(b, a))
 	}
 	rel, err := schemadump.BuildRelease(ctx, root, store.RetiredChainRelease, releaseWork)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for boot := 1; boot <= 2; boot++ {
 		out, err := inst.BootRelease(ctx, rel, name)
 		if err != nil {
@@ -258,9 +247,7 @@ func v184Rows(t *testing.T, db *sql.DB) map[string]string {
 		var got []string
 		for rows.Next() {
 			var s string
-			if err := rows.Scan(&s); err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, rows.Scan(&s), "")
 			got = append(got, s)
 		}
 		rows.Close()
@@ -280,9 +267,7 @@ func assertV185Rows(t *testing.T, db *sql.DB) {
 		var got []string
 		for rows.Next() {
 			var s string
-			if err := rows.Scan(&s); err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, rows.Scan(&s), "")
 			got = append(got, s)
 		}
 		rows.Close()
@@ -298,9 +283,7 @@ func assertV185Rows(t *testing.T, db *sql.DB) {
 func v184Database(ctx context.Context, t *testing.T, inst *schemadump.Instance, root string) string {
 	t.Helper()
 	name, err := inst.CreateDatabase("v184")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	bootRelease(ctx, t, inst, root, store.RetiredChainRelease, name, "the v184 database v185 starts from")
 	return name
 }
@@ -308,9 +291,7 @@ func v184Database(ctx context.Context, t *testing.T, inst *schemadump.Instance, 
 func openTest(t *testing.T, inst *schemadump.Instance, name string) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("pgx", inst.DSNForTest(name))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	t.Cleanup(func() { db.Close() })
 	return db
 }

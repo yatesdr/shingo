@@ -1,21 +1,11 @@
 //go:build docker
 
-// End-to-end dispatch tests.
-//
-// This file was previously integration_test.go. Renamed because
-// "integration" suggested these tests only verified multi-component
-// wiring, when in fact most of them drive the dispatcher through a
-// complete order lifecycle against a live Postgres (via testdb) and
-// validate behavior that is the single system's responsibility:
-// retrieve/move/store/cancel/redirect lifecycles, synthetic-node
-// resolution (NGRP + dot notation), buried-bin reshuffle planning,
-// fleet-failure recovery, priority handling, bin tracking, ingest,
-// same-node guards. These exercise the dispatch state machine end-
-// to-end — not two subsystems interacting — hence the rename.
-//
-// All tests in this file require a live Postgres. They are gated by
-// the //go:build docker tag on the test files in this package; run
-// with: go test -tags=docker ./shingo-core/dispatch/...
+// End-to-end dispatch tests: each drives the dispatcher through a complete
+// order lifecycle against a live Postgres (testdb): retrieve, move, store,
+// cancel and redirect lifecycles, synthetic-node resolution (NGRP and dot
+// notation), buried-bin reshuffle planning, fleet-failure recovery, priority,
+// bin tracking, ingest and same-node guards. Every test here needs the docker
+// tag: go test -tags=docker ./shingo-core/dispatch/...
 package dispatch
 
 import (
@@ -26,10 +16,12 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
+	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/payloads"
+	"shingocore/store/reservations"
 )
 
 func TestDispatcher_RetrieveOrder_FullLifecycle(t *testing.T) {
@@ -76,15 +68,14 @@ func TestDispatcher_RetrieveOrder_FullLifecycle(t *testing.T) {
 
 	// After dispatch the bin is claimed by the order (via ClaimForDispatch).
 	dispatchedBin, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin after dispatch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin after dispatch")
 	if dispatchedBin.ClaimedBy == nil || *dispatchedBin.ClaimedBy != order.ID {
 		t.Errorf("after dispatch, bin claimed_by = %v, want %d", dispatchedBin.ClaimedBy, order.ID)
 	}
 
-	// Phase 2: Simulate fleet delivery, then confirm receipt
-	db.UpdateOrderStatus(order.ID, string(StatusDelivered), "fleet delivered")
+	// Phase 2: the fleet delivers (the lifecycle's MarkDelivered, as the
+	// vendor-status arm calls it), then the receipt is confirmed
+	testutil.MustNoErr(t, d.lifecycle.MarkDelivered(order, "fleet", protocol.OrderUpdate{}), "fleet delivered")
 
 	d.HandleOrderReceipt(env, &protocol.OrderReceipt{
 		OrderUUID:   "retrieve-uuid-1",
@@ -94,9 +85,7 @@ func TestDispatcher_RetrieveOrder_FullLifecycle(t *testing.T) {
 
 	// Verify order is confirmed
 	order2, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if order2.Status != StatusConfirmed {
 		t.Errorf("status = %q, want %q", order2.Status, StatusConfirmed)
 	}
@@ -104,13 +93,10 @@ func TestDispatcher_RetrieveOrder_FullLifecycle(t *testing.T) {
 		t.Error("completed at should be set")
 	}
 
-	// After the order completes, the claim is RELEASED (TerminalizeOrder on the
-	// confirmed transition / the delivery-release rule). A claim persisting here was the
-	// leak the terminal chokepoint closed — so assert it's gone, not held.
+	// After the order completes, the claim is released (TerminalizeOrder on the
+	// confirmed transition), so assert it is gone, not held.
 	completedBin, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 	if completedBin.ClaimedBy != nil {
 		t.Errorf("bin claimed_by = %v after completion, want nil (claim released on completion)", completedBin.ClaimedBy)
 	}
@@ -146,8 +132,9 @@ func TestDispatcher_MoveOrder_FullLifecycle(t *testing.T) {
 
 	order := testdb.AssertOrderStatus(t, db, "move-uuid-1", StatusDispatched)
 
-	// Phase 2: Simulate fleet delivery, then confirm receipt
-	db.UpdateOrderStatus(order.ID, string(StatusDelivered), "fleet delivered")
+	// Phase 2: the fleet delivers (the lifecycle's MarkDelivered, as the
+	// vendor-status arm calls it), then the receipt is confirmed
+	testutil.MustNoErr(t, d.lifecycle.MarkDelivered(order, "fleet", protocol.OrderUpdate{}), "fleet delivered")
 
 	d.HandleOrderReceipt(env, &protocol.OrderReceipt{
 		OrderUUID:   "move-uuid-1",
@@ -161,29 +148,22 @@ func TestDispatcher_MoveOrder_FullLifecycle(t *testing.T) {
 	}
 }
 
-// TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP pins the loader/unloader
-// outbound fix. When a manual_swap loader finishes its cycle, the L2
-// "filled bin → outbound supermarket" move targets a node group. If every
-// slot in that group is full, intake (CreateInboundOrder) used to eagerly
-// resolve the group and hard-fail with "cannot resolve synthetic node ...:
-// no available slot in node group X" — surfacing as a red error toast on the
-// Market Bin Loader HMI (plant SNF2 / SMN_001 / AMR Supermarket #1427). The
-// order was never created at Core, so nothing retried when a slot freed.
+// TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP: a loader's filled-bin move to
+// an outbound node group whose every slot is full is created against the group
+// and parked `queued` by CheckDropoffCapacity, and the scanner replays it when a
+// slot opens (PlanMove resolves a concrete child at dispatch). The operator's
+// action does not fail. The complex twin is
+// TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP.
 //
-// With the fix, a capacity-shaped resolution failure no longer fails the
-// operator's action: the order is created against the group and parked in
-// `queued` by CheckDropoffCapacity; the scanner replays it when a slot opens
-// (planMove resolves a concrete child at dispatch time). Mirrors the
-// complex-order contract pinned by TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP.
+// Scar: intake once resolved the group eagerly and hard-failed, a red toast on
+// the Market Bin Loader HMI, with no order at Core to retry.
 func TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	_, lineNode, bp := testdb.SetupTestData(t, db)
 
 	syntheticType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	// NGRP supermarket with both child slots occupied (saturated).
 	supermarket := &nodes.Node{Name: "AMR-SUPERMARKET-SAT", IsSynthetic: true, NodeTypeID: &syntheticType.ID, Enabled: true}
@@ -204,10 +184,9 @@ func TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 
 	backend := testdb.NewTrackingBackend()
 	d, emitter := newTestDispatcher(t, db, backend)
-	// The freed-slot re-submit below relies on planMove resolving the synthetic
-	// dest NGRP to a concrete child. That gate is `s.resolver != nil`, but
-	// newTestDispatcher wires resolver=nil — leaving the delivery node stuck at
-	// the group name. Wire a real resolver, mirroring TestDispatcher_MoveOrder_NGRPSource.
+	// The freed-slot re-submit relies on PlanMove resolving the group to a
+	// concrete child, which needs a resolver; newTestDispatcher wires none, so
+	// wire a real one, as TestDispatcher_MoveOrder_NGRPSource does.
 	resolver := &DefaultResolver{DB: db, DebugLog: d.dbg}
 	d = NewDispatcher(db, backend, emitter, "core", "shingo.dispatch", resolver)
 	env := testEnvelope()
@@ -252,9 +231,7 @@ func TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	})
 	dispatchSimpleViaScanner(t, d, db, "l2-sat-2")
 	order2, err := db.GetOrderByUUID("l2-sat-2")
-	if err != nil {
-		t.Fatalf("get order2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order2")
 	if protocol.IsAcquiring(order2.Status) {
 		t.Errorf("order2 status = %q, want it to dispatch once a slot is free", order2.Status)
 	}
@@ -263,29 +240,21 @@ func TestDispatcher_MoveOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	}
 }
 
-// TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP pins the
-// Round-3 follow-up to Item C. Two-robot swap pairs construct each
-// leg as a complex order with multi-step pickup/dropoff. Pre-fix,
-// when the dropoff NGRP was saturated at intake the resolver
-// returned "no available slot in node group X" and
-// HandleComplexOrderRequest sent a resolution_failed error to Edge
-// — the order was never created at Core, no retry path. Stephen's
-// reproducer: two-robot swap supply dispatched, supermarket full,
-// evac leg failed at intake instead of queueing.
+// TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP: a two-robot swap leg whose
+// dropoff node group is saturated at intake is created `queued` with the
+// resolver's message as its cause, and dispatches once a slot opens, since
+// DispatchPreparedComplex re-resolves on each scanner tick.
 //
-// With this fix, the order is created with status=queued and
-// queue_reason=the resolver message. DispatchPreparedComplex
-// re-resolves on each scanner tick; when a slot opens up the order
-// dispatches cleanly.
+// Scar: intake once sent a resolution_failed error to the Edge with no order
+// at Core and no retry: a supply dispatched, the supermarket was full, and the
+// evac leg failed at intake instead of queueing.
 func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	_, lineNode, bp := testdb.SetupTestData(t, db)
 
 	syntheticType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	// Construct an NGRP supermarket with both child slots occupied.
 	supermarket := &nodes.Node{Name: "SUPERMARKET-SAT", IsSynthetic: true, NodeTypeID: &syntheticType.ID, Enabled: true}
@@ -322,8 +291,7 @@ func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 		},
 	})
 
-	// Round-3 follow-up: the order must exist at Core in queued state,
-	// not have been rejected via sendError.
+	// The order exists at Core, queued, not rejected via sendError.
 	if len(emitter.failed) > 0 {
 		t.Fatalf("complex order should not have hit failed path; got: %+v", emitter.failed)
 	}
@@ -331,8 +299,8 @@ func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get order: %v — capacity-shaped resolution failure should create the order waiting, not reject it", err)
 	}
-	// Parked at the door: the intake already knows it waits, so it is `queued`
-	// with its cause (C1).
+	// Parked at the door: the intake knows it waits, so it is `queued` with its
+	// cause.
 	if order.Status != StatusQueued {
 		t.Errorf("status = %q, want %q (capacity-blocked complex order must wait, not fail)", order.Status, StatusQueued)
 	}
@@ -349,10 +317,9 @@ func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	if !strings.Contains(order.QueueReason, "Waiting for a slot at") {
 		t.Errorf("queue_reason = %q, want the generated slot-wait sentence", order.QueueReason)
 	}
-	// Field-notes Note 8 regression: complex orders historically persisted
-	// payload_code="" because complex_dispatch.go didn't assign PayloadCode
-	// in the order struct literal. Downstream this disabled the payload-
-	// mismatch guard in binresolver and let wrong-family bins be claimed.
+	// Complex orders persist their payload_code: an empty one disables the
+	// payload-mismatch guard in binresolver and lets wrong-family bins be
+	// claimed.
 	if order.PayloadCode != bp.Code {
 		t.Errorf("payload_code = %q, want %q (Note 8 regression: complex order PayloadCode must persist)", order.PayloadCode, bp.Code)
 	}
@@ -362,16 +329,12 @@ func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	// would do on EventBinUpdated after the slot opened).
 	testutil.MustNoErr(t, db.DeleteBin(occB.ID), "delete occB to free slotB")
 
-	if err := d.DispatchPreparedComplex(order); err != nil {
-		t.Fatalf("DispatchPreparedComplex after slot opened: %v", err)
-	}
+	testutil.MustNoErr(t, d.DispatchPreparedComplex(order), "DispatchPreparedComplex after slot opened")
 
 	// Re-read; status should be Dispatched now, queue_reason cleared
 	// by the dispatch path.
 	order, err = db.GetOrderByUUID("evac-sat-1")
-	if err != nil {
-		t.Fatalf("re-read order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read order")
 	if order.Status != StatusDispatched {
 		t.Errorf("after replay status = %q, want %q", order.Status, StatusDispatched)
 	}
@@ -485,9 +448,7 @@ func TestDispatcher_SyntheticNodeResolution(t *testing.T) {
 
 	// Look up the seeded synthetic node type (NGRP)
 	syntheticType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get synthetic node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get synthetic node type")
 
 	// Create a synthetic parent node (delivery zone)
 	parentNode := &nodes.Node{
@@ -563,9 +524,7 @@ func TestDispatcher_MultiOrderToSyntheticNGRP(t *testing.T) {
 	_, _, _ = testdb.SetupTestData(t, db)
 
 	syntheticType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	// Create NGRP zone with 3 physical children
 	zone := &nodes.Node{Name: "PRESS-A1", IsSynthetic: true, NodeTypeID: &syntheticType.ID, Enabled: true}
@@ -898,8 +857,8 @@ func TestRetrieveEmpty_BuriedTriggersReshuffle(t *testing.T) {
 
 	o := testdb.RequireOrder(t, db, "tc41-empty-1")
 
-	// Before the fix: order would go to "dispatched" targeting an unreachable slot.
-	// After the fix: order should go to "reshuffling" (compound reshuffle planned).
+	// The order goes to "reshuffling" (a compound reshuffle planned), not to
+	// "dispatched" at an unreachable slot.
 	if o.Status == StatusDispatched {
 		t.Errorf("order dispatched directly — buried empty was NOT detected (pre-fix behavior)")
 	}
@@ -920,18 +879,12 @@ func TestRetrieveEmpty_BuriedTriggersReshuffle(t *testing.T) {
 	}
 }
 
-// TestComplex_BuriedSourceTriggersReshuffle exercises the full
-// complex-order buried-bin reshuffle path: an intake with an NGRP
-// pickup that resolves to a buried bin should create the parent at
-// Reshuffling, schedule a compound, and arrange for the parent to
-// resume to Queued once the compound completes.
-//
-// Mirrors TestRetrieveEmpty_BuriedTriggersReshuffle but routes
-// through HandleComplexOrderRequest instead of HandleOrderRequest.
-// The test stops short of running the compound to completion (which
-// would require simulating the full fleet pipeline) — it asserts the
-// invariants up to and including the compound being scheduled with
-// the right shape.
+// TestComplex_BuriedSourceTriggersReshuffle exercises the complex-order
+// buried-bin path: an intake with an NGRP pickup that resolves to a buried bin
+// creates the parent at Reshuffling, schedules a compound, and arranges for
+// the parent to resume once the compound completes. It mirrors
+// TestRetrieveEmpty_BuriedTriggersReshuffle through HandleComplexOrderRequest
+// and asserts up to the compound being scheduled with the right shape.
 func TestComplex_BuriedSourceTriggersReshuffle(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1016,40 +969,26 @@ func TestComplex_BuriedSourceTriggersReshuffle(t *testing.T) {
 	if o.Status == StatusFailed {
 		t.Fatalf("complex order terminal-failed at intake — pre-fix behavior (expected to be waiting)")
 	}
-	// THE DEMAND BECOMES THE DIG (§R.91), and this assertion has been written both
-	// ways round. Its previous text: "THE DEMAND DOES NOT MOVE, and that inversion
-	// is the A batch. This used to assert `reshuffling`, because the demand WAS
-	// the dig ... Under the two-shape ruling a dig is a service to the lane, so
-	// the demand never leaves the acquiring set — it stays `queued`, carrying the
-	// cause, and is re-driven by the ordinary scanner when the lane opens."
-	//
-	// The excursion is restored: demand that creates a dig becomes its parent. It
-	// comes back through ResumeCompound — the path that was never deleted —
-	// because it carries StepsJSON and still owes its own pickup.
+	// The demand that creates a dig becomes its parent, and comes back through
+	// ResumeCompound, because it carries StepsJSON and still owes its own pickup.
 	if o.Status != StatusReshuffling {
 		t.Errorf("parent status = %q, want %q — the demand owns the excavation it caused",
 			o.Status, StatusReshuffling)
 	}
-	// Field-notes Note 8 regression: the buried-intake path used to construct
-	// its own complex order struct literal, and had to persist PayloadCode the
-	// same as the main path. It no longer builds its own — complex intake makes
-	// the row for both — so this now guards that the buried arm still REACHES
-	// the shared create rather than that a second literal was kept in step.
+	// The buried arm reaches complex intake's shared create, which persists
+	// PayloadCode for both paths.
 	if o.PayloadCode != bp.Code {
 		t.Errorf("payload_code = %q, want %q (buried parent must carry the request's payload)", o.PayloadCode, bp.Code)
 	}
-	// Same guard, on the demand grain. A complex order that happens to arrive on
-	// a buried bin must not lose its origin — that bucket would fill in
-	// proportion to how full the lanes are, i.e. worst exactly when the demand
-	// surface matters most. This is the front-door half of the claim; the
-	// derivative half (children inherit) is in demand_origin_stamp_docker_test.
+	// Same guard, on the demand grain: a complex order arriving on a buried bin
+	// keeps its origin (demand_origin_stamp_docker_test.go holds the children's
+	// half).
 	if o.OriginID != "6ba7b810-9dad-11d1-80b4-00c04fd430c8" || o.OriginClass != protocol.OriginClassAttached {
 		t.Errorf("buried parent origin = (%q, %q), want (%q, %q)",
 			o.OriginID, o.OriginClass, "6ba7b810-9dad-11d1-80b4-00c04fd430c8", protocol.OriginClassAttached)
 	}
-	// A parent parked because its bin is buried has to say so. The reshuffle
-	// dispatched here, so none of the contention arms fired — this is the
-	// ordinary burial, which is exactly the case that used to record nothing.
+	// A parent parked because its bin is buried says so, though the reshuffle
+	// dispatched here and no contention arm fired.
 	if o.QueueCode != string(protocol.QueueStorageRearranging) {
 		t.Errorf("queue_code = %q, want %q — the blank does not stay on the row, it is copied into order history on the resume",
 			o.QueueCode, protocol.QueueStorageRearranging)
@@ -1066,9 +1005,8 @@ func TestComplex_BuriedSourceTriggersReshuffle(t *testing.T) {
 	if len(children) != 2 {
 		t.Errorf("compound children = %d, want 2 (two blockers, expose mode)", len(children))
 	}
-	// EVERY LEG HANGS OFF THE DIG, AND NONE OFF THE DEMAND. The second half is the
-	// one worth asserting: it is what "the demand was not consumed" looks like in
-	// the orders table, and it is the shape a regression would break first.
+	// Every leg hangs off the dig and none off the demand: the second half is
+	// what "the demand was not consumed" looks like in the orders table.
 	dig := laneClearFor(t, db, o)
 	for _, c := range children {
 		if c.ParentOrderID == nil || *c.ParentOrderID != dig.ID {
@@ -1081,8 +1019,8 @@ func TestComplex_BuriedSourceTriggersReshuffle(t *testing.T) {
 		t.Error("the demand owns no children — it did not take the excavation, so nothing is digging " +
 			"for it")
 	}
-	// And the dig carries the demand's episode, which is the whole link between
-	// them now that there is no requester pointer (PLAN §R.40).
+	// And the dig carries the demand's episode, the whole link between them
+	// (there is no requester pointer).
 	if dig.OriginID != o.OriginID || dig.OriginClass != o.OriginClass {
 		t.Errorf("dig origin = (%q, %q), want the demand's (%q, %q) — the cost of digging belongs to "+
 			"the episode that caused it", dig.OriginID, dig.OriginClass, o.OriginID, o.OriginClass)
@@ -1169,13 +1107,8 @@ func TestDispatcher_FleetFailure(t *testing.T) {
 	})
 	dispatchSimpleViaScanner(t, d, db, "fleet-fail-1")
 
-	// Received, then PARKED — not failed.
-	//
-	// This asserted a fleet_failed terminal for as long as DispatchDirect
-	// terminalized on a refused create. It cannot: the fleet being unavailable is
-	// congestion, the scanner's rollback exists to wait it out, and that rollback
-	// was unreachable while the order was already terminal. What the plant sees
-	// now is an order holding its place until the robot system answers.
+	// Received, then parked, not failed: the fleet being unavailable is
+	// congestion, and the order holds its place until the robot system answers.
 	if len(emitter.received) != 1 {
 		t.Fatalf("received events = %d, want 1", len(emitter.received))
 	}
@@ -1183,7 +1116,7 @@ func TestDispatcher_FleetFailure(t *testing.T) {
 		t.Fatalf("failed events = %d, want 0 — a fleet refusal must not terminate demand", len(emitter.failed))
 	}
 
-	// (C1: the scanner parks a refusal `dispatched → queued` under fleet_unavailable.)
+	// The scanner parks a refusal `dispatched → queued` under fleet_unavailable.
 	testdb.AssertOrderStatus(t, db, "fleet-fail-1", StatusQueued)
 
 	// The bin is released either way, and that half is unchanged: the robot never
@@ -1479,13 +1412,9 @@ func TestDispatcher_MoveOrder_NGRPSource_NoBin(t *testing.T) {
 	db := testDB(t)
 
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 	lanType, err := db.GetNodeTypeByCode("LANE")
-	if err != nil {
-		t.Fatalf("get LANE type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE type")
 	bp := &payloads.Payload{Code: "PART-MVEMPTY", Description: "test"}
 	testutil.MustNoErr(t, db.CreatePayload(bp), "create payload")
 
@@ -1534,12 +1463,11 @@ func TestDispatcher_MoveOrder_NGRPSource_NoBin(t *testing.T) {
 // with an NGRP source where the only matching bin is buried behind blockers
 // takes the reshuffle path rather than silently dispatching without a bin claim.
 //
-// Two halves, because the reshuffle is planned in two places' worth of code now:
-// intake names the burial and queues (planning_service.go parkBuried), and the
-// fulfillment scanner plans the dig behind its own dropoff gate under scanMu
-// (Dispatcher.PlanBuriedReshuffle, the arm tryFulfill takes). This package has
-// no scanner, so the second half calls that arm directly — exactly what a scan
-// does with the finder's OutcomeReshuffle.
+// Two halves: intake names the burial and queues (planning_service.go), and
+// the fulfillment scanner plans the dig behind its own dropoff gate under
+// scanMu (Dispatcher.PlanBuriedReshuffle, the arm tryFulfill takes). This
+// package has no scanner, so the second half calls that arm directly, as a
+// scan does with the finder's OutcomeReshuffle.
 func TestDispatcher_MoveOrder_NGRPSource_BuriedBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1565,8 +1493,8 @@ func TestDispatcher_MoveOrder_NGRPSource_BuriedBin(t *testing.T) {
 		Quantity:     1.0,
 	})
 
-	// The door hands a buried pick to its one acquire, which plans the dig (C1).
-	// No acquirer is wired here, so the order stays `pending` with no cause, in the
+	// The door hands a buried pick to its one acquire, which plans the dig. No
+	// acquirer is wired here, so the order stays `pending` with no cause, in the
 	// scanner's population, and the dig is planned below by hand.
 	order := testdb.RequireOrder(t, db, "move-buried-1")
 	if order.Status != StatusPending || order.QueueCause != "" {
@@ -1581,9 +1509,7 @@ func TestDispatcher_MoveOrder_NGRPSource_BuriedBin(t *testing.T) {
 	if res.Outcome != OutcomeReshuffle {
 		t.Fatalf("finder outcome %v, want OutcomeReshuffle", res.Outcome)
 	}
-	if err := d.PlanBuriedReshuffle(order, res.Buried); err != nil {
-		t.Fatalf("plan the dig: %v", err)
-	}
+	testutil.MustNoErr(t, d.PlanBuriedReshuffle(order, res.Buried), "plan the dig")
 	order = testdb.RequireOrder(t, db, "move-buried-1")
 	if order.Status != StatusReshuffling {
 		t.Errorf("status = %q, want %q (buried bin should trigger reshuffle)", order.Status, StatusReshuffling)
@@ -1593,8 +1519,9 @@ func TestDispatcher_MoveOrder_NGRPSource_BuriedBin(t *testing.T) {
 	}
 }
 
-// Bug: 2026-04-13 — planMove() (since replaced by planTransport) did not guard against same-node moves,
-// which would dispatch a physically impossible fleet transport.
+// TestDispatcher_MoveOrder_SameNode: a move whose source and destination are
+// the same node is refused (codeSameNode), never dispatched as a physically
+// impossible fleet transport.
 func TestDispatcher_MoveOrder_SameNode(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1622,5 +1549,645 @@ func TestDispatcher_MoveOrder_SameNode(t *testing.T) {
 	// Fleet should NOT have received any orders.
 	if len(backend.Orders()) != 0 {
 		t.Errorf("fleet orders = %d, want 0 (same-node move should not dispatch)", len(backend.Orders()))
+	}
+}
+
+// TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts: a station
+// wait at a node group followed by a pickup at the same group takes the
+// pickup's slot, found once by the pickup's own rules, so the robot waits at
+// the member it then lifts at (on a produce line an empty, on a consume line
+// stock of the pickup's part); a 2-Robot Swap with no staging fed from a group
+// is the shape. A wait at a plain node, a wait whose pickup is elsewhere and a
+// pickup at a group with no wait before it keep their answers. Each row is
+// read three ways: the stored plan, the blocks the fleet is first sent, and
+// the bin the order claims.
+func TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts(t *testing.T) {
+	t.Parallel()
+	wait, pick, drop := gwWait, prPick, prDrop
+	empty := func(n string) protocol.ComplexOrderStep {
+		return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: n, Empty: true}
+	}
+	named := func(n, part string) protocol.ComplexOrderStep {
+		return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: n, PayloadCode: part}
+	}
+	// G is the group (members G-1..G-3), SPOT a plain node, LINE the line
+	// (gwPlant). A slot holds nothing, "empty" (an empty carrier) or a full of a
+	// part; bins are made oldest first in the order SPOT, G-1, G-2, G-3.
+	rows := []struct {
+		name  string
+		slots map[string]string
+		order string // the order's part
+		steps func(g, spot, line string) []protocol.ComplexOrderStep
+		plan  string // the node each stored step names
+		sent  string // where each block the fleet is first sent goes
+		holds string // the slot whose bin the order claims
+	}{
+		{"produce: the wait holds over the empty, not a full of the part",
+			map[string]string{"G-1": "GW-P", "G-2": "empty"}, "GW-P",
+			func(g, _, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(g), empty(g), drop(line)}
+			},
+			"G-2 G-2 LINE", "G-2", "G-2"},
+		{"produce: an empties market holding no full of the part",
+			map[string]string{"G-3": "empty"}, "GW-P",
+			func(g, _, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(g), empty(g), drop(line)}
+			},
+			"G-3 G-3 LINE", "G-3", "G-3"},
+		{"consume: the wait holds over the stock of the order's part the pickup lifts",
+			map[string]string{"G-1": "GW-P", "G-2": "GW-P"}, "GW-P",
+			func(g, _, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(g), pick(g), drop(line)}
+			},
+			"G-1 G-1 LINE", "G-1", "G-1"},
+		{"consume: by the part the pickup names, not the order's",
+			map[string]string{"G-1": "GW-Q", "G-2": "GW-P"}, "GW-Q",
+			func(g, _, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(g), named(g, "GW-P"), drop(line)}
+			},
+			"G-2 G-2 LINE", "G-2", "G-2"},
+		{"unchanged: a wait at a plain node",
+			map[string]string{"SPOT": "GW-P", "G-1": "GW-P"}, "GW-P",
+			func(_, spot, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(spot), pick(spot), drop(line)}
+			},
+			"SPOT SPOT LINE", "SPOT", "SPOT"},
+		{"unchanged: a wait at a group whose pickup is elsewhere",
+			map[string]string{"SPOT": "GW-P", "G-2": "GW-P"}, "GW-P",
+			func(g, spot, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(g), pick(spot), drop(line)}
+			},
+			"G-2 SPOT LINE", "G-2", "SPOT"},
+		{"unchanged: a pickup at a group with no wait before it",
+			map[string]string{"G-1": "GW-P", "G-2": "empty"}, "GW-P",
+			func(g, _, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{empty(g), drop(line)}
+			},
+			"G-2 LINE", "G-2 LINE", "G-2"},
+	}
+	for i, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			g := newGWPlant(t, fmt.Sprintf("GW%d-", i))
+			binAt := map[string]int64{}
+			for _, n := range []string{"SPOT", "G-1", "G-2", "G-3"} {
+				if what := r.slots[n]; what != "" {
+					binAt[n] = g.put(t, n, what)
+				}
+			}
+			uuid := g.prefix + "supply"
+			g.d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+				OrderUUID: uuid, PayloadCode: r.order, Quantity: 1, ProcessNode: g.at["LINE"].Name,
+				Steps: r.steps(g.group, g.at["SPOT"].Name, g.at["LINE"].Name),
+			})
+			prScanPass(t, g.d, g.db, uuid)
+
+			o := prReloadUUID(t, g.db, uuid)
+			if got := g.plan(t, o); got != r.plan {
+				t.Errorf("the stored plan names %q, want %q", got, r.plan)
+			}
+			if o.Status != StatusDispatched {
+				t.Fatalf("the order is %s (%s: %q), want dispatched", o.Status, o.QueueCause, o.QueueReason)
+			}
+			if got := g.sentTo(t, uuid); got != r.sent {
+				t.Errorf("the fleet is first sent blocks at %q, want %q", got, r.sent)
+			}
+			g.claimedBy(t, binAt[r.holds], r.holds, o)
+		})
+	}
+}
+
+// TestDispatcher_ComplexOrder_AWaitAtAGroupMovesWithItsPickup is the same rule
+// on the passes after intake (the replay walk, plan.Planner.ReComplexSteps): a
+// wait at a group takes the slot its pickup is given by whichever pass gives it
+// one.
+//
+//   - produce: no empty in the market at intake. The order waits for what its
+//     pickup waits for, an empty; when one comes, both steps go to it.
+//   - consume: a pair's supply chose the oldest full while it waited for its
+//     partner, and that bin leaves. The pass that makes the pickup's choice
+//     again (asIntent) moves the wait with it.
+func TestDispatcher_ComplexOrder_AWaitAtAGroupMovesWithItsPickup(t *testing.T) {
+	t.Parallel()
+	t.Run("produce: an empty comes to a market that had none", func(t *testing.T) {
+		t.Parallel()
+		g := newGWPlant(t, "GWM0-")
+		uuid := g.prefix + "supply"
+		g.d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+			OrderUUID: uuid, PayloadCode: "GW-P", Quantity: 1, ProcessNode: g.at["LINE"].Name,
+			Steps: []protocol.ComplexOrderStep{gwWait(g.group),
+				{Action: protocol.ActionPickup, Node: g.group, Empty: true}, prDrop(g.at["LINE"].Name)},
+		})
+		o := prReloadUUID(t, g.db, uuid)
+		if o.Status != StatusQueued || !strings.Contains(o.QueueReason, "Waiting for an empty bin") {
+			t.Errorf("at intake the order is %s waiting %q, want queued for an empty bin", o.Status, o.QueueReason)
+		}
+		empty := g.put(t, "G-2", "empty")
+		prScanPass(t, g.d, g.db, uuid)
+
+		o = prReloadUUID(t, g.db, uuid)
+		if got := g.plan(t, o); got != "G-2 G-2 LINE" {
+			t.Errorf("the stored plan names %q, want %q", got, "G-2 G-2 LINE")
+		}
+		if o.Status != StatusDispatched {
+			t.Fatalf("with an empty in the market the order is %s (%s: %q), want dispatched",
+				o.Status, o.QueueCause, o.QueueReason)
+		}
+		if got := g.sentTo(t, uuid); got != "G-2" {
+			t.Errorf("the fleet is first sent blocks at %q, want %q", got, "G-2")
+		}
+		g.claimedBy(t, empty, "G-2", o)
+	})
+	t.Run("consume: the pass that makes the pickup's choice again moves the wait", func(t *testing.T) {
+		t.Parallel()
+		g := newGWPlant(t, "GWM1-")
+		first, second := g.put(t, "G-1", "GW-P"), g.put(t, "G-2", "GW-P")
+		prResident(t, g.db, g.at["LINE"], 1, "GW-P", g.prefix+"LINE-OLD")
+		line := g.at["LINE"].Name
+		supply, evac := g.prefix+"supply", g.prefix+"evac"
+		prSubmitLeg(g.d, supply, evac, "GW-P", line, gwWait(g.group), prPick(g.group), prDrop(line))
+		prScanPass(t, g.d, g.db, supply)
+		if got := g.plan(t, prReloadUUID(t, g.db, supply)); got != "G-1 G-1 LINE" {
+			t.Fatalf("fixture: the supply waiting for its partner names %q, want both steps at the oldest full", got)
+		}
+		testutil.MustNoErr(t, g.db.DeleteBin(first), "the chosen full leaves")
+		prSubmitLeg(g.d, evac, supply, "GW-P", line, gwWait(line), prPick(line), prDrop(g.at["OUT"].Name))
+		prScanPass(t, g.d, g.db, evac, supply)
+
+		o := prReloadUUID(t, g.db, supply)
+		if got := g.plan(t, o); got != "G-2 G-2 LINE" {
+			t.Errorf("the stored plan names %q, want %q", got, "G-2 G-2 LINE")
+		}
+		if o.VendorOrderID == "" {
+			t.Fatalf("the pair did not go: supply %s (%s: %q)", o.Status, o.QueueCause, o.QueueReason)
+		}
+		if got := g.sentTo(t, supply); got != "G-2" {
+			t.Errorf("the fleet is first sent blocks at %q, want %q", got, "G-2")
+		}
+		g.claimedBy(t, second, "G-2", o)
+	})
+}
+
+// TestDispatcher_ComplexOrder_AWaitInALaneIsGatedAsItsEntry: a wait at a group
+// whose bin stands in a lane goes under the bin it is to take to the line, and
+// a station wait followed by a pickup at the same slot is one lane entry, so
+// the lane's gate goes in front of the station wait: the robot stands at the
+// group's waiting spot until the lane is clear, drives in, waits under the bin
+// for the operator's release, then lifts and leaves. Read end to end, both
+// roles, the bin at the lane's mouth: the stored plan, the create (the waiting
+// spot only), the gate's append (the station wait in the lane, the lane's row
+// taken), the release's append (the pickup and the line), and the lift giving
+// the lane back.
+func TestDispatcher_ComplexOrder_AWaitInALaneIsGatedAsItsEntry(t *testing.T) {
+	t.Parallel()
+	for i, r := range []struct {
+		name   string
+		stands string // what stands in L1-S3, alone in its lane
+		pick   func(g string) protocol.ComplexOrderStep
+	}{
+		{"produce: an empty at the lane's mouth", "empty", func(g string) protocol.ComplexOrderStep {
+			return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: g, Empty: true}
+		}},
+		{"consume: stock of the part at the lane's mouth", "GW-P", prPick},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			g := newGWLanedPlant(t, fmt.Sprintf("GWL%d-", i))
+			bin := g.put(t, "L1-S3", r.stands)
+			line := g.at["LINE"].Name
+			uuid := g.prefix + "supply"
+			g.d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+				OrderUUID: uuid, PayloadCode: "GW-P", Quantity: 1, ProcessNode: line,
+				Steps: []protocol.ComplexOrderStep{gwWait(g.group), r.pick(g.group), prDrop(line)},
+			})
+			prScanPass(t, g.d, g.db, uuid)
+
+			o := prReloadUUID(t, g.db, uuid)
+			if got, want := g.plan(t, o), "G-WAIT L1-S3 L1-S3 LINE"; got != want {
+				t.Errorf("the stored plan names %q, want %q: the gate, the wait under the bin, the lift, the line",
+					got, want)
+			}
+			if o.VendorOrderID == "" {
+				t.Fatalf("the order did not go: %s (%s: %q)", o.Status, o.QueueCause, o.QueueReason)
+			}
+			if got := g.sentTo(t, uuid); got != "G-WAIT" {
+				t.Errorf("the fleet is first sent blocks at %q, want %q: the robot waits outside the lane first",
+					got, "G-WAIT")
+			}
+			if got := g.appended(o); got != "L1-S3" {
+				t.Errorf("the gate appended %q, want %q: the lane is clear, so the robot goes in to wait under the bin",
+					got, "L1-S3")
+			}
+			lane := g.at["L1"].ID
+			if !containsID(occupantsOf(t, g.d, lane), o.ID) {
+				t.Errorf("the order holds no row in the lane while it waits in it (occupants %v)",
+					occupantsOf(t, g.d, lane))
+			}
+			g.claimedBy(t, bin, "L1-S3", o)
+
+			// The operator's release: the robot lifts the bin and takes it out.
+			testutil.MustNoErr(t, g.d.lifecycle.MarkStaged(o, "fleet", protocol.OrderUpdate{}), "staged under the bin")
+			zero := 0
+			g.d.HandleOrderRelease(testEnvelope(), &protocol.OrderRelease{OrderUUID: uuid, StationWait: &zero})
+			if got := g.appended(o); got != "L1-S3 LINE" {
+				t.Errorf("the release appended %q, want %q", got, "L1-S3 LINE")
+			}
+			transit := transitNode(t, g.db, g.prefix+"TRANSIT")
+			testutil.MustNoErr(t, g.db.MoveBinToTransit(bin, transit.ID), "the lift")
+			g.d.HandleTransitForLaneGate(o.ID, g.at["L1-S3"].ID)
+			if occ := occupantsOf(t, g.d, lane); containsID(occ, o.ID) {
+				t.Errorf("the lift did not give the lane back (occupants %v)", occ)
+			}
+		})
+	}
+}
+
+// TestDispatcher_ComplexOrder_AWaitInALaneDigsItsBinOutFirst: the bin the wait
+// is held under stands behind a blocker. Core digs it out before the swap goes
+// (the owner's rule: no robot is sent to wait under a bin it cannot reach), and
+// the order says so while it waits: it takes its own dig (`reshuffling`,
+// storage rearranging) and nothing goes to the fleet for it. When the dig is
+// done it goes as an unburied one does: the gate, the wait under the bin, the
+// lift. Both roles.
+func TestDispatcher_ComplexOrder_AWaitInALaneDigsItsBinOutFirst(t *testing.T) {
+	t.Parallel()
+	for i, r := range []struct {
+		name   string
+		stands string // what stands in L1-S3, behind a full of GW-Q in L1-S1
+		pick   func(g string) protocol.ComplexOrderStep
+	}{
+		{"produce: the empty behind a blocker", "empty", func(g string) protocol.ComplexOrderStep {
+			return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: g, Empty: true}
+		}},
+		{"consume: the stock behind a blocker", "GW-P", prPick},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			g := newGWLanedPlant(t, fmt.Sprintf("GWB%d-", i))
+			bin := g.put(t, "L1-S3", r.stands)
+			g.put(t, "L1-S1", "GW-Q")
+			line := g.at["LINE"].Name
+			uuid := g.prefix + "supply"
+			g.d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+				OrderUUID: uuid, PayloadCode: "GW-P", Quantity: 1, ProcessNode: line,
+				Steps: []protocol.ComplexOrderStep{gwWait(g.group), r.pick(g.group), prDrop(line)},
+			})
+			prScanPass(t, g.d, g.db, uuid)
+
+			o := prReloadUUID(t, g.db, uuid)
+			if o.Status != StatusReshuffling || o.QueueCode != string(protocol.QueueStorageRearranging) ||
+				strings.TrimSpace(o.QueueReason) == "" {
+				t.Errorf("with its bin buried the order is %s (%s %s: %q), want reshuffling, storage rearranging, "+
+					"with a sentence", o.Status, o.QueueCode, o.QueueCause, o.QueueReason)
+			}
+			if n := g.creates(uuid); n != 0 {
+				t.Fatalf("the fleet was sent %d create(s) for the order before its bin was dug out "+
+					"(first to %q), want none", n, g.sentTo(t, uuid))
+			}
+			dig := laneClearFor(t, g.db, o)
+			if legs, err := g.db.ListChildOrders(dig.ID); err != nil || len(legs) == 0 {
+				t.Fatalf("no dig is moving the blocker (legs %v, %v)", legs, err)
+			}
+
+			driveDigToCompletion(t, g.db, g.d, dig)
+			prScanPass(t, g.d, g.db, uuid)
+			o = prReloadUUID(t, g.db, uuid)
+			if got, want := g.plan(t, o), "G-WAIT L1-S3 L1-S3 LINE"; got != want {
+				t.Errorf("after the dig the stored plan names %q, want %q", got, want)
+			}
+			if o.VendorOrderID == "" {
+				t.Fatalf("after the dig the order did not go: %s (%s: %q)", o.Status, o.QueueCause, o.QueueReason)
+			}
+			if got := g.sentTo(t, uuid); got != "G-WAIT" {
+				t.Errorf("the fleet is first sent blocks at %q, want %q", got, "G-WAIT")
+			}
+			if got := g.appended(o); got != "L1-S3" {
+				t.Errorf("the gate appended %q, want %q", got, "L1-S3")
+			}
+			g.claimedBy(t, bin, "L1-S3", o)
+		})
+	}
+}
+
+// TestDispatcher_ComplexOrder_AWaitInALaneMovesWithItsPickup: when the pickup's
+// slot is chosen again, the wait under it and the lane's gate in front of it go
+// with it.
+//
+//   - the replay: a pair's supply chose the oldest full (lane L1) while it waited
+//     for its partner, and that bin leaves. The pass that makes the pickup's
+//     choice again takes the full in lane L2, the wait follows it
+//     (plan.takePickupSlots), and the gate in front is L2's.
+//   - the gate's re-bind: the supply stands at the waiting spot while another
+//     order is in its lane, and its bin is moved deeper in the same lane. When
+//     the lane frees, the release re-binds the pickup to where the bin is now
+//     (rebindGatedPickup), and the wait the robot is about to be sent to moves
+//     with it; the robot is never sent to stand where the bin was.
+func TestDispatcher_ComplexOrder_AWaitInALaneMovesWithItsPickup(t *testing.T) {
+	t.Parallel()
+	t.Run("the replay re-chooses the pickup in another lane", func(t *testing.T) {
+		t.Parallel()
+		g := newGWLanedPlant(t, "GWR0-")
+		first := g.put(t, "L1-S3", "GW-P")
+		second := g.put(t, "L2-S3", "GW-P")
+		prResident(t, g.db, g.at["LINE"], 1, "GW-P", g.prefix+"LINE-OLD")
+		line := g.at["LINE"].Name
+		supply, evac := g.prefix+"supply", g.prefix+"evac"
+		prSubmitLeg(g.d, supply, evac, "GW-P", line, gwWait(g.group), prPick(g.group), prDrop(line))
+		prScanPass(t, g.d, g.db, supply)
+		if got := g.plan(t, prReloadUUID(t, g.db, supply)); got != "L1-S3 L1-S3 LINE" {
+			t.Fatalf("fixture: the supply waiting for its partner names %q, want both steps at the oldest full", got)
+		}
+		testutil.MustNoErr(t, g.db.DeleteBin(first), "the chosen full leaves")
+		prSubmitLeg(g.d, evac, supply, "GW-P", line, gwWait(line), prPick(line), prDrop(g.at["OUT"].Name))
+		prScanPass(t, g.d, g.db, evac, supply)
+
+		o := prReloadUUID(t, g.db, supply)
+		if got, want := g.plan(t, o), "G-WAIT L2-S3 L2-S3 LINE"; got != want {
+			t.Errorf("the stored plan names %q, want %q", got, want)
+		}
+		if o.VendorOrderID == "" {
+			t.Fatalf("the pair did not go: supply %s (%s: %q)", o.Status, o.QueueCause, o.QueueReason)
+		}
+		if w := g.laneWaitLane(t, o); w != g.at["L2"].ID {
+			t.Errorf("the gate in front of the wait is lane %d's, want L2's (%d)", w, g.at["L2"].ID)
+		}
+		if got := g.appended(o); got != "L2-S3" {
+			t.Errorf("the gate appended %q, want %q", got, "L2-S3")
+		}
+		g.claimedBy(t, second, "L2-S3", o)
+	})
+	t.Run("the gate re-binds a bin moved deeper in its lane", func(t *testing.T) {
+		t.Parallel()
+		g := newGWLanedPlant(t, "GWR1-")
+		bin := g.put(t, "L1-S2", "GW-P")
+		lane := g.at["L1"]
+		// Another order is in the lane, so the supply waits at the spot.
+		other := mkDigOrder(t, g.db, g.prefix+"other", "GW-Q", g.at["L1-S1"].Name)
+		testutil.MustNoErr(t, g.d.TakeLaneOccupancy(other.ID, g.at["L1-S1"]), "the other order is in the lane")
+		line := g.at["LINE"].Name
+		uuid := g.prefix + "supply"
+		g.d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+			OrderUUID: uuid, PayloadCode: "GW-P", Quantity: 1, ProcessNode: line,
+			Steps: []protocol.ComplexOrderStep{gwWait(g.group), prPick(g.group), prDrop(line)},
+		})
+		prScanPass(t, g.d, g.db, uuid)
+		o := prReloadUUID(t, g.db, uuid)
+		if got := g.plan(t, o); got != "G-WAIT L1-S2 L1-S2 LINE" || g.appended(o) != "" {
+			t.Fatalf("fixture: the supply is not held at the spot with its lane busy: plan %q, appended %q (%s: %q)",
+				got, g.appended(o), o.QueueCause, o.QueueReason)
+		}
+
+		_, err := g.db.Exec(`UPDATE bins SET node_id = $1 WHERE id = $2`, g.at["L1-S3"].ID, bin)
+		testutil.MustNoErr(t, err, "a dig moves the bin deeper in the lane")
+		testutil.MustNoErr(t, reservations.ReleaseAllOccupancy(g.db.DB, other.ID), "the other order leaves")
+		g.d.EvaluateGroupReleases(*lane.ParentID)
+
+		o = prReloadUUID(t, g.db, uuid)
+		if got, want := g.plan(t, o), "G-WAIT L1-S3 L1-S3 LINE"; got != want {
+			t.Errorf("after the re-bind the stored plan names %q, want %q: the wait goes with its pickup", got, want)
+		}
+		if got := g.appended(o); got != "L1-S3" {
+			t.Errorf("the gate appended %q, want %q: the robot waits under the bin where it is now",
+				got, "L1-S3")
+		}
+	})
+}
+
+// TestComplexIntake_RefusesAPickupOrWaitNamingALane: a lane is its slots, and a
+// complex step resolves only a node group to one of its slots, so a pickup or a
+// wait naming a lane itself was written and sat for ever (the reserve looks for a
+// bin standing on the lane's own node, and none ever does). The Edge's save
+// refuses a lane in every role, but its complex-order API takes any steps
+// (www apiCreateComplexOrder) and the Manual Order page's staging picker refuses
+// only robots, so Core's door refuses one too, by name, in the sentences the
+// save uses (protocol.MsgLaneIsNotASource, MsgLaneIsNotAStagingNode). Nothing is
+// written and the sender is told.
+func TestComplexIntake_RefusesAPickupOrWaitNamingALane(t *testing.T) {
+	t.Parallel()
+	for i, r := range []struct {
+		name  string
+		steps func(lane, spot, line string) []protocol.ComplexOrderStep
+		want  string
+	}{
+		{"a pickup at the lane", func(lane, _, line string) []protocol.ComplexOrderStep {
+			return []protocol.ComplexOrderStep{prPick(lane), prDrop(line)}
+		}, protocol.MsgLaneIsNotASource},
+		{"a wait under a pickup at the lane", func(lane, _, line string) []protocol.ComplexOrderStep {
+			return []protocol.ComplexOrderStep{gwWait(lane), prPick(lane), prDrop(line)}
+		}, protocol.MsgLaneIsNotASource},
+		{"a wait at the lane before a pickup elsewhere", func(lane, spot, line string) []protocol.ComplexOrderStep {
+			return []protocol.ComplexOrderStep{gwWait(lane), prPick(spot), prDrop(line)}
+		}, protocol.MsgLaneIsNotAStagingNode},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			g := newGWLanedPlant(t, fmt.Sprintf("GWN%d-", i))
+			g.put(t, "L1-S3", "GW-P")
+			g.put(t, "SPOT", "GW-P")
+			lane, uuid := g.at["L1"].Name, g.prefix+"order"
+			env := testEnvelope()
+			env.ID = "env-" + uuid
+			refusals := g.d.RefusalsFor(env, func() {
+				g.d.HandleComplexOrderRequest(env, &protocol.ComplexOrderRequest{
+					OrderUUID: uuid, PayloadCode: "GW-P", Quantity: 1, ProcessNode: g.at["LINE"].Name,
+					Steps: r.steps(lane, g.at["SPOT"].Name, g.at["LINE"].Name),
+				})
+			})
+			if o, err := g.db.GetOrderByUUID(uuid); err == nil && o != nil {
+				t.Errorf("the order was written (%s, %s: %q, plan %q), want it refused at the door",
+					o.Status, o.QueueCause, o.QueueReason, g.plan(t, o))
+			}
+			if len(refusals) != 1 || !strings.Contains(refusals[0].Detail, r.want) ||
+				!strings.Contains(refusals[0].Detail, lane) {
+				t.Errorf("refusals = %+v, want one naming %q and saying %q", refusals, lane, r.want)
+			}
+		})
+	}
+}
+
+// laneWaitLane is the lane the first lane wait of o's stored plan names.
+func (g *gwPlant) laneWaitLane(t *testing.T, o *orders.Order) int64 {
+	t.Helper()
+	steps, ok := decodeSteps(o.StepsJSON)
+	if !ok {
+		t.Fatalf("the stored plan does not read: %q", o.StepsJSON)
+	}
+	for _, s := range steps {
+		if s.Action == protocol.ActionWait && s.WaitKind == WaitKindLane {
+			return s.WaitLane
+		}
+	}
+	return 0
+}
+
+// appended is where each block of the fleet's last append to o goes, the prefix
+// trimmed; "" when nothing was appended to it.
+func (g *gwPlant) appended(o *orders.Order) string {
+	var where []string
+	calls := g.backend.ReleaseCalls()
+	for k := len(calls) - 1; k >= 0; k-- {
+		if calls[k].VendorOrderID != o.VendorOrderID {
+			continue
+		}
+		for _, b := range calls[k].Blocks {
+			where = append(where, strings.TrimPrefix(b.Location, g.prefix))
+		}
+		break
+	}
+	return strings.Join(where, " ")
+}
+
+// gwWait is the Edge's station wait for a swap (its stationWait, purpose Swap).
+func gwWait(n string) protocol.ComplexOrderStep {
+	return protocol.ComplexOrderStep{Action: protocol.ActionWait, Node: n, WaitKind: protocol.WaitKindStation, Purpose: "swap"}
+}
+
+// gwPlant is the group-wait pins' plant, every name under prefix: a flat node
+// group G of three members (G-1..G-3), a plain node SPOT, a line LINE and an
+// outbound OUT; the parts GW-P and GW-Q; and a dispatcher with the real group
+// resolver over them, sending to a tracking fleet.
+type gwPlant struct {
+	db      *store.DB
+	d       *Dispatcher
+	backend *testdb.MockTrackingBackend
+	prefix  string
+	group   string
+	at      map[string]*nodes.Node
+}
+
+func newGWPlant(t *testing.T, prefix string) *gwPlant {
+	t.Helper()
+	g := newGWPlantOf(t, prefix, func(db *store.DB, group *nodes.Node) []*nodes.Node {
+		var members []*nodes.Node
+		for _, n := range []string{"G-1", "G-2", "G-3"} {
+			node := &nodes.Node{Name: prefix + n, Enabled: true, ParentID: &group.ID}
+			testutil.MustNoErr(t, db.CreateNode(node), n)
+			members = append(members, node)
+		}
+		return members
+	})
+	return g
+}
+
+// newGWLanedPlant is gwPlant with a group of two lanes in place of the flat
+// members: the group carries its waiting spot G-WAIT (testdb.MarkGroup), and
+// each lane L1, L2 has slots S1 (depth 1, the mouth side) to S3, named
+// "L1-S1".. in at. A bin stood in S3 alone is at the mouth; one in S3 behind
+// a bin in S1 or S2 is buried.
+func newGWLanedPlant(t *testing.T, prefix string) *gwPlant {
+	t.Helper()
+	return newGWPlantOf(t, prefix, func(db *store.DB, group *nodes.Node) []*nodes.Node {
+		laneType, err := db.GetNodeTypeByCode(protocol.NodeClassLANE)
+		testutil.MustNoErr(t, err, "LANE type")
+		testdb.MarkGroup(t, db, group.ID)
+		var slots []*nodes.Node
+		for _, l := range []string{"L1", "L2"} {
+			lane := &nodes.Node{Name: prefix + l, IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID,
+				ParentID: &group.ID}
+			testutil.MustNoErr(t, db.CreateNode(lane), "lane "+l)
+			slots = append(slots, lane)
+			for depth := 1; depth <= 3; depth++ {
+				dep := depth
+				s := &nodes.Node{Name: fmt.Sprintf("%s%s-S%d", prefix, l, depth), Enabled: true,
+					ParentID: &lane.ID, Depth: &dep}
+				testutil.MustNoErr(t, db.CreateNode(s), s.Name)
+				slots = append(slots, s)
+			}
+		}
+		return slots
+	})
+}
+
+// newGWPlantOf builds the plant around a group whose members members makes.
+func newGWPlantOf(t *testing.T, prefix string, members func(*store.DB, *nodes.Node) []*nodes.Node) *gwPlant {
+	t.Helper()
+	db := testDB(t)
+	testdb.SetupTestData(t, db)
+	for _, code := range []string{"GW-P", "GW-Q"} {
+		testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: code, UOPCapacity: 100}), "payload "+code)
+	}
+	ngrp, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
+	testutil.MustNoErr(t, err, "NGRP type")
+	group := &nodes.Node{Name: prefix + "G", IsSynthetic: true, NodeTypeID: &ngrp.ID, Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(group), "the group")
+	g := &gwPlant{db: db, backend: testdb.NewTrackingBackend(), prefix: prefix, group: group.Name,
+		at: map[string]*nodes.Node{}}
+	for _, n := range []string{"SPOT", "LINE", "OUT"} {
+		node := &nodes.Node{Name: prefix + n, Enabled: true}
+		testutil.MustNoErr(t, db.CreateNode(node), n)
+		g.at[n] = node
+	}
+	for _, m := range members(db, group) {
+		g.at[strings.TrimPrefix(m.Name, prefix)] = m
+	}
+	g.d = NewDispatcher(db, g.backend, &mockEmitter{}, "core", "shingo.dispatch", &DefaultResolver{DB: db})
+	g.d.DebugLog = testDebugLog(t)
+	return g
+}
+
+// put stands a bin at the plant's node n, newer than every bin before it:
+// "empty" an empty carrier, anything else a full of that part.
+func (g *gwPlant) put(t *testing.T, n, what string) int64 {
+	t.Helper()
+	if what == "empty" {
+		b := &bins.Bin{BinTypeID: 1, Label: g.prefix + n + "-EMPTY", NodeID: &g.at[n].ID, Status: "available"}
+		testutil.MustNoErr(t, g.db.CreateBin(b), "an empty at "+n)
+		return b.ID
+	}
+	return testdb.CreateBinAtNode(t, g.db, what, g.at[n].ID, g.prefix+n+"-FULL").ID
+}
+
+// plan is the node each step of the order's stored plan names, the prefix
+// trimmed.
+func (g *gwPlant) plan(t *testing.T, o *orders.Order) string {
+	t.Helper()
+	steps, ok := decodeSteps(o.StepsJSON)
+	if !ok {
+		t.Fatalf("the stored plan does not read: %q", o.StepsJSON)
+	}
+	var names []string
+	for _, s := range steps {
+		names = append(names, strings.TrimPrefix(s.Node, g.prefix))
+	}
+	return strings.Join(names, " ")
+}
+
+// sentTo is where each block of the fleet's one create for the order goes, the
+// prefix trimmed.
+func (g *gwPlant) sentTo(t *testing.T, edgeUUID string) string {
+	t.Helper()
+	var where []string
+	for _, c := range g.backend.CreateRequests() {
+		if c.ExternalID != edgeUUID {
+			continue
+		}
+		for _, b := range c.Blocks {
+			where = append(where, strings.TrimPrefix(b.Location, g.prefix))
+		}
+	}
+	if n := g.creates(edgeUUID); n != 1 {
+		t.Fatalf("the fleet was sent %d creates for %s, want 1", n, edgeUUID)
+	}
+	return strings.Join(where, " ")
+}
+
+// creates counts the fleet's creates for the order with edge uuid edgeUUID.
+func (g *gwPlant) creates(edgeUUID string) int {
+	n := 0
+	for _, c := range g.backend.CreateRequests() {
+		if c.ExternalID == edgeUUID {
+			n++
+		}
+	}
+	return n
+}
+
+// claimedBy asserts the bin standing at slot is claimed by o.
+func (g *gwPlant) claimedBy(t *testing.T, binID int64, slot string, o *orders.Order) {
+	t.Helper()
+	b, err := g.db.GetBin(binID)
+	testutil.MustNoErr(t, err, "the bin at "+slot)
+	if b.ClaimedBy == nil || *b.ClaimedBy != o.ID {
+		t.Errorf("the bin at %s is claimed by %v, want order %d", slot, b.ClaimedBy, o.ID)
 	}
 }

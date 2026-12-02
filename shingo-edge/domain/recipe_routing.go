@@ -10,30 +10,24 @@ import (
 )
 
 // recipe_routing.go — a recipe is choreography; which node fills a role is the
-// process's (owner ruling, 2026-10-30).
+// process's. Positions stay explicit in the recipe; the routing fields resolve
+// by role from the routing set when the recipe is read (ReadRecipe, which
+// every reader goes through; ParseRecipe hands back the stored form):
 //
-// Positions stay explicit in the recipe. The routing fields resolve BY ROLE
-// from the routing set when the recipe is read:
-//
-//   - one enabled node in the role: the recipe stores the role only (the marker
-//     below) and takes whatever Settings names;
-//   - several: the recipe stores the node it chose, and only a stored name can
-//     orphan;
+//   - one enabled node in the role: the recipe stores the role only (a
+//     marker) and takes whatever Settings names;
+//   - several: the recipe stores the node it chose, and only a stored name
+//     can orphan;
 //   - none: a finding on the card, and the mint refuses by it.
 //
-// A field naming one of the process's own positions is the recipe's
-// choreography and is left alone, whatever the set holds.
-//
-// A MARKER, NOT A BLANK, because a blank routing field already means something:
-// a press with no staging hop is blank there on purpose, and a blank that
-// followed Settings would give it one the day the set gained a lane. A marker
-// also reads as filled wherever the fields are only asked whether they are
-// (RecipeStructureKey, missingRouting). A binary rolled back past this file
+// A field naming one of the process's own positions is choreography, left
+// alone.
+
+// The role markers a recipe stores in place of a node. A marker, not a blank:
+// a blank routing field means something (a press with no staging hop), and a
+// marker reads as filled where a field is only asked whether it is
+// (RecipeStructureKey, missingRouting). A binary older than the markers
 // refuses such a recipe by name rather than running it on nothing.
-//
-// EVERY READER GOES THROUGH ReadRecipe: the card, the preview, the mint, the
-// Spots step's lenders and the drift compare. ParseRecipe and ParsePresetShape
-// hand back the stored form.
 const (
 	RecipeFollowsSource      = "@source"
 	RecipeFollowsStaging     = "@staging"
@@ -41,12 +35,11 @@ const (
 )
 
 // recipeRoutingFields are the routing fields a recipe stores that Settings owns,
-// each with its role and marker.
-//
-// partial_destination IS NOT ONE. It is the one leg that exists to differ from
-// the destination, its save does not check it against the routing set, and a
-// recipe's partial home can name a node the set has never held. Rewriting it to
-// the set's one destination would send unfinished carriers where a full goes.
+// each with its role and marker. partial_destination is not one: it is the leg
+// that exists to differ from the destination, its save does not check it
+// against the routing set, and a recipe's partial home can name a node the set
+// has never held; rewriting it to the set's one destination would send
+// unfinished carriers where a full goes.
 var recipeRoutingFields = []struct {
 	field  flowspec.Field
 	role   string
@@ -97,17 +90,13 @@ type RecipeRead struct {
 
 // ReadRecipe is the one resolver: a stored recipe's routing fields against the
 // process's positions and routing set. Pure, and a copy: the caller's rows are
-// not touched. See the file's head for the rule.
-//
-// A MARKER WITH SEVERAL NODES IN ITS ROLE TAKES THE ROLE'S DEFAULT, the row a new
-// position opens on (lowestOfRole). The ruling names a single-node role and a
-// multi-node recipe, and not a recipe saved under one and read under the other.
-// The engineer changing a role adds the new node and takes the old one out, so
-// that recipe keeps its node until the old one goes, then follows.
-//
-// A stored name in a role with no enabled row stays a name: it is live if the
-// set still lists it switched off (R4: `enabled` filters what operators are
-// offered, not what a flow may name), and stale if it does not.
+// not touched. A marker whose role has several nodes takes the role's
+// default, the row a new position opens on (lowestOfRole): an engineer
+// changing a role adds the new node and takes the old one out, so the recipe
+// keeps its node until the old one goes, then follows. A stored name in a
+// role with no enabled row stays a name: live if the set still lists it
+// switched off (`enabled` filters what operators are offered, not what a
+// flow may name), stale if it does not.
 func ReadRecipe(name string, cells []FlowCell, groups []RecipeGroup, positions []Node, routing []RoutingNode) RecipeRead {
 	f := readRoutingFacts(positions, routing)
 	out := RecipeRead{Cells: make([]FlowCell, len(cells)), Groups: f.resolveGroups(groups)}

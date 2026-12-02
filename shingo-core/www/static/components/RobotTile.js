@@ -1,4 +1,4 @@
-// RobotTile — shared robot renderers (plan §3.C / §6). Two shapes:
+// RobotTile — the robot renderers, written once for both surfaces. Two shapes:
 //
 //   createRobotTile/updateRobotTile  — the /robots grid tile, matching the
 //       server-rendered .robot-tile markup + dataset so robots.js can drive
@@ -7,9 +7,6 @@
 //   createFleetRow/updateFleetRow    — the Operations Overview per-robot row
 //       (state pill, mission-derived utilization bar, battery). Accepts the
 //       /api/robots/fleet row shape.
-//
-// Extracted so both the existing grid and the new fleet rows reconcile
-// through one component instead of duplicating innerHTML strings.
 
 import { el, h } from '/static/shared/dom.js';
 
@@ -47,7 +44,7 @@ export function updateRobotTile(tile, r) {
 }
 
 // The order line under the name: which order this robot is on, and whether it
-// is stuck. Text and a chip, never the tile's colour — the tile's colour is the
+// is stuck. Text and a chip, not the tile's colour: the tile's colour is the
 // ROBOT's state, and an order's trouble is not the robot's.
 function updateRobotOrderLine(tile, r) {
     let line = tile.querySelector('.robot-order');
@@ -70,8 +67,8 @@ function updateRobotOrderLine(tile, r) {
     line.textContent = r.fault_since ? 'on #' + r.order_id + ' · replanning' : 'on #' + r.order_id;
 }
 
-// setRobotDataset mirrors robots.js's dataset contract exactly so the
-// existing openRobotModal handler keeps working on reconcile-created tiles.
+// setRobotDataset writes the dataset the server-rendered tile carries, so
+// robots.js's openRobotModal opens a tile made here the same way.
 function setRobotDataset(tile, r) {
     const d = tile.dataset;
     d.name = r.vehicle_id;

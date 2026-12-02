@@ -14,10 +14,14 @@ import (
 // the line no bin, so it neither refuses the line's REQUEST nor silences the
 // level sweep; both read worksTheCell. Everything that lifts from the line,
 // sets down on it or is a multi-step leg still does.
+//
+// Scar: read as working the cell, a prime to an index press's back position
+// refused the line's REQUEST with "a bin is already on its way" and silenced
+// its level sweep for the whole trip, while no bin was on its way to the line.
 func TestWorksTheCell_APrimeToAPositionBehindTheFrontDoesNot(t *testing.T) {
 	t.Parallel()
 	press := &processes.NodeClaim{CoreNodeName: "CP-FRONT", SwapMode: protocol.SwapModeTwoRobotPressIndex,
-		Role: protocol.ClaimRoleProduce, PairedCoreNode: "CP-BACK", SecondPairedCoreNode: "CP-THIRD"}
+		Role: protocol.ClaimRoleProduce, PairedCoreNode: "CP-BACK"}
 	row := func(typ protocol.OrderType, src, dst string) domain.Order {
 		return domain.Order{ID: 1, OrderType: typ, SourceNode: src, DeliveryNode: dst, Status: protocol.StatusSubmitted}
 	}
@@ -27,7 +31,7 @@ func TestWorksTheCell_APrimeToAPositionBehindTheFrontDoesNot(t *testing.T) {
 		works bool
 	}{
 		{"an empty to the back (a prime)", row(protocol.OrderTypeRetrieve, "CP-MKT", "CP-BACK"), false},
-		{"an empty to the third position", row(protocol.OrderTypeRetrieveEmpty, "CP-MKT", "CP-THIRD"), false},
+		{"an empty to the back (a retrieve_empty)", row(protocol.OrderTypeRetrieveEmpty, "CP-MKT", "CP-BACK"), false},
 		{"a move onto the back from a buffer", row(protocol.OrderTypeMove, "CP-BUF", "CP-BACK"), false},
 		{"a retrieve to the line", row(protocol.OrderTypeRetrieve, "CP-MKT", "CP-FRONT"), true},
 		{"a move off the line to the back", row(protocol.OrderTypeMove, "CP-FRONT", "CP-BACK"), true},

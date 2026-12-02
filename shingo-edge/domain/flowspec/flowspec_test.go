@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
+	"shingo/shared/claimrules"
 	"shingoedge/domain/flowspec"
 )
 
@@ -41,26 +43,42 @@ func TestFlowspecTablesAreTotal(t *testing.T) {
 			}
 		}
 	}
-	for _, mode := range flowspec.ChangeoverModes() {
-		row := flowspec.Changeover(mode)
-		if row == nil {
-			t.Errorf("Changeover(%s) is nil; an empty table is a non-nil empty map", mode)
-		}
-		for sf, n := range row {
-			if !known[sf.Field] {
-				t.Errorf("Changeover(%s) reads %q, which Fields() does not list", mode, sf.Field)
-			}
-			if sf.Side != flowspec.SideFrom && sf.Side != flowspec.SideTo {
-				t.Errorf("Changeover(%s) has side %q", mode, sf.Side)
-			}
-			if n == flowspec.Unspecified {
-				t.Errorf("Changeover(%s)[%v] is Unspecified", mode, sf)
-			}
-		}
-	}
 	for _, f := range fields {
 		if flowspec.Label(f) == string(f) {
 			t.Errorf("field %q has no label", f)
+		}
+	}
+}
+
+// TestFlowspecReadsTheSharedTable: the Edge's names for the save rules are the
+// shared table's (shared/claimrules), not a copy of it. Field and Need are the
+// same types, and Steady, Fields, RoutingFields, RequiredFields and
+// HasSteadyRow give claimrules' answers for both roles and every type, a name
+// no type has included. A copy here would agree today and part tomorrow, and
+// the other reader of the shared table would not see it (claimrules
+// TestRowsAreBoundOnlyHere guards the rows themselves).
+func TestFlowspecReadsTheSharedTable(t *testing.T) {
+	t.Parallel()
+	if reflect.TypeOf(flowspec.Field("")) != reflect.TypeOf(claimrules.Field("")) ||
+		reflect.TypeOf(flowspec.Need(0)) != reflect.TypeOf(claimrules.Need(0)) {
+		t.Fatal("flowspec.Field or flowspec.Need is a type of its own: alias claimrules'")
+	}
+	if !reflect.DeepEqual(flowspec.Fields(), claimrules.Fields()) ||
+		!reflect.DeepEqual(flowspec.RoutingFields(), claimrules.RoutingFields()) {
+		t.Error("flowspec's field lists are not claimrules'")
+	}
+	for _, role := range append(flowspec.Roles(), "") {
+		for _, mode := range append(steadyModes(), "a_fifth_type", flowspec.SwapModePressPosition) {
+			got, want := flowspec.Steady(role, mode), claimrules.Steady(role, mode)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("Steady(%q, %q) is not claimrules.Steady's answer", role, mode)
+			}
+			if !reflect.DeepEqual(flowspec.RequiredFields(got), claimrules.RequiredFields(want)) {
+				t.Errorf("RequiredFields(%q, %q) is not claimrules'", role, mode)
+			}
+			if flowspec.HasSteadyRow(mode) != claimrules.HasRow(mode) {
+				t.Errorf("HasSteadyRow(%q) is not claimrules.HasRow's answer", mode)
+			}
 		}
 	}
 }
@@ -81,14 +99,6 @@ func TestFlowspecUnknownModeAnswersAsSimple(t *testing.T) {
 	for _, mode := range steadyModes() {
 		if !flowspec.Known(mode) {
 			t.Errorf("Known(%q) = false", mode)
-		}
-	}
-	// The planner's fallback arm: an unknown outgoing mode shares
-	// single_robot's changeover fields.
-	sr := flowspec.Changeover(protocol.SwapModeSingleRobot)
-	for _, mode := range []protocol.SwapMode{"", "typo", protocol.SwapModeSimple} {
-		if got := flowspec.Changeover(mode); !reflect.DeepEqual(got, sr) {
-			t.Errorf("Changeover(%q) differs from single_robot's table", mode)
 		}
 	}
 }
@@ -159,63 +169,41 @@ func TestStrictPack_ForbiddenOnConsumeAndLoaderClaimsOnly(t *testing.T) {
 	}
 }
 
-// TestFlowspecPinsKnownDisagreements asserts that the readers still disagree
-// where they disagreed on 0f1c2c1f. EACH CASE MUST GO RED WHEN ITS
-// DISAGREEMENT IS RESOLVED — resolving one is a behaviour change with its own
-// commit, and that commit flips the case here. A pin that stayed green through
-// the fix would have pinned nothing.
+// TestFlowspecPinsKnownDisagreements holds what the readers do where they
+// once disagreed. Each case goes red when its state changes: resolving one is
+// a behaviour change with its own commit, which flips the case here.
 //
-// D1, D2: the save path does not require an outbound destination for
-// single_robot / two_robot; the planner requires it on the outgoing claim.
-// (claim_validation.go validateSwapModeRouting vs changeover_planner.go
-// requiredChangeoverFields.)
-//
-// D3: sequential. Characterised: NO field-set divergence. The save path
-// requires paired position, outbound destination and inbound source on every
-// claim; the planner requires the first two on the outgoing claim and the third
-// on the incoming one. A unary validator cannot say which side, so requiring
-// all three on every claim is the union and is correct. Pinned as an absence.
-//
-// D4 (UpsertClaim has no single_robot / sequential arm) is a store fact and is
-// pinned in store/store_test.go as TestStoreStillAcceptsWhatFlowspecRefuses.
-//
-// D5 (RESOLVED BY DELETION): press-index staging. The planner reads the
-// incoming claim's inbound staging for a staged tooling changeover and the
-// composer draws both columns; Steady says Used. The disagreement was the claim
-// modal's claimForbiddenFields, which cleared both at save whatever the table
-// said — and U9d deleted that modal. Its replacement derives the wipe from
-// Steady (composer-model.js clearForbidden), so a Used column is kept by
-// construction, and the suite that pins it —
-// www/testdata/static/js/pages/composer-fields.characterization.test.js, which replaced
-// processes.js's — asks Steady for the expectation rather than listing fields.
-// The assertion below stays: it is what keeps the two columns Used.
-//
-// D6: manual_swap outbound destination. Required by the store and the
-// validator, HIDDEN by the editor (the loader board owns it); the stored value
-// round-trips through the hidden input.
+//   - Outbound destination on single_robot and two_robot: the save requires it
+//     (domain validateSwapModeRouting), as the planner's builders do
+//     (engine TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle).
+//   - Sequential: no field-set divergence. The save requires outbound
+//     destination and inbound source on every claim; the planner needs the
+//     first on the outgoing claim and the second on the incoming one, and a
+//     unary validator takes the union. No partner is a one-node line.
+//   - UpsertClaim's own arms are fewer: a store fact, held by store
+//     TestStoreStillAcceptsWhatFlowspecRefuses.
+//   - Press-index staging: Steady says Used, the planner reads the incoming
+//     claim's inbound staging for a staged tooling changeover, and the
+//     composer derives its wipe from Steady (composer-model.js
+//     clearForbidden), so a Used column is kept.
+//   - manual_swap outbound destination: required by the store and the
+//     validator, hidden by the editor (the loader board owns it); the stored
+//     value round-trips through the hidden input.
 func TestFlowspecPinsKnownDisagreements(t *testing.T) {
 	t.Parallel()
 	for _, role := range flowspec.Roles() {
 		t.Run("D1_single_robot_outbound_destination_"+string(role), func(t *testing.T) {
 			// RESOLVED: save requires it, as the planner always did.
 			steady := flowspec.Steady(role, protocol.SwapModeSingleRobot)[flowspec.OutboundDestination]
-			plan := flowspec.Changeover(protocol.SwapModeSingleRobot)[flowspec.SideField{Side: flowspec.SideFrom, Field: flowspec.OutboundDestination}]
 			if steady != flowspec.Required {
 				t.Errorf("D1 reopened: Steady(%s, single_robot)[outbound_destination] = %v, want Required", role, steady)
-			}
-			if plan != flowspec.Required {
-				t.Errorf("D1 shape changed: Changeover(single_robot)[from outbound_destination] = %v, want Required", plan)
 			}
 		})
 		t.Run("D2_two_robot_outbound_destination_"+string(role), func(t *testing.T) {
 			// RESOLVED: save requires it, as the planner always did.
 			steady := flowspec.Steady(role, protocol.SwapModeTwoRobot)[flowspec.OutboundDestination]
-			plan := flowspec.Changeover(protocol.SwapModeTwoRobot)[flowspec.SideField{Side: flowspec.SideFrom, Field: flowspec.OutboundDestination}]
 			if steady != flowspec.Required {
 				t.Errorf("D2 reopened: Steady(%s, two_robot)[outbound_destination] = %v, want Required", role, steady)
-			}
-			if plan != flowspec.Required {
-				t.Errorf("D2 shape changed: Changeover(two_robot)[from outbound_destination] = %v, want Required", plan)
 			}
 		})
 	}
@@ -227,23 +215,11 @@ func TestFlowspecPinsKnownDisagreements(t *testing.T) {
 				saveRouting = append(saveRouting, f)
 			}
 		}
-		planned := map[flowspec.Field]bool{}
-		var plan []flowspec.Field
-		for _, sf := range flowspec.RequiredSideFields(flowspec.Changeover(protocol.SwapModeSequential)) {
-			planned[sf.Field] = true
-			plan = append(plan, sf.Field)
-		}
-		wantRouting := []flowspec.Field{flowspec.PairedCoreNode, flowspec.OutboundDestination, flowspec.InboundSource}
+		// The plan-time half, the builder's two fields, is the engine's
+		// (needsDirectTripFields; TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle).
+		wantRouting := []flowspec.Field{flowspec.OutboundDestination, flowspec.InboundSource}
 		if !reflect.DeepEqual(saveRouting, wantRouting) {
 			t.Errorf("save-time sequential routing requirements = %v, want %v", saveRouting, wantRouting)
-		}
-		if !reflect.DeepEqual(plan, wantRouting) {
-			t.Errorf("plan-time sequential requirements = %v, want %v", plan, wantRouting)
-		}
-		for _, f := range saveRouting {
-			if !planned[f] {
-				t.Errorf("sequential: save requires %s, plan does not — D3 has grown a divergence", f)
-			}
 		}
 	})
 	t.Run("D5_press_index_staging_used_by_planner_shown_by_editor", func(t *testing.T) {
@@ -251,9 +227,6 @@ func TestFlowspecPinsKnownDisagreements(t *testing.T) {
 		if row[flowspec.InboundStaging] != flowspec.Used || row[flowspec.OutboundStaging] != flowspec.Used {
 			t.Errorf("Steady(press_index) staging = %v/%v, want Used/Used — the planner reads to-claim inbound staging (changeover_tooling.go) and the composer's wipe follows this row (composer-fields.characterization.test.js section 3)",
 				row[flowspec.InboundStaging], row[flowspec.OutboundStaging])
-		}
-		if got := flowspec.Changeover(protocol.SwapModeTwoRobotPressIndex)[flowspec.SideField{Side: flowspec.SideTo, Field: flowspec.InboundStaging}]; got != flowspec.Used {
-			t.Errorf("Changeover(press_index)[to inbound_staging] = %v, want Used", got)
 		}
 	})
 	t.Run("D6_manual_swap_outbound_destination_required_but_hidden", func(t *testing.T) {
@@ -263,42 +236,9 @@ func TestFlowspecPinsKnownDisagreements(t *testing.T) {
 	})
 }
 
-// TestFlowspecChangeoverOrderReproducesPlannerLists pins the diagnostic order
-// requiredChangeoverFields produced before it consulted the table. The
-// planner's error text is built from this list in this order; a reordering of
-// Fields() would change what the operator reads.
-func TestFlowspecChangeoverOrderReproducesPlannerLists(t *testing.T) {
-	t.Parallel()
-	from, to := flowspec.SideFrom, flowspec.SideTo
-	sf := func(s flowspec.Side, f flowspec.Field) flowspec.SideField {
-		return flowspec.SideField{Side: s, Field: f}
-	}
-	cases := map[protocol.SwapMode][]flowspec.SideField{
-		protocol.SwapModeSingleRobot:        {sf(to, flowspec.InboundStaging), sf(from, flowspec.OutboundStaging), sf(from, flowspec.OutboundDestination)},
-		protocol.SwapModeTwoRobot:           {sf(to, flowspec.InboundStaging), sf(from, flowspec.OutboundDestination)},
-		protocol.SwapModeTwoRobotPressIndex: {sf(from, flowspec.PairedCoreNode), sf(from, flowspec.OutboundDestination)},
-		flowspec.SwapModePressPosition:      {sf(from, flowspec.OutboundDestination), sf(to, flowspec.InboundSource)},
-		protocol.SwapModeSequential:         {sf(from, flowspec.PairedCoreNode), sf(from, flowspec.OutboundDestination), sf(to, flowspec.InboundSource)},
-		protocol.SwapModeManualSwap:         nil,
-		protocol.SwapModeSimple:             {sf(to, flowspec.InboundStaging), sf(from, flowspec.OutboundStaging), sf(from, flowspec.OutboundDestination)},
-	}
-	for mode, want := range cases {
-		got := flowspec.RequiredSideFields(flowspec.Changeover(mode))
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("RequiredSideFields(Changeover(%s)) = %v, want %v", mode, got, want)
-		}
-	}
-	// Every mode Changeover knows is covered above; a new arm needs a row here.
-	for _, mode := range flowspec.ChangeoverModes() {
-		if _, ok := cases[mode]; !ok {
-			t.Errorf("ChangeoverModes() has %s and this test does not", mode)
-		}
-	}
-}
-
 // TestFlowspecRoutingFieldsOrder pins the save-time finding order the same
 // way: single_robot reports inbound before outbound staging, sequential
-// reports paired, destination, source.
+// reports destination, source (the paired position is not required).
 func TestFlowspecRoutingFieldsOrder(t *testing.T) {
 	t.Parallel()
 	want := []flowspec.Field{flowspec.InboundStaging, flowspec.OutboundStaging, flowspec.PairedCoreNode, flowspec.OutboundDestination, flowspec.InboundSource}
@@ -309,7 +249,7 @@ func TestFlowspecRoutingFieldsOrder(t *testing.T) {
 		t.Fatalf("Fields() does not open with the routing fields: %v", got)
 	}
 	seq := flowspec.RequiredFields(flowspec.Steady(protocol.ClaimRoleConsume, protocol.SwapModeSequential))
-	if want := []flowspec.Field{flowspec.PairedCoreNode, flowspec.OutboundDestination, flowspec.InboundSource, flowspec.PayloadCode}; !reflect.DeepEqual(seq, want) {
+	if want := []flowspec.Field{flowspec.OutboundDestination, flowspec.InboundSource, flowspec.PayloadCode}; !reflect.DeepEqual(seq, want) {
 		t.Errorf("RequiredFields(sequential) = %v, want %v", seq, want)
 	}
 }
@@ -321,13 +261,9 @@ func TestFlowspecRoutingFieldsOrder(t *testing.T) {
 func TestFlowspecExportIsDeterministic(t *testing.T) {
 	t.Parallel()
 	a, err := flowspec.ExportJSON()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	b, err := flowspec.ExportJSON()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !bytes.Equal(a, b) {
 		t.Fatal("two renderings differ")
 	}
@@ -339,42 +275,107 @@ func TestFlowspecExportIsDeterministic(t *testing.T) {
 	}
 }
 
-// THERE IS NO flowspec.json ANY MORE. It was a committed rendering of these
-// tables that nothing ran — the review-diff artefact the schema snapshot and
-// the defaults snapshot are, and a good pattern — except that
-// static/operator-station/flowspec-data.js is the SAME BYTES with a
-// `window.FLOWSPEC =` in front, is committed for the same reason, and is also
-// what both surfaces actually load. Two renderings of one table is the shape
-// this whole round is about, and the one to keep is the one with a reader.
-//
-//	go test ./www -run TestStationFlowspecFileMatchesGo -update
-//
-// regenerates it, and TestStationFlowspecFileMatchesGo holds it to
-// flowspec.ExportJSON byte for byte.
-
-// TestFlowspecSaveCoversPlan is the property the whole exercise exists for:
-// for every configurable mode, every field the changeover planner will
-// require of a claim in that mode — on either side of the pair — is a field
-// the save path requires of every claim in that mode. A claim that saves
-// clean is a claim the planner will not refuse for a missing field after the
-// operator presses START (the 2026-06-23 ALN_001 class).
-//
-// Held true by D1 and D2 for single_robot and two_robot, by construction for
-// press-index and sequential, and vacuously for manual_swap, which has no
-// changeover table. Going RED here means a mode's plan-time needs grew past
-// its save-time rules — which is exactly the moment to add the rule, not the
-// exception.
-func TestFlowspecSaveCoversPlan(t *testing.T) {
+// TestFacts_EveryConfigurableTypeHasARow: every configurable
+// swap type has a row of facts and save rules of its own, so none is silently
+// read as the retired "simple" (Steady's answer for a type with no row). A
+// name no type has has neither.
+func TestFacts_EveryConfigurableTypeHasARow(t *testing.T) {
 	t.Parallel()
-	for _, mode := range protocol.ConfigurableSwapModes() {
-		for _, role := range flowspec.Roles() {
-			save := flowspec.Steady(role, mode)
-			for _, sf := range flowspec.RequiredSideFields(flowspec.Changeover(mode)) {
-				if save[sf.Field] != flowspec.Required {
-					t.Errorf("%s: the planner requires %s on the %s-claim; Steady(%s, %s)[%s] = %v, want Required",
-						mode, sf.Field, sf.Side, role, mode, sf.Field, save[sf.Field])
+	for _, m := range protocol.ConfigurableSwapModes() {
+		if _, ok := flowspec.FactsOf(m); !ok {
+			t.Errorf("%s has no facts row: give it one in flowspec's factsTable", m)
+		}
+		if !flowspec.HasSteadyRow(m) {
+			t.Errorf("%s has no save rules of its own: Steady reads it as the retired simple row", m)
+		}
+	}
+	if _, ok := flowspec.FactsOf("a_fifth_type"); ok || flowspec.HasSteadyRow("a_fifth_type") {
+		t.Error("a name no type has reads as having a facts row or save rules")
+	}
+}
+
+// TestFacts_AgreeWithTheSaveRules: the facts and the save rules are two
+// statements about each type, and where both speak of one field they agree,
+// for both roles: a second position is named (its paired field Required); an
+// A/B partner may be named and need not be (Used: a one-node line); a type
+// with neither names no partner; the next bin moves forward only from a second
+// position; parking the old bin needs both stagings (Required); a robot waiting
+// under the new bin is a staging the save lets be blank (Used).
+func TestFacts_AgreeWithTheSaveRules(t *testing.T) {
+	t.Parallel()
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		for _, m := range protocol.ConfigurableSwapModes() {
+			f, _ := flowspec.FactsOf(m)
+			row := flowspec.Steady(role, m)
+			paired := row[flowspec.PairedCoreNode]
+			named := paired == flowspec.Required || paired == flowspec.Used
+			if f.SecondPosition && paired != flowspec.Required {
+				t.Errorf("%s/%s works a second position, and the save lets its paired field be %s", role, m, paired)
+			}
+			if f.ABPartner && paired != flowspec.Used {
+				t.Errorf("%s/%s may have an A/B partner, and the save says its paired field is %s, want Used", role, m, paired)
+			}
+			if !f.SecondPosition && !f.ABPartner && named {
+				t.Errorf("%s/%s has no second position and no partner, and the save takes a paired name (%s)", role, m, paired)
+			}
+			if f.FeedsForward && !f.SecondPosition {
+				t.Errorf("%s/%s feeds the line forward with no second position", role, m)
+			}
+			// A type that parks the old bin uses both stagings, both or neither
+			// (No staging is the direct trip; the rule is
+			// domain.SingleRobotStagingRefusal).
+			if stagings := row[flowspec.InboundStaging] == flowspec.Used && row[flowspec.OutboundStaging] == flowspec.Used; f.ParksOldBin && !stagings {
+				t.Errorf("%s/%s parks the old bin, and the save does not use both stagings", role, m)
+			}
+			if f.WaitsUnderNewBin && row[flowspec.InboundStaging] != flowspec.Used {
+				t.Errorf("%s/%s may wait under the new bin, and its inbound staging is %s, want Used (blank is No staging)",
+					role, m, row[flowspec.InboundStaging])
+			}
+		}
+	}
+}
+
+// TestStagingReads_AgreeWithTheSaveRules: what reads each staging field (the
+// one answer every setup screen asks) agrees with the save rules for both
+// roles: a field with a reader is one the save lets the claim carry (Used or
+// Required), and a field the save forbids has no reader. Each type's row: a
+// 1-Robot Swap's two stagings are its swap's; a 2-Robot Swap's inbound
+// staging is its swap's; an Index Swap's inbound staging and its paired
+// position's pick are read by a tool change bringing it in; a Sequential A/B's
+// inbound staging by a tool change; the outbound staging of every type but
+// the 1-Robot Swap by the carry-over alone. The Document carries the table.
+func TestStagingReads_AgreeWithTheSaveRules(t *testing.T) {
+	t.Parallel()
+	stagings := []flowspec.Field{flowspec.InboundStaging, flowspec.OutboundStaging, flowspec.ChangeoverPairedStaging}
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		for _, m := range protocol.ConfigurableSwapModes() {
+			row, reads := flowspec.Steady(role, m), flowspec.StagingReads(m)
+			for _, f := range stagings {
+				need, read := row[f], reads[f]
+				if read != "" && need != flowspec.Used && need != flowspec.Required {
+					t.Errorf("%s/%s: %s is read by %q, and the save says %s", role, m, f, read, need)
+				}
+				if need == flowspec.Forbidden && read != "" {
+					t.Errorf("%s/%s: %s is forbidden, and something reads it (%q)", role, m, f, read)
 				}
 			}
 		}
+	}
+	want := map[protocol.SwapMode]map[flowspec.Field]flowspec.StagingRead{
+		protocol.SwapModeSingleRobot: {flowspec.InboundStaging: flowspec.StagingReadBySwap, flowspec.OutboundStaging: flowspec.StagingReadBySwap},
+		protocol.SwapModeTwoRobot: {flowspec.InboundStaging: flowspec.StagingReadBySwap,
+			flowspec.OutboundStaging: flowspec.StagingReadByCarryOver},
+		protocol.SwapModeTwoRobotPressIndex: {flowspec.InboundStaging: flowspec.StagingReadByToolChange,
+			flowspec.ChangeoverPairedStaging: flowspec.StagingReadByToolChange, flowspec.OutboundStaging: flowspec.StagingReadByCarryOver},
+		protocol.SwapModeSequential: {flowspec.InboundStaging: flowspec.StagingReadByToolChange,
+			flowspec.OutboundStaging: flowspec.StagingReadByCarryOver},
+	}
+	for m, w := range want {
+		if got := flowspec.StagingReads(m); !reflect.DeepEqual(got, w) {
+			t.Errorf("%s reads its stagings as %v, want the ruling's %v", m, got, w)
+		}
+	}
+	if got := flowspec.Export().StagingRead; !reflect.DeepEqual(got, want) {
+		t.Errorf("the Document's staging_read is %v, want %v", got, want)
 	}
 }

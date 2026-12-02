@@ -1,11 +1,8 @@
-// Characterization pins of the unloader's PUSH AS panel at main 26a82fdf, taken
-// before the Kanban build. What is pinned is what the tree does now; the build's
-// PINS.md says which unit changes which assertion and what it becomes.
-//
-// Same loading technique as operator-render-clear-panels.test.js: the board model
-// and the window model run as they ship, operator-render.js with its imports
-// stripped and el, getView, postAction and document stubbed. Runs under plain Node
-// via kanban_pins_push_as_test.go. Exit 0 = pass.
+// kanban_pins_push_as.test.js, a case of TestJSUnits: characterization pins
+// of the unloader's PUSH AS panel, what it offers and posts as the tree has
+// it. Loaded as operator-render-clear-panels.test.js loads its target: the
+// board model and the window model run as they ship, operator-render.js with
+// its imports stripped and el, getView, postAction and document stubbed.
 
 'use strict';
 

@@ -6,26 +6,21 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared"
 )
 
 // TestEveryChipModifierHasAStylesheetRule asserts that every `.chip-<x>`
 // applied alongside the base `.chip` class in a template or page JS file has a
-// rule in some stylesheet this surface loads.
+// rule in some stylesheet this surface loads. A modifier with no rule renders
+// as a bare pill the colour of the page behind it.
 //
-// A chip is two classes: `.chip` is the pill, `.chip-<x>` is the colour. A
-// modifier with no rule anywhere still renders — as a bare pill the same
-// colour as the page behind it. It looks like nothing was there.
+// Scar: `.chip-warn` was used by inventory.js for two releases with no rule in
+// any stylesheet, a pill nobody could see until someone squinted at the page.
 //
-// This has now happened TWICE. `.chip-err` shipped at 1.2:1 contrast (fixed in
-// d01156b1) and `.chip-warn` was referenced by inventory.js for two releases
-// with no rule in any stylesheet at all. Both were caught by somebody
-// squinting at a page. This test closes the class.
-//
-// KNOWN HOLE, and it is deliberate: a modifier assembled at runtime
-// (`'chip chip-' + tone`) has no literal to match, so it is invisible to this
-// scan. There are none today. If one appears, prefer a small map of literal
-// class names over a concatenation — this test is the reason.
+// A modifier assembled at runtime (`'chip chip-' + tone`) has no literal to
+// match and is invisible to this scan: a small map of literal class names
+// should stand in for the concatenation.
 func TestEveryChipModifierHasAStylesheetRule(t *testing.T) {
 	css := loadAllCSS(t)
 
@@ -96,9 +91,7 @@ func loadAllCSS(t *testing.T) string {
 		b.WriteString("\n")
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk shared CSS: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk shared CSS")
 
 	err = fs.WalkDir(staticFS, "static", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || filepath.Ext(p) != ".css" {
@@ -112,9 +105,7 @@ func loadAllCSS(t *testing.T) string {
 		b.WriteString("\n")
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk static CSS: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk static CSS")
 
 	if b.Len() == 0 {
 		t.Fatal("no CSS loaded — the test would pass vacuously")

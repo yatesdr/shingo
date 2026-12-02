@@ -12,14 +12,9 @@ import (
 	"shingoedge/store/stations"
 )
 
-// ---------------------------------------------------------------------------
-// A press-index position adopted onto a board beside a loader. What is pinned here
-// is that the position is no loader tile.
-// ---------------------------------------------------------------------------
+// The test in this file holds a press-index position adopted onto a board
+// beside a loader as no loader tile.
 
-// positionBesideLoaderScenario builds a station with a produce LOADER, plus a
-// press-index press whose extension position is adopted onto
-// the board through its owning task — the shape that renders a claimless position.
 // oneLoader answers which Core loader a node is. Only LDR_1 is a loader here.
 type oneLoader struct{}
 
@@ -32,6 +27,9 @@ func (oneLoader) LoaderForNode(n domain.NodeID) (*domain.Loader, error) {
 		[]domain.Window{{Node: "LDR_1"}}, []domain.PayloadCode{"PART-OLD", "PART-NEW"})
 }
 
+// positionBesideLoaderScenario builds a station with a produce loader, plus a
+// press-index press whose extension position is adopted onto the board through
+// its owning task: the shape that renders a claimless position.
 func positionBesideLoaderScenario(t *testing.T) (*store.DB, int64) {
 	t.Helper()
 	db := testdb.Open(t)

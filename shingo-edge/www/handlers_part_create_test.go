@@ -219,10 +219,10 @@ func (noAnswerCreator) CreatePart(int64, protocol.PartCreateRequest) (*protocol.
 }
 
 // TestCreatePart_NoAnswerIs504: no word from Core in the ask's whole life is
-// 504 with the engine's sentence, "Core did not answer. Send it again.", never
-// the old 202 "sent, look again later". It does not say nothing was done: Core
-// may have made the part and only its answer was lost, and the resend is then
-// answered as a repeat. The wait itself is the engine's
+// 504 with the engine's sentence, "Core did not answer. Send it again.", not
+// a 202. It does not say nothing was done: Core may have made the part and
+// only its answer was lost, and the resend is then answered as a repeat. The
+// wait itself is the engine's
 // (TestCreatePart_NoAnswerEndsTheTapAndAResendMakesOnePart).
 func TestCreatePart_NoAnswerIs504(t *testing.T) {
 	t.Parallel()

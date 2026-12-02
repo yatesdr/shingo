@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/orders"
 )
@@ -46,9 +47,7 @@ func TestCreateUnloaderFullIn_NoInboundSkipsAutoPull(t *testing.T) {
 	assertNoAskSent(t, eng)
 
 	ords, err := db.ListActiveOrdersByProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("list orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orders")
 	for _, o := range ords {
 		if o.OrderType == orders.TypeRetrieve {
 			t.Errorf("blank-inbound unloader must not auto-pull a full; found retrieve order %d", o.ID)
@@ -82,6 +81,10 @@ func TestTryCreateL1_NoInboundSkips(t *testing.T) {
 // operator's REQUEST FULL at an unloader window pulls from: the unloader's own
 // inbound source, Core's copy of it (the ask names none and does not ask for
 // any source), which a blank would turn into Core's global FIFO scan.
+//
+// Scar: REQUEST FULL once pulled from a stored claim's inbound_source, authored
+// on another screen, instead of the unloader's own supermarket (Hopkinsville).
+// The ask names no source, so Core uses the unloader's own.
 func TestRequestFullBin_PullsFromTheUnloadersInboundSource(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -115,9 +118,7 @@ func TestRequestFullBin_PullsFromTheUnloadersInboundSource(t *testing.T) {
 func assertNoAskSent(t *testing.T, eng *Engine) {
 	t.Helper()
 	msgs, err := eng.db.ListPendingOutbox(100)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	for _, m := range msgs {
 		if m.MsgType == protocol.SubjectEdgeAsk {
 			t.Errorf("outbox holds an ask; want none")

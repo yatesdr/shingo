@@ -9,12 +9,7 @@ import (
 
 // handler_status_feedspin_test.go — the exact key set GET /status returns, with
 // a publish recorded and no read errors (the *_error keys are omitempty and
-// absent).
-//
-// The five Core-link keys (core_clock_offset_ms, seconds_since_last_ack,
-// expired_drops, feed_confirmed_age_seconds, feed_flags) joined in
-// "perf(edge): sourcing writes only what changed, status shows the Core link,
-// one stream per page"; their values are core_link_status_test.go's.
+// absent). The five Core-link keys' values are core_link_status_test.go's.
 func TestStatus_Keys_FeedsPin(t *testing.T) {
 	t.Parallel()
 	h, r := newTestHandlers(t)

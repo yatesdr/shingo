@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The real distribution, from a measured `-p 1` run of the docker suite. Kept
@@ -122,9 +124,7 @@ func TestPack_BeatsRoundRobinOnTheRealDistribution(t *testing.T) {
 func TestPack_UnknownPackagesGetTheDefaultAndAreStillPlaced(t *testing.T) {
 	pkgs := append(keys(realTimings), "shingocore/brand/new", "shingocore/also/new")
 	bins, _ := pack(pkgs, realTimings, 6)
-	if err := verifyPartition(pkgs, bins); err != nil {
-		t.Fatalf("a package with no recorded timing must still be scheduled: %v", err)
-	}
+	testutil.MustNoErr(t, verifyPartition(pkgs, bins), "a package with no recorded timing must still be scheduled")
 }
 
 func TestVerifyPartition_CatchesADroppedPackage(t *testing.T) {

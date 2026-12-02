@@ -8,19 +8,15 @@ import (
 	"time"
 )
 
-// The Core config page is built from the shared settings shape only (U2,
-// docs/ui-style-guide/33-settings-pages.md): no inline styles, no native
+// The Core config page is built from the shared settings shape only
+// (docs/ui-style-guide/33-settings-pages.md): no inline styles, no native
 // <select>, no hex colours, no old .form-/.btn controls, and the save goes to
 // the one JSON door.
 func TestConfigPage_SettingsShapeOnly(t *testing.T) {
 	tmpl, err := templateFS.ReadFile("templates/config.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	js, err := staticFS.ReadFile("static/pages/config.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for name, src := range map[string]string{"config.html": string(tmpl), "config.js": string(js)} {
 		for _, bad := range []*regexp.Regexp{
 			regexp.MustCompile(`style=`),

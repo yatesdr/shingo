@@ -1,20 +1,12 @@
-// Unit tests for singleOutcomeReleaseBody (operator-release.js) — the guard
-// that decides whether RELEASE opens the disposition modal at all.
+// operator-release-single-outcome.test.js, a case of TestJSUnits: whether
+// RELEASE opens the disposition modal at all (singleOutcomeReleaseBody,
+// operator-release.js). Where there is no disposition to collect the modal is
+// skipped; a prompt that holds a real choice keeps it, as collapsing it would
+// delete the choice silently. The bodies are asserted field by field, as the
+// fast path posts what the modal's button posted.
 //
-// WHAT THIS PINS. The release prompt exists to collect a disposition. In two
-// shapes there is none to collect and it rendered a single actionable button
-// anyway, so an operator tapped RELEASE and was asked to tap RELEASE FULL /
-// RELEASE EMPTY — one action, two taps at the same spot on the screen. Both
-// plants reported it. This pins WHICH shapes skip the modal, and — more
-// important — which ones must keep it, because collapsing a prompt that holds
-// a real choice deletes the choice silently.
-//
-// The bodies are asserted field by field rather than deep-equal against a
-// literal built here: the whole point is that the fast path posts what the
-// modal's button posted, so the assertion has to name the wire fields.
-//
-// Runs under plain Node (no npm). Exit 0 = pass, 1 = any failure. Run via the
-// Go wrapper operator_release_single_outcome_test.go.
+// Scar: both plants reported tapping RELEASE twice for one action: the prompt
+// answered it with RELEASE FULL / RELEASE EMPTY.
 
 'use strict';
 
@@ -76,15 +68,15 @@ const consume = (uop) => ({ active_claim: { role: 'consume' }, runtime: { remain
 
 const p = singleOutcomeReleaseBody(produce, ['TESTPAYLOAD']);
 truthy(p, 'produce release skips the modal even with payloads configured');
-// A PRODUCE RELEASE CARRIES NO DISPOSITION, and this assertion used to say the
-// opposite. capture_lineside with an empty qty_by_part is the RELEASE EMPTY
-// wire shape: ComputeReleaseRemainingUOP turns it into &0 and Core clears the
-// carrier. The button said RELEASE FULL. That contradiction was inert only
-// while the engine's produce-role branch discarded the disposition, and
-// releaseOrderDropFastPath skips that branch — so at a changeover it became the
-// instruction that emptied a full bin. Hopkinsville: 46 wipes, 140,762 parts,
-// 2026-07-16 to 09-08. An absent mode reaches ComputeReleaseRemainingUOP's
-// default, which is "no manifest action".
+// A PRODUCE RELEASE CARRIES NO DISPOSITION: capture_lineside with an empty
+// qty_by_part is the RELEASE EMPTY wire shape (ComputeReleaseRemainingUOP
+// turns it into &0 and Core clears the carrier), and an absent mode reaches
+// its default, "no manifest action".
+//
+// Scar: the RELEASE FULL button sent capture_lineside with an empty
+// qty_by_part, inert only while the produce-role branch discarded the
+// disposition; releaseOrderDropFastPath skips that branch, so at a changeover
+// it emptied full bins (at Hopkinsville, 46 wipes and 140,762 parts).
 eq(p && p.disposition, undefined, 'produce posts NO disposition — the bin goes out full');
 eq(p && p.called_by, 'P400', 'produce still names who released it');
 // No lineside fields at all, rather than empty ones. An empty qty_by_part is

@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestVerifySchema_FreshDBSatisfiesManifest keeps the check honest: a database
@@ -14,14 +16,10 @@ func TestVerifySchema_FreshDBSatisfiesManifest(t *testing.T) {
 
 	dbPath := filepath.Join(t.TempDir(), "fresh.db")
 	db, err := Open(dbPath) // Open migrates, then runs verifySchema
-	if err != nil {
-		t.Fatalf("fresh DB must migrate and verify cleanly, got: %v", err)
-	}
+	testutil.MustNoErr(t, err, "fresh DB must migrate and verify cleanly, got")
 	defer db.Close()
 
-	if err := db.verifySchema(); err != nil {
-		t.Fatalf("verifySchema on a freshly migrated DB: %v", err)
-	}
+	testutil.MustNoErr(t, db.verifySchema(), "verifySchema on a freshly migrated DB")
 }
 
 // TestVerifySchema_ReportsMissingObjects proves the assertion actually fires and
@@ -32,9 +30,7 @@ func TestVerifySchema_ReportsMissingObjects(t *testing.T) {
 
 	dbPath := filepath.Join(t.TempDir(), "degraded.db")
 	db, err := Open(dbPath)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 
 	// Drop one asserted column and one asserted table.
@@ -72,9 +68,7 @@ func TestOpen_FailsWhenSchemaIncomplete(t *testing.T) {
 
 	dbPath := filepath.Join(t.TempDir(), "reopen.db")
 	db, err := Open(dbPath)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	if _, err := db.Exec("DROP TABLE sourcing_state"); err != nil {
 		t.Fatalf("drop table: %v", err)
 	}
@@ -99,9 +93,7 @@ func TestSchemaDrift_IsReportedAndRefusesNothing(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "drift.db")
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	if drift := db.DriftAtBoot(); len(drift) != 0 {
 		t.Fatalf("a born database reports drift: %v", drift)
 	}
@@ -117,9 +109,7 @@ func TestSchemaDrift_IsReportedAndRefusesNothing(t *testing.T) {
 	db.Close()
 
 	db2, err := Open(path)
-	if err != nil {
-		t.Fatalf("drift refused the start: %v", err)
-	}
+	testutil.MustNoErr(t, err, "drift refused the start")
 	defer db2.Close()
 	want := []string{
 		"schema drift: column orders.by_hand is in the database and not in this build's schema",

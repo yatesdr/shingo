@@ -54,12 +54,11 @@ func assertCarrierLeft(t *testing.T, db *store.DB, nodeID int64, door string) {
 	}
 }
 
-// TestCarrierLeft_EveryDoorClearsTheIdentity walks the doors the brief names
-// (Lane H1): the admin-Move release announcement, the bin pickup, the
-// cancel reconcile's confirmed-empty arm, and the produce finalize reset.
-// Order B's completion (applyOrderBSimple) calls the same verb as the
-// produce reset and is covered by its own completion tests' pointer
-// assertions.
+// TestCarrierLeft_EveryDoorClearsTheIdentity walks the doors a carrier leaves
+// by: the admin-Move release announcement, the bin pickup, the cancel
+// reconcile's confirmed-empty arm, and the produce finalize reset. Order B's
+// completion (applyOrderBSimple) calls the same verb as the produce reset and
+// is covered by its own completion tests' pointer assertions.
 func TestCarrierLeft_EveryDoorClearsTheIdentity(t *testing.T) {
 	t.Parallel()
 

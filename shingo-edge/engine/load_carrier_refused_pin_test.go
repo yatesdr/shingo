@@ -5,17 +5,13 @@ import (
 	"testing"
 )
 
-// TestLoadBin_CoreRefusalReachesTheOperator holds the Edge half of D1 item 8:
-// Core refuses a LOAD onto a carrier the part may not ride (409, a sentence
-// naming the carrier, the allowed carriers and what to do with the carrier),
-// and that sentence is what LoadBin returns, so the station's toast shows it
-// (apiLoadBin writes the error, postAction toasts it). Nothing local follows a
-// refused LOAD: no outbound move is filed and the window is not seated, because
-// the carrier is still empty on Core's side.
-//
-// Green at the base: the Edge already carried Core's refusal text through
-// coreErrorText. Pinned so the sentence the refusal was written for keeps
-// reaching the person standing at the carrier.
+// TestLoadBin_CoreRefusalReachesTheOperator: Core refuses a LOAD onto a carrier
+// the part may not ride (409, a sentence naming the carrier, the allowed
+// carriers and what to do with the carrier), and that sentence is what LoadBin
+// returns, so the station's toast shows it (apiLoadBin writes the error,
+// postAction toasts it; the Edge carries Core's text through coreErrorText).
+// Nothing local follows a refused LOAD: no outbound move is filed and the
+// window is not seated, because the carrier is still empty on Core's side.
 func TestLoadBin_CoreRefusalReachesTheOperator(t *testing.T) {
 	t.Parallel()
 	const window = "SC-LCR-W1"

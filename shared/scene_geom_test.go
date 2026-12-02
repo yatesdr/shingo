@@ -29,7 +29,7 @@ func TestSceneGeomAgreesWithTheRecordedVectors(t *testing.T) {
 // TestSceneNetRoutesAsTheDesktopDoes runs scene-net.test.js: the scene network
 // and the route model of shared/scene-net.js on the synthetic route scene. The
 // route vectors are the Edge desktop process map's, whose drawing and own
-// route pin were removed (2026-11-14), with the dead-end destination fixed;
+// route pin went, with the dead-end destination fixed;
 // the lane list is the order and orientation Core's robot map has always drawn
 // its aisles in.
 func TestSceneNetRoutesAsTheDesktopDoes(t *testing.T) {
@@ -37,7 +37,7 @@ func TestSceneNetRoutesAsTheDesktopDoes(t *testing.T) {
 }
 
 // TestScenePathDrawsRDSPath runs scene-path.test.js: shared/scene-path.js
-// drawing a robot's path along the stored rows (lead decision D6).
+// drawing a robot's path along the stored rows.
 func TestScenePathDrawsRDSPath(t *testing.T) {
 	runSceneJS(t, "scene-path.test.js")
 }
@@ -55,7 +55,7 @@ func runSceneJS(t *testing.T, script string) {
 	t.Logf("%s: %s", script, out)
 }
 
-// TestSceneLook_OneSheetForBothSurfaces holds the owner's "all scene drawing
+// TestSceneLook_OneSheetForBothSurfaces holds "all scene drawing
 // runs on one machinery in shared/" for the look of it: shared/scene-view.css
 // is the one sheet for the classes shared/scene-view.js and
 // shared/comet-layer.js draw.
@@ -64,8 +64,7 @@ func runSceneJS(t *testing.T, script string) {
 //     charge ring, is drawn with presentation attributes only and never had a
 //     rule; is-paused and is-offline are map-robot's two modifiers);
 //   - neither surface's own sheet names one of those classes again: Core's
-//     dashboard.css, the Edge station's operator.css (the panel kept a scoped
-//     copy until 2026-11-14);
+//     dashboard.css, the Edge station's operator.css;
 //   - both pages that draw a scene link it: Core's robot map and the Edge's
 //     operator station (the robot panel).
 //
@@ -144,8 +143,8 @@ func sceneSheetClasses(css string) map[string]bool {
 
 // TestRobotMotion_OneDefinitionForBothSurfaces: neither page that draws a
 // scene defines the calm's limit or the pickup radius of its own, both take
-// them from shared/robot-motion.js (owner: one machinery in shared/; lead
-// ruling on U10, 4), and neither judges for itself whether a robot is moving:
+// them from shared/robot-motion.js (one machinery in shared/), and neither
+// judges for itself whether a robot is moving:
 // that is Core's robot poll's word (shingo-core/engine/robot_motion.go), which
 // both read, so no page draws a robot parked until it has seen it move.
 // orderLeg stays per page: its inputs differ (Core reads the board's

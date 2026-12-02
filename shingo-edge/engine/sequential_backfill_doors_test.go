@@ -8,22 +8,19 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// sequential_backfill_doors_test.go — census 28, 29, 30: the one-position,
-// one-inbound-carrier interlock (ensureSequentialBackfill + orderRefillsNodeItself)
-// on the doors sequential_changeover_backfill_test.go does not drive.
+// sequential_backfill_doors_test.go: the one-position, one-inbound-carrier
+// interlock (ensureSequentialBackfill, orderRefillsNodeItself) on the doors
+// sequential_changeover_backfill_test.go does not drive (that file pins the
+// changeover swap, no backfill, and the produce REQUEST, one backfill). The
+// interlock reads what Order A does, not which door made it, so it answers the
+// same way for every door, checked one door at a time.
 //
-// That file pins the changeover SWAP (no backfill) and the produce REQUEST (one
-// backfill). The interlock reads what Order A does, not which door made it, so it
-// should answer the same way for every door — which is exactly the claim these
-// check, one door at a time.
-//
-// COVERAGE PINS. Expected to pass at bcbde0d2. MUTATION for all three: make
-// orderRefillsNodeItself return true unconditionally (no backfill ever) or false
-// unconditionally (a backfill every time) — each test fails in one direction.
+// MUTATION: make orderRefillsNodeItself return true (no backfill ever) or
+// false (a backfill every time) unconditionally; each test fails one way.
 
-// TestSequentialConsume_RemovalMintsOneBackfill is census 28: a CONSUME sequential
-// cell (edge2.yaml's PRS_010 shape). Order A only lifts the drained carrier off,
-// so the backfill is the only thing that brings the position a new one.
+// TestSequentialConsume_RemovalMintsOneBackfill: a CONSUME sequential cell
+// (edge2.yaml's PRS_010 shape). Order A only lifts the drained carrier off, so
+// the backfill is the only thing that brings the position a new one.
 func TestSequentialConsume_RemovalMintsOneBackfill(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -57,10 +54,10 @@ func TestSequentialConsume_RemovalMintsOneBackfill(t *testing.T) {
 	}
 }
 
-// TestSequentialChangeoverEvacuate_OnePositionGetsOneCarrier is census 29: a
-// tool change's leg on a sequential position (toolingPositionAction) has the
-// same self-refilling tail as the changeover swap, so it must not get a
-// backfill either. Its comment says the same read covers it; nothing checked.
+// TestSequentialChangeoverEvacuate_OnePositionGetsOneCarrier: a tool change's
+// leg on a sequential position (toolingPositionAction) has the same
+// self-refilling tail as the changeover swap, so it must not get a backfill
+// either. Its comment says the same read covers it; nothing checked.
 func TestSequentialChangeoverEvacuate_OnePositionGetsOneCarrier(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -85,9 +82,9 @@ func TestSequentialChangeoverEvacuate_OnePositionGetsOneCarrier(t *testing.T) {
 	}
 }
 
-// TestSequentialEmptyBin_RemovalMintsOneBackfill is census 30: REQUEST EMPTY BIN
-// on a produce sequential cell builds the same removal-only Order A as REQUEST
-// SWAP, and needs the same one backfill.
+// TestSequentialEmptyBin_RemovalMintsOneBackfill: REQUEST EMPTY BIN on a
+// produce sequential cell builds the same removal-only Order A as REQUEST SWAP,
+// and needs the same one backfill.
 func TestSequentialEmptyBin_RemovalMintsOneBackfill(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

@@ -5,6 +5,7 @@ package store_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/demands"
@@ -19,11 +20,9 @@ import (
 func seedRegistryNode(t *testing.T, db *store.DB, typeCode, name string) int64 {
 	t.Helper()
 	var ntID, id int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO node_types (code,name) VALUES ($1,'t') ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name RETURNING id`, typeCode,
-	).Scan(&ntID); err != nil {
-		t.Fatalf("seed node_type: %v", err)
-	}
+	).Scan(&ntID), "seed node_type")
 	if err := db.DB.QueryRow(
 		`INSERT INTO nodes (name,is_synthetic,node_type_id,enabled) VALUES ($1,false,$2,true) RETURNING id`, name, ntID,
 	).Scan(&id); err != nil {
@@ -35,22 +34,16 @@ func seedRegistryNode(t *testing.T, db *store.DB, typeCode, name string) int64 {
 func registryRowCount(t *testing.T, db *store.DB, stationID string) int {
 	t.Helper()
 	var n int
-	if err := db.DB.QueryRow(`SELECT count(*) FROM demand_registry WHERE station_uid = $1`, stationID).Scan(&n); err != nil {
-		t.Fatalf("count demand_registry: %v", err)
-	}
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT count(*) FROM demand_registry WHERE station_uid = $1`, stationID).Scan(&n), "count demand_registry")
 	return n
 }
 
 func deriveAndSync(t *testing.T, db *store.DB, stationID string) ([]demands.RegistryEntry, []demands.RegistryChange) {
 	t.Helper()
 	entries, err := db.BuildDemandRegistryFromAggregate(stationID)
-	if err != nil {
-		t.Fatalf("BuildDemandRegistryFromAggregate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildDemandRegistryFromAggregate")
 	changes, err := db.SyncDemandRegistry(stationID, entries)
-	if err != nil {
-		t.Fatalf("SyncDemandRegistry: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SyncDemandRegistry")
 	return entries, changes
 }
 
@@ -65,17 +58,13 @@ func TestDemandRegistryPin_DedicatedDerivesOneRowPerPayloadHome(t *testing.T) {
 	buf := seedRegistryNode(t, db, "NT-PIN-D", "PIN-D-BUF")
 	id, err := db.CreateLoader(loaders.Loader{Name: "PIN-D", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentThreshold})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
 	for _, h := range []loaders.Home{
 		{LoaderID: id, PositionNodeID: a, PayloadCode: "P-A", UOPThreshold: 5},
 		{LoaderID: id, PositionNodeID: b, PayloadCode: "P-B"},
 		{LoaderID: id, PositionNodeID: buf, Kind: loaders.HomeKindBuffer},
 	} {
-		if err := db.UpsertLoaderHome(h); err != nil {
-			t.Fatalf("UpsertLoaderHome: %v", err)
-		}
+		testutil.MustNoErr(t, db.UpsertLoaderHome(h), "UpsertLoaderHome")
 	}
 
 	entries, changes := deriveAndSync(t, db, "ST-PIN-D")
@@ -99,20 +88,14 @@ func TestDemandRegistryPin_EveryLoaderArchivedCommitsEmpty(t *testing.T) {
 	n := seedRegistryNode(t, db, "NT-PIN-AR", "PIN-AR-1")
 	id, err := db.CreateLoader(loaders.Loader{Name: "PIN-AR", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentThreshold})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: n, PayloadCode: "P-AR", UOPThreshold: 8}); err != nil {
-		t.Fatalf("UpsertLoaderHome: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: n, PayloadCode: "P-AR", UOPThreshold: 8}), "UpsertLoaderHome")
 	deriveAndSync(t, db, "ST-PIN-AR")
 	if got := registryRowCount(t, db, "ST-PIN-AR"); got != 1 {
 		t.Fatalf("seeded registry rows = %d, want 1", got)
 	}
 
-	if err := db.DeleteLoader(id); err != nil {
-		t.Fatalf("DeleteLoader: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteLoader(id), "DeleteLoader")
 	entries, changes := deriveAndSync(t, db, "ST-PIN-AR")
 	if len(entries) != 0 {
 		t.Fatalf("entries = %d, want 0", len(entries))
@@ -133,17 +116,11 @@ func TestDemandRegistryPin_NoPayloadBearingHomeCommitsEmpty(t *testing.T) {
 	n := seedRegistryNode(t, db, "NT-PIN-NP", "PIN-NP-1")
 	id, err := db.CreateLoader(loaders.Loader{Name: "PIN-NP", Role: loaders.RoleProduce,
 		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentThreshold})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: n, PayloadCode: "P-NP", UOPThreshold: 3}); err != nil {
-		t.Fatalf("UpsertLoaderHome: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: n, PayloadCode: "P-NP", UOPThreshold: 3}), "UpsertLoaderHome")
 	deriveAndSync(t, db, "ST-PIN-NP")
 
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: n, PayloadCode: ""}); err != nil {
-		t.Fatalf("clear payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: n, PayloadCode: ""}), "clear payload")
 	entries, changes := deriveAndSync(t, db, "ST-PIN-NP")
 	if len(entries) != 0 {
 		t.Fatalf("entries = %d, want 0", len(entries))

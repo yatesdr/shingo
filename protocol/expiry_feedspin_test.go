@@ -5,19 +5,18 @@ import (
 	"time"
 )
 
-// expiry_feedspin_test.go — the heartbeat and ack lifetime on the wire. It was
-// written as a prediction before the versioned feeds lengthened the heartbeat
-// pair's TTL from 90 s to 5 minutes; that change has landed, and the TTL table
-// itself is TestDataTTLForSubjects'. What this file still pins, and nothing else
-// in protocol does, is the envelope end of it.
+// expiry_feedspin_test.go — the heartbeat and ack lifetime at the envelope end;
+// the TTL table itself is TestDataTTLForSubjects'.
 
 // TestFeedsPin_HeartbeatAndAckTTL pins, for the heartbeat and register pairs,
 // the lifetime the sender stamps on the envelope and what the ingestor does with
-// a copy two minutes late: inside the 5-minute budget, so it is dispatched. A
-// copy that late was dropped while the heartbeat pair carried 90 s.
-//
+// a copy two minutes late: inside the 5-minute budget, so it is dispatched.
 // Not parallel: a drop bumps the process-wide ExpiredDrops counter that
 // TestIngestor_ExpiredDropIsCounted measures by difference.
+//
+// Scar: while the heartbeat pair carried 90 s, a Pi whose clock was off by 90 s
+// silently lost its acks or its heartbeats (the TTL is also the clock skew a
+// station tolerates), and a copy two minutes late was dropped.
 func TestFeedsPin_HeartbeatAndAckTTL(t *testing.T) {
 	const late = 2 * time.Minute
 	for _, subject := range []string{

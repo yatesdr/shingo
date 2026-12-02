@@ -60,15 +60,10 @@ func parkOrder(t *testing.T, db *store.DB, uuid string, status protocol.Status, 
 	return o
 }
 
-// TestOrdersPage_ASourcingOrderSaysWhyItIsWaiting is the owner requirement on
-// the Core board: "I want the shingo operators to see what's sourcing and why."
-//
-// The facts have always been there — every park writes a cause through the one
-// writer — so what this asserts is the RENDERING: an order waiting for material
-// reads on the page with its own wait sentence and its own clock, and the
-// summary that counts the waits does not describe itself as being about one
-// rung. (It seeded a `sourcing` order beside the queued one until C1, when every
-// wait came to rest in `queued`.)
+// TestOrdersPage_ASourcingOrderSaysWhyItIsWaiting pins the board's rendering of
+// a wait: operators see what is being sourced and why. Two queued orders under
+// different causes each print their own wait sentence, and the summary that
+// counts the waits does not name itself after one rung of the set.
 func TestOrdersPage_ASourcingOrderSaysWhyItIsWaiting(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
@@ -97,15 +92,10 @@ func TestOrdersPage_ASourcingOrderSaysWhyItIsWaiting(t *testing.T) {
 	}
 }
 
-// TestOrdersPage_AWaitCarriesItsOwnClock pins the third part of the sentence:
-// status word, wait sentence, HOW LONG.
-//
-// The clock has to come from the history row of the episode the order is resting
-// in. orders.updated_at is the wrong instrument and reconciliation.go says why at
-// length: about twenty writers move it, several on the retry loop, so the order
-// going nowhere fastest refreshes its own timer. The episode row is the one
-// SetQueueDetail stamps the cause onto, which is what makes it the start of THIS
-// wait rather than of the order.
+// TestOrdersPage_AWaitCarriesItsOwnClock pins the third part of a wait's line
+// (status word, wait sentence, how long): a parked order renders a live
+// duration span (data-since, read by shared/clock.js). It does not yet tell the
+// history row from orders.updated_at (docs/scars.md, www-wait-clock-not-updated-at).
 func TestOrdersPage_AWaitCarriesItsOwnClock(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
@@ -129,9 +119,9 @@ func TestOrdersPage_AWaitCarriesItsOwnClock(t *testing.T) {
 	}
 }
 
-// TestOrdersPage_ADispatchedOrderCarriesNoWaitClock is the selectivity half.
-// The clock belongs to a wait; an order the fleet is carrying is not waiting,
-// and hanging a ticking duration on it would read as a stall.
+// TestOrdersPage_ADispatchedOrderCarriesNoWaitClock is the selectivity half:
+// an order the fleet is carrying is not waiting, and a ticking duration on it
+// would read as a stall.
 func TestOrdersPage_ADispatchedOrderCarriesNoWaitClock(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
@@ -155,17 +145,14 @@ func TestOrdersPage_ADispatchedOrderCarriesNoWaitClock(t *testing.T) {
 	}
 }
 
-// TestOrdersPage_ATruncatedBoardSaysSo is the honesty half of the display step.
+// TestOrdersPage_ATruncatedBoardSaysSo pins the pager's count in both
+// directions: "1–3 of 5" when the page holds orders back, and no "of N" when it
+// holds everything the filter matches (a notice that is always on is one nobody
+// reads).
 //
-// `status=all` is `ORDER BY id DESC LIMIT 100`, and it truncated in SILENCE:
-// on a plant with more orders than that the oldest ones simply were not on the
-// board, with no paging control and no count to say they existed. A
-// "showing N of M — add ?limit=M" notice said so first; real paging replaced it
-// (U4, 2026-10-05), and the pager carries the same count.
-//
-// Both directions are asserted, because a notice that is always there is as
-// useless as one that never is: it appears when the page is holding back, and
-// it does not when the page is complete.
+// Scar: `status=all` is paged, and it once truncated in silence: the oldest
+// orders were simply not on the board, with no control and no count to say they
+// existed.
 func TestOrdersPage_ATruncatedBoardSaysSo(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)

@@ -183,11 +183,11 @@ func TestHandleEdgeRegister_ANewEdgeIsIntroducedAndThenKnown(t *testing.T) {
 	}
 }
 
-// TestHandlers_TheStationIsTheEnvelopes pins B0 for the register and the
-// heartbeat: Core takes the station from the envelope's source and never from
-// a station_id in the body, which a v0.19.0 Edge sends. Each body here is that
-// JSON naming a station that does not exist; were it read, the register would
-// introduce that one and the heartbeat would draw a register request to it.
+// TestHandlers_TheStationIsTheEnvelopes pins, for the register and the
+// heartbeat, that Core takes the station from the envelope's source and never
+// from a station_id in the body, which a v0.19.0 Edge sends. Each body here is
+// that JSON naming a station that does not exist; were it read, the register
+// would introduce that one and the heartbeat would draw a register request.
 func TestHandlers_TheStationIsTheEnvelopes(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

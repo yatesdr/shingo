@@ -8,8 +8,8 @@ import (
 	"shingocore/store/nodes"
 )
 
-// move_test.go — the bin move's plan: each rule that refuses a person's move,
-// the take, and the auto pick's PickableAt.
+// move_test.go: the bin move's plan: each rule that refuses a person's move,
+// the take, and the auto pick (binresolver.BinUnavailableReasonFor).
 
 // moveReader is the reads a concrete-destination move makes. Every other Reader
 // method is the nil embedded interface, so a move reaching one panics the test.

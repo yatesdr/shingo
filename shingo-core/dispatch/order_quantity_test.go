@@ -10,23 +10,15 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// TestMoveOrder_CountsOneBin pins that a move says it is moving one bin.
+// TestMoveOrder_CountsOneBin pins that a move says it is moving one bin. A robot
+// carries one bin at a time: the batch feature creates N orders because one order
+// cannot carry N, and order_bins binds one bin per step, not a count. Nothing in
+// Core reads the value; the order screen prints it, so a wrong number is told to a
+// person.
 //
-// A robot carries one bin at a time. There is no multi-bin order anywhere in the
-// system: the batch feature creates N separate orders precisely because one
-// order cannot carry N, and order_bins binds one bin per STEP, not a count.
-//
-// Two ways the column was lying. The engineer's bin-move door built its order
-// without the field at all, so those rows stored 0 — and because the INSERT
-// names the column explicitly, the table's DEFAULT 1 never applied. The order
-// screen rendered "qty 0". Separately, intake copies whatever the Edge sent, and
-// the Edge will happily send 4 on a move: one order, one bin, stored as 4,
-// displayed as 4, confirmed as 4.
-//
-// Nothing in Core reads the value, which is why neither showed up as a failure.
-// The one reader in the product is the line of the order screen that prints it —
-// so the only thing this column has ever done is tell a person a number, and the
-// number was wrong.
+// Scar: the bin-move door built its order without the field (the INSERT names the
+// column, so the table's DEFAULT 1 never applied) and the screen showed "qty 0";
+// intake copied a 4 the Edge sent on a move.
 func TestMoveOrder_CountsOneBin(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

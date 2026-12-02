@@ -10,25 +10,19 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// The wire vocabulary — the strings Core and Edge must spell identically
-// because they cross the wire — is defined once, in protocol/. These guards
-// keep it that way.
-//
-// It was NOT that way. The eight loader values (produce/consume,
-// shared_window/dedicated_positions, operator/threshold, home/buffer) were
-// written out independently in shingo-core/store/loaders and
-// shingo-edge/domain, the two inventory-delta scope kinds in shingo-core/uop
-// and shingo-edge/uop, and the outbox retry cap in three places. They all
-// agreed on 2026-08-19, which is the point: nothing made them agree, so the
-// agreement was a coincidence that held. A rename on one side alone changes a
-// loader's behavior at one plant, or silently stops inventory-delta
-// deduplication, and no compiler anywhere would say so.
-//
-// Modelled on store/reservations/dig_exclusion_drift_test.go, which exists for
-// the same failure — a question with three answers in three subsystems and no
-// call site able to see the disagreement.
+// The wire vocabulary, the strings Core and Edge spell identically because
+// they cross the wire, is defined once, in protocol/; these guards refuse a
+// second definition. The loader values (produce/consume,
+// shared_window/dedicated_positions, operator/threshold, home/buffer), the
+// inventory-delta scope kinds and the outbox retry cap were each once
+// written out on both sides and agreed only by coincidence: a rename on one
+// side alone would change a loader's behaviour or stop inventory-delta
+// deduplication, and no compiler would say so. The shape follows Core's
+// store/reservations/dig_exclusion_drift_test.go.
 
 // vocabularyNames are the constant names that carry wire vocabulary. Outside
 // protocol these may be DERIVED from a protocol constant but must not be bound
@@ -52,24 +46,20 @@ var vocabularyNames = map[string]bool{
 	"WaitKindVacate": true,
 }
 
-// pendingPromotionHomes are the definition sites of vocabulary that has not
-// moved into protocol/ yet: one per module, each pinned by a literal test. They
-// are the named exception, so any OTHER literal binding of the same name still
-// fails. Promoting the value to protocol/ (and deriving these from it) is how
-// an entry leaves this list.
-//
-// Empty: the station wait kind was the last entry, promoted with
-// protocol.WaitKindStation.
+// pendingPromotionHomes are the definition sites, keyed "<file> <name>", of
+// vocabulary not yet moved into protocol/: a named site may bind a vocabulary
+// name to a literal, and any other literal binding of that name still fails.
+// An entry leaves when its value is promoted to protocol/ and the site derives
+// from it. The list is empty.
 var pendingPromotionHomes = map[string]bool{}
 
 // distinctiveValues are vocabulary strings specific enough that a constant
 // bound to one outside protocol is drift regardless of what it is called.
 //
-// Only the compound ones. "operator", "home", "buffer" and "bin" are ordinary
-// words this repo legitimately uses for unrelated vocabularies — a reservation
-// resource_kind of "bin", an audit actor of "operator" — and a guard that
-// fired on those would be turned off within a week, which is worse than no
-// guard. The name check above covers the single-word values.
+// Only the compound ones: "operator", "home", "buffer" and "bin" are ordinary
+// words the repo uses for unrelated vocabularies (a reservation resource_kind
+// of "bin", an audit actor of "operator"), and the name check above covers
+// the single-word values.
 var distinctiveValues = map[string]bool{
 	"shared_window":       true,
 	"dedicated_positions": true,
@@ -129,9 +119,8 @@ func TestWireVocabularyHasOneDefinitionSite(t *testing.T) {
 }
 
 // TestOutboxRetryCapHasOneDefinitionSite is the same guard for the retry cap,
-// which was an integer rather than a string and so needs its own scan. It was
-// defined three times — protocol/outbox, shingo-core/store/messaging and
-// shingo-edge/store/messaging — for one number that the drainer enforces.
+// an integer and so its own scan: protocol/outbox is its one home, the
+// number the drainer enforces.
 func TestOutboxRetryCapHasOneDefinitionSite(t *testing.T) {
 	t.Parallel()
 
@@ -176,9 +165,7 @@ func TestOutboxRetryCapHasOneDefinitionSite(t *testing.T) {
 func walkRepoProduction(t *testing.T, fn func(rel string, file *ast.File, fset *token.FileSet)) {
 	t.Helper()
 	root, err := repoRoot()
-	if err != nil {
-		t.Fatalf("resolve repo root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve repo root")
 	fset := token.NewFileSet()
 	seen := 0
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {

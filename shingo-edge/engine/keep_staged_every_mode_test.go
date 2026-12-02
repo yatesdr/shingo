@@ -62,7 +62,7 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
 		// Sequential: the removal fetches nothing, so it is unchanged; the
 		// backfill fetches from the spot.
-		seq := goldenClaim(role, protocol.SwapModeSequential, "P-RUN", "", false)
+		seq := goldenClaim(role, protocol.SwapModeSequential, "P-RUN", false)
 		seq.InboundStaging, seq.OutboundStaging = "", ""
 		what := string(role) + "/sequential"
 		plainDisp, err := BuildSwapDispatch(node, seq)
@@ -83,13 +83,13 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 			if parked {
 				inactive = "LINE"
 			}
-			from := goldenClaim(role, protocol.SwapModeSequential, "P-FROM", "", false)
+			from := goldenClaim(role, protocol.SwapModeSequential, "P-FROM", false)
 			from.InboundStaging, from.OutboundStaging = "", ""
-			to := goldenClaim(role, protocol.SwapModeSequential, "P-TO", "", false)
+			to := goldenClaim(role, protocol.SwapModeSequential, "P-TO", false)
 			to.InboundStaging, to.OutboundStaging = "", ""
 			assertOnlyTheFetchMoved(t, what+" changeover swap",
-				BuildSwapChangeoverSteps(from, to, inactive, "").StepsA,
-				BuildSwapChangeoverSteps(from, withSpot(to), inactive, "").StepsA, to)
+				BuildSwapChangeoverSteps(from, to, inactive, "").SupplySteps(),
+				BuildSwapChangeoverSteps(from, withSpot(to), inactive, "").SupplySteps(), to)
 			// A tool change's leg on a sequential line is the claim's own: its
 			// refill lifts the spare from the spot too.
 			tool := func(to *processes.NodeClaim) []protocol.ComplexOrderStep {
@@ -103,7 +103,7 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 		// Press-index: the leg that owns the fetch takes it from the spot; the
 		// index moves and the leg that does not fetch are unchanged.
 		for _, v := range goldenVariants(protocol.SwapModeTwoRobotPressIndex) {
-			press := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-RUN", v.secondPaired, v.flip)
+			press := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-RUN", v.flip)
 			press.InboundStaging, press.OutboundStaging = "", ""
 			pw := string(role) + "/press/" + v.name
 			plain, err := BuildSwapDispatch(node, press)
@@ -115,34 +115,34 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 				t.Fatalf("%s with a spot: %v", pw, err)
 			}
 			fetching, still := "A", "B"
-			plainFetch, keptFetch, plainStill, keptStill := plain.StepsA, kept.StepsA, plain.StepsB, kept.StepsB
+			plainFetch, keptFetch, plainStill, keptStill := plain.steps(0), kept.steps(0), plain.steps(1), kept.steps(1)
 			if v.flip {
 				fetching, still = "B", "A"
-				plainFetch, keptFetch, plainStill, keptStill = plain.StepsB, kept.StepsB, plain.StepsA, kept.StepsA
+				plainFetch, keptFetch, plainStill, keptStill = plain.steps(1), kept.steps(1), plain.steps(0), kept.steps(0)
 			}
 			assertOnlyTheFetchMoved(t, pw+" leg "+fetching, plainFetch, keptFetch, press)
 			if !reflect.DeepEqual(plainStill, keptStill) {
 				t.Errorf("%s: leg %s changed with a spot named:\n %+v\n %+v", pw, still, keptStill, plainStill)
 			}
-			if plain.AutoConfirmA != kept.AutoConfirmA || plain.AutoConfirmB != kept.AutoConfirmB ||
-				plain.DeliveryNodeA != kept.DeliveryNodeA {
+			if plain.Orders[0].AutoConfirm != kept.Orders[0].AutoConfirm || plain.Orders[1].AutoConfirm != kept.Orders[1].AutoConfirm ||
+				plain.Orders[0].DeliveryNode != kept.Orders[0].DeliveryNode {
 				t.Errorf("%s: the receipts or the delivery node moved with a spot named", pw)
 			}
 
-			from := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-FROM", v.secondPaired, v.flip)
-			to := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-TO", v.secondPaired, v.flip)
+			from := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-FROM", v.flip)
+			to := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-TO", v.flip)
 			{
 				cw := pw + " changeover"
-				p := buildPressIndexChangeoverSwap(from, to)
-				k := buildPressIndexChangeoverSwap(from, withSpot(to))
+				p := BuildSwapChangeoverSteps(from, to, "", "")
+				k := BuildSwapChangeoverSteps(from, withSpot(to), "", "")
 				if v.flip {
-					assertOnlyTheFetchMoved(t, cw+" supply", p.Roles.supply.steps, k.Roles.supply.steps, to)
-					if !reflect.DeepEqual(p.Roles.evac.steps, k.Roles.evac.steps) {
+					assertOnlyTheFetchMoved(t, cw+" supply", p.SupplySteps(), k.SupplySteps(), to)
+					if !reflect.DeepEqual(p.EvacSteps(), k.EvacSteps()) {
 						t.Errorf("%s: the evac changed with a spot named", cw)
 					}
 				} else {
-					assertOnlyTheFetchMoved(t, cw+" evac", p.Roles.evac.steps, k.Roles.evac.steps, to)
-					if !reflect.DeepEqual(p.Roles.supply.steps, k.Roles.supply.steps) {
+					assertOnlyTheFetchMoved(t, cw+" evac", p.EvacSteps(), k.EvacSteps(), to)
+					if !reflect.DeepEqual(p.SupplySteps(), k.SupplySteps()) {
 						t.Errorf("%s: the index changed with a spot named", cw)
 					}
 				}
@@ -245,8 +245,8 @@ func TestKeepStagedNode_TheChangeoverLegTakesTheSpareAsRequestDoes(t *testing.T)
 						if staging {
 							what += "/spot==staging"
 						}
-						from := goldenClaim(role, mode, "P-FROM", v.secondPaired, v.flip)
-						to := withSpot(goldenClaim(role, mode, "P-TO", v.secondPaired, v.flip))
+						from := goldenClaim(role, mode, "P-FROM", v.flip)
+						to := withSpot(goldenClaim(role, mode, "P-TO", v.flip))
 						if noHop {
 							from.InboundStaging, from.OutboundStaging = "", ""
 							to.InboundStaging, to.OutboundStaging = "", ""
@@ -261,7 +261,7 @@ func TestKeepStagedNode_TheChangeoverLegTakesTheSpareAsRequestDoes(t *testing.T)
 							t.Fatalf("%s: request: %v", what, err)
 						}
 						// A sequential line fetches in its backfill, not in the removal.
-						reqLegs := [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB}
+						reqLegs := [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)}
 						if mode == protocol.SwapModeSequential {
 							reqLegs = append(reqLegs, BuildSequentialBackfillSteps(planClaim))
 						}
@@ -274,7 +274,7 @@ func TestKeepStagedNode_TheChangeoverLegTakesTheSpareAsRequestDoes(t *testing.T)
 						if !reflect.DeepEqual(diffs[0].ToClaim, planClaim) {
 							t.Errorf("%s: the changeover leg's claim %+v, the request's %+v", what, diffs[0].ToClaim, planClaim)
 						}
-						plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{})
+						plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 						var legs [][]protocol.ComplexOrderStep
 						for _, a := range plan.Actions {
 							if a.Err != nil {
@@ -294,16 +294,14 @@ func TestKeepStagedNode_TheChangeoverLegTakesTheSpareAsRequestDoes(t *testing.T)
 	}
 }
 
-// A RIGHT SPARE STARTS THE SWAP MID-ORDER, IN EVERY MODE (owner, 2026-10-16:
-// "keep staged basically just makes robot swap modes start mid-order"). With a
-// right spare standing, the fresh carrier is already where the swap would have
-// staged it, so no leg sets a carrier down on the spot: there is one pickup
-// there, naming the part (Empty on a produce line), and the next step sets that
-// carrier on the line side.
-// The single robot lifts the line's bin first — old out, then spot to line.
-// Steady swap and changeover, both roles, every press geometry; the spot is
-// the inbound staging in the two modes that stage, a node of its own in the
-// two that do not.
+// A RIGHT SPARE STARTS THE SWAP MID-ORDER, IN EVERY MODE. With a right spare
+// standing, the fresh carrier is already where the swap would have staged it,
+// so no leg sets a carrier down on the spot: there is one pickup there, naming
+// the part (Empty on a produce line), and the next step sets that carrier on
+// the line side. The single robot lifts the line's bin first — old out, then
+// spot to line. Steady swap and changeover, both roles, every press geometry;
+// the spot is the inbound staging in the two modes that stage, a node of its
+// own in the two that do not.
 func TestKeepStagedNode_ARightSpareStartsMidOrder(t *testing.T) {
 	t.Parallel()
 	node := &processes.Node{ID: 1, Name: "LINE", CoreNodeName: "LINE"}
@@ -314,7 +312,7 @@ func TestKeepStagedNode_ARightSpareStartsMidOrder(t *testing.T) {
 			for _, v := range goldenVariants(mode) {
 				what := string(role) + "/" + string(mode) + "/" + v.name
 				kept := func(payload string) *processes.NodeClaim {
-					c := withSpot(goldenClaim(role, mode, payload, v.secondPaired, v.flip))
+					c := withSpot(goldenClaim(role, mode, payload, v.flip))
 					if noHop {
 						c.InboundStaging, c.OutboundStaging = "", ""
 					} else {
@@ -327,19 +325,19 @@ func TestKeepStagedNode_ARightSpareStartsMidOrder(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", what, err)
 				}
-				steady := [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB}
+				steady := [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)}
 				if mode == protocol.SwapModeSequential {
 					steady = append(steady, BuildSequentialBackfillSteps(run))
 				}
 				assertMidOrder(t, what+" steady", steady, run, mode)
 
-				from := goldenClaim(role, mode, "P-FROM", v.secondPaired, v.flip)
+				from := goldenClaim(role, mode, "P-FROM", v.flip)
 				if noHop {
 					from.InboundStaging, from.OutboundStaging = "", ""
 				}
 				to := kept("P-TO")
 				plan := BuildChangeoverPlan([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap,
-					FromClaim: from, ToClaim: to}}, nodes, false, nil, toolingChangeover{})
+					FromClaim: from, ToClaim: to}}, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 				var legs [][]protocol.ComplexOrderStep
 				for _, a := range plan.Actions {
 					legs = append(legs, specSteps(a.SupplyOrder), specSteps(a.EvacOrder))

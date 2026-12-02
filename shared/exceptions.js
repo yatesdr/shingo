@@ -1,26 +1,12 @@
-// exceptions.js — the exception list: one setting that is the same everywhere
-// except where it differs, said as the rule plus the places that break it.
-//
-// WHY A SHARED PIECE. A setting kept per position (a light curtain, the counter
-// a position's strokes count on) or per style (a position's next carrier) was
-// drawn as one row per place, each saying the default: a 23-position press drew
-// 23 rows of "light curtain off". This draws the rule once ("2 of 23
-// positions", "all 23 at the production counter") and a row only where a place
-// differs, each with its controls and a ×, then "+ Add". Three uses, by owner
-// ruling (2026-11-14): a process's position settings, a style's "Set for this
-// style", and a recipe group's own keys.
-//
-// IT DRAWS; THE PAGE ACTS. Markup only, by string concatenation like the
-// pages that use it. A control in a row is the caller's markup; the × and the
-// add carry the caller's data-act and data attributes, so the page's one
-// delegated click handler acts on them. No state, no DOM, no imports beyond
-// esc: it runs in a browser and in node's spec runner alike.
-//
-// NOTHING HIDES BEHIND A HOVER. The ×'s name is in its aria-label and its
-// title, and the summary says what every place not listed has.
-//
-// ES module, served at /static/shared/exceptions.js. Style: components.css
-// (.exc-*).
+// exceptions.js draws the exception list: a setting kept per position or per
+// style, said as the rule ("2 of 23 positions", "all 23 at the production
+// counter") plus a row, with its controls and a ×, only where a place differs,
+// then "+ Add". It draws and the page acts: markup only, the × and the add
+// carrying the caller's data-act and data attributes for the page's one
+// delegated click handler. No state, no DOM, no imports beyond esc, so it runs
+// in a browser and under node. Nothing hides behind a hover: the ×'s name is in
+// its aria-label and title. Style: components.css (.exc-*).
+// PIN: TestSharedComponentSpecs (testdata/components/exceptions.test.js)
 
 import { esc } from '/static/shared/esc.js';
 

@@ -1,17 +1,13 @@
 // edges.js — the Stations page acts: rename a station, name one that
 // introduced itself, remove a stale one.
 //
-// THE RENAME WRITES ONE COLUMN. It goes
-// to POST /api/edges/rename?uid=<uid>, which is registry.SetDisplayName — one
-// UPDATE against edge_registry.display_name. Nothing else moves: not the uid,
-// not the rows on orders / mission_telemetry / outbox that carry it, not the
-// consumer group, not the wire address. That is why the button is safe to put
-// in front of an operator, and it is the whole reason display_name was split
-// off the identity in v66.
-//
-// The uid is deliberately not editable here. It is not a name, and there is no
-// re-issue endpoint on Core by design — replacement hardware takes the EXISTING
-// uid off this page and into the new Pi's shingoedge.yaml.
+// THE RENAME WRITES ONE COLUMN: POST /api/edges/rename?uid=<uid> is
+// registry.SetDisplayName, one UPDATE of edge_registry.display_name. The uid,
+// the rows on orders / mission_telemetry / outbox that carry it, the consumer
+// group and the wire address do not move, which is why the button is safe in
+// front of an operator. The uid is not editable here: it is not a name, and
+// Core has no re-issue endpoint; replacement hardware takes the existing uid
+// off this page into the new Pi's shingoedge.yaml.
 
 import { confirm as uiConfirm, prompt as uiPrompt } from '/static/shared/layer.js';
 import { toast } from '/static/shared/notice.js';

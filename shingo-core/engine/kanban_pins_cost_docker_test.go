@@ -43,9 +43,14 @@ const (
 	// open, so nothing more.
 	surplusArmNoWindow = 5
 	// surplusArmToFirstMove is the same tick with two windows open, up to the move's
-	// transaction: that, freeWindows' three reads a window, the loader's capability list, the
-	// window's Allowed Bin Types and the cart's type row, and the move's plan.
-	surplusArmToFirstMove = 24
+	// transaction: that, freeWindows' three reads a window, the window's Allowed Bin Types
+	// (the window's one carrier list, which admits the cart directly, so no type row is
+	// read), the window's station (Dispatcher.windowStation: its claimants, then, with no
+	// one claimant, the registry) and the move's plan. 22 while windowStation read the
+	// window's node assignment (the registry, its station_mode, the stations); 24 while the
+	// arm also read the loader page's own list and the cart's type row (before
+	// binresolver.CarrierAllowedAt).
+	surplusArmToFirstMove = 21
 	// snapshotBuild is one bins feed build for the Edge watching the windows: the
 	// read snapshot (5: BEGIN, the names, the orders inbound, the bins, COMMIT), the
 	// picture of its groups, then UnloaderGroupLines (open episodes, types in play, the loops),
@@ -74,17 +79,13 @@ const (
 	// state and children's types.
 	parkedArm = 8
 	// parkedPass is that whole pass: the arm, then the acquire's lane admission and
-	// the hand to the fleet. Nothing in the tail is this work's; the second gate and
-	// resolve the arm used to leave in it went with the arm. 59 on order-carts' rows: the
-	// tail reads an order's cart as 4 SELECT order_bins where it read 5 SELECT orders.
-	// 60 since Core tells the station from the write: the dispatch's tell, one
-	// INSERT outbox in the hand's transaction. The vendor write that names no
-	// robot stays one statement (UpdateVendorKeepingRobot).
-	// 61 since `dispatched` is the fleet's yes: the hand writes only the ask (one
-	// UPDATE where the status write was three statements), and the yes writes
-	// `dispatched`, its history and its tell in a transaction of its own, where
-	// the vendor id was one bare statement (+BEGIN, +COMMIT).
-	parkedPass = 61
+	// the hand to the fleet. The tail reads an order's cart from order_bins; the
+	// hand writes the ask and the dispatch's tell (one INSERT outbox) in its
+	// transaction, and the fleet's yes writes `dispatched`, its history and its
+	// tell in a transaction of its own. The lane questions ask LaneOf of the nodes
+	// the pass holds, and the destination's settle reads its node once
+	// (dispatch.settleDropoff).
+	parkedPass = 47
 	// cancelReturnDoor is the cancel-return's store of a window's cancelled push into
 	// K, Z45 short: the position's loader, the door's one read, Z45's three.
 	cancelReturnDoor = 5

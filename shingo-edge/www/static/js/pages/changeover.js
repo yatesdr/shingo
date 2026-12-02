@@ -50,8 +50,12 @@ function renderChangeoverPreview(plan) {
                 return '';
             };
             var err = a.error ? '<div style="color:red;font-size:0.8rem">' + esc(a.error) + '</div>' : '';
+            // A warning plans and runs slower (the direct trip): said here,
+            // before START, and not a refusal.
+            var warn = a.warning ? '<div class="co-preview-warning" style="color:var(--warning, #b58900);font-size:0.8rem">' +
+                esc(a.warning) + '</div>' : '';
             return '<tr>' +
-                '<td class="mono">' + esc(a.node_name || '') + err + '</td>' +
+                '<td class="mono">' + esc(a.node_name || '') + err + warn + '</td>' +
                 '<td>' + esc(a.situation || '') + '</td>' +
                 '<td>' + esc(a.log_tag || '') + '</td>' +
                 '<td>' + orderCell(a.supply_order) + '</td>' +
@@ -103,17 +107,13 @@ async function completeCutover() {
     }
 }
 
-// releaseChangeoverMaterial is the operator saying the setup is finished: ONE
-// click that releases every leg of this changeover that is holding.
-//
-// A tool change is human work at the asset. While it runs, the marked positions'
-// bins are already gone and the incoming material is parked at inbound staging
-// with robots holding it — deliberately, so nothing drives into a cell someone
-// is standing in. This is the button that ends that hold.
-//
-// It reports counts because the honest answer is sometimes partial: a leg that
-// has not reached its wait yet cannot be released, and the operator needs to
-// know there is one to come back for rather than assuming the cell is fed.
+// releaseChangeoverMaterial is the operator saying the setup is finished: one
+// click that releases every leg of this changeover that is holding. A tool
+// change is human work at the asset: the marked positions' bins are gone and
+// the incoming material waits at inbound staging with robots holding it, so
+// nothing drives into a cell someone is standing in. It reports counts, as
+// the answer can be partial: a leg not yet at its wait cannot be released,
+// and the operator needs to know there is one to come back for.
 async function releaseChangeoverMaterial() {
     try {
         var res = await api.post('/api/processes/' + processID + '/changeover/release', {
@@ -151,35 +151,22 @@ async function switchStation(stationID) {
     }
 }
 
-// closeChangeoverPreview — fired by the "Close" button on the
-// changeover preview panel. Was an inline document.getElementById(...)
-// expression; named here so the auto-dispatcher can wire it.
+// closeChangeoverPreview: the changeover preview panel's "Close" button,
+// wired through the page's delegateActions map.
 function closeChangeoverPreview() {
     var panel = document.getElementById('changeover-preview');
     if (panel) panel.style.display = 'none';
 }
 
 // renderUnresolvedParticipants shows the start response's advisory: participant
-// nodes whose core_node_name resolves to no process_nodes row. These are
-// press-index extension positions that own NO task — physically traversed by the
-// index motion, carrying no order of their own, and invisible to every consumer
-// without a row.
-//
-// POSITIONS THAT OWN A TASK ARE NOT IN THIS LIST and the wording must not imply
-// they are. Their rows are auto-created at changeover start, and since the
-// per-node actions resolve a position's claim through its task's parent claim, a
-// fanned-out position is fully driveable with no configuration at all. The advisory
-// used to name those too, which sent the engineer to add a node the system had
-// just added itself.
-//
-// A BANNER, NOT A TOAST, and never blocking. The changeover has already
-// started; this is a config gap the engineer fixes on the process-nodes page,
-// which is not something to read in the three seconds a toast lasts. It is also
-// the only place this list is ever available — it is transient and not
-// persisted, so nothing re-renders it from state.
-//
-// Pass a falsy or empty list to clear it, which is what cancel and cutover do:
-// the advisory belongs to one changeover and must not outlive it.
+// nodes whose core_node_name resolves to no process_nodes row (press-index
+// extension positions that own no task, traversed by the index, carrying no
+// order). Positions that own a task are not in it: their rows are made at
+// changeover start and drive through their task's parent claim. A banner, not
+// a toast, and not blocking: a config gap to fix on the process-nodes page,
+// and the response is the one place the list exists. A falsy or empty list
+// clears it, as cancel and cutover do: it belongs to one changeover.
+// PIN: TestJSUnits/changeover.advisory.test.js
 function renderUnresolvedParticipants(nodes) {
     var el = document.getElementById('changeover-advisory');
     if (!el) return;
@@ -195,7 +182,7 @@ function renderUnresolvedParticipants(nodes) {
         (one ? ' participant node has' : ' participant nodes have') +
         ' no process node configured: ' + names +
         '. ' + (one ? 'This position is' : 'These positions are') +
-        ' indexed over by the press rather than handled directly, so ' +
+        ' indexed over by the line rather than handled directly, so ' +
         (one ? 'it owns' : 'they own') + ' no changeover task and no order. Without a row ' +
         (one ? 'it cannot' : 'they cannot') + ' be rendered on the board or protected from ' +
         'unrelated robot traffic — add ' + (one ? 'it' : 'them') + ' on the ' +
@@ -203,14 +190,13 @@ function renderUnresolvedParticipants(nodes) {
     el.hidden = false;
 }
 
-// ─── live refresh: one reload per action (LC4) ────────
+// ─── live refresh: one reload per action ────────
 // #changeover-content reloads on refreshChangeover (an action's own answer, or
 // the explicit trigger above) and on the SSE events the action causes
-// (changeover-update, order-update, order-failed). They arrive together, and
-// each used to start its own reload: up to three per click. Every trigger now
-// joins one pending reload, issued once the burst has settled. Order traffic
-// keeps the 2 s spacing its throttle gave it; anything else is not held back
-// by it.
+// (changeover-update, order-update, order-failed). They arrive together, so
+// every trigger joins one pending reload, issued once the burst has settled;
+// order traffic keeps its 2 s spacing, and nothing else is held back by it.
+// PIN: TestJSUnits/changeover.refresh.test.js
 // The page's one stream (shared/bus.js). With no process picked there is
 // no #changeover-content: nothing is subscribed and the page holds no stream.
 refreshOnEvents('changeover-content', onSSE);

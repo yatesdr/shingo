@@ -14,11 +14,14 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/wait"
+
+	"shingo/protocol/testutil"
 )
 
-// olderMinorImage is the last Postgres 16 minor without the 2026-11-12 fix
-// that records the pg_attver column option. Pinned by minor on purpose: a
-// floating 16 tag moves to a fixed minor and then accepts the option.
+// olderMinorImage is the last Postgres 16 minor before 16.16, the first that
+// records the pg_attver column option (shingo-core/docs/postgresql-setup.md).
+// Named by minor on purpose: a floating 16 tag moves to a fixed minor and
+// then accepts the option.
 const olderMinorImage = "postgres:16.15-alpine"
 
 // attverDump is a plain dump as pg_dump 16.15 writes it from a fixed-minor
@@ -42,9 +45,7 @@ ALTER TABLE ONLY public.syn_orders
 func restoreCommand(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(moduleRoot(t), "docs", "postgresql-setup.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	const fence = "```"
 	_, section, ok := strings.Cut(string(raw), "### Restore\n")
 	if !ok {
@@ -91,20 +92,14 @@ func TestRestoreRunbook_AnOlderMinorFailsByName(t *testing.T) {
 	sh := func(script string) (int, string) {
 		t.Helper()
 		code, out, err := c.Exec(ctx, []string{"sh", "-c", "cd /tmp && " + script}, tcexec.Multiplexed())
-		if err != nil {
-			t.Fatalf("exec: %v", err)
-		}
+		testutil.MustNoErr(t, err, "exec")
 		b, err := io.ReadAll(out)
-		if err != nil {
-			t.Fatalf("read the exec output: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the exec output")
 		return code, string(b)
 	}
 	restore := func(dump string) (int, string) {
 		t.Helper()
-		if err := c.CopyToContainer(ctx, []byte(dump), "/tmp/shingocore_backup.sql", 0o644); err != nil {
-			t.Fatalf("copy the dump in: %v", err)
-		}
+		testutil.MustNoErr(t, c.CopyToContainer(ctx, []byte(dump), "/tmp/shingocore_backup.sql", 0o644), "copy the dump in")
 		return sh(command)
 	}
 	tables := func() string {

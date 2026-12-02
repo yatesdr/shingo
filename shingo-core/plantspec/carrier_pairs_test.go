@@ -6,13 +6,14 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // carrier_pairs_test.go — the A/B two-container rule (carrier_pairs.go).
 //
-// The owner's ruling is the spec: "if a process wants to run an A/B swap it
-// needs at least two containers in the system. Two nodes lineside holding the
-// same part — it can't function with less than 2."
+// The rule: "if a process wants to run an A/B swap it needs at least two
+// containers in the system. Two nodes lineside holding the same part — it
+// can't function with less than 2."
 
 // abPlant builds a spec with one paired (style, payload) and n carriers of the
 // payload's bin type, over the validPlant skeleton so nothing else refuses.
@@ -29,19 +30,21 @@ func abPlant(t *testing.T, pairedClaims int, carriers int) *Plant {
 		{CoreNode: "LOADER-1", Style: "STYLE-A", Role: "produce", SwapMode: "manual_swap",
 			Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A"},
 		{CoreNode: "PRESS-1", Style: "STYLE-A", Role: "produce", SwapMode: "single_robot",
-			Payload: "PART-A", UOPCapacity: 30, InboundStaging: "STAGE-P1-IN", OutboundStaging: "STAGE-P1-OUT"},
+			Payload: "PART-A", UOPCapacity: 30, InboundStaging: "STAGE-P1-IN", OutboundStaging: "STAGE-P1-OUT",
+			OutboundDestination: "SM-A"},
 	}
 	if pairedClaims > 0 {
 		claims = append(claims,
 			Claim{CoreNode: "LINE1-IN", Style: "STYLE-A", Role: "consume", SwapMode: "sequential",
-				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", PairedCoreNode: "LINE2-IN"},
+				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A",
+				PairedCoreNode: "LINE2-IN"},
 			Claim{CoreNode: "LINE2-IN", Style: "STYLE-A", Role: "consume", SwapMode: "sequential",
-				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", PairedCoreNode: "LINE1-IN",
-				ActivePull: boolPtr(false)})
+				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A",
+				PairedCoreNode: "LINE1-IN", ActivePull: boolPtr(false)})
 	} else {
 		claims = append(claims,
 			Claim{CoreNode: "LINE1-IN", Style: "STYLE-A", Role: "consume", SwapMode: "sequential",
-				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A"})
+				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A"})
 	}
 	p.Claims = claims
 	p.Demands = []Demand{{Payload: "PART-A", Node: "LOADER-1"}}
@@ -81,13 +84,11 @@ func TestCarrierPairs_RedOnAViolatingFixture(t *testing.T) {
 }
 
 // TestCarrierPairs_ExactTwoMarginPasses: two paired positions, two carriers —
-// the ruling's own minimum, and it must load.
+// the rule's own minimum, and it must load.
 func TestCarrierPairs_ExactTwoMarginPasses(t *testing.T) {
 	t.Parallel()
 	p := abPlant(t, 2, 2)
-	if err := p.Validate(); err != nil {
-		t.Fatalf("the ruling's own minimum (2 positions, 2 carriers) must validate: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "the ruling's own minimum (2 positions, 2 carriers) must validate")
 }
 
 // TestCarrierPairs_AnUnpairedClaimCannotTripIt: the arm counts paired
@@ -96,9 +97,7 @@ func TestCarrierPairs_ExactTwoMarginPasses(t *testing.T) {
 func TestCarrierPairs_AnUnpairedClaimCannotTripIt(t *testing.T) {
 	t.Parallel()
 	p := abPlant(t, 0, 2)
-	if err := p.Validate(); err != nil {
-		t.Fatalf("an unpaired plant refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "an unpaired plant refused")
 	if cp := p.CarrierPairsAtBirth(); !cp.Clean() {
 		t.Fatalf("an unpaired plant reported shortages: %v", cp.Findings())
 	}

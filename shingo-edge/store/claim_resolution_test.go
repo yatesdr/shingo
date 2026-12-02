@@ -4,48 +4,39 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
 
-// Two hand-rolled resolvers held opposite precedence with no shared name, so
-// the disagreement was invisible: each read like the general answer to "which
-// claim governs this node". These pin both answers under the one name, so a
-// future edit cannot quietly flip either.
+// TestResolveNodeClaim_Precedence pins both orderings on a node both styles
+// claim (mid-changeover): ActiveStyleFirst answers the active style's claim,
+// TargetStyleFirst the target's, so an edit cannot flip either.
 func TestResolveNodeClaim_Precedence(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 
 	processID, err := db.CreateProcess("PREC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "PREC-NODE", Code: "P1",
 		Name: "Prec Node", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("read node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read node")
 
 	activeStyle, err := db.CreateStyle("PREC-ACTIVE", "outgoing", processID)
-	if err != nil {
-		t.Fatalf("create active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create active style")
 	targetStyle, err := db.CreateStyle("PREC-TARGET", "incoming", processID)
-	if err != nil {
-		t.Fatalf("create target style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create target style")
 	mkClaim := func(styleID int64, payload string) {
 		if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: styleID, CoreNodeName: "PREC-NODE", Role: "consume",
 			SwapMode: protocol.SwapModeSingleRobot, PayloadCode: payload, UOPCapacity: 100,
-			// Required at save since flowspec D1/D2; this test is about which
-			// claim RESOLVES, so the seed satisfies the mode.
+			// The mode's staging and destination are required at save
+			// (domain/claim_validation.go); this test is about which claim
+			// resolves, so the seed satisfies the mode.
 			InboundStaging: "PREC-IN", OutboundStaging: "PREC-OUT", OutboundDestination: "PREC-DEST",
 		}); err != nil {
 			t.Fatalf("upsert claim %s: %v", payload, err)
@@ -67,30 +58,26 @@ func TestResolveNodeClaim_Precedence(t *testing.T) {
 	}
 }
 
-// The fallback must not preempt: when the active style claims the node,
-// ActiveStyleFirst answers with it even though a target style exists. This is the
-// rule the engine resolver's own test has always stated; it now lives with the
-// implementation.
+// TestResolveNodeClaim_FallbackOnlyWhenTheFirstChoiceIsSilent: the target style
+// alone claims the node (a freshly added node), so ActiveStyleFirst falls back
+// to the target's claim. That the fallback does not preempt an active claim is
+// TestResolveNodeClaim_Precedence's.
 func TestResolveNodeClaim_FallbackOnlyWhenTheFirstChoiceIsSilent(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 
 	processID, err := db.CreateProcess("PREC2", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "PREC2-NODE", Code: "P2",
 		Name: "Prec Node 2", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	node, _ := db.GetProcessNode(nodeID)
 
 	activeStyle, _ := db.CreateStyle("PREC2-ACTIVE", "outgoing", processID)
 	targetStyle, _ := db.CreateStyle("PREC2-TARGET", "incoming", processID)
-	// ONLY the target style claims this node — the freshly-added-node case.
+	// The target style alone claims this node: the freshly added node.
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: targetStyle, CoreNodeName: "PREC2-NODE", Role: "consume",
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-ONLY-TARGET", UOPCapacity: 100,
@@ -106,7 +93,8 @@ func TestResolveNodeClaim_FallbackOnlyWhenTheFirstChoiceIsSilent(t *testing.T) {
 	}
 }
 
-// nil for every reason a lookup can fail. Callers read nil as "no opinion".
+// TestResolveNodeClaim_NilInputs: a nil process or node, and a process with no
+// styles, resolve to nil ("no opinion").
 func TestResolveNodeClaim_NilInputs(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)

@@ -10,14 +10,11 @@ import (
 	"shingocore/store/nodes"
 )
 
-// requireSoftHoldCovers asserts the C2b A.1b cover of the naked-target window:
+// requireSoftHoldCovers asserts the soft hold's cover of the naked-target window:
 // demandID holds a pending row on the bin standing at slotID, and both burial
-// guards read it. A stranger's store is offered no slot in front of that bin,
-// and the shuffle walk excludes every slot in front of it.
-//
-// It replaced the assertions that the lane was held as the demand's OUTBOUND
-// row after its own dig. That row was a hold at rest for a pre-dispatch demand
-// (v4 §2.6); the soft hold is what a wait may keep, and it protects the same set.
+// guards read it. A stranger's store is offered no slot in front of that bin, and
+// the shuffle walk excludes every slot in front of it. A pre-dispatch demand keeps
+// no hard hold at rest, so the soft hold is what its wait may keep.
 func requireSoftHoldCovers(t *testing.T, db *store.DB, demandID, slotID int64) {
 	t.Helper()
 	slot, err := db.GetNode(slotID)

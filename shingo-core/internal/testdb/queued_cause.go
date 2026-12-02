@@ -7,19 +7,14 @@ import (
 )
 
 // AssertQueuedCarriesACause fails the test for any order_history row into
-// `queued` with no code, other than an order's birth row (C1.1.5; RULINGS-C1-P0
-// F5: no `queued` write without a code, anywhere).
-//
-// `queued` is the one place an order rests short of the fleet, and the row is
-// where it says why. A transition into it with no code is a wait nobody can
-// explain. The lifecycle refuses one; this sweep runs at the end of every docker
-// test, so every test that walks an order through a wait is a witness that the
-// refusal holds on its path.
-//
-// THE BIRTH ROW IS EXEMPT. A fixture may create an order already `queued`
-// (testdb.CreateOrder's default) to put it in the scanner's set; that row is an
-// INSERT, not a write the ladder makes, and orders.Create stamps it with the
-// order's birth status.
+// `queued` with no code, other than an order's birth row: no `queued` write
+// without a code, anywhere. `queued` is where an order rests short of the
+// fleet, and the row is where it says why. The lifecycle refuses an uncoded
+// one (dispatch.WaitWithoutCause); Open's end-of-test sweep runs this, so every
+// test that walks an order through a wait witnesses the refusal on its path.
+// The birth row is exempt: a fixture may create an order already `queued`
+// (CreateOrder's default) to put it in the scanner's set, and orders.Create
+// stamps that INSERT's row with the order's birth status.
 func AssertQueuedCarriesACause(t testing.TB, db *store.DB) {
 	t.Helper()
 	rows, err := db.DB.Query(`

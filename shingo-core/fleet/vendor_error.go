@@ -5,11 +5,11 @@ import (
 	"strings"
 )
 
-// VendorError is a refusal the fleet ANSWERED with: its own code and text. A
-// transport failure — a timeout, a refused connection — is not one, because
+// VendorError is a refusal the fleet answered with: its own code and text. A
+// transport failure (a timeout, a refused connection) is not one, because
 // nothing answered. The difference is what a person is told: "the robot system
-// is not responding" is true of the second and false of the first, and it was
-// the sentence for both until 2026-11-04 (dispatch.FleetRefusalCause).
+// is not responding" is true of the second and false of the first
+// (dispatch.FleetRefusalCause).
 //
 // The vendor adapter's error type implements it (rds.APIError); callers find it
 // with errors.As, so wrapping with %w keeps it.
@@ -30,9 +30,9 @@ const VendorTextMax = 120
 // the text as received. Not lower-cased: RDS text carries node names
 // ("[PLN_05]") that must stay as the map spells them.
 //
-// This is the ONE spelling of a fleet error on a screen: the stop reason
-// (engine.fleetStopReason), the refusal wait sentence (dispatch.FleetRefusalCause)
-// and the release-time refusals all print what it returns.
+// It should be the one spelling of a fleet error on a screen: the stop reason
+// (engine's fleetStopReason), dispatch.FleetAnswer (the refusal wait sentence
+// and the release-time refusals) and the poller's unreadable reason print it.
 func FormatVendorError(code int, text string) string {
 	text = strings.TrimSpace(text)
 	if r := []rune(text); len(r) > VendorTextMax {

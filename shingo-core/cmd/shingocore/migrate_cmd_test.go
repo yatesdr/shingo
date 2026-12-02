@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // TestMigrate_ACommandLineItDoesNotReadIsExit2: the installer tells a usage
@@ -115,15 +117,11 @@ func TestMain_AnArgumentAfterTheFlagsIsUsage(t *testing.T) {
 	}
 	t.Parallel()
 	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	dir := t.TempDir()
 	// A database nothing answers on: a child that boots stops at the open.
 	cfg := filepath.Join(dir, "shingocore.yaml")
-	if err := os.WriteFile(cfg, []byte("database:\n  postgres:\n    host: 127.0.0.1\n    port: 1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(cfg, []byte("database:\n  postgres:\n    host: 127.0.0.1\n    port: 1\n"), 0o644), "")
 	for _, args := range [][]string{
 		{"-config", cfg, "migrate", "down", "185"},
 		{"--config", cfg, "check"},
@@ -154,16 +152,16 @@ func TestMain_AnArgumentAfterTheFlagsIsUsage(t *testing.T) {
 
 // TestInstallCore_AFailedBackupStopsTheInstall runs install-core.sh's backup
 // block: a backup tar cannot write exits 1 naming it, and a first install,
-// with nothing to back up, goes on.
+// with nothing to back up, goes on. A backup it writes is root's alone from
+// its creation (0600), as the Edge's is: it holds the config, with the
+// database's password.
 func TestInstallCore_AFailedBackupStopsTheInstall(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the installer is a Linux script")
 	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "install-core.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	const opens = `if [ ${#BACKUP_FILES[@]} -gt 0 ]; then`
 	_, rest, found := strings.Cut(string(raw), opens)
 	block, _, closed := strings.Cut(rest, "\nfi\n")
@@ -172,9 +170,7 @@ func TestInstallCore_AFailedBackupStopsTheInstall(t *testing.T) {
 	}
 	dir := t.TempDir()
 	config := filepath.Join(dir, "shingocore.yaml")
-	if err := os.WriteFile(config, []byte("x\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(config, []byte("x\n"), 0o600), "")
 	script := "set -euo pipefail\nBACKUP_PATH=$1; shift; BACKUP_FILES=(\"$@\")\n" + opens + block + "\nfi\necho went-on\n"
 	run := func(args ...string) (string, error) {
 		out, err := exec.Command("bash", append([]string{"-c", script, "backup"}, args...)...).CombinedOutput()
@@ -185,5 +181,12 @@ func TestInstallCore_AFailedBackupStopsTheInstall(t *testing.T) {
 	}
 	if out, err := run(filepath.Join(dir, "b.tgz")); err != nil || !strings.Contains(out, "went-on") {
 		t.Errorf("a first install: err %v, output %q; want it to go on", err, out)
+	}
+	written := filepath.Join(dir, "written.tgz")
+	if out, err := run(written, config); err != nil || !strings.Contains(out, "went-on") {
+		t.Fatalf("a backup of the config: err %v, output %q; want it to go on", err, out)
+	}
+	if info, err := os.Stat(written); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the backup of the config: %v (err %v), want -rw------- from its creation: it holds the database's password", info.Mode().Perm(), err)
 	}
 }

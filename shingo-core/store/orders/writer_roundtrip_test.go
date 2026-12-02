@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
@@ -39,18 +40,14 @@ var writtenByTheWriterItself = map[string]string{
 
 // TestWriter_RoundTripsEveryFieldItWrites is the property behind the column
 // census: a value set on an Order before Create comes back off the table
-// unchanged.
+// unchanged. TestWriter_CoversEveryOrdersColumn proves only that the INSERT
+// mentions a column; this proves the column is bound to the field a caller
+// would expect, in the right position. Coverage is by reflection: every field
+// on domain.Order has a probe value here or is excluded by name with a reason,
+// so a field added to the struct without either fails here.
 //
-// TestWriter_CoversEveryOrdersColumn compares two strings and can only prove the
-// INSERT mentions a column. This proves the mention does something — that the
-// column is bound to the field a caller would expect, in the right position.
-// The five columns dropped from compound children were all mentioned somewhere;
-// what was missing was any test that read one back.
-//
-// Coverage is enforced by reflection: every field on domain.Order must have a
-// probe value here, or be excluded by name with a reason. Adding a field to the
-// struct without doing one or the other fails this test, which is the point —
-// the alternative is a hand-kanban list that quietly stops being total.
+// Scar: five columns dropped from compound children were all mentioned
+// somewhere; no test read one back.
 func TestWriter_RoundTripsEveryFieldItWrites(t *testing.T) {
 	// The probe row is born holding a cart (its row) and stamps a status because
 	// status is a column, and the pair happens to spell an acquiring order
@@ -292,20 +289,13 @@ func TestWriter_RoundTripsEveryFieldItWrites(t *testing.T) {
 // Core; asked_vendor_order_id is blank, so no reader counts a new order as
 // spoken for, and it reads back what the hand writes there; block_actions is
 // '{}', empty and not NULL, since NULL means an order sent before the record,
-// read by block names for life. It is the runtime half of store's
-// deleted TestOrderMigration_V181_EveryOrderStartsAtOne,
-// deleted TestOrderMigration_V182_NoOrderIsAsking and
-// deleted TestBlockRecordMigration_V179_OldOrdersStayNullAndTheSeedLiftsAtItsLoad,
-// whose backfills of the orders written before each column went with the
-// chain.
+// read by block names for life.
 func TestWriter_BornByTheColumnDefaults(t *testing.T) {
 	testdb.ExpectAskLeftOpen(t, "the pin writes an ask to read it back")
 	db := testdb.Open(t)
 	born := testdb.CreateOrder(t, db)
 	got, err := db.GetOrder(born.ID)
-	if err != nil {
-		t.Fatalf("read the order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the order")
 	if got.Version != 1 {
 		t.Errorf("an order born now reads version %d, want 1", got.Version)
 	}
@@ -320,9 +310,7 @@ func TestWriter_BornByTheColumnDefaults(t *testing.T) {
 		t.Fatalf("write an ask: %v", err)
 	}
 	asked, err := db.GetOrder(born.ID)
-	if err != nil {
-		t.Fatalf("read the order after the ask: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the order after the ask")
 	if asked.AskedVendorOrderID != "sg-pin-1" {
 		t.Errorf("the order reads ask %q after one was written, want sg-pin-1", asked.AskedVendorOrderID)
 	}

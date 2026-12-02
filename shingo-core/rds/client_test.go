@@ -21,52 +21,14 @@ func testServer(handler http.HandlerFunc) (*httptest.Server, *Client) {
 	return srv, client
 }
 
-func TestCreateJoinOrder(t *testing.T) {
-	t.Parallel()
-	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/setOrder" {
-			t.Errorf("path = %q, want /setOrder", r.URL.Path)
-		}
-		if r.Method != http.MethodPost {
-			t.Errorf("method = %q, want POST", r.Method)
-		}
-
-		var req SetJoinOrderRequest
-		json.NewDecoder(r.Body).Decode(&req)
-		if req.ID != "wp-1-abc" {
-			t.Errorf("ID = %q, want %q", req.ID, "wp-1-abc")
-		}
-		if req.FromLoc != "Loc-A" {
-			t.Errorf("FromLoc = %q, want %q", req.FromLoc, "Loc-A")
-		}
-		if req.ToLoc != "Loc-B" {
-			t.Errorf("ToLoc = %q, want %q", req.ToLoc, "Loc-B")
-		}
-
-		json.NewEncoder(w).Encode(Response{Code: 0, Msg: "ok"})
-	})
-	defer srv.Close()
-
-	err := client.CreateJoinOrder(&SetJoinOrderRequest{
-		ID:      "wp-1-abc",
-		FromLoc: "Loc-A",
-		ToLoc:   "Loc-B",
-	})
-	if err != nil {
-		t.Fatalf("CreateJoinOrder: %v", err)
-	}
-}
-
-func TestCreateJoinOrder_Error(t *testing.T) {
-	t.Parallel()
-	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(Response{Code: 1, Msg: "order already exists"})
-	})
-	defer srv.Close()
-
-	err := client.CreateJoinOrder(&SetJoinOrderRequest{ID: "dup"})
-	if err == nil {
-		t.Fatal("expected error for non-zero response code")
+// requireHTTPError fails unless err is the status check's refusal of status.
+// An error status usually comes with a body that fails the decode as well, so
+// err != nil alone does not show that the status was read.
+func requireHTTPError(t *testing.T, err error, status int) {
+	t.Helper()
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.HTTPStatus != status {
+		t.Fatalf("err = %v, want the status check's refusal (rds HTTP %d)", err, status)
 	}
 }
 
@@ -82,9 +44,7 @@ func TestGetOrderDetails(t *testing.T) {
 	defer srv.Close()
 
 	detail, err := client.GetOrderDetails("order-123")
-	if err != nil {
-		t.Fatalf("GetOrderDetails: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrderDetails")
 	if detail.ID != "order-123" {
 		t.Errorf("ID = %q, want %q", detail.ID, "order-123")
 	}
@@ -127,39 +87,6 @@ func TestTerminateOrder(t *testing.T) {
 	testutil.MustNoErr(t, client.TerminateOrder(&TerminateRequest{ID: "order-456"}), "TerminateOrder")
 }
 
-func TestListOrders(t *testing.T) {
-	t.Parallel()
-	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/orders" {
-			t.Errorf("path = %q, want /orders", r.URL.Path)
-		}
-		page := r.URL.Query().Get("page")
-		size := r.URL.Query().Get("size")
-		if page != "1" || size != "10" {
-			t.Errorf("page=%s size=%s, want page=1 size=10", page, size)
-		}
-		json.NewEncoder(w).Encode(OrderListResponse{
-			Response: Response{Code: 0},
-			Data: []OrderDetail{
-				{ID: "o1", State: StateRunning},
-				{ID: "o2", State: StateFinished},
-			},
-		})
-	})
-	defer srv.Close()
-
-	orders, err := client.ListOrders(1, 10)
-	if err != nil {
-		t.Fatalf("ListOrders: %v", err)
-	}
-	if len(orders) != 2 {
-		t.Fatalf("len = %d, want 2", len(orders))
-	}
-	if orders[0].ID != "o1" {
-		t.Errorf("orders[0].ID = %q, want %q", orders[0].ID, "o1")
-	}
-}
-
 func TestSetPriority(t *testing.T) {
 	t.Parallel()
 	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
@@ -192,9 +119,7 @@ func TestPing(t *testing.T) {
 	defer srv.Close()
 
 	resp, err := client.Ping()
-	if err != nil {
-		t.Fatalf("Ping: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Ping")
 	if resp.Product != "RDS Core" {
 		t.Errorf("Product = %q, want %q", resp.Product, "RDS Core")
 	}
@@ -215,10 +140,9 @@ func TestGetRobotsStatus(t *testing.T) {
 	})
 	defer srv.Close()
 
-	robots, err := client.GetRobotsStatus()
-	if err != nil {
-		t.Fatalf("GetRobotsStatus: %v", err)
-	}
+	resp, err := client.GetRobotsStatusFull()
+	testutil.MustNoErr(t, err, "GetRobotsStatusFull")
+	robots := resp.Report
 	if len(robots) != 1 {
 		t.Fatalf("len = %d, want 1", len(robots))
 	}
@@ -227,8 +151,8 @@ func TestGetRobotsStatus(t *testing.T) {
 	}
 }
 
-// robotsStatusDriving is a synthetic /robotsStatus body shaped like the
-// shared-map study's capture (2026-11-14): a driving robot carries
+// robotsStatusDriving is a synthetic /robotsStatus body shaped like a live
+// capture: a driving robot carries
 // finished_path, unfinished_path and area_resources_occupied[].path_occupied[],
 // and the point it stands on (7) closes finished_path and opens
 // unfinished_path. The ids are invented; the shape is the capture's. The
@@ -247,8 +171,7 @@ const robotsStatusDriving = `{"code":0,"report":[
 
 // TestGetRobotsStatus_UnfinishedPath pins the decode of the planned route:
 // unfinished_path arrives in order, current point first, and is the only
-// route array kept. Before it was declared, encoding/json discarded it on
-// every poll.
+// route array kept.
 func TestGetRobotsStatus_UnfinishedPath(t *testing.T) {
 	t.Parallel()
 	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
@@ -256,10 +179,9 @@ func TestGetRobotsStatus_UnfinishedPath(t *testing.T) {
 	})
 	defer srv.Close()
 
-	robots, err := client.GetRobotsStatus()
-	if err != nil {
-		t.Fatalf("GetRobotsStatus: %v", err)
-	}
+	resp, err := client.GetRobotsStatusFull()
+	testutil.MustNoErr(t, err, "GetRobotsStatusFull")
+	robots := resp.Report
 	if len(robots) != 2 {
 		t.Fatalf("len = %d, want 2", len(robots))
 	}
@@ -270,9 +192,7 @@ func TestGetRobotsStatus_UnfinishedPath(t *testing.T) {
 		t.Errorf("idle robot UnfinishedPath = %v, want empty", got)
 	}
 	kept, err := json.Marshal(robots[0])
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	for _, dropped := range []string{`"903"`, `"905"`, `"finished_path"`, `"path_occupied"`} {
 		if strings.Contains(string(kept), dropped) {
 			t.Errorf("decoded robot carries %s: only unfinished_path is kept; got %s", dropped, kept)
@@ -288,16 +208,13 @@ func TestHTTPError(t *testing.T) {
 	})
 	defer srv.Close()
 
-	err := client.CreateJoinOrder(&SetJoinOrderRequest{ID: "fail"})
-	if err == nil {
-		t.Fatal("expected error for HTTP 500")
-	}
+	err := client.CreateOrder(&SetOrderRequest{ID: "fail"})
+	requireHTTPError(t, err, http.StatusInternalServerError)
 }
 
-// TestAPIError pins that a refusal RDS ANSWERED is typed — dispatch tells "the
-// fleet refused" from "the fleet is not responding" by it (fleet.VendorError) —
-// while Error() stays the exact text these paths produced as plain strings, so
-// log lines and anything matching on them read the same.
+// TestAPIError pins that a refusal RDS answered is typed (dispatch tells "the
+// fleet refused" from "the fleet is not responding" by fleet.VendorError),
+// with Error()'s exact text, which log lines and tests match on.
 func TestAPIError(t *testing.T) {
 	t.Parallel()
 
@@ -524,11 +441,9 @@ func TestPollerRemovesTerminal(t *testing.T) {
 	}
 }
 
-// TestLogResponse_BodySuppressedOnFastSuccess pins the gate that makes
-// /robotsStatus and other hot success-path traces compact. Fast 200
-// responses log URL + status + timing only — body is suppressed because
-// it's pure noise at poll-tick volume. A future refactor that drops
-// the gate would re-introduce the multi-KB-per-tick log spam.
+// TestLogResponse_BodySuppressedOnFastSuccess pins the gate that keeps
+// /robotsStatus and other hot success-path traces compact: a fast 200 logs
+// URL, status and timing only, as the body is noise at poll-tick volume.
 func TestLogResponse_BodySuppressedOnFastSuccess(t *testing.T) {
 	t.Parallel()
 	var captured []string

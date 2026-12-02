@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/catalog"
 )
 
@@ -20,13 +21,9 @@ import (
 func reportBody(t *testing.T, payload []byte) string {
 	t.Helper()
 	var env protocol.Envelope
-	if err := json.Unmarshal(payload, &env); err != nil {
-		t.Fatalf("unmarshal envelope: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(payload, &env), "unmarshal envelope")
 	var data protocol.Data
-	if err := env.DecodePayload(&data); err != nil {
-		t.Fatalf("decode data wrapper: %v", err)
-	}
+	testutil.MustNoErr(t, env.DecodePayload(&data), "decode data wrapper")
 	return string(data.Body)
 }
 
@@ -62,9 +59,7 @@ func TestFeedsPin_PlantClaimsReportBytes(t *testing.T) {
 				}
 			}
 			pid, ids := seedClaimsProcess(t, db, "PCL", 2, 1)
-			if err := db.SetActiveStyle(pid, &ids[1]); err != nil {
-				t.Fatalf("set active: %v", err)
-			}
+			testutil.MustNoErr(t, db.SetActiveStyle(pid, &ids[1]), "set active")
 			p := NewPlantClaimsPublisher(db, "edge.test", 0)
 			if err := tc.publish(p, pid); err != nil {
 				t.Fatalf("%s: %v", tc.name, err)
@@ -91,9 +86,7 @@ func TestFeedsPin_PlantClaimsReportBytes(t *testing.T) {
 func TestFeedsPin_PlantClaimsHourlyLoop(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("plant_claims_publisher.go")
-	if err != nil {
-		t.Fatalf("read plant_claims_publisher.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read plant_claims_publisher.go")
 	cases := []struct {
 		name string
 		re   *regexp.Regexp

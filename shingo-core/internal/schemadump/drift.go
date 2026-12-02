@@ -2,21 +2,14 @@ package schemadump
 
 // The plants' leftovers, as SQL a test applies to a database this build's
 // migrations will meet (Vintage.Drift): each object the boot's drift report
-// named at a plant on v0.18.0, rebuilt from the definition the plant's
-// catalog showed (design record, outside the repo). Migration 190
-// (store/migration_v190.go) removes each where it finds it.
+// named at a plant on v0.18.0, rebuilt from the definition its catalog showed.
+// Migration 190 (store/migration_v190.go) removes each where it finds it.
 //
-// payload_instances is the plant's own definition, as its catalog holds it
-// (schema only): shingo's first payloads table under a later name, which kept
-// that table's key, its unique code, its foreign key and its id sequence by
-// their payloads_* names. Those names are schema-wide and the rebuilt payloads
-// table wants them back, so the shape is what decides whether migration 190
-// can run: a stand-in proved it on a database that could not fail.
-//
-// db_test and lane_access were made by hand at the plants (no release created
-// either), so each is a stand-in with the kinds of object the plant's holds:
-// db_test an integer id with the sequence it owns, lane_access a key and
-// indexes.
+// payload_instances is the plant's own definition: Core's first payloads table
+// renamed, holding its key, unique code and id sequence by their schema-wide
+// payloads_* names, which the payloads table wants back; that shape decides
+// whether migration 190 can run. db_test and lane_access were made by hand at
+// the plants, so each is a stand-in with the kinds of object the plant's has.
 
 // DriftA is the first plant's: payloads rebuilt by an old copy-migration (the
 // key, the unique code and the id sequence under a "1" name, plus two columns

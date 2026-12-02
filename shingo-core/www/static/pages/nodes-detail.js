@@ -5,20 +5,16 @@ import { countReading } from '/static/shared/count-words.js';
 import { apiGet, apiPost, openFromQuery } from '/static/app.js';
 import { confirmAllowedBinsNarrowing, kanbanLoading, renderKeeperLevels, renderKanbanSection, saveKanban } from '/static/pages/nodes-kanban.js';
 
-// Node detail modal: form fields, chip pickers (bin types & stations),
-// inventory list with editable manifest, occupancy comparison modal.
-//
-// Each per-page module reads isAuth from #page-data directly — the
-// previous "Requires isAuth from nodes-overview.js" comment described
-// pre-module behavior that no longer works under ES module scoping.
+// Node detail modal: form fields, the bin-type and station checkbox lists
+// (renderChips), and the inventory list with its editable manifest.
 
+// isAuth is read from #page-data here: each page module reads its own.
 var isAuth = document.getElementById('page-data').dataset.authenticated === 'true';
 
-// THE POP-UP SAVES ONLY WHAT IT LOADED. The form opens on defaults and the
-// node's stored settings arrive after, so a Save before they arrive, or after
-// they failed to, would write those defaults over the stored ones. It did, from
-// 2026-10-08 to 2026-11-10: the load died on a ReferenceError and every Save on a
-// group wrote FIFO, LKND, ASRS on and resolve-around off.
+// THE POP-UP SAVES WHAT IT LOADED AND NOTHING BEFORE. The form opens on
+// defaults and the node's stored settings arrive after, so a Save before they
+// arrive, or after they failed to, would write those defaults over the stored
+// ones. PIN: TestJSUnits/nodes-detail.popup-save.test.js
 //
 // _detailOpen counts the opens; a detail answer carries the count it was asked
 // under, and one asked under an older open is for a node the pop-up no longer
@@ -80,14 +76,9 @@ export function openNodeModal(el, opts) {
   var assocDiv = document.getElementById('modal-associations');
   if (assocDiv && isLaneSlot) assocDiv.classList.add('hide');
 
-  // Show algorithm dropdowns only for NGRP nodes. Toggle the `hide`
-  // class — `style="display:none"` was swapped for `class="hide"` in
-  // the UI-consistency refactor, but the inline style.display toggle
-  // here wasn't updated, so .hide kept the wrapper invisible for every
-  // node type.
-  // NGRP is the only group type code. The legacy SMKT / SUP codes are renamed
-  // to NGRP by Core's v6 migration (migrateNodeTypes), which every database
-  // has run, so there is no legacy-coded group left to match.
+  // The algorithm dropdowns show for an NGRP node alone, by the `hide` class.
+  // NGRP is the one group type code: Core's v6 migration (migrateNodeTypes)
+  // renamed the older SMKT / SUP codes, and every database has run it.
   var isGroupType = d.typeCode === 'NGRP';
   var algoDiv = document.getElementById('ngrp-algorithms');
   if (algoDiv) {
@@ -112,7 +103,7 @@ export function openNodeModal(el, opts) {
   // for an operator who can edit: the section lives in the auth-only half of
   // the modal and has no read-only twin.
   renderKanbanSection(isAuth && isGroupType, d.id);
-  // The table turn: a physical spot only, never a group, lane or lane slot.
+  // The table turn: a physical spot, not a group, lane or lane slot.
   renderTableTurn(isAuth && d.synthetic !== 'true' && !isLaneSlot);
   // The keeper's last tick for a kanban, for every viewer: inside
   // the kanban section with a session, in the read-only half without.
@@ -145,14 +136,11 @@ export function openNodeModal(el, opts) {
   _detailLayer = showModal('node-modal');
 }
 
-// opts is openNodeModal's (its focus is read when the group's waiting spots
-// are drawn). It was read here without being passed from 2026-10-08, and the
-// ReferenceError stopped the detail before any stored property reached the
-// form: the pop-up showed defaults, and Save wrote them back.
-//
+// loadNodeDetail fills the pop-up from the node's detail. opts is
+// openNodeModal's (its focus is read when the group's waiting spots are drawn);
 // open is the _detailOpen this load was asked under. The form counts as loaded
-// only once the whole answer is in it; anything that throws on the way, as that
-// ReferenceError did, leaves it failed, with the reason on screen.
+// once the whole answer is in it; anything that throws on the way leaves it
+// failed, with the reason on screen. PIN: TestJSUnits/nodes-detail.popup-save.test.js
 function loadNodeDetail(nodeID, isSynthetic, opts, open) {
   var assocDiv = document.getElementById('modal-associations');
 
@@ -234,34 +222,27 @@ function loadNodeDetail(nodeID, isSynthetic, opts, open) {
 
 /* --- Chip Picker --- */
 
-// NORMALISED AT THE SOURCE, because the picker below speaks {id, label} and the
-// page hands over raw domain rows: bin types as {id, code, ...} with a NUMERIC
-// id, edges as {station_uid, display_name, ...}. Feeding those in raw is what
-// the picker did, and all three consequences were live:
-//
-//   - every dropdown row rendered the literal text "undefined" (item.label),
-//   - the filter box threw on item.label.toLowerCase() and killed the dropdown,
-//   - selectedIds holds String(id) while a raw id is a number, so an already-
-//     assigned type never dropped out of the list and could be added twice.
-//
-// The station picker also SAVED wrong: it serialized item.id, which on a raw
-// edge row is the numeric registry id, into a field that stores station_uid
-// strings (node_stations.station_uid, e.g. "plant-a.line-1"). Bin types were
-// saved correctly only by luck — bin_type_ids genuinely wants the id.
-//
-// Bin types keep their id as a STRING here so it matches the String(b.id) the
-// assigned-chips mapping produces; serializeChipPickers writes it into a form
-// field either way, and ApplyAssignments parses it.
-var _allBinTypes = JSON.parse(document.getElementById('page-data').dataset.binTypes || '[]')
+// pageList reads a #page-data list, normalised at the source for the lists
+// below, which speak {id, label}: a bin type {id, code} keeps its id as a
+// STRING, matching the assigned mapping's String(b.id) (serializeChipPickers
+// writes it, NodeService.ApplyAssignments parses it); an edge {station_uid,
+// display_name} takes its station_uid as its id, since node_stations stores the
+// uid, not the registry id. A list can arrive as null (handlers_nodes.go
+// handleNodes marshals a nil list on a fresh Core, or a failed read): read as
+// none, so the page loads. PIN: TestJSUnits/nodes.escape-layer.test.js
+// Scar: www-node-station-picker-registry-id
+function pageList(raw) {
+  return JSON.parse(raw || '[]') || [];
+}
+var _allBinTypes = pageList(document.getElementById('page-data').dataset.binTypes)
   .map(function(b) { return { id: String(b.id), label: b.code, family: b.family_code || '', bare: !!b.bare }; });
-var _allStations = JSON.parse(document.getElementById('page-data').dataset.edges || '[]')
+var _allStations = pageList(document.getElementById('page-data').dataset.edges)
   .map(function(e) { return { id: e.station_uid, label: e.display_name || e.station_uid }; });
 var _chipSelections = { 'bin-types': [], 'stations': [] };
 
-// What "Inherit" currently resolves to, per picker, so the mode hint can say it.
-// The read-only view has always rendered this ("TOTE-2415 (inherited)"); the
-// editing form fetched the same field and discarded it, leaving the person
-// making the decision with strictly less than the shop floor sees.
+// What "Inherit" currently resolves to, per picker, so the mode hint can say it,
+// as the read-only view does ("TOTE-2415 (inherited)"): the person deciding
+// sees what the shop floor sees.
 var _effectiveLabels = { 'bin-types': [], 'stations': [] };
 
 function getPickerConfig(name) {
@@ -277,7 +258,7 @@ function onModeChange(name) {
   renderModeHint(name, mode);
 }
 
-// ONLY "INHERIT" GETS A HINT. It is the one mode whose name does not say what it
+// "INHERIT" ALONE GETS A HINT. It is the one mode whose name does not say what it
 // does — inherit from WHAT, and resolving to what today — and it is the default
 // a child node opens on, so it is what an operator sees before they touch
 // anything. "Any" and "Only selected" describe themselves, and a line under
@@ -317,18 +298,9 @@ function populateChipPicker(name, items) {
 }
 
 // ── A CHECKBOX LIST, NOT A TYPE-AHEAD ───────────────────────────────────────
-//
-// This was a chip field: a filter input, a dropdown that opened on focus and
-// closed on a blur timer, and chips with remove buttons. That shape is for
-// picking a few things out of hundreds. A plant has THREE carrier types and two
-// stations, so the filter box could never filter anything, the dropdown hid the
-// options behind a click, and "which types does this node accept" — the actual
-// question — could not be answered without opening it.
-//
-// Every option visible with its state on it answers that at a glance, and the
-// whole apparatus it replaces (renderChipDropdown, addChip, removeChip,
-// filter/show/hideChipDropdown and the blur setTimeout that kept the dropdown
-// alive long enough to receive a click) is gone with it.
+// renderChips draws every option with its state on it. A type-ahead is for
+// picking a few things out of hundreds; a plant has a few carrier types and
+// stations, and "which types does this node accept" is answered at a glance.
 function renderChips(name) {
   var cfg = getPickerConfig(name);
   var host = document.getElementById('cp-' + name + '-chips');
@@ -495,8 +467,8 @@ async function deleteNode() {
 }
 
 // _uopRatios is each part's UOP ratio above 1 (#page-data data-uop-ratios,
-// PayloadService.UOPRatios); {} at a ratio-1 plant, where every count reads as
-// it did.
+// PayloadService.UOPRatios); {} at a ratio-1 plant, where every count reads
+// as parts.
 var _uopRatios = JSON.parse(document.getElementById('page-data').dataset.uopRatios || '{}');
 
 // invCount is a bin's UoP cell in the node's inventory: its count, and above
@@ -547,23 +519,14 @@ function loadInventory(nodeID) {
 }
 
 // handleNodeSave runs everything the modal saves OUTSIDE the form post, then
-// posts the form.
-//
-// preventDefault IS THE FIRST STATEMENT, AND HAS TO BE. delegateActions ignores
-// what a handler returns and only calls preventDefault itself for
-// data-prevent-default, so a preventDefault reached after the first `await`
-// arrives once the browser has already begun navigating — the awaited work is
-// abandoned mid-flight and, worse, any question it wanted to ask is asked of a
-// page that is on its way out. That was already true of the waiting-point save
-// (whose confirm could not be seen) and it is load-bearing now: the
-// kanban save can be REFUSED, and a refusal nobody sees is a refusal
-// that did not happen.
-//
-// form.submit() at the end does not fire a submit event, so this cannot re-enter.
-//
-// NOTHING IS WRITTEN UNTIL THE DETAIL HAS LOADED, the form post included: until
-// then the pickers and the group settings hold defaults, not this node's values.
-// A group's kanban section has a load of its own, and is waited for the same way.
+// posts the form. preventDefault IS THE FIRST STATEMENT: delegateActions
+// ignores what a handler returns, so a preventDefault after the first `await`
+// comes once the browser is navigating, abandoning the awaited work and asking
+// its questions (the waiting-point confirm, a refused kanban save) of a page on
+// its way out. form.submit() fires no submit event, so this cannot re-enter.
+// NOTHING IS WRITTEN UNTIL THE DETAIL HAS LOADED, the form post included, and a
+// group's kanban section, which loads on its own, is waited for the same way.
+// PIN: TestJSUnits/nodes-detail.popup-save.test.js
 async function handleNodeSave(el, evt) {
   if (evt) evt.preventDefault();
   if (_detailState !== 'loaded' || kanbanLoading()) {
@@ -575,10 +538,9 @@ async function handleNodeSave(el, evt) {
 
   serializeChipPickers();
 
-  // Clear any force from a PREVIOUS save. The modal's form is one long-lived
-  // element, so a hidden input added when the operator confirmed a narrowing
-  // would otherwise still be there the next time they pressed Save — on a
-  // different node, with the guard silently overridden and nobody asked.
+  // Clear any force from a PREVIOUS save: the form is one long-lived element,
+  // so a hidden input added when the operator confirmed a narrowing would stay
+  // for the next Save, on another node, overriding the guard unasked.
   form.querySelectorAll('input[name="force"]').forEach(function(i) { i.remove(); });
 
   // Asked before anything is written, because it is a question about what the
@@ -604,19 +566,12 @@ async function handleNodeSave(el, evt) {
   form.submit();
 }
 
-// The "Check Occupancy" block was removed here: it depended on RDS/SEER bin
-// tracking (GET /binDetails) that was never provisioned in production, so it
-// errored on live plants (and the UI swallowed the real error). Its toolbar
-// button had already been hidden. If RDS bin tracking ever ships, restore it
-// from git history.
+// No "Check Occupancy" here: it needs RDS bin tracking (GET /binDetails), which plants do not provision.
 
 // ─── delegated event handlers ─────────────────────────
-// All page-level data-action verbs route through delegateActions
-// on document.body. Multiple event types share the same handler
-// map — most handlers are click-only but a few (e.g. updatePreview)
-// are referenced via data-action-change / data-action-input too,
-// so binding the map across every event type keeps the page wiring
-// single-source.
+// The page's data-action verbs route through one delegateActions map on
+// document.body, bound across every event type its attributes use
+// (data-action-change, data-action-input, ...), so the wiring is one list.
 delegateActions(document.body, {
     closeNodeModal,
     deleteNode,
@@ -634,21 +589,14 @@ delegateActions(document.body, {
 // first, asking before it discards what was typed.
 
 // ── Waiting points ─────────────────────────────────────────────────────────
-//
-// ON THE GROUP, and now the PROPERTY is the group's too. One field lists the
-// spots a robot with work anywhere in this block may stand at; the per-lane rows
-// below it are the legacy override, kept working while plants migrate and
-// scheduled for deletion.
-//
-// The place a human goes to configure a supermarket was always the group — you
-// want the aisles side by side, so which are gated is one glance rather than five
-// modals. What changed is that the answer is now one field instead of five,
-// because a robot at a waiting spot owns nothing and never needed a spot of its
-// lane's own.
-//
-// There is no enable switch. A block with spots stages robots at them; a block
-// without any holds its orders before dispatch. A switch and a spot could
-// disagree, and only one of them can be right.
+// ON THE GROUP: one field (group_wait_points) lists the spots a robot with work
+// anywhere in this block may stand at, since a robot at a waiting spot owns
+// nothing and needs no spot of its lane's own; the per-lane rows below it are
+// the older per-lane override (lane_gate_point), still honoured. The group is
+// where the aisles sit side by side, so which are gated is one glance. There is
+// no enable switch: a block with spots stages robots at them, a block without
+// any holds its orders before dispatch, and a switch could disagree with a spot.
+// PIN: TestGroupWaitPointsPostAgainstTheGroupID
 
 var _gateGroupID = 0;          // the group whose section is open, 0 when none
 var _gateMarks = [];           // last search result, for round-trip validation
@@ -662,9 +610,9 @@ var _gateRowSeq = 0;
 // group. focus puts the waiting spots in view and the cursor in them.
 //
 // open is the _detailOpen the detail was loaded under. An answer that comes
-// back after another open is for a node no longer on screen, and is dropped.
-// Drawn, it added that group's rows to this one's section, and Save saves the
-// first group row it finds, against the group that row names.
+// back after another open is for a node no longer on screen, and is dropped:
+// drawn, it would add that group's rows to this one's section, and Save saves
+// the first group row it finds, against the group that row names.
 function renderLaneGate(isGroup, groupID, focus, open) {
   var box = document.getElementById('lane-gate');
   var list = document.getElementById('lane-gate-list');
@@ -891,7 +839,7 @@ async function saveLaneGatePoints() {
 
   // THE GROUP ROW FIRST, and against the GROUP's node id. The per-lane rows post
   // against laneId; posting the block's spots against a lane id would write the
-  // list onto one lane as a legacy override — which reads as saved, gates that
+  // list onto one lane as a per-lane override — which reads as saved, gates that
   // one aisle, and leaves the rest of the block ungated with nothing to say so.
   var groupRow = box.querySelector('[data-group-id]');
   if (groupRow) {

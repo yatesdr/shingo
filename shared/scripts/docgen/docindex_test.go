@@ -5,18 +5,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func docidxWrite(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	}
 }
 
@@ -40,9 +38,7 @@ func TestDocidx_GroupsAndHeadings(t *testing.T) {
 		"docs/notes.txt":                "# not markdown\n",
 	})
 	got, err := docidxEmit(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	order := []string{
 		"### Shared",
 		"| [Alpha \\| one](docs/a.md) | `docs/a.md` |",
@@ -76,17 +72,13 @@ func TestDocidx_GroupsAndHeadings(t *testing.T) {
 // On the real tree every markdown file under the three doc trees is a row.
 func TestDocidx_RealTreeIsComplete(t *testing.T) {
 	got, err := docidxEmit(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	n := 0
 	for _, dir := range []string{"docs", "shingo-core/docs", "shingo-edge/docs"} {
 		_ = filepath.WalkDir(filepath.Join(repoRoot, dir), func(p string, d os.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".md") {
 				rel, rerr := filepath.Rel(repoRoot, p)
-				if rerr != nil {
-					t.Fatal(rerr)
-				}
+				testutil.MustNoErr(t, rerr, "")
 				if !strings.Contains(got, "(`"+filepath.ToSlash(rel)+"`)") && !strings.Contains(got, "]("+filepath.ToSlash(rel)+")") {
 					t.Errorf("%s is not in the index", filepath.ToSlash(rel))
 				}

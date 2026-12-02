@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // The matrix golden: every plan function over named synthetic snapshots, one
@@ -278,12 +279,8 @@ func TestPlanGolden(t *testing.T) {
 
 	path := filepath.Join("testdata", "plan.golden")
 	if *update {
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll("testdata", 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(path, []byte(b.String()), 0o644), "")
 		return
 	}
 	want, err := os.ReadFile(path)

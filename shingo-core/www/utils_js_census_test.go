@@ -4,6 +4,8 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestNoCoreFileImportsUtilsJS: Core's browser code takes every shared helper
@@ -32,9 +34,7 @@ func TestNoCoreFileImportsUtilsJS(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk templates")
 	for _, p := range bad {
 		t.Errorf("%s names /static/shared/utils.js: import the helper from the shared file that defines it", p)
 	}

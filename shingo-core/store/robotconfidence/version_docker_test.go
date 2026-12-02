@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/store"
 )
 
@@ -13,11 +14,9 @@ import (
 func newSceneDiff(t *testing.T, db *store.DB, observed time.Time) int64 {
 	t.Helper()
 	var id int64
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`INSERT INTO scene_diffs (source, gate_hash, observed_at)
-		 VALUES ('rds_scene','test',$1) RETURNING id`, observed).Scan(&id); err != nil {
-		t.Fatalf("insert diff: %v", err)
-	}
+		 VALUES ('rds_scene','test',$1) RETURNING id`, observed).Scan(&id), "insert diff")
 	return id
 }
 
@@ -29,14 +28,12 @@ func openFirstLaneVersion(t *testing.T, db *store.DB, area, lane string,
 	t.Helper()
 	diffID := newSceneDiff(t, db, observed)
 	var id int64
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`INSERT INTO scene_lane_versions
 		   (area_name, lane, shape_hash, def_hash, shape, directed_rows,
 		    diff_id, valid_from, valid_to)
 		 VALUES ($1,$2,'sh','df','[]',2,$3,'0001-01-01 00:00:00+00',$4) RETURNING id`,
-		area, lane, diffID, validTo).Scan(&id); err != nil {
-		t.Fatalf("insert first lane version: %v", err)
-	}
+		area, lane, diffID, validTo).Scan(&id), "insert first lane version")
 	return id
 }
 
@@ -47,24 +44,18 @@ func openLaneVersion(t *testing.T, db *store.DB, area, lane string,
 	t.Helper()
 	diffID := newSceneDiff(t, db, from)
 	var id int64
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`INSERT INTO scene_lane_versions
 		   (area_name, lane, shape_hash, def_hash, shape, directed_rows,
 		    diff_id, valid_from, valid_to)
 		 VALUES ($1,$2,'sh2','df2','[]',2,$3,$4,$5) RETURNING id`,
-		area, lane, diffID, from, to).Scan(&id); err != nil {
-		t.Fatalf("insert lane version: %v", err)
-	}
+		area, lane, diffID, from, to).Scan(&id), "insert lane version")
 	return id
 }
 
-// A lane edited part-way through a day produces TWO rows, one per geometry.
-//
-// This is the whole reason the version is in the key. Maps here are edited
-// close to daily, so an edit at 14:00 leaves that lane with hours of one
-// geometry and hours of another; a single day row averages across the change
-// and presents the blend as a measurement. No reader can detect that from the
-// row, and it happens on the day the reader most wants to look.
+// TestRollUp_MidDayEditSplitsTheDay: a lane edited part-way through a day
+// produces two rows, one per geometry; one day row would average across the
+// change and present the blend as a measurement, undetectably.
 func TestRollUp_MidDayEditSplitsTheDay(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -93,9 +84,7 @@ func TestRollUp_MidDayEditSplitsTheDay(t *testing.T) {
 	rows, err := db.Query(
 		`SELECT version_id, samples, mean_good FROM lane_confidence_daily
 		  WHERE day=$1 AND lane=$2 ORDER BY version_id`, testDay, laneOf2("LM1-LM2"))
-	if err != nil {
-		t.Fatalf("query: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query")
 	defer rows.Close()
 
 	type row struct {
@@ -106,9 +95,7 @@ func TestRollUp_MidDayEditSplitsTheDay(t *testing.T) {
 	for rows.Next() {
 		var v int64
 		var r row
-		if err := rows.Scan(&v, &r.samples, &r.mean); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&v, &r.samples, &r.mean), "scan")
 		got[v] = r
 	}
 	if len(got) != 2 {
@@ -141,17 +128,10 @@ func TestRollUp_MidDayEditSplitsTheDay(t *testing.T) {
 	}
 }
 
-// A lane's FIRST version covers readings taken before it was ever seen.
-//
-// This is what makes version_id NOT NULL possible, and it rests on two facts
-// that were being conflated. valid_from is when the geometry BEGAN; the diff
-// row's observed_at is when we first SAW it. Stamping a first version with the
-// sync time claims the lane came into existence the moment Core happened to
-// look — which strands every reading taken before that instant with no
-// version, and there is no such thing as a reading on a lane with no geometry.
-//
-// An open lower bound says the true thing: this is the earliest geometry we
-// know of, and we cannot say when it began.
+// TestRollUp_FirstVersionCoversReadingsTakenBeforeItWasSeen: a lane's first
+// version covers readings taken before Core first saw it, since its valid_from
+// is when the geometry began, not the diff's observed_at
+// (sceneversion.beginningOfTime).
 func TestRollUp_FirstVersionCoversReadingsTakenBeforeItWasSeen(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -169,9 +149,7 @@ func TestRollUp_FirstVersionCoversReadingsTakenBeforeItWasSeen(t *testing.T) {
 	cfg := rollUpCfg()
 	cfg.Versions = store.LaneVersionResolver{}
 	res, err := db.RollUpRobotConfidence(testDay, cfg)
-	if err != nil {
-		t.Fatalf("roll-up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "roll-up")
 	if res.UnversionedSamples != 0 {
 		t.Errorf("UnversionedSamples = %d, want 0 — a first version opens at "+
 			"an early bound and covers these", res.UnversionedSamples)
@@ -179,12 +157,10 @@ func TestRollUp_FirstVersionCoversReadingsTakenBeforeItWasSeen(t *testing.T) {
 
 	var version int64
 	var samples int
-	if err := db.QueryRow(
+	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT version_id, samples FROM lane_confidence_daily
 		  WHERE day=$1 AND lane=$2`, testDay, laneOf2("LM1-LM2")).
-		Scan(&version, &samples); err != nil {
-		t.Fatalf("read row: %v", err)
-	}
+		Scan(&version, &samples), "read row")
 	if version != first {
 		t.Errorf("version_id = %d, want %d — readings before the first sync "+
 			"belong to the earliest geometry we know of", version, first)
@@ -214,18 +190,14 @@ func TestRollUp_LaneWithNoVersionIsQuarantined(t *testing.T) {
 	cfg := rollUpCfg()
 	cfg.Versions = store.LaneVersionResolver{}
 	res, err := db.RollUpRobotConfidence(testDay, cfg)
-	if err != nil {
-		t.Fatalf("roll-up: %v", err)
-	}
+	testutil.MustNoErr(t, err, "roll-up")
 	if res.UnversionedSamples != 2 {
 		t.Errorf("UnversionedSamples = %d, want 2 — held out AND counted, "+
 			"never silently dropped", res.UnversionedSamples)
 	}
 	var n int
-	if err := db.QueryRow(
-		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, testDay).Scan(&n); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(
+		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, testDay).Scan(&n), "count")
 	if n != 0 {
 		t.Errorf("got %d rows for an unversioned lane, want 0", n)
 	}
@@ -255,10 +227,8 @@ func TestRollUp_IsIdempotentAcrossReruns(t *testing.T) {
 	}
 
 	var n int
-	if err := db.QueryRow(
-		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, testDay).Scan(&n); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(
+		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, testDay).Scan(&n), "count")
 	// One row: the versioned lane once. The unversioned lane is quarantined
 	// on every pass and writes nothing on any of them.
 	if n != 1 {

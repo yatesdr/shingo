@@ -4,19 +4,17 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
-// The operator's part-request button is the plainest demand the plant has, and
-// it opened no demand episode at all. The order went to Core carrying no
-// origin, Core classified it — correctly, given what arrived — as an orphan,
-// and the whole category of ordinary cell demand was therefore absent from the
-// episode surface rather than mislabelled on it. Springfield ran for months
-// with only changeover and threshold episodes visible, which is exactly what an
-// operator would report if this path were silent.
+// TestRequestEmptyBin_OpensACellEpisodeForTheOperator: the operator's
+// part-request button, the plainest demand the plant has, opens a demand
+// episode (openCellEpisode, EpisodeTriggerOperator, "the HMI button") or joins
+// the open one.
 //
-// openCellEpisode was already written for this door. Its own doc names "an
-// operator push" as the common case for JOINING and EpisodeTriggerOperator is
-// documented as "the HMI button" — the machinery existed and nothing called it.
+// Scar: it opened none, so its orders reached Core with no origin and were
+// classified orphans; ordinary cell demand was absent from the episode surface,
+// and Springfield ran for months with only changeover and threshold episodes.
 func TestRequestEmptyBin_OpensACellEpisodeForTheOperator(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -30,11 +28,9 @@ func TestRequestEmptyBin_OpensACellEpisodeForTheOperator(t *testing.T) {
 	}
 
 	var kinds int
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`SELECT count(*) FROM demand_origins_open WHERE kind = ?`, protocol.EpisodeKindCell,
-	).Scan(&kinds); err != nil {
-		t.Fatalf("read open episodes: %v", err)
-	}
+	).Scan(&kinds), "read open episodes")
 	if kinds == 0 {
 		t.Errorf("no cell episode after an operator part request — the order goes to Core with "+
 			"no origin and lands as an orphan, and ordinary cell demand never appears on the "+
@@ -59,12 +55,10 @@ func TestRequestEmptyBin_EpisodeRecordsTheOperatorTrigger(t *testing.T) {
 	}
 
 	var trigger string
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`SELECT COALESCE(trigger_kind,'') FROM demand_origins_open WHERE kind = ? LIMIT 1`,
 		protocol.EpisodeKindCell,
-	).Scan(&trigger); err != nil {
-		t.Fatalf("read episode trigger: %v", err)
-	}
+	).Scan(&trigger), "read episode trigger")
 	if trigger != protocol.EpisodeTriggerOperator {
 		t.Errorf("trigger_kind = %q, want %q — an episode opened by the HMI button must say so, "+
 			"or the operator's pull is indistinguishable from the level predicate firing",

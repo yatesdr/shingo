@@ -11,11 +11,11 @@ import (
 	"shingocore/store/nodes"
 )
 
-// R19-1: a mid-transaction statement failure must surface a specific, actionable
-// error and leave the group intact. Postgres already aborts the tx on the first
-// error (so a partial delete can't commit), but the fix names the failing
-// statement instead of returning a generic "commit unexpectedly resulted in
-// rollback".
+// TestDeleteGroup_MidTxError_RollsBackWithSpecificError pins that a statement
+// failing mid-transaction surfaces an error naming that statement and leaves
+// the group intact. Postgres aborts the transaction on the first error, so a
+// partial delete cannot commit either way; the check is that the error names
+// the statement rather than "commit unexpectedly resulted in rollback".
 func TestDeleteGroup_MidTxError_RollsBackWithSpecificError(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -46,11 +46,10 @@ func TestDeleteGroup_MidTxError_RollsBackWithSpecificError(t *testing.T) {
 	}
 }
 
-// R19-2 (the real correctness bug): when ListChildren errors, the descendant set
-// would silently come back empty, so DeleteGroup deleted only the group root and
-// committed — orphaning the physical children and synthetic descendants. That
-// partial outcome is NOT caught by the transaction (no statement errors), so the
-// fix must surface the ListChildren error and delete nothing.
+// TestDeleteGroup_ListChildrenError_NoPartialDelete pins that a ListChildren
+// error is returned as such and deletes nothing: read as no children, it would
+// leave every descendant out of the delete. The fixture's group holds a lane
+// and a physical slot, so a missing guard shows as a different error.
 func TestDeleteGroup_ListChildrenError_NoPartialDelete(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

@@ -1,7 +1,7 @@
--- Core's schema at v193 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v196 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
--- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot.
+-- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
 -- store.migrate applies it, as one statement, to a database with no tables.
 
 CREATE FUNCTION public.bin_types_family_of_one() RETURNS trigger
@@ -90,13 +90,6 @@ CREATE SEQUENCE public.audit_log_id_seq
 
 ALTER SEQUENCE public.audit_log_id_seq OWNED BY public.audit_log.id;
 
-CREATE TABLE public.bin_loader_home_bin_types (
-    position_node_id bigint NOT NULL,
-    bin_type_id bigint NOT NULL
-);
-
-COMMENT ON TABLE public.bin_loader_home_bin_types IS 'What each loader window can physically take (v75).';
-
 CREATE TABLE public.bin_loader_homes (
     loader_id bigint NOT NULL,
     position_node_id bigint NOT NULL,
@@ -148,12 +141,15 @@ CREATE TABLE public.bin_loaders (
     drains_unverified boolean DEFAULT false NOT NULL,
     no_clear_partials boolean DEFAULT false NOT NULL,
     station_uid text DEFAULT ''::text NOT NULL,
+    group_node_id bigint,
     hold_loaded boolean DEFAULT false NOT NULL,
     dwell_minutes integer DEFAULT 5 NOT NULL,
     CONSTRAINT bin_loaders_layout_check CHECK ((layout = ANY (ARRAY['shared_window'::text, 'dedicated_positions'::text]))),
     CONSTRAINT bin_loaders_replenishment_check CHECK ((replenishment = ANY (ARRAY['operator'::text, 'threshold'::text]))),
     CONSTRAINT bin_loaders_role_check CHECK ((role = ANY (ARRAY['produce'::text, 'consume'::text])))
 );
+
+COMMENT ON COLUMN public.bin_loaders.group_node_id IS 'The node group Core makes and keeps for this loader (v193), known by this column and never by its name; a two-stage pair''s stages each name their own. NULL: Core keeps no group for it.';
 
 CREATE SEQUENCE public.bin_loaders_id_seq
     START WITH 1
@@ -787,7 +783,7 @@ CREATE TABLE public.maintenance_calls (
     released_by text DEFAULT ''::text NOT NULL
 );
 
-COMMENT ON TABLE public.maintenance_calls IS 'One row per call-over: a person sent a robot to a move point and it stays out of service until released (v192, was cleaning_missions v158). released_at IS NULL is in maintenance.';
+COMMENT ON TABLE public.maintenance_calls IS 'One row per call-over: a person sent a robot to a move point and it stays out of service until released (v195, was cleaning_missions v158). released_at IS NULL is in maintenance.';
 
 CREATE SEQUENCE public.maintenance_calls_id_seq
     START WITH 1
@@ -807,7 +803,7 @@ CREATE TABLE public.maintenance_setup (
     CONSTRAINT maintenance_setup_id_check CHECK ((id = 1))
 );
 
-COMMENT ON TABLE public.maintenance_setup IS 'The move points and battery floor a call-over picks from (v192, was cleaning_mission_setup v158); read by the call-over doors and the Maintenance tab.';
+COMMENT ON TABLE public.maintenance_setup IS 'The move points and battery floor a call-over picks from (v195, was cleaning_mission_setup v158); read by the call-over doors and the Maintenance tab.';
 
 CREATE TABLE public.mission_events (
     id bigint NOT NULL,
@@ -1694,7 +1690,6 @@ CREATE TABLE public.style_claims (
     inbound_source text DEFAULT ''::text NOT NULL,
     outbound_destination text DEFAULT ''::text NOT NULL,
     paired_core_node text DEFAULT ''::text NOT NULL,
-    second_paired_core_node text DEFAULT ''::text NOT NULL,
     containment_destination text DEFAULT ''::text NOT NULL,
     partial_destination text DEFAULT ''::text NOT NULL
 );
@@ -2061,6 +2056,9 @@ INSERT INTO public.schema_migrations VALUES (190, now());
 INSERT INTO public.schema_migrations VALUES (191, now());
 INSERT INTO public.schema_migrations VALUES (192, now());
 INSERT INTO public.schema_migrations VALUES (193, now());
+INSERT INTO public.schema_migrations VALUES (194, now());
+INSERT INTO public.schema_migrations VALUES (195, now());
+INSERT INTO public.schema_migrations VALUES (196, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 
@@ -2165,9 +2163,6 @@ ALTER TABLE ONLY public.area_confidence_daily
 
 ALTER TABLE ONLY public.audit_log
     ADD CONSTRAINT audit_log_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.bin_loader_home_bin_types
-    ADD CONSTRAINT bin_loader_home_bin_types_pkey PRIMARY KEY (position_node_id, bin_type_id);
 
 ALTER TABLE ONLY public.bin_loader_homes
     ADD CONSTRAINT bin_loader_homes_position_node_id_key UNIQUE (position_node_id);
@@ -2442,6 +2437,8 @@ ALTER TABLE ONLY public.test_commands
 ALTER TABLE ONLY public.tte_samples
     ADD CONSTRAINT tte_samples_pkey PRIMARY KEY (id);
 
+CREATE UNIQUE INDEX bin_loaders_group_node_id_key ON public.bin_loaders USING btree (group_node_id) WHERE (group_node_id IS NOT NULL);
+
 CREATE INDEX idx_area_confidence_daily_area ON public.area_confidence_daily USING btree (area_name, day DESC);
 
 CREATE INDEX idx_audit_entity ON public.audit_log USING btree (entity_type, entity_id);
@@ -2638,12 +2635,6 @@ CREATE UNIQUE INDEX uq_reservations_slot_active ON public.reservations USING btr
 
 CREATE TRIGGER bin_types_family_of_one BEFORE INSERT ON public.bin_types FOR EACH ROW EXECUTE FUNCTION public.bin_types_family_of_one();
 
-ALTER TABLE ONLY public.bin_loader_home_bin_types
-    ADD CONSTRAINT bin_loader_home_bin_types_bin_type_id_fkey FOREIGN KEY (bin_type_id) REFERENCES public.bin_types(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.bin_loader_home_bin_types
-    ADD CONSTRAINT bin_loader_home_bin_types_position_node_id_fkey FOREIGN KEY (position_node_id) REFERENCES public.bin_loader_homes(position_node_id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY public.bin_loader_homes
     ADD CONSTRAINT bin_loader_homes_loader_id_fkey FOREIGN KEY (loader_id) REFERENCES public.bin_loaders(id) ON DELETE CASCADE;
 
@@ -2658,6 +2649,9 @@ ALTER TABLE ONLY public.bin_loader_quotas
 
 ALTER TABLE ONLY public.bin_loader_quotas
     ADD CONSTRAINT bin_loader_quotas_loader_id_fkey FOREIGN KEY (loader_id) REFERENCES public.bin_loaders(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.bin_loaders
+    ADD CONSTRAINT bin_loaders_group_node_id_fkey FOREIGN KEY (group_node_id) REFERENCES public.nodes(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.bin_loaders
     ADD CONSTRAINT bin_loaders_second_stage_loader_id_fkey FOREIGN KEY (second_stage_loader_id) REFERENCES public.bin_loaders(id);

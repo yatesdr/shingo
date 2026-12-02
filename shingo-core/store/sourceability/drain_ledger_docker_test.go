@@ -12,10 +12,10 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// B7 Fix 2's DB pins: the drain ledger end to end. The pile levels go
-// through ApplyLinesideBucketLevel — the real writer — because what is being
-// pinned is the door Core owns: which levels leave a drain row, with which
-// before/after, and what the rate makes of them.
+// The drain ledger end to end. The pile levels go through
+// ApplyLinesideBucketLevel, the real writer, because what is pinned is the
+// door Core owns: which levels leave a drain row, with which before and
+// after, and what the rate makes of them.
 
 // drainWorld stages the drain-only fixture: standard data, SNF2 style A
 // (active) claiming BIN-A at LINE1-IN, a staged bin (the projection's
@@ -58,12 +58,13 @@ func drainRows(t *testing.T, w *rateWorld) (count int, before, after int) {
 	return count, before, after
 }
 
-// TestRate_DrainOnlyCellFinallyHasARate pins P7: a cell whose consumption is
-// entirely lineside drains. Pre-v120 the rate read nothing (the dead
-// OR op='lineside_drain' arm matched zero rows on the bin ledger), the
-// projection was Known=false and no sample was worth scoring. Now the drain
-// ledger feeds both grains: 60 units over the window at the node the pile
-// sits at.
+// TestRate_DrainOnlyCellFinallyHasARate pins that a cell whose consumption is
+// entirely lineside drains has a rate: the drain ledger feeds both grains, 60
+// units over the window at the node the pile sits at.
+//
+// Scar: the rate read drains through an op='lineside_drain' arm on the bin
+// ledger that matched no rows, so a drain-only cell's projection was unknown
+// and no sample of it could be scored.
 func TestRate_DrainOnlyCellFinallyHasARate(t *testing.T) {
 	w := drainWorld(t)
 	applyBucket(t, w, bucketLevel(w.std.LineNode.Name, "BIN-A", 60, 0, 1))
@@ -96,11 +97,10 @@ func TestRate_DrainOnlyCellFinallyHasARate(t *testing.T) {
 	}
 }
 
-// TestRate_CaptureFillWritesNoDrainRow pins P9: the ledger door itself.
-// A capture is parts arriving at a pile, not consumption — one capture level
-// and one drained level at the same pile must leave EXACTLY one row, the
-// drain's, before = Qty + Drained and after = Qty. (The reason column this pin
-// also read went with v131: every row in the ledger is a drain.)
+// TestRate_CaptureFillWritesNoDrainRow pins the ledger door: a capture is parts
+// arriving at a pile, not consumption, so one capture level and one drained
+// level at the same pile leave exactly one row, the drain's, before = Qty +
+// Drained and after = Qty.
 func TestRate_CaptureFillWritesNoDrainRow(t *testing.T) {
 	w := drainWorld(t)
 	applyBucket(t, w, bucketLevel(w.std.LineNode.Name, "BIN-A", 47, 0, 1))

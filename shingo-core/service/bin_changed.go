@@ -1,11 +1,11 @@
 package service
 
-// bin_changed.go — the hook a station door's bin write calls after it
-// commits, so the Edges watching the bin are pushed its new row instead of
-// waiting for their next heartbeat. The doors are the Edge's LOAD (LoadAtLine),
-// count (BinService.RecordCount) and CLEAR (the engine's
-// ClearForReuseStampAndBookDeparture, which calls its own copy of the hook).
-// None of them emits a bin event on the bus.
+// bin_changed.go: the hook a bin write calls after it commits, so the Edges
+// watching the bin are pushed its new row instead of waiting for their next
+// heartbeat: the LOAD and the replace (LoadAtLine, ReplaceAtLine), produce
+// finalize (RecordProducedBin), the release (syncOrClearForReleased) and the
+// count (BinService.RecordCount); the engine's CLEAR and home clear call its
+// own copy. None of them emits a bin event on the bus.
 
 // SetBinChangedFunc installs the hook. Set once, through
 // Engine.SetBinChangedFunc. Atomic because the composition root sets it after

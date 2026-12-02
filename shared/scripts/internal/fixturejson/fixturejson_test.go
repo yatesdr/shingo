@@ -3,6 +3,8 @@ package fixturejson
 import (
 	"math"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func TestFormatFloat(t *testing.T) {
@@ -57,9 +59,7 @@ func TestParseAndPrint(t *testing.T) {
 	in := `{"b": 1, "a": [1.0, -0, 2E3, 123456789012345678901234567890, null, true],` +
 		` "s": "q\"\\\n\u0001\u007fé😀", "b": 2, "e": {}, "l": []}`
 	v, err := Parse([]byte(in))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, c := range []struct{ name, got, want string }{
 		{"compact", Compact(v, false),
 			`{"b":2,"a":[1.0,0,2000.0,123456789012345678901234567890,null,true],"s":"q\"\\\n\u0001` + "\x7fé😀" + `","e":{},"l":[]}`},

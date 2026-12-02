@@ -5,28 +5,17 @@ import (
 	"time"
 )
 
-// FormatDuration renders a duration compound, never as decimal hours, at the
-// precision the measurement supports.
+// FormatDuration renders a duration compound, not as decimal hours, at the
+// precision the measurement supports: whole seconds under ten minutes and
+// whole minutes above (the ladder of docs/ui-style-guide/06-data-visualization.md),
+// then from a day on days and whole hours, where minutes carry nothing a reader
+// acts on ("551h 26m" is no number anyone converts). The durations are
+// differences between service clocks not synchronised to the millisecond, so
+// it renders no sub-second digits; a negative duration renders as zero.
 //
-// Precision ladder, from docs/ui-style-guide.md: whole seconds under ten
-// minutes, whole minutes above. The durations this renders are differences
-// between two service clocks that are not synchronised to the millisecond, so
-// sub-second digits would assert an accuracy the source cannot supply.
-//
-// A DAYS TIER WAS ADDED FOR 5.11 and it is a fix rather than an extension. The
-// stale-binding candidates on /material-flags run to weeks — the longest binding
-// in the Springfield dump is 22.99 days — and the hours tier rendered that as
-// "551h 26m", which is compound, is not decimal hours, and is still a number
-// nobody converts in their head. The ladder's own rule ("whole seconds under ten
-// minutes, whole minutes above") generalises: at a day the minutes stop carrying
-// anything a reader acts on, so the tier is days plus whole hours. Below 24h
-// nothing changes.
-//
-// IT LIVES IN protocol RATHER THAN www because the fault sentence
-// (FormatFaultSentence) is rendered here and crosses to the Edge, and a second
-// Go ladder rendering the same concept differently is exactly the drift the
-// style guide exists to prevent. www.FormatDuration delegates to it and its
-// output is unchanged.
+// It lives in protocol because FormatFaultSentence renders with it and crosses
+// to the Edge; Core's www.FormatDuration delegates to it.
+// PIN: TestFormatDuration_TheLadder
 func FormatDuration(d time.Duration) string {
 	if d < 0 {
 		d = 0

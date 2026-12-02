@@ -1,6 +1,6 @@
 // handlers_styles.go — style CRUD and clone. A style's claims are written by
 // the flow (flow/save, flow/mint) and nothing here: the single-claim editor
-// endpoints, copy-to and generate went in pick-a-part U6.
+// endpoints are gone.
 
 package www
 
@@ -28,8 +28,8 @@ func (h *Handlers) apiListStyles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, styles)
 }
 
-// writeCATIDPinError answers a refused CATID pin: 409 when another style runs
-// the value, else 400.
+// writeCATIDPinError answers a refused CATID pin with 409 when another style
+// runs the value, else 400.
 func writeCATIDPinError(w http.ResponseWriter, err error) {
 	status := http.StatusBadRequest
 	if errors.Is(err, engine.ErrCATIDTaken) {
@@ -151,10 +151,8 @@ func (h *Handlers) apiCreateStyle(w http.ResponseWriter, r *http.Request) {
 	}
 	h.requestBackup("style-created")
 	// A new style changes what the process can run, and PlantClaimsReport
-	// carries every style with its Active flag — so Core's mirror is wrong
-	// until this lands. Missing here until 2026-08-22; the 5-minute snapshot
-	// timer hid it by catching up within a tick, which stops being true now
-	// the safety snapshot is hourly.
+	// carries every style with its Active flag, so Core's mirror is wrong
+	// until this publishes.
 	h.requestSpecChangePublish(req.ProcessID)
 	writeJSON(w, map[string]int64{"id": id})
 }
@@ -215,14 +213,11 @@ func (h *Handlers) apiUpdateStyle(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
-// apiStyleDeleteImpact answers "what is behind this delete button".
-//
-// The delete itself is a soft delete and destroys nothing, so this is not a
-// warning — it is the confirmation being honest about scope. On the Springfield
-// edge the same button covers a style carrying one row and a style carrying
-// 91,581, and the operator currently cannot tell those apart. It is also the
-// exact cost of a future hard purge, which is the number that had never been
-// put in front of anybody.
+// apiStyleDeleteImpact answers what a style is carrying
+// (StyleService.DeleteImpact): one style may carry a single row and another
+// tens of thousands. The delete is soft and destroys nothing, so this is
+// scope, not a warning, and the exact cost of a future hard purge. No page
+// calls it: the Processes page's Delete confirms without it.
 func (h *Handlers) apiStyleDeleteImpact(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -241,12 +236,11 @@ func (h *Handlers) apiStyleDeleteImpact(w http.ResponseWriter, r *http.Request) 
 // resolving its name and nothing that points at it is left dangling.
 //
 // It refuses (409) a style a process is RUNNING, or one an open changeover is
-// taking a process TO. Retiring drops the style's claims from Core's demand
-// registry, so the first ended every demand of a live cell with nothing on the
-// floor saying why, and the second left a changeover heading for a style with
-// no claims. Episodes need no closing here: they key on node, payload, process
-// or changeover (protocol/episode_key.go), never on a style, and a style that
-// is neither running nor a target is driving none.
+// taking a process TO, since retiring drops the style's claims from Core's
+// demand registry. Episodes need no closing here: they key on node, payload,
+// process or changeover (protocol/episode_key.go), never on a style, and a
+// style that is neither running nor a target is driving none.
+// PIN: TestApiDeleteStyle_RefusesActiveAndChangeoverTarget
 func (h *Handlers) apiDeleteStyle(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -317,9 +311,8 @@ func (h *Handlers) apiRestoreStyle(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiCloneStyle scaffolds one new style from an existing one, copying its
-// node-claim choreography verbatim. The operator edits the per-payload fields
-// on the result afterward (in the Node Claims compare grid). The clone starts
-// inactive — it never triggers a changeover.
+// node-claim choreography verbatim; the engineer edits the result's flow
+// afterward. The clone starts inactive, so it triggers no changeover.
 func (h *Handlers) apiCloneStyle(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -374,9 +367,8 @@ func styleWriteStatus(err error) int {
 //
 // The whole-plant fallback is the failure path, not the default: it fires
 // only when the style cannot be read back after a write that already landed,
-// and it logs, because a Core mirror that silently stays stale is the
-// condition the hourly safety snapshot exists to bound and nothing should
-// lean on it on purpose.
+// and it logs, because a stale Core mirror is what the publisher's safety-net
+// snapshot (snapshotTick) bounds, and nothing should lean on that on purpose.
 func (h *Handlers) publishSpecChangeForStyle(styleID int64) {
 	style, err := h.engine.StyleService().Get(styleID)
 	if err != nil || style == nil || style.ProcessID == 0 {

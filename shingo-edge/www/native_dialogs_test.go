@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestPageDialogsAreTheLayers: a page script that calls confirm, prompt or
@@ -12,8 +14,8 @@ import (
 // nothing imports is the browser's own dialog (window.confirm): unstyled,
 // outside the layer's one overlay stack, and blocking the page's thread. The
 // Production page's "Clear this lineside bucket?" was one (production.js
-// clearLinesideBucket, census flat bug, 2026-11-11). shared/layer.js has no
-// alert, so an alert is always the browser's.
+// clearLinesideBucket). shared/layer.js has no alert, so an alert is always
+// the browser's.
 func TestPageDialogsAreTheLayers(t *testing.T) {
 	t.Parallel()
 	call := regexp.MustCompile(`(^|[^.\w$])(confirm|prompt|alert)\s*\(`)
@@ -53,7 +55,5 @@ func TestPageDialogsAreTheLayers(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk static: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk static")
 }

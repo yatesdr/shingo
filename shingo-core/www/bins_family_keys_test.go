@@ -18,7 +18,7 @@ import (
 
 // sceneLocation is a bin location as the scene sync stores one, listing keys
 // (name, operation; "" for none) in order. With no keys its binTask property
-// is present with no value, as ten Hopkinsville locations have it (2026-11-17).
+// is present with no value, as some plant locations have it.
 func sceneLocation(t *testing.T, name string, synced time.Time, keys ...[2]string) *domain.ScenePoint {
 	t.Helper()
 	prop := map[string]any{"key": "binTask", "type": "json"}

@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: edge-registry CRUD lives in store/registry/.
+// Delegate file: edge-registry CRUD lives in store/registry/.
 // This file preserves the *store.DB method surface so external callers
 // don't need to change.
 

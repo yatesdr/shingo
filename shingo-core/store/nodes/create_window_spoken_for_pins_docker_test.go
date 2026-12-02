@@ -7,26 +7,27 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 )
 
-// TestCreateWindow_SpokenForSlotReadersCountTheOrder: an order inside its
-// fleet create names the deep slot of a lane as its delivery and holds no row on
-// it (the row as the hand leaves a group drop, whose slot stays paper). Every
-// reader of "is this slot spoken for" counts it, through the delivery-node arm
-// alone: the slot is not takeable, the mouth in front of it is refused as
-// entombing it, and the one-read group state agrees (StoreSlot passes the deep
-// slot over).
+// TestCreateWindow_SpokenForSlotReadersCountTheOrder: an order inside its fleet
+// create names the deep slot of a lane as its delivery and holds no row on it
+// (as the hand leaves a group drop, whose slot stays paper). Every reader of
+// "is this slot spoken for" counts it through the delivery-node arm alone: the
+// slot is not takeable, the mouth in front of it is refused as entombing it,
+// and the one-read group state passes the deep slot over. Each reader is asked
+// of an order the fleet has, of a `queued` row with an ask open (counted as the
+// fleet's: orders.PastPreDispatchSQL), and of a `queued` row at rest, which only names
+// the slot and holds nothing (TestSlotSpokenFor_AParkedOrderThatOnlyNamesASlotDoesNotHoldIt).
 //
-// As built before, the row read `dispatched` with no vendor id. Now it rests at
-// its waiting status with its ask open, and the arms count an open ask as they
-// count an order the fleet has (orders.PastPreDispatchSQL), or a dig parks a blocker in
-// front of a slot a robot is about to be sent to (EntombsASpokenForSlotSQL's
-// measured bubbles). Each reader is asked of an order the fleet has, of a `queued` row with
-// an ask open, and of a `queued` row at rest, which only names the slot and so
-// does not hold it (TestSlotSpokenFor_AParkedOrderThatOnlyNamesASlotDoesNotHoldIt).
-// A claimed pin: it never changed.
+// Scar: on the lane-stress rig two empty slots were walled for good. LSD_010
+// (d5) was order 7's delivery node: stores took d2 and d3 while it waited, then
+// order 7 was cancelled. LSD_003 (d3) was order 57's: a dig leg parked its
+// blocker at d2 while order 57 was still driving. Both placements were lawful,
+// since each chooser reads only the slot it picks. A seal by a bin nobody will
+// come for is permanent; one by payload that FIFO will pull clears by itself.
 func TestCreateWindow_SpokenForSlotReadersCountTheOrder(t *testing.T) {
 	t.Parallel()
 	testdb.ExpectAskLeftOpen(t, "the pin writes an ask onto a row to ask the slot readers about it")
@@ -57,23 +58,17 @@ func TestCreateWindow_SpokenForSlotReadersCountTheOrder(t *testing.T) {
 		}
 
 		take, err := nodes.TakeableSlotsInGroup(db.DB, grp, 0)
-		if err != nil {
-			t.Fatalf("takeable slots: %v", err)
-		}
+		testutil.MustNoErr(t, err, "takeable slots")
 		if got := !take[deep.ID].Free; got != row.spokenFor {
 			t.Errorf("%s: %s reads spoken for %v, want %v", row.state, deep.Name, got, row.spokenFor)
 		}
 		entomb, err := db.SlotsThatWouldEntombASpokenForSlot(grp)
-		if err != nil {
-			t.Fatalf("entombing slots: %v", err)
-		}
+		testutil.MustNoErr(t, err, "entombing slots")
 		if got := entomb[mouth.ID]; got != row.spokenFor {
 			t.Errorf("%s: %s refused as entombing %s = %v, want %v", row.state, mouth.Name, deep.Name, got, row.spokenFor)
 		}
 		state, err := nodes.ReadGroupSlotState(db.DB, grp)
-		if err != nil {
-			t.Fatalf("group slot state: %v", err)
-		}
+		testutil.MustNoErr(t, err, "group slot state")
 		want := deep.ID
 		if row.spokenFor {
 			want = mouth.ID // the deep slot is passed over

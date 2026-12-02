@@ -95,7 +95,7 @@ func TestFlipAutoReorder_TheRefusals(t *testing.T) {
 
 // TestArming_ProcessesRefusesTurningItOnWithNoCounter: a save that turns a
 // claim's auto-reorder on in a line with no counter is refused with the
-// finding; at aea6321d it saved.
+// finding.
 func TestArming_ProcessesRefusesTurningItOnWithNoCounter(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, claimID := keeperFixture(t)

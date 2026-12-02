@@ -10,6 +10,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/config"
 	"shingoedge/engine"
@@ -141,9 +142,7 @@ func plantAComposerReads(t *testing.T, mapRevision string) (get func(path string
 		eng.SetSceneGeometry(mapRevision, points, edges)
 	}
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	h, router, stop := NewRouter(eng, dbg, nil)
 	t.Cleanup(stop)
 	cookie := authCookie(t, h)
@@ -185,13 +184,9 @@ func around(b []byte, at int) string {
 func withoutVersion(t *testing.T, raw json.RawMessage) json.RawMessage {
 	t.Helper()
 	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatalf("the cell is not an object: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &m), "the cell is not an object")
 	delete(m, "version")
 	out, err := json.Marshal(m)
-	if err != nil {
-		t.Fatalf("re-encode the cell: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-encode the cell")
 	return out
 }

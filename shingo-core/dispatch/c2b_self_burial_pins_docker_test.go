@@ -16,19 +16,13 @@ import (
 	"shingocore/store/orders"
 )
 
-// c2b_self_burial_pins_docker_test.go — C2b A.5, Q1: a swap never drops a bin in
-// front of one it is about to pick up in the same lane.
-//
-// The shape is C2a S.2's swap 270 (2-3 a run on base): the plan drops into a lane
-// at step i and picks from a deeper slot of the SAME lane at step j > i. The
-// store selector exempts the asker in its burial clause on purpose — a re-bind
-// may aim behind a bin the order itself is coming for (store/nodes/lanes.go) — and
-// it has no view of plan order, so nothing stops the drop walling the pick.
-//
-// Ruling (RULINGS-C2b-P0-2026-10-06.md §3 Q1, (b)): the fact is the plan's. One
-// helper in `plan`, used by intake step resolution and by rebindGatedDropoff; the
-// drop re-asks with that lane excluded (the existing widen); no lane left in the
-// group parks under the existing no-slot cause.
+// A swap never drops a bin in front of one it is about to pick up in the same
+// lane: a plan that drops into a lane at step i and picks from a deeper slot of
+// that lane at step j > i. The store selector exempts the asker in its burial
+// clause on purpose (a re-bind may aim behind a bin the order itself is coming
+// for: store/nodes/lanes.go) and has no view of plan order, so the fact is the
+// plan's: plan.OwnPickupLane, which ChooseDrop asks, sets that lane aside; a
+// group with no lane left parks under the existing no-slot cause.
 
 // c2bSelfBurialLane is a group with one lane of two slots, the deeper one holding
 // the empty the swap will fetch: the only free slot is the mouth, in front of it.
@@ -92,20 +86,14 @@ func selfBurial(t *testing.T, db *store.DB, steps []resolvedStep) []string {
 	return out
 }
 
-// Q6 — THE SYNTHETIC LOCATION PARKS, IT DOES NOT FAIL. The commit seam refuses
-// a create still naming a group as a SyntheticLocation, whose own sentence says
-// the order "is parked rather than sent", and the plain path parks it under
-// ngrp-resolve (FleetRefusalCause). The complex door terminal-failed it as
-// fleet_failed at the base, for a create the fleet never saw.
-//
-// THIS DRIVES THE BACKSTOP, NOT A PRODUCTION ARM, and the fixture says how. The
-// test dispatcher has no resolver (newTestDispatcher passes nil), and
-// plan.StepNode resolves a group only when it has one, so the group's name rides
-// intake and the dispatch pass untouched. Production always wires a resolver
-// (engine_lifecycle.go), and with one the interior drop resolves or waits under
-// ngrp-resolve before any create (TestC2bPin_AnInteriorGroupDropWaitsForAFreeChild,
-// below). The seam stays the wire's last guard, and this pins what it does when
-// reached.
+// TestC2bPin_AComplexOrderSentToAGroupParksUnderNGRPResolve: the commit seam
+// refuses a create still naming a group (SyntheticLocation, whose sentence says
+// the order "is parked rather than sent"), and the complex door parks it under
+// ngrp-resolve (FleetRefusalCause) as the plain path does, not fleet_failed.
+// This drives the backstop, not a production arm: newTestDispatcher passes no
+// resolver, and plan.StepNode resolves a group only with one, so the group's
+// name reaches the seam. With the resolver production wires, the interior drop
+// resolves or waits first (TestC2bPin_AnInteriorGroupDropWaitsForAFreeChild).
 func TestC2bPin_AComplexOrderSentToAGroupParksUnderNGRPResolve(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -193,14 +181,12 @@ func TestC2bPin_AnInteriorGroupDropWaitsForAFreeChild(t *testing.T) {
 	}
 }
 
-// AT THE GATE RE-BIND: the same shape on a marked lane. The swap waits at its
-// station; the release puts it at the lane's wait, and the gate re-binds the drop
-// with FindStoreSlotInLaneExcluding, whose burial clause exempts the asker: the
-// mouth, in front of the empty the swap fetches next.
-//
-// It was red at the base: the gate released the swap into the lane with its drop
-// at the mouth. Now the re-bind sets that lane aside (plan.OwnPickupLane): the
-// widen, which declines an interior drop, so the swap waits at the mark.
+// TestC2bPin_ASwapNeverDropsInFrontOfItsOwnPickup: the same shape on a marked
+// lane at the gate re-bind. The swap waits at its station; the release puts it
+// at the lane's wait, and the gate's chooser would offer the mouth, in front of
+// the empty the swap fetches next, since its burial clause exempts the asker.
+// The re-bind sets that lane aside (plan.OwnPickupLane), so the swap waits at
+// the mark.
 func TestC2bPin_ASwapNeverDropsInFrontOfItsOwnPickup(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -253,18 +239,14 @@ func TestC2bPin_ASwapNeverDropsInFrontOfItsOwnPickup(t *testing.T) {
 	}
 }
 
-// TestC2bPin_AnIntakeDropNeverWallsItsOwnPickup is Q1 at intake, with the
-// resolver production has. The swap's interior drop names a group; its only free
-// child is the mouth of the lane whose deeper slot holds the empty the swap
-// fetches next. Alone, the group has nowhere else: the swap waits under the
-// capacity cause a full group has, holding nothing, and is never sent with its
-// drop in front of its own pickup. With a second lane in the group, the drop goes
-// there.
+// TestC2bPin_AnIntakeDropNeverWallsItsOwnPickup: at intake, with the resolver
+// production has, the swap's interior drop names a group whose only free child
+// is the mouth of the lane holding the empty it fetches next. Alone, the group
+// has nowhere else, so the swap waits under the full group's capacity cause,
+// holding nothing; with a second lane in the group, the drop goes there.
 //
 // MUTATION: make plan.OwnPickupLane answer 0; the first case dispatches with
-// its drop at the mouth, and so does the gate pin above. (The second case may
-// land in the other lane by the group's own ranking either way; it pins that the
-// set-aside re-ask finds it.)
+// its drop at the mouth (as does the gate pin above).
 func TestC2bPin_AnIntakeDropNeverWallsItsOwnPickup(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -331,17 +313,16 @@ func TestC2bPin_AnIntakeDropNeverWallsItsOwnPickup(t *testing.T) {
 	}
 }
 
-// TestC2bPin_ADropNeverWallsAGroupPickupResolvedAfterIt is order 266's shape
-// (packed, 297290ba..b6880b5d): the swap's empty pickup NAMES ITS GROUP, so at
-// the moment the drop is resolved the plan's later pickup has no slot yet, and the
-// Q1 check (plan.OwnPickupLane) skipped it. The empty then resolved behind the
-// drop in the same lane; at the mark the gate refused the drop and the swap stood
-// there for the rest of the run, holding the press's bin. The check runs on the
-// fully resolved plan now.
+// TestC2bPin_ADropNeverWallsAGroupPickupResolvedAfterIt: the swap's empty
+// pickup names its group, so when the drop is resolved the later pickup has no
+// slot yet; the check runs on the fully resolved plan. The lane holds the only
+// empty (behind a free mouth) and, deepest, a full of the same part, so
+// like-kind prefers it for the drop. Alone in its group, the swap waits under
+// the capacity cause; with a free second lane, the drop goes there.
 //
-// The lane holds the only empty (behind a free mouth) and, deepest, a full of the
-// same part, so like-kind prefers it for the drop. Alone in its group, the swap
-// waits under the capacity cause. With a free second lane, the drop goes there.
+// Scar: the check once skipped a pickup still naming its group; the empty then
+// resolved behind the drop, the gate refused the drop at the mark, and the swap
+// stood there for the rest of the run holding the press's bin.
 func TestC2bPin_ADropNeverWallsAGroupPickupResolvedAfterIt(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -498,18 +479,12 @@ func widenedMidTrip(t *testing.T, d *Dispatcher, db *store.DB, o *orders.Order, 
 	return steps
 }
 
-// TestC2bPin_AMidTripDropThatWouldWallItsOwnPickupIsWidened is order 266 at the
-// mark: the pencilled drop stands in front of the trip's own empty, the gate sets
-// the lane aside, and with a free sibling lane the drop is widened there; the
-// later pickup in lane A gets its own wait. It used to be refused ("an
-// intermediate leg — not widening"), and the robot stood at the mark holding the
-// press's bin.
-//
-// CONVERTED WITH C2c (DESIGN-C2c §5.2, §9 P6): the widen arm is deleted, and the
-// same assertions are reached by the release's one chooser (ChooseDrop sets the
-// lanes of the plan's later pickups aside before the group's algorithm runs;
-// the re-plan of the rest of the route (repoint) gates the later entry, ruling 6). The names keep
-// "Widened".
+// TestC2bPin_AMidTripDropThatWouldWallItsOwnPickupIsWidened: the pencilled drop
+// stands in front of the trip's own empty; the release's one chooser
+// (ChooseDrop) sets the lanes of the plan's later pickups aside before the
+// group's algorithm runs, so with a free sibling lane the drop goes there, and
+// the re-plan of the rest of the route (repoint) gives the later pickup in lane
+// A its own wait. The name keeps "Widened".
 func TestC2bPin_AMidTripDropThatWouldWallItsOwnPickupIsWidened(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -542,12 +517,11 @@ func TestC2bPin_AMidTripDropIntoALaneFullAtArrivalIsWidened(t *testing.T) {
 	widenedMidTrip(t, d, db, o, laneB, "C2BWD2-PRESS2")
 }
 
-// TestC2bPin_ARelayDropIsNotReAimed (was ...IsNotWidened; renamed with C2c,
-// ruling 6, DESIGN-C2c §9 P6): a later step picks from the drop's own slot (a
-// relay), so re-aiming the drop would send the robot back to a slot it never
+// TestC2bPin_ARelayDropIsNotReAimed: a later step picks from the drop's own slot
+// (a relay), so re-aiming the drop would send the robot back to a slot it never
 // filled. A relay is not a group drop for the release (gatedGroupDrop): it is
-// asked of its own lane only, as the in-lane path asked it. Lane A has no room at
-// arrival, the relay is not re-aimed, and the swap waits at the mark.
+// asked of its own lane only. Lane A has no room at arrival, the relay is not
+// re-aimed, and the swap waits at the mark.
 func TestC2bPin_ARelayDropIsNotReAimed(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

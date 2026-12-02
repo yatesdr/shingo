@@ -17,8 +17,8 @@ import (
 	"shingocore/store/orders"
 )
 
-// bin_move_b2_docker_test.go — the bin move through planner, builder and
-// acquiring (B2), and the orc's Stop 1 and Stop 2 rulings (2026-09-26).
+// The bin move through planner, builder and acquiring: where it is born, the
+// rungs its history takes, and which station hears of it.
 
 // historyStatuses is an order's history as its statuses, oldest first.
 func historyStatuses(t *testing.T, db *store.DB, orderID int64) []protocol.Status {
@@ -41,10 +41,9 @@ func outboxTo(t *testing.T, db *store.DB, station string) int {
 	return n
 }
 
-// TestBinMove_ToAGroupWithRoomDispatches is B2's group pin, green: the move is
-// born at the child the planner chose and dispatched there. It was born at the
-// group and the fleet was sent the synthetic node (base code, the same at
-// 6a590181 and 0b6a7522).
+// TestBinMove_ToAGroupWithRoomDispatches pins that a move to a node group is
+// born at the child the planner chose and dispatched there, not at the group's
+// synthetic node.
 func TestBinMove_ToAGroupWithRoomDispatches(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -73,9 +72,9 @@ func TestBinMove_ToAGroupWithRoomDispatches(t *testing.T) {
 	}
 }
 
-// TestBinMove_GoesFromPendingStraightToDispatched: a move no station knows takes
-// SYNTH F8's edge (the orc's Stop 2 ruling), so its history says it was born
-// and dispatched, and never that it waited.
+// TestBinMove_GoesFromPendingStraightToDispatched: a move no station knows goes
+// pending -> dispatched, so its history says it was born and dispatched, and
+// never that it waited.
 func TestBinMove_GoesFromPendingStraightToDispatched(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -96,7 +95,7 @@ func TestBinMove_GoesFromPendingStraightToDispatched(t *testing.T) {
 // TestBinMove_ACoreBornMoveSendsItsStationNothing: a person's bin move projects
 // to nobody and its station did not send it, so its station has no row for it
 // and is sent nothing about the order: no ack or waybill at dispatch, no notice
-// when it is cancelled (the orc's Stop 1 ruling, v4 §2.5). Its pickup and
+// when it is cancelled. Its pickup and
 // delivery are TestBinMove_ProjectionDecidesWhoHearsTheDelivery's.
 func TestBinMove_ACoreBornMoveSendsItsStationNothing(t *testing.T) {
 	t.Parallel()
@@ -114,7 +113,7 @@ func TestBinMove_ACoreBornMoveSendsItsStationNothing(t *testing.T) {
 		t.Fatalf("the bin move was born unaware=%t projecting to %q; Build writes every Core-born row unaware, and a person's move projects to nobody",
 			o.StationUnaware, o.ProjectsToStationUID)
 	}
-	testutil.MustNoErr(t, eng.TerminateOrder(res.OrderID, "test"), "cancel the move")
+	testutil.MustNoErr(t, eng.CancelOrder(res.OrderID, "test"), "cancel the move")
 	if n := outboxTo(t, db, "b2-quiet"); n != 0 {
 		t.Errorf("%d message(s) queued for the move's station, want 0: it has no row to apply them to", n)
 	}
@@ -133,10 +132,12 @@ func moveThroughDelivery(t *testing.T, eng *Engine, db *store.DB, from, to *node
 	}
 	eng.handlePickupBlockCompleted(BlockCompletedEvent{OrderID: res.OrderID, BlockID: "b1",
 		Location: from.Name, BinTask: "load"})
-	testutil.MustNoErr(t, db.UpdateOrderStatus(res.OrderID, string(protocol.StatusDelivered), "test: delivered"), "set delivered")
+	// The fleet's FINISHED as the vendor-status arm takes it: the bins land
+	// first, then the lifecycle marks the order delivered.
 	o, err := db.GetOrder(res.OrderID)
 	testutil.MustNoErr(t, err, "reload")
 	eng.handleOrderDelivered(o)
+	testutil.MustNoErr(t, eng.dispatcher.Lifecycle().MarkDelivered(o, "fleet", protocol.OrderUpdate{}), "mark delivered")
 	bin, err := db.GetBin(*testdb.OnlyCart(t, o))
 	testutil.MustNoErr(t, err, "reload the bin")
 	if bin.NodeID == nil || *bin.NodeID != to.ID {
@@ -163,8 +164,8 @@ func messagesAbout(t *testing.T, db *store.DB, o *orders.Order) []string {
 	return out
 }
 
-// TestBinMove_ProjectionDecidesWhoHearsTheDelivery: the orc's ruling on Stop
-// 1's delivery line, pinned in both shapes. A move that projects to a station
+// TestBinMove_ProjectionDecidesWhoHearsTheDelivery pins who hears a move's
+// delivery, in both shapes. A move that projects to a station
 // (a stage-2 pull, whose window's Edge binds the cart on arrival) sends that
 // station its bin_picked_up and its order.delivered and nothing else; a Core-born
 // move that projects to nobody sends no station anything, through dispatch,
@@ -249,7 +250,7 @@ func TestAcquire_AStationKnownOrderKeepsItsAckAndWalksPendingToDispatched(t *tes
 }
 
 // TestAcquireOne_TriesOneOrderAndNotTheWaitingSet: a door's acquire is one act
-// on its own order (the orc's Stop 2 ruling). A waiting order a pass would
+// on its own order. A waiting order a pass would
 // re-ask is left exactly as it was.
 func TestAcquireOne_TriesOneOrderAndNotTheWaitingSet(t *testing.T) {
 	t.Parallel()
@@ -283,9 +284,8 @@ func TestAcquireOne_TriesOneOrderAndNotTheWaitingSet(t *testing.T) {
 // TestBinMoveAsItStands_ConfirmedIsCarriedOut: the door re-reads the move after
 // acquiring, and under load a fast robot has already delivered and confirmed it
 // by then. That move was carried out and is answered as dispatched, with its
-// job. It was refused as a fault, "the move could not be carried out: " with an
-// empty detail (proof runs on 8aa5bf8c: the direct door's 500 on orders that
-// confirmed). A move that ended any other way is still refused.
+// job, not refused as a fault with an empty detail (the direct door's 500 on
+// orders that confirmed). A move that ended any other way is still refused.
 func TestBinMoveAsItStands_ConfirmedIsCarriedOut(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -300,9 +300,7 @@ func TestBinMoveAsItStands_ConfirmedIsCarriedOut(t *testing.T) {
 	_, err := db.DB.Exec(`UPDATE orders SET vendor_order_id='AIS-JOB' WHERE id=$1`, done.ID)
 	testutil.MustNoErr(t, err, "name the confirmed move's job")
 	res, err := eng.binMoveAsItStands(done, p)
-	if err != nil {
-		t.Fatalf("confirmed move refused: %v", err)
-	}
+	testutil.MustNoErr(t, err, "confirmed move refused")
 	if res.OrderID != done.ID || res.VendorOrderID != "AIS-JOB" || res.Queued {
 		t.Errorf("confirmed move = %+v, want carried out with job AIS-JOB", res)
 	}

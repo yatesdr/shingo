@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -220,7 +221,7 @@ func waitTrue(t *testing.T, what string, cond func() bool) {
 
 // availableFrame is an {available} frame's body as a panel reads it: whether
 // positions can come, and the interval Core polls at, protocol.RobotPollInterval,
-// so a panel has it before its first position frame (D17). Spelled out here,
+// so a panel has it before its first position frame. Spelled out here,
 // not built by robotPosAvailable, so a pin on it holds the wire's shape.
 func availableFrame(available bool) string {
 	return fmt.Sprintf(`{"available":%t,"interval_ms":%d}`, available, protocol.RobotPollInterval.Milliseconds())
@@ -346,9 +347,7 @@ func TestRobotStream_FramesJoinTheEdgeOrderAndNoClientNoFrame(t *testing.T) {
 
 	// A status crossing into the tracked set, through the real lifecycle,
 	// widens the watch and the frames.
-	if err := r.eng.OrderManager().TransitionOrder(r.id["n-queued"], protocol.StatusDispatched, "test"); err != nil {
-		t.Fatalf("dispatch n-queued: %v", err)
-	}
+	testutil.MustNoErr(t, r.eng.OrderManager().TransitionOrder(r.id["n-queued"], protocol.StatusDispatched, "test"), "dispatch n-queued")
 	r.watching("the dispatched order joined N's watch", r.uuids("both", "n-1", "n-2", "n-queued"))
 	r.eng.HandleRobotPositions(nil, r.position(at.Add(8*time.Second), "n-queued"))
 	f, ok = nextFrame(t, ch, robotPosTopic(r.n), 2*time.Second)
@@ -375,7 +374,7 @@ func TestRobotStream_FramesJoinTheEdgeOrderAndNoClientNoFrame(t *testing.T) {
 // the next ack, false when Core stops naming the topic. Every one of them,
 // true or false, carries interval_ms, Core's robot poll
 // (protocol.RobotPollInterval), so a panel has the interval before its first
-// position frame (D17).
+// position frame.
 func TestRobotStream_AvailableOnConnectAndOnEveryChange(t *testing.T) {
 	t.Parallel()
 	// The stream's clock runs FeedAsOfAfter less 3 s ahead, so an ack goes

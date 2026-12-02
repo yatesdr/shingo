@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/schema"
@@ -20,9 +21,7 @@ func TestSchemaDrift_ADatabaseBornOnTheBaselineHasNone(t *testing.T) {
 	t.Parallel()
 	_, cfg := testdb.OpenWithConfig(t)
 	db, err := store.Open(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer db.Close()
 	if drift := db.DriftAtBoot(); len(drift) != 0 {
 		t.Fatalf("a database born on the baseline drifts:\n  %s", strings.Join(drift, "\n  "))
@@ -46,9 +45,7 @@ func TestSchemaDrift_NamesAHandDroppedIndexAnAddedColumnAndAMissingTable(t *test
 		}
 	}
 	db, err := store.Open(cfg)
-	if err != nil {
-		t.Fatalf("the boot refused a drifted database; the report refuses nothing: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the boot refused a drifted database; the report refuses nothing")
 	defer db.Close()
 	want := []string{
 		"schema drift: column orders.zz_hand_added is in the database and not in this build's schema",
@@ -80,9 +77,7 @@ func TestSchemaDrift_NamesAHandDroppedTriggerAndAChangedFunction(t *testing.T) {
 		}
 	}
 	db, err := store.Open(cfg)
-	if err != nil {
-		t.Fatalf("the boot refused a drifted database; the report refuses nothing: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the boot refused a drifted database; the report refuses nothing")
 	defer db.Close()
 	got := db.DriftAtBoot()
 	want := []string{
@@ -108,21 +103,15 @@ func TestV185_AHandDroppedIndexIsDriftNotARerun(t *testing.T) {
 	t.Parallel()
 	raw, cfg := testdb.OpenWithConfig(t)
 	var before string
-	if err := raw.QueryRow(`SELECT applied_at::text FROM schema_migrations WHERE version = 185`).Scan(&before); err != nil {
-		t.Fatalf("read v185's row: %v", err)
-	}
+	testutil.MustNoErr(t, raw.QueryRow(`SELECT applied_at::text FROM schema_migrations WHERE version = 185`).Scan(&before), "read v185's row")
 	if _, err := raw.Exec(`DROP INDEX idx_mission_telemetry_station_uid`); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer db.Close()
 	var after string
-	if err := raw.QueryRow(`SELECT applied_at::text FROM schema_migrations WHERE version = 185`).Scan(&after); err != nil {
-		t.Fatalf("read v185's row after the boot: %v", err)
-	}
+	testutil.MustNoErr(t, raw.QueryRow(`SELECT applied_at::text FROM schema_migrations WHERE version = 185`).Scan(&after), "read v185's row after the boot")
 	if after != before {
 		t.Errorf("the boot re-ran v185 over a dropped index (applied_at %s -> %s): its verify asserts what a re-run cannot restore", before, after)
 	}
@@ -177,9 +166,7 @@ func TestSchemaPredicates_ReadSchemaPublicOnly(t *testing.T) {
 	appliedAt := func() string {
 		t.Helper()
 		var at string
-		if err := raw.QueryRow(`SELECT applied_at::text FROM schema_migrations WHERE version = 185`).Scan(&at); err != nil {
-			t.Fatalf("read v185's row: %v", err)
-		}
+		testutil.MustNoErr(t, raw.QueryRow(`SELECT applied_at::text FROM schema_migrations WHERE version = 185`).Scan(&at), "read v185's row")
 		return at
 	}
 	before := appliedAt()
@@ -204,16 +191,12 @@ func TestSchemaPredicates_ReadSchemaPublicOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	db, err := store.Open(cfg)
-	if err != nil {
-		t.Fatalf("v185 re-run beside schema pre185: %v", err)
-	}
+	testutil.MustNoErr(t, err, "v185 re-run beside schema pre185")
 	db.Close()
 	var copyCol, copyIdx bool
-	if err := raw.QueryRow(`SELECT
+	testutil.MustNoErr(t, raw.QueryRow(`SELECT
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'pre185' AND table_name = 'orders' AND column_name = 'station_id'),
-		EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'pre185' AND indexname = $1)`, copyIndex).Scan(&copyCol, &copyIdx); err != nil {
-		t.Fatal(err)
-	}
+		EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'pre185' AND indexname = $1)`, copyIndex).Scan(&copyCol, &copyIdx), "")
 	if !copyCol || !copyIdx {
 		t.Errorf("the re-run changed schema pre185: orders.station_id there %v, index %s there %v; want both", copyCol, copyIndex, copyIdx)
 	}

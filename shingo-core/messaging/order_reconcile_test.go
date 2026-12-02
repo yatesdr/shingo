@@ -128,9 +128,12 @@ func TestOrderReconcile_NeverOffersAnotherStationsOrders(t *testing.T) {
 	}
 }
 
-// TestOrderReconcile_AnEdgeWithNoOrdersStillGetsHealed is the case the old
-// early-return made unreachable. An Edge that lost every row asks about nothing,
-// and it is exactly the Edge most in need of an answer.
+// TestOrderReconcile_AnEdgeWithNoOrdersStillGetsHealed pins that an Edge that
+// lost every row, and so asks about nothing, is still offered its orders: it is
+// the Edge most in need of an answer.
+//
+// Scar: the handler returned early on a request naming no order, so that Edge
+// was never healed.
 func TestOrderReconcile_AnEdgeWithNoOrdersStillGetsHealed(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

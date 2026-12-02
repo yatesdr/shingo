@@ -7,6 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/assets"
 )
 
@@ -25,9 +26,7 @@ func testHandler(t *testing.T) *assets.Handler {
 		"bad.js":      {Data: []byte("import './t.test.js';\n")},
 		"favicon.ico": {Data: []byte("\x00\x00\x01\x00icon")},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return h
 }
 
@@ -161,9 +160,7 @@ func TestSkeleton_EveryBranchAndEveryTemplate(t *testing.T) {
 			`{{range .Z}}<i>{{.}}</i>{{end}}{{template "part" .}}{{end}}` +
 			`{{define "part"}}{{importMap "/static/hub.js"}}<script type="module">import "/static/hub.js";</script>{{end}}`))
 	got, err := Skeleton(set, "page", h)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, want := range []string{h.URL("/static/a.css"), h.URL("/static/c.js"), "<p></p>", "<i></i>",
 		string(h.ImportMapTag("/static/hub.js")), `import "/static/hub.js"`} {
 		if !strings.Contains(got, want) {
@@ -192,9 +189,7 @@ func TestTemplates_OnlyTheHashForm(t *testing.T) {
 			`{{importMap "/static/hub.0123456789abcdef.js"}}` + "\n")},
 	}
 	problems, err := Templates(fsys, h, "templates/*.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, p := range problems {
 		if strings.HasPrefix(p, "templates/good.html") {
 			t.Errorf("good.html: %s", p)

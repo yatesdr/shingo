@@ -7,10 +7,8 @@ import (
 	"shingocore/store/bins"
 )
 
-// The holds-bins guard.
-//
-// Three edits to a kanban change what its residents MEAN, and all three are safe
-// on an empty group and questionable on a full one:
+// The holds-bins guard. Three edits change what a kanban's residents mean,
+// safe on an empty group and questionable on a full one:
 //
 //	reserve (strict) the carriers standing there stop being visible to every
 //	                 process that is not on the list — including ones already
@@ -19,23 +17,12 @@ import (
 //	narrow types     a resident whose carrier type was just disallowed is now
 //	                 standing somewhere it may not stand
 //
-// SEPARATE FROM THE SAVE-TIME RULES, and the difference is what they read. The
-// rules in node_service_kanban_validate.go read CONFIGURATION and are true or
-// false regardless of the floor. This reads the FLOOR — which carriers are
-// standing there right now — and it is a delta check: it fires on the
-// transition, not on the state, because a group that has been reserved for a
-// month is not re-asking every time somebody saves the screen.
-//
-// REFUSE, NOT WARN, and overridable with force. The operator may well know the
-// group is about to be emptied, or that the carriers standing there are exactly
-// the ones the new configuration is for. What they must not do is find out
-// afterwards. So: refuse, name the carriers, and let a confirm dialog carry
-// force back.
-//
-// TOCTOU is accepted, in the same words the reparent guard uses: a carrier can
-// arrive between this check and the write. These are rare operator-initiated
-// actions on a screen a person is looking at, and the alternative — locking the
-// group for the length of a modal — is worse than the thing it prevents.
+// Unlike the save-time rules (node_service_kanban_validate.go), which read
+// configuration, this reads the floor, and fires on the transition, not the
+// state. It refuses, naming the carriers, and a confirm carries force back:
+// the operator may know better, but must not find out afterwards. A carrier
+// can arrive between the check and the write; locking the group for a modal
+// would be worse.
 
 // KanbanGuard is what the floor says about a pending change.
 type KanbanGuard struct {
@@ -168,17 +155,12 @@ func (s *NodeService) CheckKanbanSupportsChange(groupNodeID int64, processNodeID
 	return g, nil
 }
 
-// CheckKanbanTypesChange runs the guard when a group's ALLOWED carrier
-// types narrow.
-//
-// SCOPED TO THE CARRIERS ACTUALLY AFFECTED, unlike the other three. Dropping one
-// type from a group holding four kinds strands the carriers of that type and
-// nobody else, and a refusal that recited every resident would be a refusal an
-// operator learns to force past without reading.
-//
-// keeping is the type-id set the save would leave; an EMPTY set means "no
-// restriction" — the same reading the resolver's own predicate has — so it
-// strands nothing and is not a narrowing at all.
+// CheckKanbanTypesChange runs the guard when a group's allowed carrier types
+// narrow, scoped to the carriers affected: dropping one type from a group
+// holding four kinds strands that type's carriers and no others, and a
+// refusal reciting every resident would be forced past unread. keeping is the
+// type-id set the save would leave; an empty set means "no restriction", the
+// resolver's own reading, so it strands nothing.
 func (s *NodeService) CheckKanbanTypesChange(groupNodeID int64, keeping []int64, force bool) (KanbanGuard, error) {
 	var g KanbanGuard
 	if force || len(keeping) == 0 {
@@ -212,17 +194,10 @@ func (s *NodeService) CheckKanbanTypesChange(groupNodeID int64, keeping []int64,
 }
 
 // checkStrictDrain names the orders already sourcing from this group when the
-// reserve goes up.
-//
-// REPORTED, NEVER BLOCKING. These orders have already been admitted and are
-// looking for a carrier here; the fence does not reach back and cancel them, and
-// nothing in this program cancels anything. What the operator gets is the list,
-// so "the reserve is on but three orders still came and took carriers" is a
-// sentence they were told in advance rather than one they discover.
-//
-// Pre-dispatch states only — the set ListActiveBySourceRef already answers, and
-// the right one: an order past dispatch has its carrier and the fence changes
-// nothing for it.
+// reserve goes up. It reports and does not block: the fence does not reach
+// back to cancel admitted orders, so the operator is told in advance that
+// they may still take carriers. Pre-dispatch states only, the set
+// ListActiveBySourceRef answers: an order past dispatch has its carrier.
 func (s *NodeService) checkStrictDrain(groupNodeID int64) ([]string, error) {
 	group, err := s.db.GetNode(groupNodeID)
 	if err != nil {

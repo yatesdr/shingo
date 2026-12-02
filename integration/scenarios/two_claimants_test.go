@@ -1,6 +1,6 @@
-// One seat claimed by two stations, both sides real (owner ruling 2026-11-22:
-// the state is flagged, greyed and corrected, never refused or arbitrated).
-// Two paths follow from it, and each is run here and pinned as it behaves:
+// One seat claimed by two stations, both sides real. The state is flagged,
+// greyed and corrected, never refused or arbitrated, and two paths follow from
+// it, each run here as it behaves:
 //
 //   - DOUBLE COUNT: the second Edge binds the carrier the first holds (its own
 //     record count, or a reseat after a cancelled changeover), and Core applies
@@ -9,11 +9,10 @@
 //   - TWO ORDERS: each level keeper reads only the orders of its own Edge, so
 //     both ask for the one seat. Core refuses neither.
 //
-// Real: the Core engine over Postgres and the fleet simulator, its router and
-// its asks; two Edge engines over SQLite with their level keepers (the test
-// fires each ticker), their claim publishers and their count accumulators.
-// Carried by the Bus: every message. Stood in for: the broker, and the bins
-// feed of each Edge (harness.BinsPush).
+// Real: the Core engine over Postgres and the fleet simulator, two Edge engines
+// over SQLite with their level keepers (the test fires each ticker), claim
+// publishers and count accumulators; the Bus carries every message, each
+// Edge's bins on Core's own feed. Stood in for: the broker.
 //
 //go:build docker
 
@@ -29,12 +28,11 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/router"
 
-	coremessaging "shingocore/messaging"
-	"shingocore/service"
 	corebins "shingocore/store/bins"
 	corenodes "shingocore/store/nodes"
 	coreorders "shingocore/store/orders"
 	corepayloads "shingocore/store/payloads"
+	coreharness "shingocore/testharness"
 
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
@@ -114,24 +112,19 @@ func newTwoClaimants(t *testing.T) *twoClaimants {
 		mustNil(t, db.ConfirmBinManifest(b.ID, ""), "confirm")
 	}
 
-	announce := service.EpochAnnounce{Topic: "shingo.dispatch", CoreStation: "core"}
-	h := coremessaging.NewCoreHandler(db, nil, "core", "shingo.dispatch", c.core.eng.Dispatcher())
-	data := coremessaging.NewCoreDataService(db, h, announce)
-	r := router.New[string]()
-	router.Register(r, protocol.TypeOrderRequest, h.HandleOrderRequest)
-	router.Register(r, protocol.TypeComplexOrderRequest, h.HandleComplexOrderRequest)
-	router.Register(r, protocol.TypeOrderCancel, h.HandleOrderCancel)
-	router.Register(r, protocol.TypeOrderReceipt, h.HandleOrderReceipt)
-	router.Register(r, protocol.TypeOrderRelease, h.HandleOrderRelease)
-	subjects := dataSubjects(r)
-	router.RegisterSubject(subjects, protocol.SubjectPlantClaims, data.HandlePlantClaims)
-	router.RegisterSubject(subjects, protocol.SubjectBinUOPDelta, data.HandleBinUOPDelta)
-	askKinds := registerAsks(subjects, db, c.core.doors, h)
-	in := protocol.NewIngestor(nil)
-	in.Dispatch = func(env *protocol.Envelope) { r.Dispatch(env, env.Type) }
+	// Core's tables as main builds them, less what this cell leaves out: the
+	// five order types, the claims and count subjects, the asks, the watch list
+	// and the heartbeat, and every hook but the bins feed's (FeedHooks): each
+	// Edge's bins come on Core's own feed.
+	coreSide := coreharness.NewCore(t, c.core.eng,
+		coreharness.RoutesOnly(protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel,
+			protocol.TypeOrderReceipt, protocol.TypeOrderRelease, protocol.SubjectPlantClaims, protocol.SubjectBinUOPDelta,
+			protocol.SubjectEdgeAsk, protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat),
+		coreharness.HooksOnly(coreharness.FeedHooks...))
+	in := coreSide.Ingestor
 
-	c.a = c.claimant("edge.claim-a", "TC-PROC-A", askKinds)
-	c.b = c.claimant("edge.claim-b", "TC-PROC-B", askKinds)
+	c.a = c.claimant("edge.claim-a", "TC-PROC-A")
+	c.b = c.claimant("edge.claim-b", "TC-PROC-B")
 	for _, e := range []*claimantEdge{c.a, c.b} {
 		e.bus = harness.NewBus(t,
 			harness.EdgeSide{EdgeStore: e.edge.DB, EdgeIngestor: c.a.edge.Ingestor},
@@ -145,6 +138,9 @@ func newTwoClaimants(t *testing.T) *twoClaimants {
 			c.b.edge.Ingestor.HandleRaw(raw)
 			return raw
 		})
+	}
+	for _, e := range []*claimantEdge{c.a, c.b} {
+		harness.StartBinsFeed(t, e.bus, coreSide.Data, e.edge)
 	}
 	// The claims of each station, as its boot publishes them.
 	for _, e := range []*claimantEdge{c.a, c.b} {
@@ -164,7 +160,7 @@ const twoClaimantsSchema = 59
 
 // claimant is one station with a process of its own claiming the seat: a
 // single-robot consume cell that reorders itself at tcLevel.
-func (c *twoClaimants) claimant(uid, process string, askKinds []string) *claimantEdge {
+func (c *twoClaimants) claimant(uid, process string) *claimantEdge {
 	t := c.t
 	t.Helper()
 	db := c.core.eng.DB()
@@ -230,8 +226,6 @@ func (c *twoClaimants) claimant(uid, process string, askKinds []string) *claiman
 		return hdr.Dst.Station == uid || hdr.Dst.Station == protocol.StationBroadcast
 	})
 	e.adjust.Dispatch = func(env *protocol.Envelope) { types.Dispatch(env, env.Type) }
-
-	harness.StartBinsPush(t, db, e.edge.Engine, 20*time.Millisecond).AnswerAsks(askKinds)
 	return e
 }
 
@@ -415,17 +409,17 @@ func (c *twoClaimants) whilePumping(what string, act func() error) {
 	}
 }
 
-// THE DOUBLE-COUNT PATH (pewter §9, 5660 §9). A holds the delivered bin. A
-// person counts it on the bins page: a correction alone binds nobody. Of the
-// two doors the reviews read for B to bind the same bin, one does and one does
-// not:
+// TestScenario_TwoClaimants_DoubleCountPath: A holds the delivered bin, and a
+// person's count of it on the bins page binds nobody. Of the two doors for B
+// to bind the same bin, one does and one does not:
 //   - its own count at the line does not bind (setSeatCountLocked writes the
 //     count and leaves the pointer), so only A draws the bin;
 //   - the reseat a cancelled changeover asks binds it, and the two stations
 //     each count five parts of the one line: Core takes ten off for five made.
 //
-// Both corrections reach A, as lifecycle (owner ruling 2026-11-22; at 6bd55616
-// neither did, and A kept a count nobody believed).
+// Both corrections reach A, as lifecycle.
+//
+// Scar: neither correction reached A, which kept a count nobody believed.
 func TestScenario_TwoClaimants_DoubleCountPath(t *testing.T) {
 	t.Parallel()
 	t.Run("the second line records a count", func(t *testing.T) {
@@ -474,7 +468,7 @@ func TestScenario_TwoClaimants_DoubleCountPath(t *testing.T) {
 	})
 }
 
-// THE TWO-ORDER PATH (pewter §9, 5660 §9). The level keeper of each station
+// TestScenario_TwoClaimants_TwoOrderPath: the level keeper of each station
 // reads its own orders only. Asked together at a bare seat, both ask; asked
 // after the delivery to A, the unbound seat of B still reads 0 and asks for a
 // swap of a full bin.

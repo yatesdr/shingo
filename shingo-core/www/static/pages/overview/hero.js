@@ -1,15 +1,11 @@
-// Overview Section A — Hero KPIs + conditional alerts banner (plan §15.A).
-//
-// Five tiles: success rate, completed, avg duration, cancelled, active orders.
-// Success/completed/avg/cancelled come from /api/missions/stats/v2 (the
-// corrected success-rate math, §8 #5); the delta is the same endpoint over
-// the previous equal-length window. Active orders is a live count
-// (/api/missions/active) refreshed on SSE order-update — the same number the
-// Dashboard calls "Active orders", so it carries the same name here. The
-// alerts banner (/api/missions/alerts) renders only when there are active
-// issues; its stuck count links to exactly those orders. The window figures
-// refresh with the page (filter change, the refresh button), which says when
-// it last did (overview.js, "as of").
+// Overview Section A — Hero KPIs and a conditional alerts banner. Five tiles:
+// success rate, completed, avg duration and cancelled from
+// /api/missions/stats/v2 (the delta is the same endpoint over the previous
+// equal-length window), and active orders, a live count (/api/missions/active)
+// refreshed on order-update, named as the Dashboard names it. The alerts
+// banner (/api/missions/alerts) renders when there are active issues; its
+// stuck count links to those orders. The window figures refresh with the page
+// (a filter change, the refresh button), which says when (overview.js).
 
 import { apiGet } from '/static/app.js';
 import { debounce, h } from '/static/shared/dom.js';
@@ -22,7 +18,7 @@ import { createLiveSchedule, createEventThrottle, countRobotAlerts } from '/stat
 
 // A stuck order is one with NO events, so with no order event only the robot
 // tick can bring it to the banner. The alerts read rides robot-update at most
-// this often (LC9): a newly stuck order can appear up to 30 s later than when
+// this often: a newly stuck order can appear up to 30 s later than when
 // every tick read it. The thresholds it is judged by are minutes.
 const ALERTS_FROM_ROBOTS_MS = 30000;
 
@@ -38,10 +34,8 @@ export function createHeroSection(store) {
         const grid = document.getElementById('ops-kpi-grid');
         if (!grid) return;
         grid.innerHTML = '';
-        // P8b hero hierarchy: Success rate is the single hero number; the rest
-        // demote to a quiet supporting row. Same tiles/values as before — only
-        // the size/layout changes (no data or update-logic change; refresh()
-        // still updates each tile by its `tiles` key).
+        // Success rate is the single hero number; the rest sit in a quiet
+        // supporting row. refresh() updates each tile by its `tiles` key.
         const heroTile = KpiTile({ id: 'success', label: 'Success rate', drill: 'success_rate' });
         heroTile.classList.add('kpi-tile--hero');
         tiles.success = heroTile;
@@ -63,12 +57,10 @@ export function createHeroSection(store) {
             support.appendChild(t);
         }
         grid.appendChild(support);
-        // Live (LC9). order-update: its own debounce, with a 10 s max wait
-        // (a steady stream of events closer than 1.5 s would otherwise never
-        // read) → the active count and the alerts read. robot-update: no request; the robot half of the
-        // banner is counted from the frame (it is the whole fleet), and the
-        // alerts read runs at most once per 30 s off it. A hidden tab reads
-        // nothing; one catch-up runs when it is shown again.
+        // Live. order-update reads the active count and the alerts, debounced with
+        // a 10 s max wait; robot-update counts the banner's robot half from the
+        // frame (the whole fleet) and runs the alerts read at most once per 30 s.
+        // A hidden tab reads nothing; one catch-up runs when it is shown again.
         let fullPending = false;
         const live = createLiveSchedule(() => { refreshActive(); refreshAlerts(); }, {
             debounceMs: 1500,
@@ -84,7 +76,7 @@ export function createHeroSection(store) {
             if (alerts) { alerts = Object.assign({}, alerts, countRobotAlerts(robots)); renderAlerts(); }
             if (alertsThrottle.ready()) refreshAlerts();
         });
-        // Reconnect → re-fetch everything to close the staleness gap (§13).
+        // Reconnect → re-fetch everything to close the staleness gap.
         const reconnect = debounce(() => refresh(store.get()), 500);
         onSSE('connected', () => {
             if (live.hidden()) { fullPending = true; live.markStale(); return; }
@@ -113,7 +105,7 @@ export function createHeroSection(store) {
         const denom = (cur.confirmed || 0) + (cur.failed || 0);
         const prevDenom = prev ? (prev.confirmed || 0) + (prev.failed || 0) : 0;
 
-        // Success rate — '—' on a cold/empty window (§8 #19).
+        // Success rate: the em dash on a cold or empty window.
         updateKpiTile(tiles.success, {
             label: 'Success rate', drill: 'success_rate',
             value: denom > 0 ? cur.success_rate.toFixed(1) + '%' : '—',
@@ -135,7 +127,7 @@ export function createHeroSection(store) {
 
         updateKpiTile(tiles.avg, {
             // Headline run time (execution time: assignment→load down, fault
-            // time out); lead time (created→terminal) is the sub-stat (Q-031).
+            // time out); lead time (created→terminal) is the sub-stat.
             // Lower is better → a drop is "good". Delta tracks the headline.
             label: 'Avg run time', title: RUN_TIME_TITLE, drill: 'avg_duration',
             value: (cur.total > 0 && cur.avg_execution_ms > 0) ? formatDuration(cur.avg_execution_ms) : '—',
@@ -148,14 +140,14 @@ export function createHeroSection(store) {
         updateKpiTile(tiles.cancelled, {
             label: 'Cancelled', drill: 'cancelled',
             value: cur.cancelled,
-            sub: cancelOriginSub(cur), // Q-030 origin split (RDS / shingo / unclassified)
-            // Neutral metric per §15.A — show movement but no good/bad color.
+            sub: cancelOriginSub(cur), // origin split (RDS / shingo / unclassified)
+            // A neutral metric: movement shown, no good/bad colour.
             delta: prevHasData ? { dir: deltaDir(cur.cancelled - prev.cancelled), text: '' + Math.abs(cur.cancelled - prev.cancelled) } : null,
         });
     }
 
     function refreshActive() {
-        // Item 10: the active count respects the global station/robot filter. Read it
+        // The active count respects the global station/robot filter. Read it
         // live from the store so the SSE-driven refresh (no args) and the
         // filter-driven refresh both scope correctly. Sub-label stays "live".
         const st = store.get();
@@ -203,7 +195,7 @@ export function createHeroSection(store) {
 
 // ─── helpers ──────────────────────────────────────────────────────────────
 
-// cancelOriginSub renders the Q-030 cancel-origin split as the Cancelled tile
+// cancelOriginSub renders the cancel-origin split as the Cancelled tile
 // sub-stat. RDS-origin ("fleet order stopped") is the anonymous vendor wedge
 // and leads; shingo-origin and any unclassified follow. Empty when no cancels.
 function cancelOriginSub(s) {

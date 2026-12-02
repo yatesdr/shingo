@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func TestDriftTests_ListsEveryDriftTest(t *testing.T) {
@@ -28,9 +30,7 @@ func helper(t *testing.T) {}
 		"m/testdata/x/fixture_drift_test.go": "package x\n\nimport \"testing\"\n\nfunc TestFixture(t *testing.T) {}\n",
 	})
 	got, err := drifttestsTable(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{
 		"| `m/www/a_drift_test.go` | `TestAPinsB` | TestAPinsB holds A to B. |",
 		"| `m/www/a_drift_test.go` | `TestUndocumented` | — |",
@@ -48,9 +48,7 @@ func helper(t *testing.T) {}
 
 func TestDriftTests_TheRealInventory(t *testing.T) {
 	got, err := drifttestsTable(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{"`TestTransitionsDocTableMatchesTheCode`", "`TestNoUndefinedCSSVarsInTemplates`", "`TestSwapModeWordsMatchTheModel`"} {
 		if !strings.Contains(got, w) {
 			t.Errorf("inventory has no %s", w)

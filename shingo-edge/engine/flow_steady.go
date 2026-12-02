@@ -1,16 +1,12 @@
-// flow_steady.go — a preview's steady state: the orders each cell of a draft
-// makes when its position asks for a swap, as the request-time builders make
-// them (FlowPreviewRequest.Steps).
-//
-// THERE IS NO STEP LOGIC HERE. Every leg is the output of the function the
-// runtime calls for it: BuildSwapDispatch for the pair (consume_plan.go and
-// produce_plan.go call it at REQUEST), BuildSequentialBackfillSteps for a
-// sequential line's Order B (ensureSequentialBackfill, at A's release), and
-// carrierSpec for Robot 3's carrier to an index press's back
-// (followOnOnPickup, at Robot 2's lift). What this file decides is only which
-// of those a cell's legs owe, and it reads that from the legs' own steps
-// (followOnPositions), as the runtime does; and whether a cell is complete
-// enough to be drawn at all (notComplete).
+// flow_steady.go: a preview's steady state, the orders each cell of a draft
+// makes when its position asks for a swap (FlowPreviewRequest.Steps). There is
+// no step logic here: every leg is the output of the function the runtime calls
+// for it (BuildSwapDispatch for the pair at REQUEST, BuildSequentialBackfillSteps
+// for a sequential line's Order B at A's release, carrierSpec for Robot 3's
+// carrier to an index press's back at Robot 2's lift). This file decides which
+// of those a cell's legs owe, read from the legs' own steps (followOnPositions)
+// as the runtime does, and whether a cell is complete enough to draw
+// (notComplete).
 
 package engine
 
@@ -29,8 +25,8 @@ type SteadyCell struct {
 	CoreNodeName string `json:"core_node_name"`
 	Role         string `json:"role"`
 	SwapMode     string `json:"swap_mode"`
-	// Error is BuildSwapDispatch's refusal of the cell as drafted (a field
-	// its mode needs is blank), with no legs.
+	// Error is why the cell has no legs: BuildSwapDispatch's refusal of the
+	// cell as drafted (a field its mode needs is blank), or notComplete's.
 	Error string `json:"error,omitempty"`
 	// FollowOns is the pair's count of orders made after a lift
 	// (SwapDispatch.FollowOns), the count the plan expects.
@@ -95,21 +91,21 @@ func steadyCell(claim *processes.NodeClaim) SteadyCell {
 		return out
 	}
 	out.FollowOns = disp.FollowOns
-	out.Legs = append(out.Legs, SteadyLeg{Leg: SteadyLegA, Kind: SteadyKindComplex, Steps: disp.StepsA})
-	if disp.StepsB != nil {
-		out.Legs = append(out.Legs, SteadyLeg{Leg: SteadyLegB, Kind: SteadyKindComplex, Steps: disp.StepsB})
+	for i, o := range disp.Orders {
+		out.Legs = append(out.Legs, SteadyLeg{Leg: []string{SteadyLegA, SteadyLegB}[i], Kind: SteadyKindComplex,
+			Steps: o.Steps})
 	}
 	// A sequential line's follow-on is its Order B: the line its removal lifts
 	// and nothing sets down on.
 	if claim.SwapMode == protocol.SwapModeSequential &&
-		len(followOnPositions([]string{claim.CoreNodeName}, disp.StepsA, disp.StepsB)) > 0 {
+		len(followOnPositions([]string{claim.CoreNodeName}, disp.steps(0), disp.steps(1))) > 0 {
 		out.Legs = append(out.Legs, SteadyLeg{Leg: SteadyLegFollowOn, Position: claim.CoreNodeName,
 			Kind: SteadyKindComplex, Steps: BuildSequentialBackfillSteps(claim)})
 	}
 	// An index press's follow-ons are Robot 3's: each position behind the front
 	// the pair lifts from and sets nothing down on, as followOnOnPickup finds it
 	// over the pair's steps. Quantity 1 is what followOnOnPickup asks for.
-	for _, pos := range followOnPositions(claim.DependentPositions(), disp.StepsA, disp.StepsB) {
+	for _, pos := range followOnPositions(claim.DependentPositions(), disp.steps(0), disp.steps(1)) {
 		spec := carrierSpec(claim, pos, 1)
 		out.Legs = append(out.Legs, SteadyLeg{Leg: SteadyLegFollowOn, Position: pos, Kind: SteadyKindRetrieve,
 			Retrieve: &SteadyRetrieve{Source: spec.Source, Delivery: spec.Delivery, PayloadCode: spec.Payload, Empty: spec.Empty}})
@@ -121,18 +117,13 @@ func steadyCell(claim *processes.NodeClaim) SteadyCell {
 }
 
 // notComplete is why a cell's legs are not drawn though the builders made
-// them: a step names no node on a swap not complete, one leaving blank a
-// routing field flowspec requires (each is named). Blank when every step names
-// its node, or when nothing required is blank (a source flowspec does not
-// require: the pickup names no node and Core picks the bin).
-//
-// A SWAP NOT COMPLETE IS NEVER DRAWN WITH A STEP TO NOWHERE (round 10). The
-// builders take one such draft: Sequential A/B's Order B picks up at a blank
-// inbound source, which the save refuses (flowspec Required) and the preview
-// runs the builders on a draft, so the work list drew "no node". A blank
-// outbound destination is the builders' own refusal in every mode since round
-// 11 (requireOutboundDestination), and the cell carries it as its Error.
-// Pinned by TestPreviewFlow_SteadyIsTheRequestBuilders (sequential/no_source;
+// them: a step names no node, and each routing field flowspec requires that the
+// claim leaves blank is named. "" when every step names its node or nothing
+// required is blank (a source flowspec does not require: Core picks the bin).
+// The builders make one such step: Sequential A/B's Order B at a blank inbound
+// source, which the save refuses (flowspec Required) but the preview builds; a
+// blank outbound destination is the builders' own refusal (requireOutboundDestination).
+// PIN: TestPreviewFlow_SteadyIsTheRequestBuilders (sequential/no_source;
 // the */no_destination rows are the builders' refusal; two_robot/no_source is
 // the blank Core picks, drawn as built).
 func notComplete(claim *processes.NodeClaim, legs []SteadyLeg) string {

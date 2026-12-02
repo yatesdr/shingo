@@ -5,23 +5,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The golden was produced by the anonymiser this program replaced, from the
 // same invented capture, and is byte-identical to its output.
 func TestDerive_MatchesTheGolden(t *testing.T) {
 	in, err := os.ReadFile("testdata/capture.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want, err := os.ReadFile("testdata/want.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got, err := derive(in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if got != string(want) {
 		t.Errorf("output differs from testdata/want.json:\n%s", got)
 	}
@@ -36,9 +32,7 @@ func TestDerive_TheCommittedFixturesAreFixedPoints(t *testing.T) {
 	}
 	for _, p := range append(paths, "testdata/want.json") {
 		data, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		got, err := derive(data)
 		if err != nil {
 			t.Fatalf("%s: %v", p, err)
@@ -64,9 +58,7 @@ func TestRun_WritesNothingOnRefusal(t *testing.T) {
 	dir := t.TempDir()
 	in := filepath.Join(dir, "in.json")
 	addr := strings.Join([]string{"192", "168", "4", "2"}, ".")
-	if err := os.WriteFile(in, []byte(`{"`+addr+`": 1}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(in, []byte(`{"`+addr+`": 1}`), 0o644), "")
 	out := filepath.Join(dir, "out.json")
 	var sb strings.Builder
 	if rc := run([]string{"--in", in, "--out", out}, &sb); rc != 1 {

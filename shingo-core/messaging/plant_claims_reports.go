@@ -9,23 +9,22 @@ import (
 	"shingo/protocol/clock"
 )
 
-// plant_claims_reports.go — the plant-claims direction of the feed digests
-// (Edge → Core). Core keeps, per station and process, the digest of the last
-// report that station sent (plant_claims_reports), and quotes each station its
-// own digests back on its heartbeat ack. The Edge re-sends what differs; Core
-// never recomputes a digest from its mirror.
+// The plant-claims direction of the feed digests (Edge → Core). Core keeps, per
+// station and process, the digest of the last report that station sent
+// (plant_claims_reports), and quotes each station its own digests back on its
+// heartbeat ack. The Edge re-sends what differs; Core does not recompute a
+// digest from its mirror.
 
 // recordClaimsReport writes a report's row after its mirror replace succeeded.
 // A failed write is logged and left: the row then quotes an older digest (or
 // none), and the Edge re-sends on its next heartbeat, which retries the write.
 //
-// The row is keyed by station and process while the mirror is keyed by process
-// alone. So a second station reporting a process takes the mirror over (last
-// writer wins, HandlePlantClaims), and each station keeps its own row: each is
-// quoted its own digest, and neither re-sends what it already sent
-// (TestScenario_TwoStationsOneProcess_EachSendsOnce). An empty report replaced
-// the process's mirror whole, so it deletes every station's row for it: a
-// station that still has the process is no longer quoted it, and re-sends.
+// The row is keyed by station and process, the mirror by process alone: a
+// second station reporting a process takes the mirror over (HandlePlantClaims)
+// and each keeps its own row, quoted its own digest, so neither re-sends what
+// it sent. An empty report replaced the process's mirror whole, so it deletes
+// every station's row for it, and a station that still has it re-sends.
+// PIN: TestScenario_TwoStationsOneProcess_EachSendsOnce
 func (s *CoreDataService) recordClaimsReport(env *protocol.Envelope, report *protocol.PlantClaimsReport) {
 	station := ""
 	if env != nil { // a message off the wire always has one; some tests pass nil

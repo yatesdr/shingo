@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 func fp(v float64) *float64 { return &v }
@@ -27,9 +28,7 @@ func TestNewSceneGeometry_AcceptsACompleteScene(t *testing.T) {
 	t.Parallel()
 	rev, pts, eds := fullScene()
 	g, err := NewSceneGeometry(rev, pts, eds)
-	if err != nil {
-		t.Fatalf("a complete scene was refused: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a complete scene was refused")
 	if g.Revision != "rev-1" {
 		t.Errorf("revision = %q", g.Revision)
 	}
@@ -102,9 +101,7 @@ func TestNewSceneGeometry_PartialHandlesAreNotACurve(t *testing.T) {
 	eds := []protocol.SceneEdgeInfo{{From: "LM9", To: "PP224", FromX: fp(-0.604), FromY: fp(22.449), ToX: fp(0.986), ToY: fp(22.169),
 		Ctrl1X: fp(-0.287), Ctrl1Y: fp(22.094), Ctrl2X: fp(0.303)}}
 	g, err := NewSceneGeometry(rev, pts, eds)
-	if err != nil {
-		t.Fatalf("refused: %v", err)
-	}
+	testutil.MustNoErr(t, err, "refused")
 	if g.Edges[0].Handles != nil {
 		t.Errorf("a three-handle segment was cached as a curve: %v", *g.Edges[0].Handles)
 	}

@@ -1,20 +1,14 @@
-// bins-rdskeys.js — the RDS keys adapter over the picker's shell (style guide
-// §34), for the Lift and Wait fields of each family tab's key strip in the Bin
-// Types section (bins-keystrip.js mounts it when Change is pressed). One pick
-// each.
-//
-// The server hands each field whole (bins_family_keys.go, keyField, in the
-// host's data-field): its form name, its first view's label, the operations
-// that view keeps, and its rows: the default first (value '', the key it
-// sends), a saved key Core's scene copy no longer lists ("not in RDS"), then
-// every key the copy lists, each with RDS's operation as its note.
-//
-// TWO VIEWS, THE FIELD'S OWN FIRST: Lift keys · All, Wait keys · All. A view
-// keeps a key by the operation RDS gives it, never by its name: the operations
-// the copy gives the default key the field sends (seerrds.BinTaskForAction,
-// read by the server; no list of its own here). The default row and the saved
-// row are in every view; a key RDS gives no operation is under All only. The
-// save takes any key the copy lists, so All is the whole choice.
+// bins-rdskeys.js — the RDS keys adapter over the picker's shell
+// (docs/ui-style-guide/34-picker.md), for the Lift and Wait fields of each
+// family tab's key strip (bins-keystrip.js mounts it on Change). One pick each.
+// The server hands each field whole (bins_family_keys.go keyField, in the
+// host's data-field): its form name, its first view's label and operations,
+// and its rows: the default first (value '', the key it sends), a saved key
+// the scene copy no longer lists ("not in RDS"), then every listed key with
+// RDS's operation as its note. Two views, the field's own first, then All: a
+// view keeps a key by its operation, not its name (seerrds.BinTaskForAction,
+// read by the server); a key with no operation is under All alone.
+// PIN: TestJSUnits/bins.rdskeys.test.js
 
 import { mountPicker } from '/static/shared/node-picker.js';
 

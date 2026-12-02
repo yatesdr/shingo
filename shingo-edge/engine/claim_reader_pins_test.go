@@ -11,16 +11,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// claim_reader_pins_test.go — the readers that resolved a node's claim from
-// stored style_node_claims only (requestedClaimAtNode, pinned at 1bb689bc) and
-// now use claimAtNode, read at a Core-owned loader window: a node in Core's loader cache with NO stored claim,
-// which after the claim quarantine is every loader window. claimAtNode (stored,
-// else SynthClaim) answers differently ONLY there; a node with a stored claim
-// keeps it, and a node that belongs to no loader synthesizes nothing.
+// claim_reader_pins_test.go — the claim readers at a Core-owned loader window:
+// a node in Core's loader cache with NO stored claim, which after the claim
+// quarantine is every loader window. claimAtNode (stored, else SynthClaim)
+// answers differently from the stored-only requestedClaimAtNode ONLY there; a
+// node with a stored claim keeps it, and a node that belongs to no loader
+// synthesizes nothing.
 //
-// One reader changed a decision (the delivered handler, both arms, now binds the
-// carrier); one changed only a refusal's sentence (pairedNodeOf); every other
-// site gives the same answer through a synthesized claim, and its pin states it.
+// Through the synthesized claim one reader decides differently (the delivered
+// handler, both arms, binds the carrier); one says a different refusal
+// (pairedNodeOf); every other site gives the same answer, as its pin states.
 
 // crFixture is one Core-owned consume window W, plus a plain node P on the same
 // process that belongs to no loader and has no claim.
@@ -178,9 +178,8 @@ func TestPinClaimReader_CanAcceptOrders_TrueAtACoreOwnedWindow(t *testing.T) {
 // flipTargetReady answers first (no bin, no changeover — its consume arm is
 // reached only through a changeover task, which a loader window has none of),
 // and pairedNodeOf refuses it as a pair. Through the synthesized claim it says
-// "is not part of an A/B pair"; before (1bb689bc) it said "has no active claim".
-// (These two were reached through Engine.FlipABNode until it was deleted; the
-// release trunk asks both of them now.)
+// "is not part of an A/B pair", not "has no active claim". The release trunk
+// asks both of them.
 func TestPinClaimReader_FlipAtACoreOwnedWindow_IsRefused(t *testing.T) {
 	t.Parallel()
 	f := newCRFixture(t, "CRB")

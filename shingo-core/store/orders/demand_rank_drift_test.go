@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/orders"
 )
 
@@ -16,31 +17,19 @@ import (
 // comparator and its SQL twin live together, and everything else composes them.
 const rankHome = "store/orders/demand_rank.go"
 
-// rankSpelling matches the ordering written out by hand in a SQL string —
-// `priority DESC` with `created_at` nearby, in either qualified form.
+// rankSpelling matches the ordering written out by hand: `priority DESC`, in
+// any case, qualified or not, on a line that is not a // comment.
 var rankSpelling = regexp.MustCompile(`(?i)priority\s+DESC`)
 
-// TestNoThirdSpellingOfTheDemandRanking refuses a hand-spelled demand ordering
-// (priority, then oldest) anywhere but rankHome: blocking_drift_test's guard
-// applied to the demand-ranking seam.
-//
-// The demand ranking is one seam (§9): first-come-first-served today,
-// time-to-empty later, and the whole value of that is that the change lands in
-// ONE place. Round 6 sharpened it to a shape — one comparator with exactly TWO
-// callers, the scan's ORDER BY and the steal's under-lock outrank check.
-// Anything else that spells priority-then-oldest is a site time-to-empty would
-// silently not reach.
-//
-// A source scan rather than a behaviour test, because the claim is about how the
-// ordering is SPELLED. One spelling exists today; that is the dangerous moment
-// to write the guard, not the reassuring one — a second copy would agree with
-// the first for exactly as long as nobody edited either.
+// TestNoThirdSpellingOfTheDemandRanking refuses `priority DESC` in any
+// non-test Go file of the module but rankHome, so a change to the demand
+// ranking (orders.DemandRank) lands in one place: a copy elsewhere would agree
+// with it only until one of the two is edited. It reads SQL spellings only; a
+// Go comparator written beside Outranks is review's to catch.
 func TestNoThirdSpellingOfTheDemandRanking(t *testing.T) {
 	t.Parallel()
 	root, err := moduleRootForRank()
-	if err != nil {
-		t.Fatalf("resolve module root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve module root")
 	var found []string
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 type replayEvent struct {
@@ -33,9 +34,7 @@ type replaySeries struct {
 func readFeedReplay(t *testing.T) []*replaySeries {
 	t.Helper()
 	b, err := os.ReadFile("testdata/feed_replay.txt")
-	if err != nil {
-		t.Fatalf("read the replay fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the replay fixture")
 	// An id stands for one digest within its series; 0 is "".
 	digest := func(id string) string {
 		if id == "0" {
@@ -138,11 +137,11 @@ func TestFeedReplay_TheSavedRunsFlagNothing(t *testing.T) {
 	}
 }
 
-// The instrument: the same runs with only the sends the v0.18.0 and v0.19.0
-// Cores recorded (the sourcing monitor's left out). At v0.19.0 this was the
-// count of flags those runs logged, 4, 5, 8, 6. What is left under the sent
-// ledger (2, 3, 3, 2) is the sourcing feed's, which is why the monitor's sends
-// are recorded.
+// TestFeedReplay_OnlyTheSendsTheSavedCoresRecorded is the instrument: the same
+// runs with only the sends a v0.18.0 or v0.19.0 Core records (the sourcing
+// monitor's left out) flag 4, 5, 8 and 6 times, as those runs logged. What is
+// left under the sent ledger (2, 3, 3, 2) is the sourcing feed's, which is why
+// the monitor's sends are recorded.
 func TestFeedReplay_OnlyTheSendsTheSavedCoresRecorded(t *testing.T) {
 	t.Parallel()
 	got := map[string]int{}

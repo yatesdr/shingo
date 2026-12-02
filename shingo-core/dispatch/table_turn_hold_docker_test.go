@@ -20,10 +20,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// table_turn_hold_docker_test.go — the table turn's hold on a swap's lift
-// (PLAN §5 phase 3), against a real database. The fleet is the mock backend
-// (its turner records each TurnTable) and the robot is a fake status reader
-// the test turns by hand, which is what the robot poll hands the re-driver.
+// The table turn's hold on a swap's lift, against a real database. The fleet is
+// the mock backend (its turner records each TurnTable) and the robot is a fake
+// status reader the test turns by hand, which is what the robot poll hands the
+// re-driver.
 
 const (
 	ttVehicle = "AMR-05"
@@ -260,7 +260,7 @@ func TestTableTurn_PressWhileDriving(t *testing.T) {
 		t.Fatalf("a press while driving: %s, want taken and held", got)
 	}
 	r.table.turn(0, false)
-	testutil.MustNoErr(t, r.db.UpdateOrderStatus(o.ID, string(StatusStaged), "test: arrived"), "arrive")
+	testutil.MustNoErr(t, r.d.lifecycle.MarkStaged(o, "fleet", protocol.OrderUpdate{}), "arrive")
 	r.d.RedriveTableTurns(o.ID) // the staged hook
 	if n := r.turns(); n != 1 {
 		t.Fatalf("%d turns on arrival, want 1", n)
@@ -498,9 +498,7 @@ func TestTableTurn_AppendDoorRefusesOffAngle(t *testing.T) {
 	if fresh := prReload(t, r.db, o.ID); r.appends() != 0 || fresh.WaitIndex != 0 || fresh.Status != StatusStaged {
 		t.Fatalf("the refused append moved something: %d appends, wait_index %d, %s", r.appends(), fresh.WaitIndex, fresh.Status)
 	}
-	if err := r.d.appendSegment(o, seg, more, off, "probe bypass", true); err != nil {
-		t.Fatalf("the bypass was refused: %v", err)
-	}
+	testutil.MustNoErr(t, r.d.appendSegment(o, seg, more, off, "probe bypass", true), "the bypass was refused")
 	if r.appends() != 1 {
 		t.Errorf("%d appends through the bypass, want 1", r.appends())
 	}

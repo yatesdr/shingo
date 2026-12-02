@@ -3,13 +3,10 @@
 // confirmPushEmpty (the empty-carrier panel: PUSH EMPTY and PUSH AS <type>).
 // What is pinned is what each panel offers and what each button posts, because
 // the post body is the whole contract with the Edge: clear-bin's bin_type_code
-// is the type Core stamps on the carrier, and a blank one stamps nothing.
-//
-// Same loading technique as operator-render-drain.test.js: strip the ES
-// imports and stub what the panels touch (el, getView, postAction, document).
-// The el stub is a minimal node tree, enough to find buttons by their text and
-// click them. Runs under plain Node via operator_render_clear_panels_test.go.
-// Exit 0 = pass.
+// is the type Core stamps on the carrier, and a blank one stamps nothing. A
+// case of TestJSUnits, loaded as operator-render-drain.test.js is: the ES
+// imports stripped, and el (a minimal node tree), getView, postAction and
+// document stubbed.
 
 'use strict';
 
@@ -124,8 +121,8 @@ eq(p.texts.indexOf('This slot still counts 7. Confirming writes it to zero.') >=
 // a blank code: Core stamps the cart's own marker from the cart's type. The
 // panel names no type at all — the marker is Core's bookkeeping.
 //
-// noTypeOnPanel is the pin the brief names: no "-BARE" text, and none of the
-// catalog's bin-type codes, anywhere on the panel.
+// noTypeOnPanel holds it: no "-BARE" text, and none of the catalog's bin-type
+// codes, anywhere on the panel.
 function noTypeOnPanel(p, label) {
     const codes = catalog.map(function (e) { return e.bin_type_code; });
     p.texts.concat(p.buttons).forEach(function (t) {
@@ -261,9 +258,8 @@ eq(p.buttons, ['CONFIRM SWAP', 'CANCEL'], 'no heights wanted: today\'s CONFIRM S
 view = null;
 // ── confirmUnloadHeld: a held partial at an unloader window ──
 //
-// Changed (ruling of 2026-10-29): it said "It waits here until the line calls
-// it back to be finished." It says what to do, and at a stage 2 it is one
-// button named for both motions.
+// It says what to do, and at a stage 2 it is one button named for both
+// motions.
 {
     const p = open(function () { ctx.confirmUnloadHeld(41, 'P400', 113); });
     eq(p.buttons, ['COUNT', 'UNLOAD', 'CANCEL'], 'a held partial: COUNT, UNLOAD, CANCEL');

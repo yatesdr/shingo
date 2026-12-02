@@ -244,9 +244,7 @@ func TestAwaitingMaterial_BlocksGateUntilAbandon(t *testing.T) {
 		`[{"action":"pickup","node":"P3-NODE"},{"action":"dropoff","node":"MARKET-X"}]`), "outbound evac")
 
 	ok, blockers, err := eng.canCompleteChangeover(changeoverID)
-	if err != nil {
-		t.Fatalf("gate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gate")
 	if ok {
 		t.Fatal("gate open with a task awaiting material — the park must block completion")
 	}
@@ -257,9 +255,7 @@ func TestAwaitingMaterial_BlocksGateUntilAbandon(t *testing.T) {
 	testutil.MustNoErr(t, eng.AbandonChangeoverSupply(processID, nodeID, false, "test-operator"), "abandon")
 
 	ok, blockers, err = eng.canCompleteChangeover(changeoverID)
-	if err != nil {
-		t.Fatalf("gate after abandon: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gate after abandon")
 	if !ok {
 		t.Fatalf("gate still blocked after abandon: %v — abandoned must read terminal", domain.BlockersToReasons(blockers))
 	}

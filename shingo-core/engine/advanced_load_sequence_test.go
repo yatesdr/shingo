@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -48,12 +49,8 @@ func assignedCartPayload(t *testing.T, db interface {
 }, storageNodeID int64) *payloads.Payload {
 	t.Helper()
 	p := &payloads.Payload{Code: "CART-TEST", Description: "child cart test payload"}
-	if err := db.CreatePayload(p); err != nil {
-		t.Fatalf("create payload: %v", err)
-	}
-	if err := db.AssignPayloadToNode(storageNodeID, p.ID); err != nil {
-		t.Fatalf("assign payload to node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(p), "create payload")
+	testutil.MustNoErr(t, db.AssignPayloadToNode(storageNodeID, p.ID), "assign payload to node")
 	return p
 }
 
@@ -67,9 +64,7 @@ func TestValidateAdvancedLoadSequence_Empty(t *testing.T) {
 	eng := newTestEngine(t, db, simulator.New())
 
 	check, err := eng.ValidateAdvancedLoadSequence(0, "")
-	if err != nil {
-		t.Fatalf("empty sequence must not error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "empty sequence must not error")
 	if !check.Verified {
 		t.Errorf("empty sequence should be Verified, got %+v", check)
 	}
@@ -137,9 +132,7 @@ func TestValidateAdvancedLoadSequence_AllPresent(t *testing.T) {
 	eng := newTestEngine(t, db, &fakeBinCheckBackend{SimulatorBackend: simulator.New(), tasks: full})
 
 	check, err := eng.ValidateAdvancedLoadSequence(p.ID, childCartSeq)
-	if err != nil {
-		t.Fatalf("all keys present must verify: %v", err)
-	}
+	testutil.MustNoErr(t, err, "all keys present must verify")
 	if !check.Verified {
 		t.Errorf("expected Verified, got %+v", check)
 	}
@@ -157,9 +150,7 @@ func TestValidateAdvancedLoadSequence_NoCheckerDegrades(t *testing.T) {
 	eng := newTestEngine(t, db, simulator.New()) // plain sim: not a BinTaskChecker
 
 	check, err := eng.ValidateAdvancedLoadSequence(p.ID, childCartSeq)
-	if err != nil {
-		t.Fatalf("no checker must not reject: %v", err)
-	}
+	testutil.MustNoErr(t, err, "no checker must not reject")
 	if check.Verified {
 		t.Errorf("expected unverified (not Verified) with a warning, got %+v", check)
 	}
@@ -182,9 +173,7 @@ func TestValidateAdvancedLoadSequence_RDSErrorDegrades(t *testing.T) {
 	})
 
 	check, err := eng.ValidateAdvancedLoadSequence(p.ID, childCartSeq)
-	if err != nil {
-		t.Fatalf("an RDS error must degrade to a warning, not reject: %v", err)
-	}
+	testutil.MustNoErr(t, err, "an RDS error must degrade to a warning, not reject")
 	if len(check.Warnings) == 0 || check.Verified {
 		t.Errorf("expected unverified with a warning, got %+v", check)
 	}

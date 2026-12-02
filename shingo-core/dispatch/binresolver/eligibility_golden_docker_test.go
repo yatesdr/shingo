@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store"
@@ -20,36 +21,15 @@ import (
 	"shingocore/store/sourceability"
 )
 
-// eligibility_golden_docker_test.go — the SQL half of the eligibility
-// photograph.
-//
-// THIS FILE IS THE HALF THE TREE CLAIMED TO HAVE AND DID NOT. The pure golden
-// test next door said the SQL-backed predicates were "covered by the docker
-// half (see eligibility_golden_docker_test.go)". No such file existed. The
-// harness a collapse was meant to lean on was one third built, and a comment
-// was the only thing saying otherwise.
-//
-// Same job as the pure half, other language: one fixture set, every predicate's
-// verdict recorded side by side, regenerable with -update. It records what each
-// one answers. It does NOT assert they agree, because they do not — this file
-// exists to make the disagreement legible before anything tries to remove it.
-//
-// HOW A VERDICT IS TAKEN. Every column drives the REAL production function and
-// asks whether it selected (or counted) the fixture's bin. Nothing here restates
-// a WHERE clause: a harness that re-spelled the predicates would be one more
-// spelling measuring the others. Where a predicate is an exported SQL fragment
-// rather than a function (EmptyCarrierWhere), the fragment itself is
-// interpolated, which is how sourceable_status_docker_test.go pins its pair.
-//
-// EVERY FIXTURE GETS ITS OWN PAYLOAD CODE AND ITS OWN NODES. Several of these
-// predicates are plant-wide counts, so fixtures sharing a payload would count
-// each other and no row would mean anything on its own. The bin attributes are
-// the shared eligFixtures verbatim; only the payload STRING is per-fixture, and
-// the wrong-part and empty arms keep their relationship to what is asked for.
-//
-// "" means the predicate took the bin. Any other string is a rejection.
-//
-// Run with -update to regenerate:
+// eligibility_golden_docker_test.go: the SQL half of the eligibility photograph.
+// One fixture set, every SQL-backed predicate's verdict recorded side by side
+// in testdata/golden/eligibility_sql.json. Each column drives the real
+// production function and asks whether it took (or counted) the fixture's bin,
+// so nothing restates a WHERE clause; an exported fragment (EmptyCarrierWhere)
+// is interpolated itself. Every fixture gets its own payload code and nodes,
+// since several predicates are plant-wide counts; the bin attributes are the
+// shared eligFixtures verbatim. "" means the predicate took the bin; anything
+// else is a rejection. Regenerate with:
 //
 //	go test -tags docker -run TestGolden_EligibilitySQL -update ./dispatch/binresolver/
 
@@ -100,8 +80,7 @@ func eligSQLCases() []eligSQLCase {
 type eligSQLRow struct {
 	Fixture string `json:"fixture"`
 
-	// bins.FindSourceFIFO — the store-wide source picker, and the predicate the
-	// other readers' comments all claim to be copying.
+	// bins.FindSourceFIFO: the store-wide source picker.
 	FindSourceFIFO string `json:"find_source_fifo"`
 
 	// store.FindSourceBinInLane — the lane-scoped accessible picker.
@@ -116,10 +95,9 @@ type eligSQLRow struct {
 	// service.InventoryService.PreflightAvailability — the changeover preflight.
 	InventoryPreflight string `json:"inventory_preflight"`
 
-	// presentPayloads, the same call's Absent signal. Not a sourcing reader — it
-	// counts stock that EXISTS anywhere, claimed and staged and riding a robot
-	// included — but it spelled the status rule a fourth way, so the arm the
-	// 2026-09-14 ruling replaces is watched here.
+	// presentPayloads, the same call's Absent signal. Not a sourcing reader: it
+	// counts stock that exists anywhere, claimed, staged and riding a robot
+	// included, and it spells its own status rule, so that rule is watched here.
 	InventoryPreflightPresent string `json:"inventory_preflight_present"`
 
 	// bins.EmptyCarrierWhere — the empty-carrier predicate every FindEmpty*
@@ -136,6 +114,15 @@ func eligVerdict(taken bool) string {
 	return eligRejected
 }
 
+// TestGolden_EligibilitySQL records each SQL eligibility predicate's verdict on
+// every fixture (testdata/golden/eligibility_sql.json): a changed row fails until
+// it is re-recorded with -update and justified.
+//
+// Scar: a changeover leg took a carrier off a line at 0 with its part still on
+// it, so it landed in a market still marked, and every full reader took it as a
+// full: Edge 2's LINE-2 fetched one onto its line and the release onto that
+// position was refused for good. The zero_uop_still_labelled row is that carrier;
+// every sourcing and dig reader refuses it through StockSQL.
 func TestGolden_EligibilitySQL(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -146,24 +133,18 @@ func TestGolden_EligibilitySQL(t *testing.T) {
 	// order. Nothing reads it; the row only has to exist. It is `dispatched`
 	// with a fleet id because the claimed arm hard-claims bins in its name, and
 	// a top-level pending order holding a hard claim with no reservation is the
-	// half-confirmed park the teardown sweep reports (C1).
+	// half-confirmed park the teardown sweep reports.
 	var orderID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO orders (edge_uuid, status, vendor_order_id)
 		 VALUES ('elig-golden-sql', 'dispatched', 'elig-golden-fleet') RETURNING id`,
-	).Scan(&orderID); err != nil {
-		t.Fatalf("seed order for reservations: %v", err)
-	}
+	).Scan(&orderID), "seed order for reservations")
 
 	binType, err := db.GetBinTypeByCode("DEFAULT")
-	if err != nil {
-		t.Fatalf("get DEFAULT bin type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get DEFAULT bin type")
 	// A type no fixture bin is, so the bin-type-rule arm can name it.
 	otherType := &bins.BinType{Code: "ELIG-OTHER", Description: "bin-type-rule arm"}
-	if err := db.CreateBinType(otherType); err != nil {
-		t.Fatalf("create ELIG-OTHER bin type: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(otherType), "create ELIG-OTHER bin type")
 
 	inv := service.NewInventoryService(db)
 	cases := eligSQLCases()
@@ -175,19 +156,13 @@ func TestGolden_EligibilitySQL(t *testing.T) {
 	}
 
 	got, err := json.MarshalIndent(rows, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal rows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal rows")
 	got = append(got, '\n')
 
 	const goldenPath = "testdata/golden/eligibility_sql.json"
 	if *updateFlag {
-		if err := os.MkdirAll("testdata/golden", 0o755); err != nil {
-			t.Fatalf("mkdir golden: %v", err)
-		}
-		if err := os.WriteFile(goldenPath, got, 0o644); err != nil {
-			t.Fatalf("write golden: %v", err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll("testdata/golden", 0o755), "mkdir golden")
+		testutil.MustNoErr(t, os.WriteFile(goldenPath, got, 0o644), "write golden")
 		t.Logf("updated %s (%d fixtures)", goldenPath, len(rows))
 		return
 	}
@@ -245,9 +220,9 @@ func eligSQLBuild(t *testing.T, db *store.DB, binTypeID, otherTypeID, orderID in
 			t.Fatalf("%s: create payload %s: %v", c.Name, code, err)
 		}
 		if c.Node.BinTypeRuleX {
-			// A rule naming a type this bin is not. The advisory clause is
-			// FindSourceFIFO's alone, so this arm is what splits it from every
-			// reader that does not compose the clause.
+			// A rule naming a type this bin is not: every sourcing reader
+			// refuses the bin, and presentPayloads, which counts what exists,
+			// still finds it.
 			if err := db.SetPayloadBinTypes(p.ID, []int64{otherTypeID}); err != nil {
 				t.Fatalf("%s: set payload bin types: %v", c.Name, err)
 			}
@@ -330,7 +305,7 @@ func eligSQLBuild(t *testing.T, db *store.DB, binTypeID, otherTypeID, orderID in
 }
 
 // eligSQLBin writes one fixture bin and returns its id. Direct INSERT rather
-// than the aggregate so created_at and loaded_at are pinned: FIFO order is a
+// than the aggregate so created_at and loaded_at are fixed: FIFO order is a
 // timestamp comparison, and a fixture that drifted with the wall clock would
 // make the golden non-reproducible.
 func eligSQLBin(t *testing.T, db *store.DB, binTypeID, orderID, nodeID int64,
@@ -413,8 +388,8 @@ func eligSQLVerdicts(ctx context.Context, t *testing.T, db *store.DB,
 	row.InventoryPreflightPresent = eligVerdict(present)
 
 	// The empty-carrier predicate is an exported fragment, not a function, so
-	// the fragment itself is interpolated — the same way the status pair is
-	// pinned in store/bins. Anything else would be a restatement.
+	// the fragment itself is interpolated, as store/bins does with the status
+	// pair. Anything else would be a restatement.
 	var empty bool
 	q := `SELECT EXISTS (SELECT 1 ` + bins.BinFromClause + bins.EmptyCarrierWhere + ` AND b.id = $1)`
 	if err := db.DB.QueryRow(q, f.FlatBinID).Scan(&empty); err != nil {

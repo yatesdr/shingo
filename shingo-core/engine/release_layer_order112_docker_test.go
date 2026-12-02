@@ -16,18 +16,12 @@ import (
 	"shingocore/store/nodes"
 )
 
-// release_layer_order112_docker_test.go — the order-112 class (SYNTH-round3 §2):
-// every station wait, with a node and bare, produces `staged` at Core and sends
-// OrderStaged to the Edge.
-//
-// Plant run 2026-08-30, order 112: Core never wrote a second `staged` after the
-// first release. The survivor arm was its only rescuer, and S5 deletes that arm,
-// so this pin has to hold first.
-//
-// The fleet side is the simulator driven by hand, which emits a status change
-// only when the vendor state CHANGES, or on WAITING -> WAITING after a release
-// sent the robot on — the same rule the RDS poller applies
-// (rds.Poller.ExpectNextWait).
+// The order-112 class: every station wait, with a node and bare, produces
+// `staged` at Core and sends OrderStaged to the Edge, after every release (a
+// plant run's order 112 never got a second `staged` after its first). The fleet
+// side is the simulator driven by hand, which emits a status change only when
+// the vendor state CHANGES, or on WAITING -> WAITING after a release sent the
+// robot on, the rule the RDS poller applies (rds.Poller.ExpectNextWait).
 
 // pinOutcome asserts one characterised outcome. While bug names a known defect,
 // the cell holds today's outcome and says what it should be; the fix commit
@@ -103,8 +97,8 @@ func TestReleaseLayer_Order112_EveryStationWaitStages(t *testing.T) {
 			db := testDB(t)
 			_, lineNode, bp := testdb.SetupTestData(t, db)
 			// A store holding two bins, so not a STOR slot: a STOR node is one
-			// carrier's at a time for a complex step as for a plain order
-			// (2026-10-25), and a drop there while the second bin stands would wait.
+			// carrier's at a time for a complex step as for a plain order, and a
+			// drop there while the second bin stands would wait.
 			storageNode := &nodes.Node{Name: "O112-STORE", Enabled: true}
 			testutil.MustNoErr(t, db.CreateNode(storageNode), "the store")
 			createTestBinAtNode(t, db, bp.Code, storageNode.ID, "BIN-112-S1")

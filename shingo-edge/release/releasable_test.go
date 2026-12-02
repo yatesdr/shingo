@@ -6,16 +6,16 @@ import (
 	"shingo/protocol"
 )
 
-// TestReleasable pins the Edge's mirror of Core's release precondition
-// (shingo-core/dispatch/complex_release.go refuses anything that is neither
-// staged nor in_transit with invalid_state). If Core's accepted set changes,
-// this fails and the two sides are reconciled deliberately instead of
-// drifting: an Edge guard that admitted four statuses Core refuses is how the
-// deferred-supply desync happened.
+// TestReleasable pins the Edge's copy of Core's release precondition
+// (dispatch.Dispatcher.HandleOrderRelease takes staged and in_transit, no-ops
+// a faulted leg and refuses the rest with invalid_state) as a table of every
+// status: a change on either side is made here on purpose. in_transit stays
+// releasable: with the echo, Core applies a release for the wait the robot is
+// driving to when it gets there, so the act sends it ahead rather than
+// holding for the stage.
 //
-// in_transit stays releasable: with the echo (S3), Core applies a release for
-// the wait the robot is driving to when it gets there, so the act sends it
-// ahead rather than holding for the stage.
+// Scar: an Edge guard that admitted four statuses Core refuses was how the
+// deferred-supply desync happened.
 func TestReleasable(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

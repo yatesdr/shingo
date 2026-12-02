@@ -5,6 +5,7 @@ package demands_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/demands"
 )
@@ -22,9 +23,7 @@ func TestCoverage_SyncDemandRegistry(t *testing.T) {
 	}
 
 	all, err := demands.ListRegistry(db.DB)
-	if err != nil {
-		t.Fatalf("ListRegistry initial: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRegistry initial")
 	if len(all) != 2 {
 		t.Fatalf("initial list len = %d, want 2", len(all))
 	}
@@ -49,9 +48,7 @@ func TestCoverage_SyncDemandRegistry(t *testing.T) {
 		t.Fatalf("SyncRegistry resync: %v", err)
 	}
 	after, err := demands.ListRegistry(db.DB)
-	if err != nil {
-		t.Fatalf("ListRegistry after resync: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRegistry after resync")
 	if len(after) != 1 {
 		t.Fatalf("after resync len = %d, want 1", len(after))
 	}
@@ -71,13 +68,11 @@ func TestCoverage_SyncDemandRegistry(t *testing.T) {
 	}
 }
 
-// TestCoverage_SyncRegistry_ThresholdChangeDetection — SyncRegistry
+// TestCoverage_SyncRegistry_ThresholdChangeDetection pins that SyncRegistry
 // returns a RegistryChange for any (loader, payload) whose
-// replenish_uop_threshold value moved. New rows (old=0 → new>0),
-// changed rows (old=X → new=Y), and deleted rows (old>0 → new=0) all
-// fire a change. Threshold-monitor consumes this to reset debounce
-// timers — the opt-in default depends on the registry-driven change
-// detection working correctly.
+// replenish_uop_threshold moved: a new row (0 to >0), a changed row (X to Y)
+// and a deleted row (>0 to 0) each fire one, and a re-sync at the same value
+// fires none. ThresholdMonitor.OnThresholdChanges reads the changes.
 func TestCoverage_SyncRegistry_ThresholdChangeDetection(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -86,9 +81,7 @@ func TestCoverage_SyncRegistry_ThresholdChangeDetection(t *testing.T) {
 	changes, err := demands.SyncRegistry(db.DB, "line-1", []demands.RegistryEntry{
 		{StationUID: "line-1", CoreNodeName: "MS-A", Role: "produce", PayloadCode: "P-1", ReplenishUOPThreshold: 10},
 	})
-	if err != nil {
-		t.Fatalf("SyncRegistry: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SyncRegistry")
 	if len(changes) != 1 {
 		t.Fatalf("changes len = %d, want 1 (new threshold binding)", len(changes))
 	}
@@ -125,10 +118,9 @@ func TestCoverage_SyncRegistry_ThresholdChangeDetection(t *testing.T) {
 	}
 }
 
-// TestCoverage_LookupThresholdsByPayload returns only the monitored
-// (threshold > 0) bindings. Opt-out rows (threshold = 0) are excluded
-// per the C-push contract — Core never monitors those pairs, Edge
-// owns them via the legacy bin-count path.
+// TestCoverage_LookupThresholdsByPayload pins that the lookup returns only the
+// monitored (threshold > 0) bindings: a row at 0 has opted out of C-push and
+// Core does not monitor it.
 func TestCoverage_LookupThresholdsByPayload(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -138,9 +130,7 @@ func TestCoverage_LookupThresholdsByPayload(t *testing.T) {
 		{StationUID: "line-1", CoreNodeName: "MS-C", Role: "produce", PayloadCode: "P-2", ReplenishUOPThreshold: 5},
 	})
 	hits, err := demands.LookupThresholdsByPayload(db.DB, "P-1")
-	if err != nil {
-		t.Fatalf("LookupThresholdsByPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LookupThresholdsByPayload")
 	if len(hits) != 1 {
 		t.Errorf("P-1 hits = %d, want 1 (opt-out row excluded)", len(hits))
 	}

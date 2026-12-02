@@ -23,9 +23,9 @@ func ep(o domain.DemandOrigin, children int) domain.DemandEpisode {
 	return domain.DemandEpisode{DemandOrigin: o, Children: children}
 }
 
-// ── 5.5 — an unknown enum value renders AS ITSELF ────────────────────────────
+// ── An unknown enum value renders AS ITSELF ────────────────────────────
 
-// TestCloseReasonDefaultRendersUnknownAsItself is the 5.5 guard.
+// TestCloseReasonDefaultRendersUnknownAsItself is the unknown-value guard.
 //
 // It is written to fail when a NEW close_reason renders as anything other than
 // itself, which is the failure mode that actually happened twice: the vocabulary
@@ -186,7 +186,7 @@ func TestThreeAbsenceStatesRenderDifferently(t *testing.T) {
 	}
 }
 
-// ── 5.4 — small denominators are greyed, not hidden ──────────────────────────
+// ── Small denominators are greyed, not hidden ──────────────────────────
 
 func TestSmallDenominatorIsMutedNotAbsent(t *testing.T) {
 	now := time.Date(2026, 7, 27, 12, 0, 0, 0, time.UTC)
@@ -241,7 +241,7 @@ func TestExpectedZeroIsNotADenominator(t *testing.T) {
 	}
 }
 
-// ── 5.14 — a smooth scale must never encode a threshold ──────────────────────
+// ── A smooth scale must never encode a threshold ──────────────────────
 
 // TestRampCarriesMagnitudeOnlyUpToWorry is the design rule 45/60 forces.
 //
@@ -332,7 +332,7 @@ func TestBandsTakeTheirOwnChannel(t *testing.T) {
 	}
 }
 
-// ── 5.1 — the sort must not bury its own worst case ──────────────────────────
+// ── The sort must not bury its own worst case ──────────────────────────
 
 func TestSortFloatsTheUnrankableAboveTheRanked(t *testing.T) {
 	now := time.Date(2026, 7, 27, 12, 0, 0, 0, time.UTC)
@@ -371,7 +371,7 @@ func TestSortFloatsTheUnrankableAboveTheRanked(t *testing.T) {
 	}
 }
 
-// ── 5.6 — closed_by as a visible number ──────────────────────────────────────
+// ── closed_by as a visible number ──────────────────────────────────────
 
 func TestClosedBySummaryKeepsEveryStateSeparate(t *testing.T) {
 	s := SummarizeClosedBy([]string{
@@ -421,7 +421,7 @@ func TestFormatDurationIsCompoundAtTheRightPrecision(t *testing.T) {
 		{45 * time.Minute, "45m"},
 		{time.Hour + 4*time.Minute, "1h 04m"},
 		{4*time.Hour + 12*time.Minute, "4h 12m"},
-		// The days tier, added for 5.11's stale bindings. 23h 59m is still hours;
+		// The days tier, for the material-flags page's stale bindings. 23h 59m is still hours;
 		// a day is days. Below the boundary nothing about the ladder moved.
 		{23*time.Hour + 59*time.Minute, "23h 59m"},
 		{24 * time.Hour, "1d 00h"},

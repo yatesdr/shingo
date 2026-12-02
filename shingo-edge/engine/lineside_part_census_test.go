@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // lineside_part_census_test.go — the Edge does not guess what is on a spot to
@@ -36,7 +38,7 @@ func TestCensus_NoLegIsAimedByTheLinesidePart(t *testing.T) {
 		"engine/operator_bin_ops.go:afterLoad":                  "a manual load: records the part loaded",
 		"engine/operator_bin_ops.go:seatManuallyLoadedBin":      "a manual load: records the part seated",
 		"engine/release_commit.go:commitMaterial":               "the Material page's move carries the carrier's own part; it is aimed at the claim's outbound",
-		"engine/swap_leg_role.go:nodeStateAt":                   "the changeover's done rule: a node already holding the incoming part",
+		"engine/swap_leg_role.go:nodeStateOf":                   "the changeover's done rule: a node already holding the incoming part",
 		"engine/wiring_completion.go:applyLoaderEmptyIn":        "a loader's empty in: records it",
 		"engine/wiring_counter_delta.go:carrierIsPart":          "the tick: whether the carrier is the claim's part",
 		"engine/wiring_counter_delta.go:recordedOtherPart":      "the tick: a carrier recorded as another part",
@@ -81,9 +83,7 @@ func TestCensus_NoLegIsAimedByTheLinesidePart(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk the module: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk the module")
 	for name, at := range declared {
 		t.Errorf("%s is declared again in %s: the Edge aims a leg at its claim's outbound, and Core sends a "+
 			"carrier of another part home", name, at)

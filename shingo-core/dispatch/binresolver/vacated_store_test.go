@@ -56,7 +56,7 @@ func TestResolveStoreVacated_AdmitsTheVacatedChild(t *testing.T) {
 	}
 }
 
-// P6 — each fence ResolveStore asks, asked here too.
+// Each fence ResolveStore asks, asked here too.
 func TestResolveStoreVacated_Refusals(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

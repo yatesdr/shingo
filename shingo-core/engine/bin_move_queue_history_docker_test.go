@@ -105,14 +105,12 @@ func historyLine(rows []*orders.History) []string {
 
 // TestBinMove_NowhereToParkABlockerIsRefusedAtOnce: a named bin buried behind a
 // blocker in a group with nowhere to park the blocker is refused in the same
-// call, with no order born (the owner's ruling, 2026-09-26: a door with a person
-// waiting refuses at once).
-//
-// It used to be pinned on a lane with no group. Every lane has a marked group
-// now, so "nowhere" is a full group: the door asks the dig's own plan-time
-// verdict (plan.DigFits, through Dispatcher.MoveDigFits) before the birth,
-// rather than send a robot to the mark to wait under no-shuffle-slot while the
-// person at the door is told "queued". A group with room still takes the move.
+// call, with no order born: a door with a person waiting refuses at once.
+// Every lane has a marked group, so "nowhere" is a full group: the door asks
+// the dig's own plan-time verdict (plan.DigFits, through
+// Dispatcher.MoveDigFits) before the birth, rather than send a robot to the
+// mark to wait under no-shuffle-slot while the person is told "queued". A group
+// with room still takes the move.
 func TestBinMove_NowhereToParkABlockerIsRefusedAtOnce(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

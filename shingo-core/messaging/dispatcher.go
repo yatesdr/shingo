@@ -6,18 +6,12 @@ import (
 	"shingocore/dispatch"
 )
 
-// Dispatcher is the narrow dispatch surface CoreHandler depends on.
-//
-// Declared consumer-side so *dispatch.Dispatcher satisfies it for
-// free (structural). The seven methods mirror the seven order
-// message types CoreHandler receives on the orders topic — any new
-// order handler on dispatch.Dispatcher requires a matching addition
-// here, which the compile-time assertion below catches immediately.
-//
-// Holding the narrow interface in CoreHandler's dispatcher field is
-// what lets core_handler_test.go substitute a fake dispatcher without
-// spinning up the full *dispatch.Dispatcher (which owns DB, Fleet, and
-// the tracker graph).
+// Dispatcher is the narrow dispatch surface CoreHandler depends on, declared
+// here so *dispatch.Dispatcher satisfies it structurally. Its seven methods
+// are the seven order message types CoreHandler receives on the orders topic;
+// a new one needs a method here. The narrow interface lets a test hand
+// CoreHandler a fake (dispatcher_test.go's fakeDispatcher) instead of the full
+// *dispatch.Dispatcher, which owns the database, the fleet and the tracker.
 type Dispatcher interface {
 	HandleOrderRequest(env *protocol.Envelope, p *protocol.OrderRequest)
 	HandleOrderCancel(env *protocol.Envelope, p *protocol.OrderCancel)
@@ -28,9 +22,7 @@ type Dispatcher interface {
 	HandleOrderRelease(env *protocol.Envelope, p *protocol.OrderRelease)
 }
 
-// Compile-time check that *dispatch.Dispatcher satisfies the narrow
-// Dispatcher interface. If dispatch renames or drops any of the
-// order handlers, this assertion fails before the build errors out
-// in core_handler.go — which would otherwise surface as a confusing
-// interface-conversion error at engine wiring time.
+// Compile-time check that *dispatch.Dispatcher satisfies Dispatcher: a
+// renamed or dropped order handler fails here, by name, rather than at the
+// composition root's NewCoreHandler call.
 var _ Dispatcher = (*dispatch.Dispatcher)(nil)

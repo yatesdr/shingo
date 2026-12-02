@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: bin CRUD/lock/stage/claim/count operations live in
+// Delegate file: bin CRUD/lock/stage/claim/count operations live in
 // store/bins/. This file preserves the *store.DB method surface so external
 // callers don't need to change. Cross-aggregate methods (ListOrdersByBin,
 // UpdateOrderBinID) live at the outer store/ level in their own files.
@@ -55,12 +55,6 @@ func (db *DB) MoveBinClearingStaging(binID, toNodeID int64, clearStaging bool) e
 	return bins.MoveAndClearStaging(db.DB, binID, toNodeID, clearStaging)
 }
 
-// MoveBinOffTransit moves a bin off `_TRANSIT` or a carrier node and clears the
-// transit anomaly with it. See bins.MoveOffTransit.
-func (db *DB) MoveBinOffTransit(binID, toNodeID int64, clearStaging bool) error {
-	return bins.MoveOffTransit(db.DB, binID, toNodeID, clearStaging)
-}
-
 // ClaimBin marks a bin as claimed by an order.
 func (db *DB) ClaimBin(binID, orderID int64) error { return bins.Claim(db.DB, binID, orderID) }
 
@@ -113,13 +107,10 @@ func (db *DB) ReleaseStagedBin(binID int64) (released bool, err error) {
 // totes on the cart, each only when non-nil. It never writes node_id or status
 // (see bins.Update).
 //
-// One transaction: the edit, the finding it re-derives on a re-type, and its
-// ledger row. A re-type writes audit.OpBinRetyped with its from and to type
-// codes, and the count of totes it blanked as totes_from when there was one;
-// an edit that changed the count and not the type writes audit.OpTotesEdited
-// with totes_from and totes_to (null is unknown). The transaction is opened
-// here because store/bins may not import store/audit (depguard's
-// store-sub-pkg-isolation).
+// One transaction (opened here, as store/bins may not import store/audit): the
+// edit, the finding it re-derives on a re-type, and its ledger row, OpBinRetyped
+// (from and to codes, totes_from when it blanked a count) or OpTotesEdited
+// (totes_from, totes_to; null is unknown).
 func (db *DB) UpdateBin(binID int64, label, description *string, binTypeID *int64, totes *bins.TotesEdit) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -178,12 +169,12 @@ func (db *DB) BinsLeftSince(qs []bins.LeftQuery) ([]bool, error) {
 	return bins.LeftSince(db.DB, qs)
 }
 
-// BinLiftedAt: see bins.LiftedAt.
+// BinLiftedAt is bins.LiftedAt.
 func (db *DB) BinLiftedAt(binID int64) (*time.Time, error) {
 	return bins.LiftedAt(db.DB, binID)
 }
 
-// TakeBinOffDeck: see bins.TakeOffDeck.
+// TakeBinOffDeck is bins.TakeOffDeck.
 func (db *DB) TakeBinOffDeck(binID, transitNodeID int64) (bool, error) {
 	return bins.TakeOffDeck(db.DB, binID, transitNodeID)
 }
@@ -277,7 +268,7 @@ func (db *DB) InventoryRecordAccuracy(since time.Time, staleAfter time.Duration)
 	return bins.GetRecordAccuracy(db.DB, since, staleAfter)
 }
 
-// BinStandsUnheld: see bins.StandsUnheld.
+// BinStandsUnheld is bins.StandsUnheld.
 func (db *DB) BinStandsUnheld(binID int64, nodeName string) (bool, error) {
 	return bins.StandsUnheld(db.DB, binID, nodeName)
 }

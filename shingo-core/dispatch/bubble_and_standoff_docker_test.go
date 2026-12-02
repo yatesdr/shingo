@@ -13,32 +13,19 @@ import (
 )
 
 // bubble_and_standoff_docker_test.go — two ways a healthy-looking plant loses
-// capacity it never gets back, both measured on the lane-stress rig 2026-08-13.
+// capacity it never gets back, both seen on the lane-stress rig.
 
-// TestFindShuffleSlots_WillNotSealAnEmptySlotSomebodyIsDrivingTo is the bubble.
+// TestFindShuffleSlots_WillNotSealAnEmptySlotSomebodyIsDrivingTo pins the bubble:
+// the shuffle walk does not offer a slot in front of an empty slot a live order
+// is driving to. A sealed bin is recoverable (it is in somebody's way, so a dig
+// gets raised); a sealed empty slot is in nobody's way, and no demand, claim or
+// excavation ever names it again.
 //
-// ── WHY A SEALED EMPTY SLOT IS WORSE THAN A SEALED BIN ────────────────────
+// Scar: on the lane-stress rig a dig parked its blocker one slot in front of a
+// slot an order was driving to, lawful under every guard then, all of which
+// removed only the deeper slot from the pool. The deeper slot stayed unreachable.
 //
-// A sealed BIN is recoverable: it is in somebody's way, so a dig gets raised and
-// the corridor opens. A sealed EMPTY SLOT is in nobody's way. No demand names
-// it, no claim protects it, and no excavation will ever be planned against it —
-// it is simply gone for the life of the plant, and the only trace is a census
-// counting one more air bubble than yesterday.
-//
-// ── THE SPECIMEN ──────────────────────────────────────────────────────────
-//
-// LSD_003 (depth 3) was order 57's delivery node, and order 57 was driving to
-// it. A dig leg parked its blocker at LSD_002 (depth 2), one slot in front —
-// lawful by every rule that existed, because all three "somebody holds this"
-// guards remove the DEEPER slot from the candidate pool and say nothing about
-// the shallower ones. LSD_003 has been unreachable ever since.
-//
-// The rig's other bubble, LSD_010, is the same shape from the store side: it was
-// order 7's delivery node, stores filled d2 and d3 while it waited, order 7 was
-// cancelled, and d5 was walled behind them.
-//
-// MUTATION: drop the `entombing[slot.ID]` skip from shuffleSlotsFrom. The dig is
-// offered the slot in front again and the assertion fires.
+// MUTATION: drop the `entombing[slot.ID]` skip from shuffleSlotsFrom: the dig is offered the slot in front again.
 func TestFindShuffleSlots_WillNotSealAnEmptySlotSomebodyIsDrivingTo(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -49,13 +36,10 @@ func TestFindShuffleSlots_WillNotSealAnEmptySlotSomebodyIsDrivingTo(t *testing.T
 	createTestBinAtNode(t, db, bp.Code, dugSlots[0].ID, "BUBBLE-BLK")
 	createTestBinAtNode(t, db, bp.Code, dugSlots[1].ID, "BUBBLE-TGT")
 
-	// THE SPOKEN-FOR SLOT: a MIDDLE slot in the parking lane, EMPTY, with a live
-	// order driving to fill it. Its delivery_node is the plainest of the three
-	// ownership spellings and the one the rig's specimen used.
-	//
-	// Middle rather than deepest ON PURPOSE. The guard has to be surgical: the
-	// slots BEHIND a spoken-for one cannot seal it and stay legal parking. A
-	// whole-lane refusal would pass a deepest-slot fixture and starve the plant.
+	// The spoken-for slot: a middle slot of the parking lane, empty, with a
+	// live order driving to fill it (its delivery_node). Middle on purpose:
+	// slots behind it cannot seal it and stay legal parking, so a whole-lane
+	// refusal would pass a deepest-slot fixture and starve the plant.
 	target := parkSlots[len(parkSlots)-2]
 	inbound := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "bubble-inbound"
@@ -92,11 +76,9 @@ func TestFindShuffleSlots_WillNotSealAnEmptySlotSomebodyIsDrivingTo(t *testing.T
 	}
 
 	// ── AND IT IS THE ORDER'S PROTECTION, NOT THE SLOT'S ────────────────────
-	//
-	// Asked with everything BEHIND the target excluded, so the only candidates
-	// left in this lane are the ones in front of it. That turns "is a shallower
-	// slot offered" into the whole answer instead of something the deepest-first
-	// walk can satisfy without ever considering it.
+	// Asked with everything behind the target excluded, so the only candidates
+	// left in this lane are in front of it: "is a shallower slot offered" is the
+	// whole answer, not something the deepest-first walk satisfies unasked.
 	behind := map[int64]bool{}
 	for _, s := range parkSlots {
 		if s.Depth != nil && target.Depth != nil && *s.Depth > *target.Depth {
@@ -120,34 +102,15 @@ func TestFindShuffleSlots_WillNotSealAnEmptySlotSomebodyIsDrivingTo(t *testing.T
 	}
 }
 
-// TestServiceDig_UngatedProposalIsCounted is the sibling of the standoff test
-// below, run against the population that standoff protection does not reach.
+// TestServiceDig_UngatedProposalIsCounted pins that a dig proposal for a
+// requester carrying no episode is counted (UngatedDigTally), not that it is
+// refused. The one-dig-per-episode gate keys on the origin, since one dig serves
+// every demand behind its lane, so an originless requester cannot be gated; it
+// gets no limit, by design, and the count makes that population's size knowable.
+// Not parallel: the tally is process-global, and Go pauses parallel tests while a
+// sequential one runs, so the delta is this test's own.
 //
-// The one-dig-per-episode gate is keyed on the ORIGIN, because a dig serves a
-// LANE and one dig serves every demand behind it (§R.40) — there is no 1:1
-// identity to key on, and the episode is the only tie a dig has. Which means a
-// requester carrying NO episode cannot be gated by it at all: the query has no
-// key, the store declines to guess, and the proposal goes through.
-//
-// That was invisible. LiveServiceDigInEpisode returned a bare 0 for "I did not
-// ask", which is the same value it returns for "I asked and nothing is running",
-// so the caller could not tell an absent answer from a clean one and the gate's
-// silence looked like the gate passing.
-//
-// THIS TEST DOES NOT ASSERT THAT THE SECOND DIG IS REFUSED, and that is the
-// point. The behaviour is deliberately unchanged — an originless order still
-// gets no limit, because serialising every unattributed dig in the plant against
-// every other is the worse failure. What is asserted is that the skip is now
-// COUNTED, so the size of the ungated population is knowable before closing the
-// origin leak switches this gate on for all of it.
-//
-// NOT PARALLEL, DELIBERATELY. The tally is a process-global instrument; a
-// parallel test that reads it is asserting on the rest of the suite, which is
-// how multibin_settle_docker_test.go first went red. Go pauses parallel tests
-// while a sequential one runs, so the delta below is this test's own.
-//
-// MUTATION (verified): drop the `case !asked:` arm from proposeLaneClearDig and
-// the delta reads 0 — the gate goes back to being silently off.
+// MUTATION: drop the `case !asked:` arm from proposeLaneClearDig: the delta reads 0.
 func TestServiceDig_UngatedProposalIsCounted(t *testing.T) {
 	// Deliberately NOT t.Parallel: UngatedDigTally is package-level, and any
 	// concurrently running dig proposal increments it between this test's
@@ -195,28 +158,17 @@ func TestServiceDig_UngatedProposalIsCounted(t *testing.T) {
 	}
 }
 
-// TestServiceDig_OneEpisodeGetsOneExcavationAtATime is the standoff.
+// TestServiceDig_OneEpisodeGetsOneExcavationAtATime pins that a second service
+// dig for the same episode is not raised (LiveServiceDigInEpisode, asked before
+// the plan and the parent). A buried demand re-resolves onto what it can reach,
+// finds that bin buried too, and asks for a second dig for the one bin it needs.
+// Right of way is a plan-time rule and both digs plan before either takes its lane.
 //
-// ── HOW ONE DEMAND DEADLOCKS ITSELF ───────────────────────────────────────
+// Scar: two digs raised for one order on the lane-stress rig closed a mutual hold,
+// each holding a lane and needing parking only the other's lane could give; every
+// wait was lawful and the tripwire filed it.
 //
-// A buried demand does not wait for its dig. It re-resolves onto whatever it can
-// reach, and a lane under excavation is the one place it cannot — so it picks a
-// second bin, finds THAT buried, and raises a second dig for the same one bin it
-// needs. The two then compete for the same scarce parking.
-//
-// Digs 2 and 8 on the lane-stress rig 2026-08-13, both raised for order 1, ended
-// in a closed mutual hold: dig 2 holding LS_D1 and needing parking only LS_D3
-// could give, dig 8 holding LS_D3 and needing parking only LS_D1 could give.
-// Every wait individually lawful, the walk closed, and the tripwire filed it.
-//
-// Right of way (§R.61) is supposed to make that unreachable, and it is a
-// PLAN-TIME rule: both digs planned before either had taken its lane, so both
-// passed. Rather than re-check after the acquire — which costs an order row per
-// attempt, the shape this file has already paid for twice — the second dig is
-// simply not raised.
-//
-// MUTATION: delete the LiveServiceDigInEpisode guard from proposeLaneClearDig.
-// The second dig starts, and the fixture's two digs hold each other's parking.
+// MUTATION: delete the LiveServiceDigInEpisode guard from proposeLaneClearDig: the two digs hold each other's parking.
 func TestServiceDig_OneEpisodeGetsOneExcavationAtATime(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -264,28 +216,16 @@ func TestServiceDig_OneEpisodeGetsOneExcavationAtATime(t *testing.T) {
 			"lanes with neither able to finish", res.outcome)
 	}
 
-	// AND NOTHING WAS COMMITTED. The guard is asked before the plan and before the
-	// parent, so a refusal costs a read — not an order row created and cancelled,
-	// which is the churn this file has measured twice (16,947 and 38,203).
+	// And nothing was committed: the guard is asked before the plan and the
+	// parent, so a refusal costs a read, not an order row created and cancelled.
 	if d.laneLock.IsLocked(second.ID) {
 		t.Errorf("lane %s was taken by a dig that was refused — the guard must run before the acquire",
 			second.Name)
 	}
-	// AND NOTHING WAS WRITTEN FOR THIS EPISODE.
-	//
-	// SCOPED TO origin_id, NOT THE WHOLE TABLE, and that is a correctness fix
-	// rather than a weakening. This test is t.Parallel() on testDBShared, so
-	// every test in this file writes to ONE database concurrently: a global
-	// count(*) samples siblings' inserts between the two reads and fails on
-	// their timing, not on this dig. It did, in CI, at 2 → 3.
-	//
-	// The episode is also the right unit to assert on. The guard being tested
-	// is one-dig-per-EPISODE, a dig inherits its demand's OriginID
-	// (lane_clear_end_to_end_docker_test.go pins that), so "no order appeared
-	// for this origin" is exactly the claim — a refusal costs a read, not an
-	// order minted and cancelled per pass, which is the churn this file has
-	// measured twice (16,947 and 38,203). Rows belonging to other episodes were
-	// never evidence either way.
+	// And nothing was written for this episode. The count is scoped to
+	// origin_id: the tests in this file share one database in parallel, and a
+	// dig inherits its demand's OriginID, so "no order appeared for this
+	// origin" is exactly the one-dig-per-episode claim.
 	after := countOrdersForEpisode(t, db, demand.OriginID)
 	if after != before {
 		t.Errorf("%d order row(s) appeared for this episode across a refused dig (%d → %d). The guard "+
@@ -294,7 +234,7 @@ func TestServiceDig_OneEpisodeGetsOneExcavationAtATime(t *testing.T) {
 	}
 }
 
-// countOrders is the whole orders table, for the before/after around a refusal.
+// countOrdersForEpisode counts the orders carrying originID, for the before/after around a refusal.
 func countOrdersForEpisode(t *testing.T, db *store.DB, originID string) int {
 	t.Helper()
 	var n int

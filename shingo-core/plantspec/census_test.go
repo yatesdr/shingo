@@ -3,17 +3,12 @@ package plantspec
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// census_test.go — the census at birth (§R.78).
-//
-// WHAT IT IS FOR. The lane-stress rig's two worst air bubbles were read for
-// weeks as evidence that digs fragment a group under churn. They were not
-// drilled by anything: no bin was ever at either slot and no order ever named
-// one — they came out of the seeder that way, in a group that started 73% full
-// with a working margin of one slot in thirty-seven (§R.77). Every dig-vs-dig
-// standoff the batch above exists to prevent grew in that soil, and nothing in
-// the system had ever looked at a seed and asked whether it was survivable.
+// census_test.go — the census at birth (census.go): a seed is asked whether it
+// is survivable before a single order runs.
 
 // censusPlant builds a one-zone spec from a lane layout: each string is a lane,
 // each rune a slot from the MOUTH inward, 'X' occupied and '_' empty.
@@ -61,6 +56,12 @@ func TestCensus_AMouthFilledLaneIsABubble(t *testing.T) {
 	}
 }
 
+// TestCensus_AHoleInTheMiddleIsABubble: an empty slot with a bin in front of
+// it is a bubble no robot can reach.
+//
+// Scar: the lane-stress rig's two worst air bubbles were read for weeks as digs
+// fragmenting a group; they came out of the seeder, in a group born 73% full
+// with a margin of one slot in thirty-seven.
 func TestCensus_AHoleInTheMiddleIsABubble(t *testing.T) {
 	c := censusPlant(t, "X_XX", "____").CensusAtBirth()
 	if len(c.Bubbles) != 1 || c.Bubbles[0].Slot != "A2" {
@@ -126,9 +127,7 @@ func TestCensus_HeadroomCanBeWaivedOnPurpose(t *testing.T) {
 // was measured on is not corrected); unfrozen, it is refused. Both defects are named.
 func TestCensus_TheShippedSeeds(t *testing.T) {
 	master, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load the master: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load the master")
 	if master.BaselineFrozenAt != "" {
 		t.Error("the master declares itself frozen. It is the seed every baseline is cut " +
 			"from and it has nothing to excuse — a waiver here would hide a real regression")

@@ -43,21 +43,10 @@ const (
 //     high version without a lower one.
 //
 // A refusal writes nothing. Then the migrations above RetiredChain run through
-// the shared runner, protocol/migrate, which carries the two correctness
-// layers:
-//
-//  1. Transactional invariant: each migration's DDL/DML and its
-//     schema_migrations row insert commit in the same transaction. Either both
-//     land or neither does.
-//  2. Self-heal on startup: for a migration with a non-nil verify, the
-//     post-condition is checked before the schema_migrations gate is trusted.
-//     A row that says "applied" without the state present is deleted and the
-//     migration re-applied.
-//
-// migrationList's entries have verify taking schema.Querier; migrate.Querier
-// has the identical method set, so the wrap below is a closure, not a
-// rewrite. Baseline 0: Core's chain owns schema_migrations from v1, so the
-// runner seeds nothing.
+// the shared runner, protocol/migrate: each migration's DDL/DML and its
+// schema_migrations row commit in one transaction, and a migration whose verify
+// finds its state absent has its row deleted and is re-applied. Baseline 0:
+// Core's chain owns schema_migrations from v1, so the runner seeds nothing.
 func (db *DB) migrate() error {
 	fresh, err := checkRetiredChain(db.DB)
 	if err != nil {
@@ -68,6 +57,13 @@ func (db *DB) migrate() error {
 			return err
 		}
 	}
+	return migrate.Run(db.DB, migrate.Postgres, 0, sharedMigrations())
+}
+
+// sharedMigrations is migrationList as the shared runner takes it, for Run and
+// Down. Its entries have verify taking schema.Querier; migrate.Querier has the
+// identical method set, so the wrap is a closure, not a rewrite.
+func sharedMigrations() []migrate.Migration {
 	ms := migrationList()
 	wrapped := make([]migrate.Migration, 0, len(ms))
 	for _, m := range ms {
@@ -82,9 +78,10 @@ func (db *DB) migrate() error {
 				}
 				return verify(q)
 			},
+			Down: m.down,
 		})
 	}
-	return migrate.Run(db.DB, migrate.Postgres, 0, wrapped)
+	return wrapped
 }
 
 // A Refusal is migrate's refusal of a database it will not bring up: the
@@ -147,21 +144,15 @@ func checkRetiredChain(q *sql.DB) (fresh bool, err error) {
 	return false, nil
 }
 
-// applyBaseline runs the baseline as ONE Exec. With no arguments pgx sends it
-// on the simple query protocol (pgx v5 Conn.exec: "Always use simple protocol
-// when there are no arguments"), and Postgres runs a multi-statement simple
-// query as one implicit transaction: all of it commits or none of it does,
-// never part. A failing statement anywhere in it leaves no table behind
-// (TestBaseline_AFailureLateInItLeavesNoTable). A Core that dies part-way
-// does NOT stop it: the whole text is already one message on the server, so
-// the orphaned backend runs it to the end and commits it whole, and a boot
-// while the orphan still holds its locks fails on lock_timeout (55P03) and
-// the next restart boots the born database. Only the backend ending (it is
-// terminated, or Postgres crashes) leaves nothing, and the next boot births
-// the database again. Measured both ways in the clean-model round
-// (build/proof-scale, proof 5.3). The baseline sets no session
-// setting (the generator strips them), so the pool connection that ran it
-// keeps Core's caps (TestBaseline_PoolKeepsCoresSessionCaps).
+// applyBaseline runs the baseline as one Exec. With no arguments pgx sends it
+// on the simple query protocol, which Postgres runs as one implicit
+// transaction: all of it commits or none. A Core that dies part-way does not
+// stop it: the orphaned backend commits it whole, a boot meanwhile fails on
+// lock_timeout (55P03), and the next restart boots the born database. The
+// baseline sets no session setting (the generator strips them), so the pool
+// connection that ran it keeps Core's caps.
+// PIN: TestBaseline_AFailureLateInItLeavesNoTable
+// PIN: TestBaseline_PoolKeepsCoresSessionCaps
 func applyBaseline(db *sql.DB, baseline string) error {
 	if _, err := db.Exec(baseline); err != nil {
 		return fmt.Errorf("apply the baseline to an empty database: %w", err)
@@ -187,30 +178,16 @@ func formatVersions(vs []int) string {
 	return strings.Join(parts, ", ")
 }
 
-// migration is one numbered, tracked schema change above RetiredChain.
-//
-// fn is the apply function: it runs inside a per-version transaction
-// alongside the schema_migrations row insert (protocol/migrate's Run).
-//
-// verify is the post-condition check: given a Querier, true iff the schema
-// state the migration is supposed to produce is present. It runs on startup
-// BEFORE the schema_migrations gate: if a row says "applied" but verify
-// returns false, the runner deletes the row and re-applies the migration. It
-// catches a deploy that recorded the row without the DDL, and operator drift
-// (a DROPped column, a restored backup behind schema_migrations). An absence
-// is asserted with the absence helpers (schema.ColumnAbsent and its siblings),
-// never a negated Exists (TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers).
-// nil means trust schema_migrations. verify must be cheap: it runs on every
-// boot for every applied migration.
-//
-// down is the step `shingocore migrate down <version>` runs: it puts the shape
-// before the migration back, in one transaction with the delete of the
-// version's schema_migrations row (MigrateDown). Every entry has one: the
-// schema rule is a migration above the retired chain with its down step. The
-// rollback recipe install-core.sh prints runs `migrate down v` for every v
-// from the version the deploy reached down to one above the version it found,
-// so the versions run on from RetiredChain with no gap
-// (TestMigrationList_Shape holds both).
+// migration is one numbered, tracked schema change above RetiredChain. fn runs
+// in a per-version transaction with the schema_migrations insert. verify is the
+// cheap post-condition, checked on every boot before the row is trusted (nil
+// trusts it); an absence uses the absence helpers (schema.ColumnAbsent and its
+// siblings), never a negated Exists
+// (TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers). down puts
+// the prior shape back with the row's delete (`shingocore migrate down`). Every
+// entry has a down, and versions run from RetiredChain with no gap, as
+// install-core.sh's rollback recipe steps down one by one.
+// PIN: TestMigrationList_Shape
 type migration struct {
 	version int
 	name    string
@@ -231,9 +208,12 @@ func migrationList() []migration {
 		{188, "cms_transactions.notes dropped (no writer); the edge_registry comments that said Core mints the uid corrected", v188Up, v188Verify, v188Down},
 		{189, "cell_config dropped: a cell is always the catalog cell an Edge reported", v189Up, v189Verify, v189Down},
 		{190, "the plants' schema leftovers, each removed where the catalog shows it; down puts back what up recorded", v190Up, v190Verify, v190Down},
-		{191, "bin_loaders.hold_loaded and dwell_minutes, bins.hold_push_at - a stage-2 loader can hold its loaded carts until the operator pushes them, with the dwell as the safety net", v191Up, v191Verify, v191Down},
-		{192, "cleaning becomes maintenance: the schedule dies (frequency, hours, opt-outs dropped), the setup keeps its move points and battery floor, and the mission record becomes a call-over log with who called and who released", v192Up, v192Verify, v192Down},
-		{193, "maintenance_setup.kiosk_key: the kiosk wall's write credential, accepted by the call-over and release doors as a session's alternative; empty is no key", v193Up, v193Verify, v193Down},
+		{191, "style_claims.second_paired_core_node dropped: the index press's third position, gone from the Edge at its v62", v191Up, v191Verify, v191Down},
+		{192, "bin_loader_home_bin_types dropped: a loader window's one carrier list is its node's Allowed Bin Types; up carries a list a node lacks, own or inherited, and refuses two that differ", v192Up, v192Verify, v192Down},
+		{193, "bin_loaders.group_node_id: the group Core makes and keeps for a loader, known by the column; up records a live pair's stage groups, found by the name the release before found them by, and groups nothing", v193Up, v193Verify, v193Down},
+		{194, "bin_loaders.hold_loaded and dwell_minutes, bins.hold_push_at - a stage-2 loader can hold its loaded carts until the operator pushes them, with the dwell as the safety net", v194Up, v194Verify, v194Down},
+		{195, "cleaning becomes maintenance: the schedule dies (frequency, hours, opt-outs dropped), the setup keeps its move points and battery floor, and the mission record becomes a call-over log with who called and who released", v195Up, v195Verify, v195Down},
+		{196, "maintenance_setup.kiosk_key: the kiosk wall's write credential, accepted by the call-over and release doors as a session's alternative; empty is no key", v196Up, v196Verify, v196Down},
 	}
 }
 
@@ -249,7 +229,7 @@ var latestMigrationVersion = func() int {
 
 // LatestMigrationVersion returns the highest schema migration version this
 // build records. It is derived from the migration list and RetiredChain (not a
-// hand-maintained constant), so it can never drift from them.
+// hand-maintained constant), so it follows them.
 func LatestMigrationVersion() int { return latestMigrationVersion }
 
 // CheckDatabase is `shingocore migrate check`: whether this build may be
@@ -283,16 +263,16 @@ func CheckDatabase(cfg *config.DatabaseConfig) (cur, target int, err error) {
 }
 
 // checkTablesThere refuses a database whose schema_migrations is whole and
-// which lacks a table of the shipped snapshot, naming the tables and the
+// which lacks a table of the shipped baseline, naming the tables and the
 // server's version. pg_restore skips a table whose options the server rejects
-// and keeps the rest, schema_migrations with it: a dump from a minor with the
-// 2026-11-12 fix carries pg_attver column options an older one rejects.
+// and keeps the rest, schema_migrations with it: a dump from a newer point
+// release carries pg_attver column options an older one rejects.
 //
 // Every shipped table is required at every version this build takes, because
 // no migration above RetiredChain creates one
 // (TestSchemaConvergesAcrossVintages asks check of each vintage it walks up).
 func checkTablesThere(q *sql.DB, cur int) error {
-	shipped, err := snapshotObjects(schema.Snapshot)
+	shipped, err := snapshotObjects(schema.Baseline)
 	if err != nil {
 		return err
 	}
@@ -320,47 +300,16 @@ func checkTablesThere(q *sql.DB, cur int) error {
 }
 
 // MigrateDown is `shingocore migrate down N`: the down step of migration N,
-// run on the database cfg names without migrating it first. It refuses a
-// version this build carries no migration for, and a database whose newest
-// recorded version is not N: a down step undoes its own migration on the shape
-// that migration left, so the ones above it come down first. The step and the
-// delete of N's schema_migrations row are one transaction: a failure changes
-// nothing.
+// run on the database cfg names without migrating it first, by the shared
+// runner's rule (protocol/migrate.Down, which `shingoedge migrate down N` runs
+// too): it refuses a version this build carries no migration for, and a
+// database whose newest recorded version is not N; the step and the delete of
+// N's schema_migrations row are one transaction, so a failure changes nothing.
 func MigrateDown(cfg *config.DatabaseConfig, version int) error {
-	var m *migration
-	ms := migrationList()
-	for i := range ms {
-		if ms[i].version == version {
-			m = &ms[i]
-		}
-	}
-	if m == nil || m.down == nil {
-		return fmt.Errorf("migrate down %d: this build carries no migration v%d above the retired chain (v%d), so no down step for it",
-			version, version, RetiredChain)
-	}
 	db, err := OpenWithoutMigrate(cfg)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	var latest int
-	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&latest); err != nil {
-		return fmt.Errorf("migrate down %d: read schema_migrations: %w", version, err)
-	}
-	if latest != version {
-		return fmt.Errorf("migrate down %d: the newest version recorded is v%d; down %d runs only on a database whose newest is v%d",
-			version, latest, version, version)
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := m.down(tx); err != nil {
-		return fmt.Errorf("migrate down %d: %w", version, err)
-	}
-	if _, err := tx.Exec(`DELETE FROM schema_migrations WHERE version = $1`, version); err != nil {
-		return fmt.Errorf("migrate down %d: unrecord: %w", version, err)
-	}
-	return tx.Commit()
+	return migrate.Down(db.DB, migrate.Postgres, version, sharedMigrations())
 }

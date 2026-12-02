@@ -11,16 +11,13 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// COMPLEX IS BORN PENDING, LIKE EVERY ORDER (C1).
+// COMPLEX IS BORN PENDING, LIKE EVERY ORDER.
 //
-// Every family climbs the same ladder: born `pending`, `pending → dispatched`
-// when the whole hand is had, otherwise parked `pending → queued` with a cause.
-// A complex order has resolved steps and no bins at birth, and the first thing
-// its one acquire does with it is go looking.
-//
-// What the birth rung must buy is the scanner picking the order up, and the
-// scanner keys on IsAcquiring = {pending, queued}. (Before C1 complex was born
-// `sourcing`, a rung no order can now be in.)
+// Every family climbs the same ladder: born `pending`, `pending → dispatched` when
+// the whole hand is had, otherwise parked `pending → queued` with a cause. A
+// complex order has resolved steps and no bins at birth, and its one acquire goes
+// looking; the scanner picks it up because it keys on IsAcquiring = {pending,
+// queued}.
 // ---------------------------------------------------------------------------
 
 // TestComplexIntake_IsBornSourcing pins the literal (now `pending`; the name is
@@ -55,13 +52,9 @@ func TestComplexIntake_IsBornSourcing(t *testing.T) {
 	}
 }
 
-// TestComplexIntake_BornSourcingIsScannedAllocatedAndDispatched is the
-// anti-wedge proof, and it is the assertion that matters more than the literal.
-//
-// A birth rung that nothing picks up is a wedge, and the caution is real.
-// `pending` is inside IsAcquiring (C1), so the claim is that the ordinary
-// machinery carries a born-pending order the whole way. Asserted end to end
-// rather than argued.
+// TestComplexIntake_BornSourcingIsScannedAllocatedAndDispatched pins that the
+// ordinary machinery carries a born-pending complex order the whole way, end to end:
+// a birth rung nothing picks up is a wedge. The name is an older rung's.
 func TestComplexIntake_BornSourcingIsScannedAllocatedAndDispatched(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -110,14 +103,11 @@ func TestComplexIntake_BornSourcingIsScannedAllocatedAndDispatched(t *testing.T)
 	}
 }
 
-// TestComplexIntake_TheBirthRowIsTheEpisodeTheCauseLandsOn is the seam between
-// the birth rung and the queue-detail stamp.
-//
-// SetQueueDetail aims a cause at the row of the episode the order is RESTING in.
-// The birth row is `pending` (C1), a birth certificate and not a wait, so the
-// stamp writes no row there: the cause rides the park onto the `queued` row it
-// opens. One wait, one row, and it is the wait's own. (The name is the old
-// rung's, when the birth row itself took the cause.)
+// TestComplexIntake_TheBirthRowIsTheEpisodeTheCauseLandsOn pins the seam between
+// the birth rung and the queue-detail stamp: SetQueueDetail aims a cause at the row
+// of the episode the order rests in. The birth row is `pending`, a birth
+// certificate and not a wait, so the cause rides the park onto the `queued` row it
+// opens: one wait, one row, the wait's own.
 func TestComplexIntake_TheBirthRowIsTheEpisodeTheCauseLandsOn(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -1,68 +1,13 @@
-// operator-flow.js — the picture of the cell, with the dock the bins come from
-// and go to. Two pictures, one function: a changeover cell drawn by relation,
-// every other cell as one module per position, laid out like that swap mode's
-// glyph.
-//
-// THE PICTURE BY RELATION (recipe groups, 2026-10-24; SYNTH round 2 rows
-// 12-20). A cell with a changeover — a claim in one of the four choreographies
-// — is drawn as cards in a grid, one position to a cell, placed by
-// composer-model.js's relationLayout from the plant map's left and right and
-// its front and back, never its distances: "whats important is showing
-// relation to points" (owner, 2026-10-23). Every position is a card (what is
-// not in play fades, which replaces usedOnly), each move is a chevron pair on
-// the card doing it, a recipe group's L/R tag sits on its cards, and the lanes
-// that are not positions stand in a band under the grid. relationScope is the
-// gate; a market, a loader or an unloader keeps the module picture byte for
-// byte, and a changeover cell the map cannot place falls back to it with one
-// line in the margin saying why. See drawRelation.
-//
-// THE MODULE PICTURE. The drawing used to place position cards on a to-scale
-// projection of the cell (schematic when that failed), hang the staging lanes
-// in a band above the dock, and draw the choreography as lines between cards.
-// It was replaced on 2026-10-05 by the locked module reference
-// (REFERENCE-module-picture-2026-10-05.html; sections 1, 2, 4 and 5 are the
-// builder's spec, and the numbers table at its foot is the sizes this file
-// draws from). One module per position in that swap mode's glyph: the press
-// card on top, its staging slots under it, an index pair as one module with
-// the on-deck position inside it, a sequential A/B pair as one two-card
-// module. One move is one pair of slender chevrons inside the module — no
-// lines cross between modules, and the chevrons carry no label (owner pick 1):
-// the move sentences sit on the position card, and each staging name appears
-// once, on its slot.
-//
-// COLOUR IS THE ROBOT, NOT THE DIRECTION. Teal is Robot 1, indigo is Robot 2 —
-// on the chevrons, the in/out marks, the dock notes and the words "Robot 1" /
-// "Robot 2" on the cards. Which robot makes a move is read from the model's
-// legs and each cell's own dock robots (legRobot, dockRobot), never written into a template,
-// and the legend — drawn inside the picture — lists only the robots the flow
-// uses.
-//
-// NOTHING IS MEASURED TO PLACE A BOX. Every size is a constant — the module
-// picture's from the reference's numbers table, the relation picture's one
-// card and one gap a column — and a long name is cut in the middle, both ends
-// kept and the full name the tooltip, so nothing can overlap or run off its
-// card at any width. On the module picture the frame's width decides the
-// wrap. The relation picture never wraps and never shrinks: a grid wider than
-// the frame makes the picture wider, and the caller's frame scrolls sideways.
-//
-// THE PICTURE REPORTS ITS OWN SIZE. The layout consumes the frame's width
-// and nothing else; the height comes out of the packing (rows of fixed-size
-// modules or cards over the dock band) and is written back to the caller
-// through opts.height, and the width — the frame's, or the relation grid's
-// when that is wider — through opts.width. The desktop sizes its frame from
-// them; the station's flow panel scrolls instead of scaling. Nothing in this
-// file reads the frame's height.
-//
-// DATA COMES FROM THE STATION VIEW, and only from there: view.cell (positions
-// with their scene coordinates, kinds and the running claim on each — built in
-// Go by domain.BuildCellPicture), view.current_style, view.station. The move
-// sentences and the dock notes come from composer-model.js — this file
-// computes no sentence of its own (see sentencesFromView below). On the module
-// picture a staging node is a slot in the module that stages there even when
-// it is a position of the cell; a position with no claim of its own is then
-// drawn only as that slot, never as a card as well. On the relation picture
-// every position is a card in its own cell, a staging position included, and
-// only a lane that is not a position is a slot (in the band).
+// operator-flow.js: the picture of the cell, with the dock the bins come from
+// and go to (renderFlowPicture). A changeover cell (relationScope) is drawn by
+// relation: cards in a grid placed by composer-model.js's relationLayout from
+// the plant map's left, right, front and back, never its distances, each move
+// a chevron pair on the card making it (drawRelation). Every other cell, and
+// one the map cannot place, is one module per position laid out like its swap
+// mode's glyph (modulesOf, drawModule). Colour is the robot, not the
+// direction: teal Robot 1, indigo Robot 2, from the model's legs (legRobot,
+// dockRobot). Every size is a constant and a long name is cut in the middle,
+// so nothing overlaps; the data is the station view's (domain.BuildCellPicture).
 
 import { el, STATION_TOASTS } from './operator-util.js';
 import { toast } from '/static/shared/notice.js';
@@ -72,7 +17,7 @@ import { toast } from '/static/shared/notice.js';
 import { esc } from '/static/shared/esc.js';
 import { getView } from './operator-state.js';
 
-// ── the numbers table (the module reference, 2026-10-05) ───────────────────
+// ── the numbers table (the module reference's sizes) ───────────────────────
 
 export const CARD_W = 188, CARD_H = 92;   // position card: today's, unchanged
 const SLOT_W = 116, SLOT_H = 44;          // staging slot: fixed width, name truncates
@@ -80,7 +25,6 @@ const TAG_X = SLOT_W - 56;                // a shared slot's tag: 60, as on the 
 const DECK_H = 56;                        // the on-deck position inside an index module
 const BAR = 12;                           // room for the line-side bar above the card
 const GAP = 38;                           // card → slot row; one move lives here
-const ROW_GAP = 12;                       // on-deck card → a slot under it with no move between
 const M_W = 2 * SLOT_W + 12;              // 244: two slots and the gap between them
 const INSET = (M_W - CARD_W) / 2;         // 28: the card is centred; stubs live in the inset
 const GX = 20, GY = 28;                   // between modules, between rows
@@ -135,16 +79,11 @@ const IN = '<path d="M6 0v9M2 5l4 4 4-4M0 12h12" fill="none" stroke="currentColo
 const OUT = '<path d="M6 12V3M2 7l4-4 4 4M0 14h12" fill="none" stroke="currentColor" stroke-width="1.6"/>';
 
 // move is one pair of slender chevrons centred in the gap a→b, rotated to the
-// segment's angle. The pair, not an arrowhead: two open strokes read as "this
-// way" from across a cell, where a filled triangle reads as decoration.
-// Coordinates are rounded to a tenth — the markup is read back as text by the
-// pins, and a float tail is a diff nobody can read for no accuracy anyone can
-// see.
-//
-// data-from and data-to name the two boxes the move joins — a position, a
-// staging slot, or 'dock' for the dock band — so a reader of the markup can
-// tell which trip a pair of chevrons is without working it out from their
-// coordinates.
+// segment's angle: two open strokes read as "this way" across a cell, where a
+// filled triangle reads as decoration. Coordinates are rounded to a tenth, as
+// the pins read the markup back as text. data-from and data-to name the two
+// boxes the move joins (a position, a staging slot, or 'dock'), so a reader of
+// the markup can tell which trip a pair is.
 function move(a, b, robot, from, to) {
     const dx = b[0] - a[0], dy = b[1] - a[1];
     const L = Math.hypot(dx, dy);
@@ -224,18 +163,14 @@ function deckCard(x, y, name, line, inRobot, sel, bad, tap) {
     return s + '</g>';
 }
 
-// slot is a staging place inside its module: fixed width, the lane name cut to
-// fit, and the field it is as the caption. A SHARED slot — one two flows use —
-// keeps its caption to its first word and carries a "shared" tag on the
-// caption row, so two modules can draw the same lane without either lying
-// about who it parks for. The name keeps the slot's full width; the caption
-// word gets the room from its own x to the tag's left edge (TAG_X), which
-// holds "Outbound" whole — the slot's place under the card already says it
-// is staging, and the reference draws the shared slot the same way. A TAP GOES TO THE POSITION THIS LANE SERVES, which
-// is the thing an operator can change — there is no panel for a lane itself.
-//
-// tip, when given, is the slot's whole tooltip in place of the cut name's: a
-// slot no running leg reaches says what it is for.
+// slotCard is a staging place inside its module: fixed width, the lane name
+// cut to fit, the field it is as the caption. A shared slot (two flows use it)
+// keeps its caption to its first word and carries a "shared" tag, so two
+// modules can draw one lane without either lying about who it parks for; the
+// caption gets the room up to the tag (TAG_X), which holds "Outbound" whole. A
+// tap goes to the position the lane serves: there is no panel for a lane.
+// tip, given, is the slot's whole tooltip in place of the cut name's: a slot
+// no running leg reaches says what it is for.
 function slotCard(x, y, name, caption, shared, sel, tap, tip, tgt) {
     let s = '<g class="stage on' + (sel ? ' sel' : '') + (tgt ? ' tgt' : '') +
         '" data-staging="' + esc(name) + '"' + (tap || '') +
@@ -253,16 +188,12 @@ function slotCard(x, y, name, caption, shared, sel, tap, tip, tgt) {
     return s + '</g>';
 }
 
-// ── the route strip (owner, 2026-09-17 — kept as it was) ───────────────────
-//
-// "THE POINT OF THE LMs ISN'T TO REPRESENT THEM TO SCALE, IT'S TO DIRECT FLOW."
-// It hangs under the slot or card its trip arrives at, in that trip's robot's
-// colour, rising into the bottom edge with the chevron pointing in: the
-// ordered waypoints an engineer chose, numbered in driving order and read
-// BOTTOM TO TOP — the first waypoint is the furthest out, the last is the one
-// the robot arrives from. Evenly spaced is
-// the whole of "not to scale", and more than fits is COUNTED, not dropped: the
-// top row becomes "+N" rather than the route being silently shortened.
+// ── the route strip ─────────────────────────────────────────────────────────
+// It directs flow, not scale: it hangs under the slot or card its trip
+// arrives at, in that trip's robot's colour, rising into the bottom edge with
+// the chevron pointing in: the ordered waypoints an engineer chose, numbered
+// in driving order and read bottom to top (the first is the furthest out),
+// evenly spaced. More than fits is counted, not dropped: the top row is "+N".
 
 const STRIP_SLOTS = 4;     // waypoint rows the strip draws; the rest are counted
 const STRIP_HEAD = 28;     // the slot's bottom edge down to the top row
@@ -301,28 +232,15 @@ function oneStrip(route, x, top, robot) {
 }
 
 // ── building the modules ───────────────────────────────────────────────────
-//
-// modulesOf maps the cell onto module descriptors — which positions group
-// into which module, and what orders them. It reads no sentences, so
-// moduleOf can ask it for a selection's members without drawing anything.
-//
-// THE PAIR IS ONE MODULE. A press-index position and its unclaimed partner
-// draw as one module, the on-deck card inside it, so layout cannot pull the
-// pair apart. A partner that runs its own claim keeps its own module and the
-// press draws without a deck — the deck slot would print that position twice,
-// and the card's own words ("Robot 1 supplies PLN_01") still say the pairing.
-// A sequential A/B pair is one two-card module built from the first claimed
-// position whose partner is another claimed sequential position.
-//
-// A STAGING PLACE IS THE MODULE'S SLOT, WHETHER OR NOT IT IS A POSITION. At a
-// press a swap usually stages at a back position; that position is drawn as
-// the slot of every module whose claim stages there (each marked shared when
-// two do), and a position with no claim of its own that a module draws this
-// way gets no card of its own. A position that runs its own claim keeps its
-// own module and is drawn as a slot in the other module as well. mod.staged
-// lists the positions a module draws as slots, so a selection of one of them
-// outlines the module that draws it. A press index's inbound staging is a
-// slot of its module as well (see drawModule), under the on-deck card.
+// modulesOf maps the cell onto module descriptors (which positions group into
+// which module, and what orders them), reading no sentences, so moduleOf can
+// ask it for a selection's members. A press-index position and its unclaimed
+// partner are one module, the on-deck card inside it; a partner running its
+// own claim keeps its own module. A sequential A/B pair is one two-card
+// module. A staging place is the module's slot whether or not it is a
+// position (mod.staged lists them), and a position with no claim drawn as a
+// slot gets no card. Only a 1- or 2-Robot Swap's module has slots: no picture
+// is handed an Index Swap's or Sequential A/B's stagings (the model's shownCell).
 
 // swapSlots is which staging places a swap module draws as slots: the inbound
 // staging, and a one-robot swap's outbound staging. A two-robot swap draws no
@@ -372,17 +290,23 @@ function modulesOf(cell, usedOnly) {
         if (m === 'two_robot_press_index') mods.push({ kind: 'index', name: n, names: [n] });
         else if (m === 'two_robot') mods.push({ kind: 'two', name: n, names: [n] });
         else if (m === 'single_robot') mods.push({ kind: 'single', name: n, names: [n] });
-        else mods.push({ kind: 'free', name: n, names: [n], on: true });   // a legacy mode word: a card, not a crash
+        // A Sequential A/B position with no partner is a one-node line: one
+        // card, its moves in and out.
+        else if (m === 'sequential' && !p.claim.paired_core_node) mods.push({ kind: 'seqone', name: n, names: [n] });
+        // A legacy mode word, or a sequential position whose partner does not
+        // name it back: a card, not a crash.
+        else mods.push({ kind: 'free', name: n, names: [n], on: true });
     }
     const slotted = new Set();   // positions some module draws as a slot
     for (const mod of mods) {
         mod.staged = [];
         let names = [];
+        // Only a swap that reads a staging has a slot: an Index Swap's and a
+        // Sequential A/B's inbound staging are a tool change's alone, and no
+        // picture is handed them (renderFlowPicture, the model's shownCell).
         if (mod.kind === 'two' || mod.kind === 'single') {
             const sl = swapSlots(byName[mod.name].claim);
             names = [sl.in, sl.out];
-        } else if (mod.kind === 'index') {
-            names = [byName[mod.name].claim.inbound_staging];
         }
         for (const n of names) {
             if (n && n !== mod.name && byName[n] && mod.staged.indexOf(n) < 0) { mod.staged.push(n); slotted.add(n); }
@@ -402,33 +326,11 @@ function modulesOf(cell, usedOnly) {
             if (deckOf[d] === mod.name) { mod.deck = d; mod.names.push(d); }
         }
     }
-    // ORDER: line-side modules along the station's longer axis when the cell
-    // has coordinates — west first on an east-west station, north first on a
-    // north-south one — and by sequence when it does not; then the back
-    // positions that are not inside a module, in the same order among
-    // themselves. Where the plant's handedness mirrors the picture's, the row
-    // mirrors with it — the order is what the operator walks, not the
-    // distance.
-    //
-    // THE LONGER AXIS, NOT WORLD X ALONE. A weld line that runs north to south
-    // drifts a few tenths of a metre east and west, and sorting it by x read
-    // that drift as the order: five spots 1.5 m apart came out third, fifth,
-    // first, fourth, second. Along its length is the order the line has.
-    //
-    // LINE-SIDE IS WHERE THE FLOW WORKS: every module a claim covers, in
-    // whatever row it stands — a running index press in the back row is
-    // line-side, and drawing it after idle cards would swap front and back.
-    // An unclaimed front-row card is line-side too. What goes after is a
-    // position in worldRows' back row (world Y with coordinates, Kind
-    // without — never the grid) that no claim covers and no other module
-    // draws: a back-row staging position stands alone at the end, while an
-    // on-deck card or the B of an A/B pair stays inside its module.
-    //
-    // "WITH COORDINATES" IS THE MODEL'S ONE PREDICATE (hasCoords: the cell on
-    // the map, every position of it), the one the row words and the relation
-    // picture's fallback read too. This read x alone, so a cell the server
-    // said was off the map but whose x values were set sorted by x here and
-    // was worded by Kind beside it.
+    // Order: line-side modules (every module a claim covers, and an unclaimed
+    // front-row card) along the cell's longer axis when it has coordinates
+    // (hasCoords), by sequence when not; then the back-row positions no module
+    // draws. The longer axis, not world x: a north-south line drifts in x, and
+    // sorting by it scrambles the spots. The order is what the operator walks.
     const coords = window.ComposerModel.hasCoords(cell);
     const span = k => Math.max(...positions.map(p => p[k])) - Math.min(...positions.map(p => p[k]));
     const northSouth = coords && span('y') > span('x');
@@ -461,13 +363,13 @@ export function moduleOf(cell, name) {
 }
 
 // stagingNamed is the staging nodes one claim puts to use: its inbound and
-// outbound staging unless flowspec forbids the field for the claim's mode — a
-// press index's inbound staging has no running leg, but the staged tooling
-// changeover reads it, so it counts; a two-robot claim's outbound staging is
-// named but not used (Robot 2 takes the old bin straight to the dock). The
-// rule is the model's stagingFieldUsed, which the desktop's staging menu asks
-// too. Both stagingUse and the unused-staging line read this, so "shared",
-// "used by" and "not used by this flow" cannot disagree about a node.
+// outbound staging unless flowspec forbids the field for the claim's mode
+// (the model's stagingFieldUsed, which forbids both only to the retired
+// simple swap). Both stagingUse and the unused-staging line read this, so
+// "shared", "used by" and "not used by this flow" cannot disagree about a
+// node. An Index Swap's back's pick (changeover_paired_staging) is no
+// picture's: neither the board's claim view nor
+// pictureCells hands it.
 function stagingNamed(c) {
     if (!c || !c.swap_mode) return [];
     const M = window.ComposerModel;
@@ -531,15 +433,11 @@ function drawModule(mod, at, ctx) {
     const sy = cy + CARD_H + GAP;
     const findings = ctx.findings;
     const s = [];
-    // A SELECTION IS THE MODULE'S: selecting any position in it outlines
-    // every card and slot the module draws, and nothing else changes.
-    // A position drawn only as a slot is selected with the module(s) that draw
-    // it; one that has its own module is selected with that module alone.
-    //
-    // EXCEPT ON THE SPOTS STEP (opts.selectCard, spots v0): there an on-deck
-    // card or a lane is a place of its own, and outlining its press's whole
-    // module read as "the press is selected". The tapped card or slot alone
-    // takes the outline (selOf).
+    // A selection is the module's: selecting any position outlines every card
+    // and slot the module draws (a slot-only position with the modules that
+    // draw it). On the Spots step (opts.selectCard) an on-deck card or a lane
+    // is a place of its own, so the tapped card or slot alone takes the
+    // outline (selOf), not its press's whole module.
     const sel = !!ctx.sel && (mod.names.indexOf(ctx.sel) >= 0 ||
         ((mod.staged || []).indexOf(ctx.sel) >= 0 && !ctx.carded.has(ctx.sel)));
     const selOf = n => (ctx.selectCard ? ctx.sel === n : sel);
@@ -588,6 +486,21 @@ function drawModule(mod, at, ctx) {
         return { svg: s.join(''), w: w, h: cy + CARD_H + GAP };
     }
 
+    // A ONE-NODE SEQUENTIAL A/B LINE: the pair's B card alone,
+    // one module wide. The old bin leaves it for the dock (Order A) and the new
+    // one comes up into it from the dock (Order B, made at A's release), each
+    // in its robot's colour; the card carries both marks.
+    if (mod.kind === 'seqone') {
+        const pos = ctx.byName[mod.name];
+        const inR = dockRobot(ctx.sentences, mod.name, 'in'), outR = dockRobot(ctx.sentences, mod.name, 'out');
+        s.push(bar(cx, my, CARD_W));
+        s.push(posCard(cx, cy, mod.name, cardLinesFor(pos, ctx.sentences), pos.claim.payload_code || null,
+            { in: inR, out: outR }, true, selOf(mod.name), findings[mod.name], true, tap()));
+        s.push(move([cx + CARD_W / 2, cy + CARD_H + GAP], [cx + CARD_W / 2, cy + CARD_H], inR, 'dock', mod.name)); // the new bin up, from the dock
+        s.push(move([cx + CARD_W, cy + 46], [mx + M_W, cy + 46], outR, mod.name, 'dock'));                       // the old bin out, to the dock
+        return { svg: s.join(''), w: M_W, h: cy + CARD_H + GAP };
+    }
+
     const pos = ctx.byName[mod.name];
     const c = pos.claim;
     const part = c.payload_code || null;
@@ -609,39 +522,18 @@ function drawModule(mod, at, ctx) {
             s.push(move([mx + M_W / 2, sy], [mx + M_W / 2, cy + CARD_H], indexRobot, mod.deck, mod.name)); // index up into the press
             hRun = sy + DECK_H;
         }
-        // THE INBOUND STAGING OF A PRESS INDEX is where a changeover keeps the
-        // next style's tooling staged. The claim names it, so the module draws
-        // it — under the on-deck card (under the press card when there is no
-        // deck), captioned by its field — but the running choreography has no
-        // leg to it, so no chevron joins it to anything.
-        if (c.inbound_staging) {
-            const st = c.inbound_staging;
-            const ty = mod.deck ? hRun + ROW_GAP : sy;
-            s.push(slotCard(mx, ty, st, 'Inbound staging', (ctx.use[st] || 0) > 1, selOf(st),
-                ctx.editable ? ' data-tap="staging" data-pos="' + esc(mod.name) + '"' : '',
-                st + ' — inbound staging, used at changeover', tgt(st)));
-            hRun = ty + SLOT_H;
-        }
+        // No staging slot: an Index Swap's inbound staging and its back's pick
+        // are read only by a tool change bringing the style in, and no picture
+        // is handed them (the hold picks are the Advanced sheet's).
         s.push(move([cx + CARD_W, cy + 46], [mx + M_W, cy + 46], outRobot, mod.name, 'dock')); // old bin out, to the dock
         return { svg: s.join(''), w: M_W, h: hRun };
     }
 
-    // single_robot and two_robot: the swap module — press card over its
-    // staging slot row, the moves as chevrons in the gap between them. Every
-    // staging place the claim parks at is a slot here, a position of the cell
-    // included (see modulesOf: such a position has no card of its own unless
-    // it runs its own claim). A TWO-ROBOT SWAP HAS NO OUTBOUND SLOT:
-    // Robot 2 takes the old bin straight to the dock (the out-stub drawn
-    // below), so an outbound staging its claim happens to name is not a place
-    // this choreography parks, and a slot for it would draw a trip it never
-    // makes.
-    //
-    // THE OLD BIN LEAVES ONE WAY. A one-robot swap's park leg takes it down
-    // into the outbound slot, in that leg's robot's colour, and that is the
-    // whole of its trip in this module: no out-stub to the dock beside it,
-    // which would draw the one bin leaving twice, to two places. The stub is
-    // for an old bin that leaves the module with no park leg drawn — a
-    // two-robot swap's, or one whose park target has no slot here.
+    // single_robot and two_robot: the swap module, the press card over its
+    // staging slot row and the moves as chevrons between them (swapSlots: a
+    // two-robot swap has no outbound slot, Robot 2 taking the old bin to the
+    // dock). The old bin leaves one way: a one-robot swap's park leg takes it
+    // into the outbound slot, with no out-stub to the dock beside it.
     const slots = swapSlots(c);
     const inName = slots.in, outName = slots.out;
     const outRobot = dockRobot(ctx.sentences, mod.name, 'out');
@@ -795,17 +687,13 @@ export function sentencesFromView(view, relation) {
     return sentencesFromModel(state, relation);
 }
 
-// pictureRows is which row of the PRESS each position stands in: 'front' for
+// pictureRows is which row of the press each position stands in: 'front' for
 // the row nearest the aisle, 'back' for the far one, '' for a middle row or a
-// cell with one row. Every caption beside the picture that says "front" or
-// "back" has to come from here. opts takes renderFlowPicture's `relation` and
-// `pairs`, so the words follow the picture the caller draws.
-//
-// A CELL THE RELATION PICTURE DRAWS AND PLACES HAS NO ROW WORDS. Its grid's
-// rows are the press's — the layout never wraps, and its rows come from the
-// plant map (relationLayout) — but which of them faces the aisle, the
-// operator's side, is not in x and y: the map has no aisle, and a press can
-// face any way. A word there would be a guess. Everywhere else, worldRows.
+// one-row cell; every "front" or "back" beside the picture comes from here.
+// opts takes renderFlowPicture's `relation` and `pairs`, so the words follow
+// the picture drawn. A cell the relation picture places has no row words: the
+// map has no aisle and a press can face any way, so a word would be a guess.
+// Everywhere else, worldRows.
 export function pictureRows(cell, opts) {
     if (!relationPlacement(cell, opts)) return worldRows(cell);
     const out = {};
@@ -822,28 +710,16 @@ export function relationPlacement(cell, opts) {
     return lay.fallback || !lay.ncols ? null : lay;
 }
 
-// worldRows is the row words of a cell the relation picture does not place —
-// the module picture's, whose order reads them too.
-//
-// FROM THE COORDINATES, NEVER FROM THE GRID. The module grid wraps at the
-// frame's width, so a grid row is a fact about the screen, not the press: the
-// same cell is one row at 1280 and three at 640. The rows are the positions'
-// world Y — the line side is the higher Y, the top of the projection
-// (makeProjector draws [x, −y]) — clustered within ROW_TOL metres of each
-// row's first.
-//
-// WITHOUT COORDINATES, THE KIND. A cell with no geometry, or with a position
-// off the map, has no world Y to read; the schematic has always stood the
-// press in two rows by CellPosition.Kind — every position not Kind "back" in
-// the front row, the Kind "back" ones behind it — and the words keep that
-// meaning. A cell whose positions are all one kind is one row and gets no
-// word.
-//
-// KIND IS NOT THE ROW WHEN THERE ARE COORDINATES, and the two disagree on a
-// real press. Kind answers "is this a partner slot for any style this process
-// runs" — at Hopkinsville PLN_01 and PLN_04 are Kind "front" and stand in the
-// back row with their on-deck partners. It is read only where nothing better
-// exists.
+// worldRows is the row words of a cell the relation picture does not place
+// (the module picture's, whose order reads them too), from the coordinates and
+// not the grid, which wraps at the frame's width: the positions' world Y (the
+// line side is the higher Y, the top of the projection), clustered within
+// ROW_TOL metres of each row's first. Without coordinates (no geometry, or a
+// position off the map), CellPosition.Kind: every position not Kind "back" in
+// the front row, the "back" ones behind it; a cell of one kind gets no word.
+// Kind is not the row when there are coordinates: it answers "is this a
+// partner slot for any style this process runs", and a Kind "front" position
+// can stand in the back row with its on-deck partner.
 const ROW_TOL = 0.5;
 
 function worldRows(cell) {
@@ -872,14 +748,12 @@ function worldRows(cell) {
 
 // ── the picture by relation ────────────────────────────────────────────────
 //
-// relationScope is the gate (SYNTH round 2 row 17): a cell with a claim in
-// one of the four choreographies the model's MODES names is a changeover
-// cell, drawn by relation on every surface that draws it — the station's flow
-// panel, the HMI's recipe steps, the desktop. A cell with none (a market, a
-// loader, an unloader, a legacy manual_swap or simple row) keeps the module
-// picture. One predicate, so "recipe surfaces only" — the owner's
-// alternative, decided at the real-cell renders — is one caller's
-// `relation: false`.
+// relationScope is the gate: a cell with a claim in one of the four
+// choreographies the model's MODES names is a changeover cell, drawn by
+// relation on every surface that draws it (the station's flow panel, the
+// HMI's recipe steps, the desktop). A cell with none (a market, a loader, an
+// unloader, a manual_swap or simple row) keeps the module picture. A caller
+// that wants modules passes `relation: false`.
 export function relationScope(cell) {
     const M = typeof window !== 'undefined' ? window.ComposerModel : null;
     const modes = M ? M.modeLabels() : {};
@@ -894,11 +768,11 @@ function drawnByRelation(cell, opts) {
 }
 
 // THE RELATION PICTURE'S NUMBERS. A card is the module card's width with a
-// chevron row more height (the lead's D13: 112 and 76 here, 92 and 56 on the
+// chevron row more height (112 and 76 here, 92 and 56 on the
 // module picture, so a cell the gate leaves alone draws as it did). Columns
 // are one card and one gap: six fit the HMI's 1240 (6 x 188 + 5 x 22 = 1238).
 const R_CARD_H = 112;      // name, two lines, the chevron row, the chip
-const R_DECK_H = 76;       // an on-deck or third card: name, one line, the chevron row
+const R_DECK_H = 76;       // an on-deck card: name, one line, the chevron row
 const R_GX = 22, R_GY = 22;
 const R_PITCH = CARD_W + R_GX;
 const R_ROW = BAR + R_CARD_H + R_GY;
@@ -907,7 +781,7 @@ const R_BAND_GAP = 28;     // the grid's last row to the band
 const R_CHEV_Y = { card: 76, deck: 58, slot: 48 };   // the chevron row's centre line
 const R_CHIP_Y = 86;       // the part chip, the findings pill, "move here"
 
-// chevPair is one move drawn on the card that makes it (SYNTH row 19): a pair
+// chevPair is one move drawn on the card that makes it: a pair
 // of slender chevrons centred on (cx, cy), pointing the way the bin goes —
 // r, l, d, or u (up, in from the aisle) — in the robot's colour. data-of names
 // the claim whose choreography it is and data-robot / data-dir what it says,
@@ -947,8 +821,8 @@ function groupTag(tag) {
 
 // relCard is one position in its grid cell: the 10-05 card's content — the
 // name, the model's lines, the in/out marks, the part chip or findings pill
-// or "move here" — and a chevron row under the words. A feeder (an on-deck or
-// third position) is the shorter card, as on the module picture. The bar is
+// or "move here" — and a chevron row under the words. A feeder (an on-deck
+// position) is the shorter card, as on the module picture. The bar is
 // the press: over a spot, never over a feeder or a lane.
 function relCard(x, y, name, lines, o) {
     const feeder = !!o.feeder;
@@ -1009,25 +883,15 @@ function relSlot(x, y, name, caption, o) {
 }
 
 // drawRelation is the relation picture of one cell, laid out by lay
-// (relationLayout). It returns the cards, the band and their height and
-// width; renderFlowPicture puts the legend over it and the dock under it.
-//
-// THE CHOREOGRAPHY IS THE CLAIMS', AND ITS ROBOTS THE MODEL'S. Which cards
-// carry which moves (SYNTH row 19): an Index Swap's on-deck card Robot 1 up
-// and Robot 2 toward its press spot, the press card one Robot 2 from the
-// deck's side, a third Robot 1 up and Robot 2 toward the deck; a 2-Robot
-// Swap's lane Robot 1 up and its spot Robot 1 from the lane's side; a 1-Robot
-// Swap's in-lane Robot 1 up, its spot from the in-lane's side and its
-// out-lane from the spot's; a Sequential A/B's B card Robot 1 up and A
-// nothing. The direction is the grid's — target cell less source cell,
-// horizontal when its columns are at least its rows (a tie is horizontal) —
-// and the robot is legRobot's or dockRobot's, never a template's.
-//
-// A DECK MAY FEED MORE THAN ONE PRESS SPOT. A recipe group's on-deck spot
-// serves every spot of its group, and the desktop's draft draws the group
-// with a claim on each; a style can pair one deck twice too. The card's shape
-// is the first claim's (`feeder`), but every claim indexing from the deck
-// draws its own move, on its own card and on the deck's.
+// (relationLayout): the cards, the band and their height and width, under the
+// legend and over the dock renderFlowPicture adds. Which cards carry which
+// moves is the claims': an Index Swap's on-deck card Robot 1 up and Robot 2
+// toward its press, the press card Robot 2 from the deck's side; a 2-Robot
+// Swap's lane Robot 1 up and its spot from the lane's side; a 1-Robot Swap's
+// in-lane up, its spot from the in-lane's side and its out-lane from the
+// spot's; a Sequential A/B's B card up. The direction is the grid's, the robot
+// legRobot's or dockRobot's. A deck may feed more than one press spot (a
+// recipe group's on-deck, or one deck paired twice): each claim draws its move.
 function drawRelation(cell, sentences, lay, opts, width) {
     const positions = cell.positions || [];
     const byName = {};
@@ -1041,8 +905,8 @@ function drawRelation(cell, sentences, lay, opts, width) {
     for (const b of lay.band) bandAt[b.node] = b;
     const at = n => lay.cells[n] || (bandAt[n] ? { c: bandAt[n].c, r: lay.nrows } : null);
 
-    // What each claim names: its feeders (a press index's on-deck and third
-    // positions that run no claim of their own), its lanes, and the pairs of
+    // What each claim names: its feeders (a press index's on-deck position
+    // that runs no claim of its own), its lanes, and the pairs of
     // a Sequential A/B (built as the module picture builds them).
     const named = new Set();
     const feeder = {};
@@ -1052,13 +916,12 @@ function drawRelation(cell, sentences, lay, opts, width) {
     for (const h of heads) {
         const c = claimOf(h);
         named.add(h);
-        for (const f of ['paired_core_node', 'second_paired_core_node', 'inbound_staging', 'outbound_staging']) {
+        for (const f of ['paired_core_node', 'inbound_staging', 'outbound_staging']) {
             if (c[f]) named.add(c[f]);
         }
         if (c.swap_mode === 'two_robot_press_index') {
-            for (const n of [c.paired_core_node, c.second_paired_core_node]) {
-                if (n && byName[n] && !claimOf(n) && !feeder[n]) feeder[n] = h;
-            }
+            const n = c.paired_core_node;
+            if (n && byName[n] && !claimOf(n) && !feeder[n]) feeder[n] = h;
         }
         for (const f of ['inbound_staging', 'outbound_staging']) {
             if (c[f]) (laneUse[c[f]] = laneUse[c[f]] || []).push(f);
@@ -1093,9 +956,7 @@ function drawRelation(cell, sentences, lay, opts, width) {
         if (c.swap_mode === 'two_robot_press_index') {
             const idx = legRobot(sentences, h, 'index', dockRobot(sentences, h, 'out'));
             const d = feeder[c.paired_core_node] ? c.paired_core_node : '';
-            const t = feeder[c.second_paired_core_node] ? c.second_paired_core_node : '';
             if (d) { add(d, inR, 'u', h); add(d, idx, dirOf(d, h), h); add(h, idx, dirOf(d, h), h); }
-            if (t) { add(t, inR, 'u', h); if (d) add(t, idx, dirOf(t, d), h); }
         } else if (c.swap_mode === 'two_robot' || c.swap_mode === 'single_robot') {
             const lin = c.inbound_staging;
             if (lin && at(lin)) {
@@ -1107,7 +968,9 @@ function drawRelation(cell, sentences, lay, opts, width) {
                 const park = (sentences.legs || []).find(L => L.kind === 'park' && L.from === h && L.to === lout);
                 add(lout, (park && park.robot) || dockRobot(sentences, h, 'out'), dirOf(h, lout), h);
             }
-        } else if (c.swap_mode === 'sequential' && seqB[h]) {
+        } else if (c.swap_mode === 'sequential' && (seqB[h] || !c.paired_core_node)) {
+            // A pair's B card, or a one-node line's one card:
+            // the new bin up into it.
             add(h, inR, 'u', h);
         }
     }
@@ -1121,7 +984,6 @@ function drawRelation(cell, sentences, lay, opts, width) {
         const out = [h];
         if (c.swap_mode === 'two_robot_press_index') {
             if (feeder[c.paired_core_node] === h) out.push(c.paired_core_node);
-            if (c.inbound_staging) out.push(c.inbound_staging);
         } else if (c.swap_mode === 'two_robot' || c.swap_mode === 'single_robot') {
             if (c.inbound_staging) out.push(c.inbound_staging);
             if (c.swap_mode === 'single_robot' && c.outbound_staging) out.push(c.outbound_staging);
@@ -1171,7 +1033,7 @@ function drawRelation(cell, sentences, lay, opts, width) {
             if (c.swap_mode === 'two_robot_press_index') {
                 marks = [legRobot(sentences, n, 'index', outR), outR];
             } else if (c.swap_mode === 'sequential') {
-                marks = seqB[n] ? [dockRobot(sentences, n, 'in'), outR] : [];
+                marks = seqB[n] || !c.paired_core_node ? [dockRobot(sentences, n, 'in'), outR] : [];
             } else {
                 const park = c.swap_mode === 'single_robot' && c.outbound_staging ? (sentences.legs || []).find(L =>
                     L.kind === 'park' && L.from === n && L.to === c.outbound_staging) : null;
@@ -1286,8 +1148,10 @@ function legendOf(sentences, width) {
 // ── render ─────────────────────────────────────────────────────────────────
 
 // renderFlowPicture returns the SVG inner markup for one station view, and
-// reports the picture's own size by writing opts.height and opts.width (see
-// the header).
+// reports the picture's own size in opts.height and opts.width: the height
+// comes out of the packing, the width is the frame's or a wider relation
+// grid's, and nothing here reads the frame's height. The module picture wraps
+// at the frame's width; the relation picture does not wrap or shrink.
 //
 // opts, all optional:
 //   relation   — true: draw by relation (a recipe surface asks for it);
@@ -1329,10 +1193,14 @@ function legendOf(sentences, width) {
 //                Absent: every claim's; [] draws none.
 //   pairs      — {deck: [press, ...]} for the layout's deck rule, held fixed
 //                by the caller so the grid does not re-flow while the
-//                operator moves places (the lead's D11). Absent: the claims'.
+//                operator moves places. Absent: the claims'.
 export function renderFlowPicture(view, opts) {
     opts = opts || {};
-    const cell = (view && view.cell) || { positions: [] };
+    // A staging is drawn only where the swap itself reads it (the model's
+    // shownCell): the board's picture is drawn from the claim view as it
+    // stands, the setup screens' from pictureCells, both with the same stagings.
+    const cell = window.ComposerModel.shownCell((view && view.cell) || { positions: [] });
+    view = Object.assign({}, view, { cell: cell });
     const lay = drawnByRelation(cell, opts) ? window.ComposerModel.relationLayout(cell, { pairs: opts.pairs }) : null;
     const placed = lay && !lay.fallback && lay.ncols ? lay : null;
     const sentences = opts.sentences || sentencesFromView(view, !!placed) || {
@@ -1349,7 +1217,7 @@ export function renderFlowPicture(view, opts) {
     // THE RELATION PICTURE, where it is drawn and the map can place it. A
     // changeover cell it cannot place (a position off the map, two on one
     // point) is drawn as modules below, with the layout's sentence in the
-    // margin (the lead's D12).
+    // margin.
     if (placed) {
         const r = drawRelation(cell, sentences, placed, opts, width);
         const dockY = r.bottom + 26;
@@ -1399,13 +1267,10 @@ export function renderFlowPicture(view, opts) {
     }
     y -= GY;
 
-    // ── the unused-staging chips line (desktop only, owner pick 3) ──────────
-    //
-    // Staging lanes the running flow does not use: not a position, not a slot
-    // a module drew, and not named by any claim (stagingUse — a press index's
-    // inbound staging has no running leg but is used all the same). Dashed chips on
-    // one labelled line under the grid, wrapping to the frame's width like
-    // the modules do.
+    // ── the unused-staging chips line (desktop only) ──
+    // Staging lanes the running flow does not use (not a position, not a slot
+    // a module drew, named by no claim: stagingUse), as dashed chips on one
+    // labelled line under the grid, wrapping to the frame like the modules.
     if (opts.editable) {
         // The slots the modules drew, read off the measure pass's markup.
         const drawn = new Set();
@@ -1421,8 +1286,8 @@ export function renderFlowPicture(view, opts) {
             let ux = FIT + 250;
             for (const n of chips) {
                 if (ux + SLOT_W > width - FIT) { ux = FIT; y += CHIP_H + 6; }
-                // EDITABLE, A CHIP NAMES ITS LANE: the station's Positions screen
-                // (pick-a-part U4) moves a recipe's slot onto an unused lane.
+                // Editable, a chip names its lane: the station's Positions
+                // screen moves a recipe's slot onto an unused lane.
                 const tg = ctx.targets.has(n);
                 s += '<g class="stage off chip' + (tg ? ' tgt' : '') + (opts.selectCard && sel === n ? ' sel' : '') + '"' +
                     (opts.editable ? ' data-staging="' + esc(n) + '"' : '') +
@@ -1443,12 +1308,10 @@ export function renderFlowPicture(view, opts) {
     opts.height = dock_y + DOCK_BAND;
 
     // ── the legend, and the fallback's line beside it ───────────────────────
-    //
-    // THE FALLBACK SAYS WHY IT IS IN ORDER. A changeover cell the relation
-    // picture cannot place is drawn as modules in sequence order, and the line
-    // in the margin opposite the legend names the position that put it here —
-    // "Shown in order: PLN_008 is not on the plant map." — so the operator
-    // reads an order, not a plan, and an engineer knows which point to fix.
+    // The fallback says why it is in order: a changeover cell the relation
+    // picture cannot place is drawn as modules in sequence order, and the
+    // margin names the position that put it there ("Shown in order: PLN_008
+    // is not on the plant map."), so an engineer knows which point to fix.
     const lg = legendOf(sentences, width);
     if (fallback) {
         const shown = fit(fallback, width - 2 * FIT - lg.w - 24, 12, 500);
@@ -1483,22 +1346,13 @@ export function closeFlowPanel() {
     if (p) p.hidden = true;
 }
 
-// syncFlowPanel re-renders the panel from the view when it is open. Called by
-// the header render on every refresh.
-//
-// THE SVG IS THE PICTURE'S OWN SIZE. The viewBox and the element's width and
-// height are all the picture's, one user unit to one pixel, and the panel's
-// stage scrolls a taller picture — or a relation grid wider than the frame,
-// sideways (operator.css) — and never scales one, so the cards stay their
-// fixed size on the kiosk whatever the cell needs. A changeover cell is drawn
-// by relation here too (the scope gate): one cell, one picture, on the board
-// and on the recipe steps.
-//
-// THE MODEL FIRST. The picture reads window.ComposerModel, mostly unguarded
-// (modulesOf, stagingNamed, worldRows, drawRelation, renderFlowPicture), and
-// the station loads the model on the panel's first open rather than at boot
-// (composer-boot.js). Until it is in, the panel waits on the loader and then
-// draws the view as it is when the load lands.
+// syncFlowPanel re-renders the panel from the view when it is open, on every
+// header render. The SVG is the picture's own size, one user unit to a pixel:
+// the panel's stage scrolls a taller or wider picture (operator.css) and does
+// not scale it, so the cards keep their size on the kiosk. A changeover cell
+// is drawn by relation here too. The picture reads window.ComposerModel, which
+// the station loads on the panel's first open (composer-boot.js): until it is
+// in, the panel waits on the loader, then draws the view as it is then.
 export function syncFlowPanel(view) {
     const p = panel();
     if (!p) return;
@@ -1524,17 +1378,11 @@ export function syncFlowPanel(view) {
 }
 
 // waitForModel holds one wait however many refreshes arrive during the load,
-// and draws once when it lands.
-//
-// THE LOADER IS IMPORTED HERE, WHEN IT IS NEEDED, not at the top of the file:
-// the Processes page imports this file for its pictures and puts the model on
-// window with its own tag (processes.html), so a static import would add
-// composer-boot.js to that page for nothing. On the station the module is
-// already loaded (operator-render.js imports it), so this costs no request.
-//
-// A FAILED LOAD CLOSES THE PANEL AND SAYS SO. Left open, every view refresh
-// would ask for the model again, one request per refresh on plant Wi-Fi.
-// Closed, the next try is the operator's tap, as for the changeover screen.
+// and draws once when it lands. The loader is imported here, not at the top:
+// the Processes page imports this file and puts the model on window with its
+// own tag (processes.html), so a static import would load composer-boot.js
+// there for nothing. A failed load closes the panel and says so; left open,
+// every view refresh would ask again. The next try is the operator's tap.
 let modelWait = null;
 
 function waitForModel() {

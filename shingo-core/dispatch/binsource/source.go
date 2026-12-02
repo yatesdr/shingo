@@ -1,39 +1,13 @@
-// Package binsource is the pure, ranked bin selector for dedicated home loaders:
-// given the bins present across a loader's slot set, pick the one to hand the cell
-// for a Want{Payload, Intent}. Pure — no DB, no I/O — so it is exhaustively
-// table-testable with plain values; the store-aware gather lives in the dispatch
-// package (loader_source.go).
+// Package binsource picks the bin a dedicated loader's pool hands its cell
+// for a Want. It is pure (no store, no I/O), so it is table-tested with plain
+// values; the store-aware gather is plan.Finder's dedicated-loader tier and
+// binresolver's group scan, which build each Cand with binresolver.CandFromBin.
 //
-// Five rules, nothing more:
-//
-//   - Eligibility is payload-exact and intent-aware. A demand for part X is only
-//     ever satisfied by a bin of X — never a partial of another part Y. Drain
-//     (consume) wants a bin HOLDING X (full or partial); Fill (produce) wants a
-//     CONTAINER for X (a partial of X to top up, or a fungible empty).
-//
-//   - The carrier must be one X may travel in. payload_bin_types is hard where
-//     it has rows and silent where it has none, and the resolved set rides in on
-//     Want.BinTypes rather than being read here — the package is pure, and the
-//     rule is loaded once per call by the store-aware gather.
-//
-//   - A Fill takes only a carrier its want's height admits (Want.Height,
-//     domain.Height.Admits over the candidate's carrier state): tops & bottoms
-//     is nobody's ordinary empty, and a want of tops & bottoms alone takes
-//     nothing else, a partial of X included. Drain is untouched: it never takes
-//     a part-less carrier.
-//
-//   - Order is plain FIFO of part X — oldest COALESCE(loaded_at, created_at)
-//     first. A partial is not special; it is just an older bin of X (its
-//     loaded_at survives a return, so FIFO re-consumes a kept partial on its
-//     own). The only tier is in Fill: a partial of X is taken before a fresh
-//     empty (an empty is not part-X stock, so it is never age-ranked against a
-//     partial).
-//
-//   - Empties are not aged either: a Fill ranks them on its want's height
-//     ladder (rank, the Go twin of the empty finders' SQL ladder, held equal
-//     by store/bins TestHeightLadder_ThePoolAgreesWithTheFinders), and those on
-//     one rung, or under a want that states no layers, are fungible, picked
-//     stably by id.
+// RejectReason is eligibility: a Drain takes a bin holding part X, a Fill a
+// partial of X or an empty, each in a carrier X may travel in (Want.BinTypes)
+// and, on a Fill, at a height its want admits (Want.Height). less is the
+// ranking: bins of X oldest first, and on a Fill a partial of X before any
+// empty, the empties ranked on the want's height ladder (rank).
 package binsource
 
 import (
@@ -56,40 +30,38 @@ const (
 )
 
 // Want is a sourcing request: the part X, the direction, and the carrier types
-// X is allowed to travel in.
-//
-// THE RULE RIDES ON THE WANT because it is a fact about the PAYLOAD, and the
-// payload is fixed for a call. The caller loads it once (dispatch/loader_source
-// .go) and every candidate is judged against the same value, so the package
-// stays pure and the pool scan stays one query. A zero BinTypes is
-// unrestricted, which is what a caller that has no payload_bin_types rows — or
-// no payload — passes.
+// X may travel in. The rule rides on the want because it is a fact about the
+// payload, fixed for a call: the caller loads it once for the whole pool
+// (plan.Finder reads it with LoadBinTypeRule), so every candidate is judged
+// against one value and this package stays pure. A zero BinTypes is
+// unrestricted, which is what a payload with no payload_bin_types rows, or no
+// payload, gets.
 type Want struct {
 	Payload  string
 	Intent   Intent
 	BinTypes domain.BinTypeRule
 	// Asker is the id of the order asking, 0 when nobody in particular is. A
-	// candidate carrying ITS pending reservation is still eligible; one carrying
-	// anybody else's is not (B1, Rule 4).
+	// candidate carrying the asker's own pending reservation is still eligible;
+	// one carrying anybody else's is not.
 	Asker int64
-	// Height is the height a Fill's carrier is wanted at: the zero value (no
-	// height said) and a stack never take tops & bottoms, Layers(0) takes any,
-	// TopsAndBottomsOnly takes tops & bottoms and nothing else; a Layers want
-	// also ranks the empties (rank).
+	// Height is the height a Fill's carrier is wanted at, read by
+	// domain.Height.Admits (the zero value and a stack refuse tops & bottoms,
+	// Layers(0) takes any, TopsAndBottomsOnly takes tops & bottoms alone); a
+	// Layers want also ranks the empties (rank).
 	Height domain.Height
 }
 
-// Cand is one candidate bin, carrying exactly what the selector reads. Populated
-// by the caller from bins rows; in tests, constructed directly.
+// Cand is one candidate bin, carrying exactly what the selector reads: built
+// from a bins row by binresolver.CandFromBin, or directly in a test.
 type Cand struct {
 	BinID     int64
 	BinTypeID int64  // bins.bin_type_id — judged against Want.BinTypes
 	Payload   string // "" marks an empty bin
 	UOP       int    // uop_remaining
 	Cap       int    // uop_capacity
-	// Stocked is whether the carrier holds stock (domain.Bin.Stocked, the one
-	// spelling of "counted to nothing"): read off the row by the caller as
-	// State is, so this package compares UOP only with the capacity.
+	// Stocked is whether the carrier holds stock (domain.Bin.Stocked), read off
+	// the row by the caller as State is, so this package compares UOP only
+	// with the capacity.
 	Stocked bool
 
 	LoadedAt  *time.Time // nil for an empty; FIFO key is COALESCE(LoadedAt, CreatedAt)
@@ -101,14 +73,14 @@ type Cand struct {
 	// none does. Another order's reservation makes the bin unavailable to this
 	// want; the asker's own does not.
 	ReservedBy int64
-	// Bare is bin_types.bare: a cart with no bin on it. Never a container to
-	// fill and never stock to drain, so it is rejected before any intent.
+	// Bare is bin_types.bare: a cart with no bin on it, neither a container to
+	// fill nor stock to drain, so RejectReason refuses it before any intent.
 	Bare              bool
 	ManifestConfirmed bool             // required only for a FULL source (see eligible)
-	Status            domain.BinStatus // rejected set is statusUsable
+	Status            domain.BinStatus // refused when BlocksPickup
 	// State is the cart's carrier state (domain.Bin.CarrierState), judged
-	// against Want.Height on a Fill. "" in a test that does not set it reads
-	// as no state the height excludes.
+	// against Want.Height on a Fill. "" (a test that does not set it) reads as
+	// a cart that is not tops & bottoms.
 	State protocol.CarrierState
 	// TotesOnCart and TotesPerLayer are bins.totes_on_cart and its type's
 	// bin_types.totes_per_layer (nil: not known, and a type that states none),
@@ -129,27 +101,16 @@ func isFullOf(c Cand, x string) bool { return c.Payload == x && c.UOP >= c.Cap }
 
 func isPartialOf(c Cand, x string) bool { return c.Payload == x && c.Stocked && c.UOP < c.Cap }
 
-// eligible reports whether c can satisfy want: a bin of part X only (Payload == X
-// excludes empties and other parts up front), filtered by intent, in a carrier X
-// is allowed to travel in. A FULL must be manifest-confirmed to be a ready
-// source; a partial (a known-good returned bin) need not be. The status
-// reject-set is domain.BinStatus.BlocksPickup and the bin-type rule is
-// domain.BinTypeRule — the SAME two predicates
-// binresolver.BinUnavailableReason uses, so the loader ranker and the
-// concrete-node path can no longer drift ('staged'/'available' stay pickable).
+// eligible reports whether c can satisfy want: RejectReason found nothing.
 func eligible(c Cand, w Want) bool { return RejectReason(c, w) == "" }
 
-// RejectReason is eligible's answer with the WHY attached: "" when the candidate
-// can satisfy want, otherwise a short stable tag naming the first rule it failed.
-//
-// eligible is defined in terms of this rather than the other way round on
-// purpose. The decision and the explanation are one implementation, so a
-// diagnostic that says "rejected: unconfirmed-full" can never drift from the
-// selector that rejected it — the drift this package's own status-predicate
-// comment was written to end.
-//
-// Tags are ordered as the rules are evaluated, so the tag names the FIRST
-// failure, not every failure.
+// RejectReason is eligible's answer with the why attached: "" when c can
+// satisfy want, otherwise a short stable tag naming the first rule it failed,
+// in the order the rules are asked. eligible is defined from it, so a
+// diagnostic's tag and the selector's decision are one implementation
+// (TestRejectReasonCannotDriftFromEligible). Its status and bin-type arms are
+// domain.BinStatus.BlocksPickup and domain.BinTypeRule, the predicates
+// binresolver.BinUnavailableReasonFor asks on the concrete-node path.
 func RejectReason(c Cand, w Want) string {
 	switch {
 	case c.Claimed:
@@ -157,14 +118,13 @@ func RejectReason(c Cand, w Want) string {
 	case c.Locked:
 		return "locked"
 	case c.ReservedBy != 0 && (w.Asker == 0 || c.ReservedBy != w.Asker):
-		// OWNER-AWARE (B1, Rule 4): the pool used to be reservation-blind and
-		// handed out a bin another order had planned for; the reserve then
-		// conflicted and the cell waited beside a free one.
+		// Another order's reservation: handing its bin out makes the reserve
+		// conflict, and the cell waits beside a free bin.
 		return "reserved"
 	case c.Bare:
-		// A bare cart has no payload, which Fill would read as a fungible
-		// empty. It never composed bins.EmptyCarrierWhere, so the rule is
-		// spelled here (TestDedicatedPool_NeverDrawsABareCart).
+		// A bare cart has no payload, which Fill would read as an empty. The
+		// pool is not SQL, so bins.EmptyCarrierWhere's bare arm is spelled
+		// here. PIN: TestDedicatedPool_NeverDrawsABareCart
 		return "bare"
 	case c.Status.BlocksPickup():
 		return "status:" + string(c.Status)
@@ -198,20 +158,13 @@ func RejectReason(c Cand, w Want) string {
 	}
 }
 
-// binTypeReject is the carrier half of eligibility: this bin holds (or will
-// hold) part X, so its type must be one X is allowed to travel in.
-//
-// IT IS ASKED LAST, at the point each intent has otherwise accepted, and that
-// ordering is the reason RejectReason's tags stay readable. A bin of the wrong
-// part reports "payload:PART-B", not "bin-type" — the type of a bin nobody
-// wanted is not why it was skipped. Only a candidate that passed every other
-// rule can be refused for its carrier.
-//
-// IT BINDS BOTH INTENTS, empties included. A fungible empty picked to be FILLED
-// with X becomes a carrier of X the moment the produce leg lands, so a type X
-// may not travel in is not a container for X either — refusing it here is the
-// same rule the produce-finalize door (store/bins.binManifest) enforces at the
-// other end of that trip.
+// binTypeReject is the carrier half of eligibility: a bin that holds, or will
+// hold, part X must be of a type X may travel in. It is asked last, once an
+// intent has otherwise accepted the bin, so a bin of the wrong part reports
+// "payload:..." and not "bin-type". It binds both intents, empties included:
+// an empty picked to be filled with X becomes a carrier of X when the produce
+// leg lands, the same rule the produce-finalize door (store/bins binManifest)
+// enforces at the other end of that trip.
 func binTypeReject(c Cand, w Want) string {
 	if w.BinTypes.Permits(c.BinTypeID) {
 		return ""
@@ -219,20 +172,16 @@ func binTypeReject(c Cand, w Want) string {
 	return "bin-type"
 }
 
-// less reports whether a ranks ahead of b. Part-X bins: FIFO, oldest first. Fill
-// puts a partial of X ahead of any empty; empties are not aged: they rank on the
-// want's height ladder (rank), then stably by BinID.
+// less reports whether a ranks ahead of b. Bins of X rank oldest first by
+// COALESCE(LoadedAt, CreatedAt), then by BinID. A Fill puts a partial of X
+// ahead of any empty, since an empty's key is its created_at and an old tote
+// would bury a fresh partial; empties are not aged but ranked on the want's
+// height ladder (rank), then by BinID.
 //
-// The intent asymmetry is DELIBERATE — do NOT "fix" it by adding a Drain tier (see
-// IMPLEMENTATION-PLAN §3.1). The partial-first tier is mandatory only on Fill, where
-// a partial competes against EMPTIES whose FIFO key falls back to an ancient,
-// immutable created_at (an old tote would otherwise bury a fresh partial). On Drain
-// there are no empties — candidates are only full/partial of X, all carrying a real
-// loaded_at — and a kept partial keeps its original (older) loaded_at across return,
-// so plain FIFO already serves it ahead of any newer bin. A Drain tier would be dead
-// code at best, and at worst would consume a NEWER partial before a genuinely OLDER
-// full — a FIFO violation. (Holds while consume "drains the bin out of shingo"; a
-// future consume-side partial-keep that stages aged fulls would re-open this.)
+// Drain has no partial-first tier on purpose: its candidates are all bins of
+// X with a real loaded_at, which a kept partial keeps across its return, so
+// FIFO already serves it, and a tier would take a newer partial before an
+// older full. PIN: TestSource/Drain_oldest_wins_older_full_over_newer_partial
 func less(a, b Cand, w Want) bool {
 	if w.Intent == Fill {
 		ae, be := isEmpty(a), isEmpty(b)

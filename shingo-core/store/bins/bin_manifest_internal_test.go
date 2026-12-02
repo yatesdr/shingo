@@ -7,10 +7,12 @@ import (
 
 // TestResolveLoadedAt pins loaded_at resolution: empty falls back to now (no
 // error); an RFC3339 value with an offset is normalized to the correct UTC
-// instant; a zoneless value — including the "2006-01-02 15:04:05" layout that
-// caused R20-1 — is parsed AS UTC (never re-localized to the session
-// TimeZone); and only genuinely unparseable input falls back to now with an
-// error.
+// instant; a zoneless value, the "2006-01-02 15:04:05" layout included, is
+// parsed as UTC; and only unparseable input falls back to now with an error.
+//
+// Scar: a zoneless loaded_at was re-localized to the session TimeZone, which
+// was the database server's OS zone, and the shifted instants skewed the FIFO
+// order sourcing reads.
 func TestResolveLoadedAt(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 

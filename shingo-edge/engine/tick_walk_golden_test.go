@@ -21,20 +21,14 @@ var updateTickWalkGolden = flag.Bool("update-tick-walk-golden", false,
 	"rewrite testdata/tick-walk.golden.txt")
 
 // TestTickWalk_GoldenOverEveryClaimShape pins what the counter walk charges,
-// shape by shape, as the bin deltas it emits, the pile drains, every seat's
-// count and hold, and the ledger's open rows after each stroke.
-//
-// THE GOLDEN MUST NOT MOVE when bins count pieces (the claim's pieces per
-// cycle, the consume draw) or when produce spots of one part share a step.
-// Every fixture here runs a part whose pieces per cycle is 1 (no catalog
-// manifest, one manifest line at 1, or a kit, which keeps today's arithmetic)
-// and no two produce spots of one style run one part on one counter. Those
-// are the cells that count exactly as they did, so a diff here is a defect in
-// that work, not a judgement call: regenerate only for a named change to the
-// walk itself.
-//
-// Rendered twice over two fresh databases and asserted equal first, so a
-// time, a map order or an id that leaks into the text fails as itself.
+// shape by shape: the bin deltas it emits, the pile drains, every seat's count
+// and hold, and the ledger's open rows after each stroke. Every fixture runs a
+// part whose pieces per cycle is 1 (no catalog manifest, one manifest line at
+// 1, or a kit), and no two produce spots of one style run one part on one
+// counter, so the golden does not move when bins count pieces or produce spots
+// share a step: regenerate only for a named change to the walk. Rendered twice
+// over two fresh databases and asserted equal first, so a time, a map order or
+// an id that leaks into the text fails as itself.
 func TestTickWalk_GoldenOverEveryClaimShape(t *testing.T) {
 	t.Parallel()
 	got := renderTickWalk(t)

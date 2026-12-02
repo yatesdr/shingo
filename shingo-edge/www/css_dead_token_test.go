@@ -10,30 +10,8 @@ import (
 	"testing"
 )
 
-// css_dead_token_test.go — a var() chain nobody declares.
-//
-// WHY THIS EXISTS. The U9 shots showed P0's "RUNNING" drawn in body text where
-// the reference draws it green. The rule was there and read
-// `color: var(--status-ok, var(--ok))`. Neither token has ever existed:
-// shared/tokens.css declares --status-<state>-dot, --viz-*, --chip-ink-* and
-// --success/--danger/--warning, and nothing called --status-ok or --ok. CSS
-// treats a var() whose every branch is undeclared as an invalid value at
-// computed-value time — the declaration is dropped in silence, the property
-// inherits, and the page looks plausible. Nothing warns.
-//
-// One symptom was reported. The file carried SIXTEEN of them, and
-// flow-picture.css carried three more whose fallback (--status-alarm) is dead
-// on the desktop while the station's --os-red covers it — so a position with a
-// finding drew no red outline on the Processes page and did on the HMI. That
-// is the shape of this bug: a hand-written fallback to a token somebody
-// assumed existed.
-//
-// WHAT IS CHECKED, AND WHAT IS NOT. Only a chain in which EVERY branch is
-// undeclared anywhere in the CSS this repo ships. A `var(--os-r1,
-// var(--robot-1))` is fine — that is the per-surface pattern flow-picture.css
-// is built on, and one of the two always resolves. A chain with a literal
-// fallback is fine: the literal resolves. This is a test about names nobody
-// declared, not about which surface loads which file.
+// css_dead_token_test.go — var() chains no stylesheet declares, and the
+// --os-* tokens a file both surfaces load cannot lean on alone.
 
 var (
 	cssDeclRe = regexp.MustCompile(`(--[A-Za-z0-9_-]+)\s*:`)
@@ -120,10 +98,9 @@ func chainsOf(decl string) [][]string {
 	return out
 }
 
-// knownDead is the debt this branch did not create and is not fixing: dead
-// var() chains that predate U9, listed by name so the guard stays live over
-// everything else. Each is a rename nobody finished. Removing a name from this
-// list is how the next person is told to fix it.
+// knownDead is old debt the guard passes by name, so it stays live over
+// everything else: chains whose innermost token was never declared, each a
+// rename nobody finished. Deleting a name makes the guard demand its fix.
 var knownDead = map[string]string{
 	"--warn-border":   "shingo-core/www/static/style.css — the warn/danger trio was never declared",
 	"--warn-text":     "shingo-core/www/static/style.css",
@@ -136,19 +113,14 @@ var knownDead = map[string]string{
 	"--border-color":  "shingo-edge/www/templates/manual-message.html — inline <style>",
 }
 
-// TestSharedRendererNamesBothSurfacesTokens is the per-surface half of the
-// same failure, which the repo-wide scan above CANNOT see.
+// TestSharedRendererNamesBothSurfacesTokens pins that a file both surfaces
+// load (operator-flow.js, flow-picture.css) names no bare --os-* token: --os-*
+// is declared in operator.css, so it passes the repo-wide scan, and the
+// desktop never loads operator.css. Write var(--os-x, var(--shared-x)).
 //
-// --os-* IS declared — in operator.css — so a chain that names only an --os-*
-// token passes the "declared somewhere" test and is still dead on the DESKTOP,
-// which loads shared/tokens.css and never operator.css. flow-picture.css knows
-// this and writes `var(--os-x, var(--shared-x))` in every rule, with a header
-// paragraph saying why. The INLINE styles operator-flow.js writes are the same
-// drawing on the same two surfaces and did not: eight of them named only the
-// station's token, so on the Processes page the in/out corner glyphs and both
-// dock notes lost the teal and indigo that say which robot.
-//
-// The rule for any file BOTH surfaces load: never a bare --os-* token.
+// Scar: eight inline styles operator-flow.js writes named only the station's
+// token, so on the Processes page the in/out corner glyphs and both dock notes
+// lost the teal and indigo that say which robot.
 func TestSharedRendererNamesBothSurfacesTokens(t *testing.T) {
 	t.Parallel()
 	// Files the station and the desktop both load.
@@ -174,27 +146,16 @@ func TestSharedRendererNamesBothSurfacesTokens(t *testing.T) {
 	}
 }
 
-// TestBothSurfacesDeclareTheGlyphFilesTokens — a LITERAL fallback passes every
-// test above and is still wrong on one of the two surfaces.
+// TestBothSurfacesDeclareTheGlyphFilesTokens pins that operator.css and
+// processes-desktop.css each declare every --os-* token composer-glyphs.css
+// reads. The glyph file is the one drawing of the swap modes, not edited per
+// surface, so it reads each token with a literal fallback and the surfaces
+// declare the names: a literal fallback is one theme's answer, not a
+// declaration.
 //
-// composer-glyphs.css ships verbatim from the locked glyph set
-// (GLYPHS-swap-mode-LOCKED-2026-09-10) and reads --os-station, --os-robot-1/-2
-// and --os-sub-3/-4/-5, each with a literal fallback. That is deliberate: the
-// file is the one drawing of the four choreographies and is not edited per
-// surface, so the surfaces declare its names instead. operator.css says so in
-// its own comment — "leaving the glyphs on their built-in literal fallbacks
-// would mean the tokens did not actually drive them".
-//
-// processes-desktop.css declared none of them, and the page loads the glyph
-// file. So on the desktop the fallbacks drove it, and they are the DARK
-// values: every swap-mode glyph in D1's positions table and on the preset rows
-// was #f2f5f8 — near-white on a white row in the light theme, invisible, and
-// invisible to the shots too until D1 was taken in light rather than in
-// headless Chrome's default.
-//
-// The rule: a file both surfaces load may name --os-* tokens, and then BOTH
-// surfaces have to declare them. A literal fallback is not a declaration; it is
-// one theme's answer to a question the other theme also asks.
+// Scar: processes-desktop.css declared none, so the desktop drew every
+// swap-mode glyph in the dark fallback, near-white on a white row in the light
+// theme, and the shots missed it while they ran in headless Chrome's default.
 func TestBothSurfacesDeclareTheGlyphFilesTokens(t *testing.T) {
 	t.Parallel()
 	glyphs := filepath.Join("static", "operator-station", "composer-glyphs.css")
@@ -238,6 +199,16 @@ func TestBothSurfacesDeclareTheGlyphFilesTokens(t *testing.T) {
 	}
 }
 
+// TestNoCSSVarChainIsEntirelyUndeclared pins that no var() chain in the CSS
+// and templates this repo ships has every branch undeclared: CSS drops such a
+// declaration in silence at computed-value time, the property inherits, and
+// the page looks plausible. A chain with one declared branch, or a literal
+// fallback, resolves and passes; which surface loads which file is
+// TestSharedRendererNamesBothSurfacesTokens's. knownDead is the old debt.
+//
+// Scar: a process's RUNNING word drew in body text, not green, from
+// `color: var(--status-ok, var(--ok))`; neither token ever existed, and that
+// stylesheet held sixteen such chains.
 func TestNoCSSVarChainIsEntirelyUndeclared(t *testing.T) {
 	t.Parallel()
 	files := cssFiles(t)
@@ -250,9 +221,8 @@ func TestNoCSSVarChainIsEntirelyUndeclared(t *testing.T) {
 		for _, m := range cssDeclRe.FindAllStringSubmatch(string(body), -1) {
 			declared[m[1]] = true
 		}
-		// A property the page sets at runtime is declared too: the board grid
-		// and the two scroll caps are style.setProperty() calls, and a static
-		// scan that does not know that reads them as dead.
+		// A property a page sets at runtime (style.setProperty, as the board
+		// grid's columns are) is declared too, or the scan reads it as dead.
 		for _, m := range cssSetPropRe.FindAllStringSubmatch(string(body), -1) {
 			declared[m[1]] = true
 		}

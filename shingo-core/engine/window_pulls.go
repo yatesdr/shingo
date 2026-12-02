@@ -1,35 +1,20 @@
-// window_pulls.go — the triggers of Core's two window pulls, the goroutines
-// they run on, and the confirm of a landed pull's move. The pulls themselves
-// decide in dispatch (dispatch/loader_window.go): stage 2's (PullStage2: a bare
-// cart from a two-stage unloader's wait group into a free stage-2 window) and
-// the drain (DrainLoader: a part-less cart from an unloader's inbound source
-// into a free window).
-//
-// In pull mode stage 1's CLEAR stamps the cart bare and the Edge's empty-out
-// sends it into the wait group (stage 2's inbound source). From there Core does
-// the rest itself: loaders are a Core function and Core owns bins and orders,
-// so the Edge does nothing new. Each move names its bin, so it goes straight to
-// dispatch and never reaches an empty finder — bins.EmptyCarrierWhere keeps
-// saying a bare cart is nobody's empty, absolutely.
-//
-// Triggers, all existing events: a bin leaving a stage-2 window (the window
-// freed), an order completing into a wait group (a cart arrived), and a sweep at
-// startup. Each runs the pull on a goroutine; stage 2's loader lock serializes
-// the pulls, so a burst of triggers makes one move per free window.
-//
-// THE SAME TRIGGERS RUN THE DRAIN (W14): a bin leaving a draining unloader's
-// window, an order completing into its inbound source, and the same startup
-// sweep. Each event reads the loaders once (readWindowPulls) and runs both
-// pulls; the two subscriptions were widened, not copied, so registration order
-// is unchanged. One more runs it outside the events: the loader save that
-// leaves a box on (SaveLoader, below), which is the crew ticking it.
+// window_pulls.go: the triggers of Core's two window pulls, the goroutines they
+// run on, and the confirm of a landed pull's move. The pulls decide in
+// dispatch (dispatch/loader_window.go): stage 2's (PullStage2, a bare cart from
+// a two-stage unloader's wait group into a free stage-2 window) and the drain
+// (DrainLoader, a part-less cart from an unloader's inbound source into a free
+// window). Each move names its bin, so it never reaches an empty finder. The
+// triggers are events (a bin leaving a window, an order completing into a wait
+// group or an inbound source), a startup sweep and a loader save that leaves a
+// box on (SaveLoader); each reads the loaders once (readWindowPulls) and runs
+// both pulls on a goroutine, the loader lock making one move per free window.
 
 package engine
 
 import (
 	"strings"
-	"sync"
 
+	"shingo/protocol/gogroup"
 	"shingo/protocol/lockcheck"
 	"shingocore/dispatch"
 	"shingocore/internal/lockorder"
@@ -52,33 +37,21 @@ const (
 // stage2Puller tracks the trigger goroutines of both window pulls (stage 2's
 // and the drain's, each decided under its loader's own lock in dispatch) so
 // Stop can wait for them. The zero value is ready.
-type stage2Puller struct {
-	mu      lockcheck.Mutex[lockorder.Stage2Pulls]
-	stopped bool
-	wg      sync.WaitGroup
-}
+type stage2Puller = goGroup[lockorder.Stage2Pulls]
+
+// goGroup tracks goroutines so a stop can wait for them: the window pulls'
+// (stage2Puller) and every loop and hand-off the engine starts (Engine.loops).
+// It is protocol/gogroup's Group under the names this package and the docs
+// generator read (shared/scripts/docgen loops.go takes a spawn on a goGroup
+// for a go statement). The zero value is ready; R ranks its lock
+// (internal/lockorder), a leaf.
+type goGroup[R lockcheck.Ranked] struct{ g gogroup.Group[R] }
 
 // spawn runs fn on a tracked goroutine, or not at all once stopped.
-func (p *stage2Puller) spawn(fn func()) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.stopped {
-		return
-	}
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
-		fn()
-	}()
-}
+func (p *goGroup[R]) spawn(fn func()) { p.g.Spawn(fn) }
 
 // stop refuses new goroutines and waits for the running ones.
-func (p *stage2Puller) stop() {
-	p.mu.Lock()
-	p.stopped = true
-	p.mu.Unlock()
-	p.wg.Wait()
-}
+func (p *goGroup[R]) stop() { p.g.Stop() }
 
 // SaveLoader saves a loader's settings (service.LoaderService.Update) and, when
 // the save leaves a drain box on, drains at once: ticking a box is the crew
@@ -130,7 +103,7 @@ func (e *Engine) drainAsync(loaderIDs ...int64) {
 
 // windowPulls is the loader set as Core's two window pulls read it, from ONE
 // read of the loaders, so an event that may concern either reads them once and
-// runs both (W14: stage 2's subscriptions widened, not copied).
+// runs both.
 type windowPulls struct {
 	// pairs is the live pairs whose stage 2 pulls from a wait group: stage-1
 	// id → the group's node id. stage2 maps the stage-2 id back to stage 1's.
@@ -184,8 +157,9 @@ func (e *Engine) readWindowPulls() (windowPulls, error) {
 }
 
 // startTwoStage is the two-stage unloaders' startup. Every pair is re-derived
-// first, so one set up before stage 1 had a group of its windows gets one now
-// rather than at its next edit (LoaderService.SyncPairs). Then a cart that
+// first (LoaderService.SyncPairs): each stage's group kept in step with its
+// windows and stage 1's destination derived; no group is made at the start,
+// only at the plant's save (loader_group.go). Then a cart that
 // reached a wait group or a drained unloader's inbound source while Core was
 // down, or a window freed then, is pulled now rather than on the next event.
 func (e *Engine) startTwoStage() {

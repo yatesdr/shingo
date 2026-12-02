@@ -8,23 +8,15 @@ import (
 	"shingocore/store/nodes"
 )
 
-// loader_drains.go — where an unloader's drain boxes may be on (v165,
-// loaders.DrainStates). The boxes have an unloader pull part-less carts that
-// land in its inbound source, beside its fulls: "Point it at a press's
-// outbound, not a stock group." Default off: nothing changes until a plant
-// ticks one.
-//
-// ASKED ON EVERY SAVE THAT WOULD LEAVE A BOX ON, not only the save that ticks
-// one. The page's update is a full-row write that carries the stored boxes
-// back, so a box already on is refused the moment a save would strand it: the
-// inbound source cleared later (or "fed directly" ticked), the outbound pointed
-// back at the source. Pinned by TestLoaderService_DrainsRefusedWhereTheyCannotHold.
-//
-// A kanban inbound source is not refused here: every unloader with one is
-// refused already, whatever its boxes (checkFlowEndpoints,
-// ErrFullsFromAKanban, whose sentence says the boxes drain nothing from
-// one), and the pull re-asks the same test because a level can be declared
-// later.
+// loader_drains.go: where an unloader's drain boxes may be on
+// (loaders.DrainStates). A box has the unloader pull part-less carts that land
+// in its inbound source, beside its fulls; default off. It is asked on every
+// save that would leave a box on, not only the one that ticks it: the page's
+// update is a full-row write carrying the stored boxes back, so a box is
+// refused the moment a save would strand it. A kanban inbound source is
+// refused for every unloader already (checkFlowEndpoints, ErrFullsFromAKanban),
+// and the pull re-asks it, since a level can be declared later.
+// PIN: TestLoaderService_DrainsRefusedWhereTheyCannotHold
 
 // ErrDrainProduce refuses a drain box on a produce loader, as Accept partials
 // is refused there: a loader is fed empties, it clears no carts, and the box
@@ -52,7 +44,7 @@ var ErrDrainTwoStage = errors.New("a two-stage unloader drains nothing: stage 2'
 // contains it or lies in it: a drained cart's CLEAR sends it to the outbound,
 // where it would land back in the source and be drained again, for ever. The
 // refusal names both nodes. A longer cycle through other unloaders is not
-// seen (named residual, W14).
+// seen.
 var ErrDrainIntoItsSource = errors.New("a drained cart's CLEAR would send it back to be drained")
 
 // ErrNotDrainable refuses a state no box drains. It is loaders.ErrNotDrainable

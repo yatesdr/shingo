@@ -21,11 +21,9 @@ func (p *panicEmitter) EmitCounterReadError(rpID int64, plcName, tagName, errMsg
 	panic("simulated downstream emit panic")
 }
 
-// TestPollReportingPointSafe_RecoversFromPanic pins Field-notes Note 9a.
-// A panic in the per-RP poll body must NOT kill the polling goroutine
-// — pollReportingPointSafe wraps the call in defer/recover so a single
-// bad reporting point can't take down counter polling for the whole
-// edge.
+// TestPollReportingPointSafe_RecoversFromPanic: a panic in one reporting
+// point's poll body does not kill the polling goroutine (pollReportingPointSafe
+// recovers it), so one bad point cannot stop counting for the whole edge.
 func TestPollReportingPointSafe_RecoversFromPanic(t *testing.T) {
 	t.Parallel()
 	cfg := config.Defaults()
@@ -47,8 +45,8 @@ func TestPollReportingPointSafe_RecoversFromPanic(t *testing.T) {
 		TagName: "Missing_Tag",
 	}
 
-	// Pre-fix: this call would propagate the panic out of the polling
-	// goroutine and silently kill the loop.
+	// Without the recover this call would propagate the panic out of the
+	// polling goroutine and silently kill the loop.
 	mgr.pollReportingPointSafe(rp)
 
 	if !emitter.tripped.Load() {

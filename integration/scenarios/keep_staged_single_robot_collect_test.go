@@ -8,15 +8,16 @@ import (
 	"shingo/protocol"
 )
 
-// THE SINGLE-ROBOT COLLECT TAKES WHAT ITS OWN ORDER PARKED, NEVER A STRAY. A
+// TestScenario_KeepStagedSingleRobot_TheCollectNeverTakesAStray: a
 // single-robot changeover onto a keep-staged spot that is the inbound staging,
 // with a wrong spare standing there, is the market swap: one order fetches B,
-// parks it on the spot, swaps the line and collects B again by relay. Until
-// 2026-10-16 the park and the collect were two orders, and the collect, another
+// parks it on the spot, swaps the line and collects B again by relay, so the
+// collect takes what its own order parked, never a stray.
+//
+// Scar: the park and the collect were two orders, and the collect, another
 // order's pickup, named B's part: Core reserved for it a stray unstamped empty
-// of a carrier B may ride, standing on the spot, the moment the swap was
-// dispatched. That is the 08:31 shape (SPR ALN_011, 2026-10-15), where the leg
-// lifted the very bin the start had judged wrong and sent back.
+// standing on the spot the moment the swap was dispatched. At Springfield's
+// ALN_011 the leg lifted the very bin the start had judged wrong and sent back.
 func TestScenario_KeepStagedSingleRobot_TheCollectNeverTakesAStray(t *testing.T) {
 	t.Parallel()
 	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSingleRobot, strayEmptyB: true})

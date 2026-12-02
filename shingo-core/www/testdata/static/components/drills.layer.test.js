@@ -1,6 +1,6 @@
 // drills.layer.test.js — the two drill pop-ups (components/CellDrill.js,
 // components/DrillModal.js) are entries of the one overlay stack
-// (shared/layer.js). Run by TestDrillsOnTheLayerJS (drills_layer_test.go).
+// (shared/layer.js). Run by TestJSUnits (jsunits_test.go).
 // Exit 0 on pass, 1 on any failure.
 //
 // Each drill runs unmodified in the helper pins' realm

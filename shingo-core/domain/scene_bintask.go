@@ -20,11 +20,11 @@ type SceneBinTask struct {
 //
 // PropertiesJSON is the sync's array of {key, type, stringValue}. The binTask
 // property's stringValue is JSON again: an array of objects, each one key, the
-// task's name, over its parameters (Springfield's copy, 2026-11-17:
-// [{"JackLoad":{"operation":"JackLoad","recognize":true,…}},{"JackUnload":…},…]).
-// A point with no binTask property, one whose property has no value (ten
-// Hopkinsville locations, 2026-11-17), and one that does not read list none.
-// Pinned by TestScenePoint_BinTasks.
+// task's name, over its parameters
+// ([{"JackLoad":{"operation":"JackLoad","recognize":true,…}},{"JackUnload":…},…]).
+// A point with no binTask property, one whose property has no value, and one
+// that does not read list none.
+// PIN: TestScenePoint_BinTasks
 func (sp *ScenePoint) BinTasks() []SceneBinTask {
 	var props []struct {
 		Key         string `json:"key"`

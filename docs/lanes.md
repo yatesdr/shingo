@@ -1,6 +1,6 @@
 # Lanes — mouths, digs, admission and liveness
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 > As of 2026-11 no deployed plant configures LANE nodes; the mechanism is exercised by the sim plants.
 
@@ -74,6 +74,12 @@ When a store order targets a node group, the group's `store_algorithm` chooses t
 
 Either way a lane or slot is skipped when its payload or bin type restrictions (`node_payloads`, `node_bin_types`)
 refuse the incoming bin, and inside the chosen lane the slot is the deepest empty one.
+
+Depth answers two questions in turn. Which lane or flat child takes the store is the ranker's depth arm
+(`bestStorageCandidate`) over each candidate's own depth: a lane node with no depth configured ranks at 0 against its
+siblings, and a flat child directly under a group keeps depth 1 (`nodes.flattenOffLaneSQL`), so the arm usually ties.
+Which slot inside the chosen lane is the slot query's own `ORDER BY COALESCE(n.depth, 0) DESC`
+(`nodes.FindStoreSlotInLaneExcluding`). A store that packed to the wrong place went wrong at one of the two.
 
 ### Retrieve — Direct Access
 
@@ -248,6 +254,55 @@ deliberately does **not** own the mouth acquire — `admitMouth` stays in
 `store/reservations`, because its correctness is a property of running inside the
 acquire transaction under the advisory lock, not a property of the function.
 
+### Who asks admission, and who must not
+
+`dispatch.admit` is the one place the physical questions are asked: a foreign dig
+holding the lane, another order inside it, a pickup slot with bins in front of
+it. Every path that can put a robot in a lane either asks it or cannot reach a
+lane. Each asker declares the questions it does not ask (`admissionSkips`), and a
+skip names where its path answers that question.
+
+| Asker | The move | Skips |
+|---|---|---|
+| `AdmitLanesForOrder` (`lane_gate.go`) | a plain order: the scanner's fresh-bin arm (`Scanner.admitLanes`) and the held-bin hand (`HandHeld`), which the scanner's held-bin arm, carried-bin recovery and the operator bin move reach; `AcquireLanesForOrder` asks it before the mouth, and `HandleOrderRedirect` asks that for the new destination | `skipsForEntry` |
+| `admitComplexLanesVerdict` (`complex_dispatch.go`) | a coordinated order's plan, step by step (`admitPlan`) | `skipsForComplexEntry` |
+| `gateEntryVerdict` (`lane_gate_release.go`) | a gate-staged store, at the valve and on every evaluator pass | nothing |
+| `laneGateRetrieveCause` (`lane_gate_release.go`) | a gate-staged retrieve | nothing |
+| `advanceCompound` (`compound.go`) | a reshuffle leg, against its source and destination | nothing |
+| `dwellDestination` (`dig_dwell.go`) | a dig's dwell leg, against its destination | nothing |
+| `tradeLegSendable` (`clear_home.go`) | an unsent clear-home trade leg, asked what its turn will ask | nothing |
+
+The plain and coordinated askers declare `entryWhenGated`: their create stops at
+the lane's wait point, outside the corridor, so admission admits them on every
+lane and `gateEntryVerdict` or `laneGateRetrieveCause` asks every question at the
+tail append.
+
+**Cannot reach a lane.** The manual robot move (`apiRobotMoveTo`,
+`www/handlers_robots.go`) refuses a lane destination, and a cleaning mission
+refuses a point that is a lane slot when it is saved and before each send
+(`CleaningPointProblems`, `engine/cleaning.go`). Neither creates an order, so
+neither has a refusal to park. Pinned by `TestManualRobotMove_RefusesLaneDestinations`
+and `TestFleetCreate_HasExactlyThreeDoors`.
+
+**Must not ask, because they ask a different question:**
+
+- The reshuffle planners (`planBuriedReshuffle` in `planning_service.go`;
+  `handleComplexBurial` and `handleComplexBuriedOnReplay` in
+  `complex_reshuffle.go`) ask whether they may claim the lane for a dig.
+  Admission would refuse every plan: a buried retrieve is buried by
+  construction, and the reachability question refuses exactly what a reshuffle
+  exists to fix.
+- `laneEntryCause` and `classifyLaneEntry` ask ordering: whose turn, not whether.
+- The finder's post-find burial check asks find-time reachability, with its own
+  `finder-*` causes and retry.
+- `ListChildNodesUnlocked` drops dig-held lanes from a plan-time candidate query.
+- `LaneAcceptsInbound` is a ranking hint read without the lane's lock; the mouth
+  still arbitrates.
+
+**Not decisions.** `admitMouth` is the acquisition itself; `causeForLaneHolds`
+names a refusal already made; `IsSlotAccessible` and `BlockersInFrontOf` are
+primitives (admission reads `BlockersInFrontOf` through `findBuriedBlockers`).
+
 ### The entry tiers
 
 `classifyLaneEntry` walks the other orders on the lane:
@@ -282,6 +337,93 @@ be reached.
 - **Blockers are never restocked.** They lie where the unbury parked them and
   become ordinary findable inventory. See [Retrieve — Reshuffle](#retrieve--reshuffle) above.
 
+### Where a dig parks its blockers
+
+The parking walk is `findShuffleSlots` (`reshuffle.go`). At plan time it counts:
+a dig whose group cannot park every blocker, plus what running digs still owe in
+legs (`plan.DigFits`), takes no lane and waits under `no-shuffle-slot`. Each
+blocker's leg pencils its walk slot at the dig's birth, so no store and no later
+dig spends it. At release the dwell (`dig_dwell.go`) chooses the slot the robot
+actually drives to, through the same walk, passing an `exclude` set of slots
+admission has already refused.
+
+A slot is parking only when every rule below holds.
+
+| Rule | Why | Pinned by |
+|---|---|---|
+| Not in a lane another dig or demand holds (right of way: `ListChildNodesUnlocked`) | a dig that cannot count dig-free parking never starts, so it holds nothing another dig waits on | `TestDig_NeverParksIntoALaneAnotherDigIsHolding`, `TestCrossFlow_TwoDigsOneLane_ANeverStarts` |
+| Not in the lane being dug | a blocker moved shallower in its own lane still walls the target | `TestNoReturnToADugLane_TheAssertionFires` |
+| Not in a lane a robot is inside, nor one whose mouth another order holds (`DigAdmissible`) | refused at release, the dwell would walk to the next, shallower slot of that same lane | |
+| Not in front of a hard-claimed bin (`SlotsBlockedByHardClaims`), whoever claimed it | a robot is coming to collect that bin | `TestFindShuffleSlots_WillNotWallInABinAnOrderHasResolvedOnto` |
+| Not in front of an empty slot an order is driving to (`SlotsThatWouldEntombASpokenForSlot`) | a sealed empty slot stands in nobody's way, so no dig is ever raised for it | `TestFindShuffleSlots_WillNotSealAnEmptySlotSomebodyIsDrivingTo` |
+| Takeable by the claim door's own test (`nodes.SlotTakeableSQL`) | a slot the walk offers and the claim refuses is offered again on every ask | |
+| Not the requesting order's own destination | the retrieve the dig serves delivers there | `TestHeldBinDig_NeverParksOnTheOrdersOwnDestination` |
+| A stranger's pending slot only to a dig whose demand outranks it, and only when free slots fall short | a take is explicit, never an accident | `TestC2bPin_AYoungerDigNeverTakesAnOlderWaitersSlot` |
+
+A gated lane is parking like any other (`TestGatedDig_BlockerMayGoToAnotherGatedLane`):
+with every lane marked, excluding gated lanes leaves no parking at all. Lane
+slots fill deepest first.
+
+**Each shortfall names its own releaser.** A full group (`no-shuffle-slot`), room
+only inside a lane right of way removed (`dig-holds-parking` or
+`demand-holds-parking`, found by re-running the walk without the filter,
+`digHeldParking`), a robot inside, a held mouth and a mouth that could not be read
+are different waits, and every one is transient. Only geometry is terminal: a
+slot in no lane (`ErrSlotNotInLane`), a blocker on a disabled node
+(`ErrBlockerAtDisabledNode`) and a slot with no name (`NamelessSlotError`).
+
+**Right of way orders the waits, and one residual is left.** A dig planning now
+excludes every lane held now, so at plan time a dig waits only on older digs.
+The outbound dwell re-asks at release against a pool that has moved, so two digs
+whose pools ordinary traffic eats down to each other's lanes can still wait on
+each other; the standoff tripwire below reports that shape.
+
+### The outbound dwell
+
+A dig leg ships with no destination (`dig_dwell.go`). Its waybill is "drive to
+the blocker, lift, drive to the lane's shallowest slot, wait", and Core appends
+the tail when it has chosen where the blocker goes: the same unsealed create and
+append the inbound gate uses, at the other end of the order. The shallowest slot
+costs no motion (the robot drives through it to leave the lane) and is empty by
+construction: excavation runs shallowest first, blockers are never restocked,
+and the dug lane's slots are offered to nobody while the dig holds it.
+
+What it buys is when the destination is chosen. A destination chosen at plan
+time is spoken for by `delivery_node` through the whole drive into the dug lane,
+and can be buried by an ordinary store before the robot arrives; choosing at
+release removes that interval.
+
+The wait is an ordinary lane wait (`WaitKindLane`) naming the dug lane, so the
+dweller is a gate-staged order like any other, with the lane's evaluator, the
+floor and the cause vocabulary. The release (`releaseDwellingDigLeg`) asks the
+parking walk for candidates, walks them until admission admits one, claims the
+slot at the moment of choice (`claimStoreSlot`, so two dwellers released under
+different mutexes cannot take one slot), and chooses once: a leg that already has
+a destination goes straight to the append. A refusal is a wait with a cause, and
+the dweller stays where it stands. Because the dweller waits for a slot anywhere
+in its group, a slot freeing in a sibling lane wakes it
+(`EvaluateDwellersSharingGroupWith`).
+### Does this dig fit
+
+The verdict is asked before a dig takes a lane, lifts a bin or writes a leg (`plan.DigFits`):
+`len(blockers) + own <= reachable`. `blockers` is what the dig must park; `own` is the demand's own drops into the
+dug group that hold no slot there yet (`domain.OwnDrop`), counted like a blocker so the shuffles cannot spend the slot
+the demand needs once the dig is done; `reachable` is the shuffle pool as dispatch's walk reads it, which passes by
+every slot already on paper.
+
+- **Room is held, not counted.** The blockers' slots are pencilled at the dig's issue, one pending slot reservation
+  per blocker's leg (dispatch's `planUnbury`, `store.HoldLegTx`), so a running dig's parking is on paper and the
+  walk passes it by. A dig that cannot hold a slot per blocker does not start, and the dig's hand reads the facts
+  again (`plan.DigStillFits`).
+- **Short is short, whatever made it short.** A pool short because its room is in a lane a robot is inside answers
+  `ErrNoShuffleSlot` as a pool with no room does: the robot's exit fires the scan that asks again. The dwell, a lifted
+  blocker looking for a slot, keeps the distinction, because there the robot is loaded and waiting on that exit.
+- **A granted mouth is not diggable.** A lane whose mouth slot the gate has granted to another order's released
+  placer, not yet landed, has a bin about to stand in front of every leg the dig would lift; the dig waits for the
+  placer to land or leave. Only a slot in front of the deepest blocker counts, and only a released placer.
+- **Short is a wait, not a failure.** A dig that cannot be satisfied is a capacity and configuration problem, not a
+  dispatch one.
+
 ### When the dig's lane claim drops
 
 **Not** when the compound terminates. It drops when the **last blocker leaves the
@@ -303,6 +445,72 @@ Two nuances in the handoff: the last blocker leaving can trigger a
 outright (gate 3). The holder counts as part of the population it would
 otherwise be blocked by (`dig_lock_release.go`), so a lone dig never deadlocks
 on its own shadow.
+
+### Where a dig may park: the burial set
+
+`store.SlotsBlockedByHardClaims` is the set of slots in a group that a dig may not
+park a blocker in, because each sits strictly in front of a bin somebody is
+coming for. It shares its geometry with the store selector's burial clause
+(`nodes.findStoreSlot`) through `helpers.ShallowerInSameLane`, so "in front of"
+means one thing (`TestBurialExclusionOneSpelling`). The predicate on top differs,
+on purpose:
+
+- **"Coming for it" has three spellings, all in `helpers.ComingForBinSQL`:** the
+  bin's hard claim; the aim (the holder's `order_bins` row whose pick step is at
+  the bin's slot), which covers a demand that has resolved onto a bin and holds no
+  claim yet (`TestBurialGuard_RefusesInFrontOfABinAnOrderHasResolvedOnto`); and a
+  pending bin reservation held by a not-yet-sent demand that dug for it. The holder
+  must be non-terminal: its rows outlive it.
+- **A collector's bin is protected, a mover's is not.** A top-level order claims a
+  bin to collect it where it stands; a compound leg claims one to carry it out, and
+  parking in front of a bin on its way out buries nothing
+  (`TestCrossFlow_TwoDigsOneLane_ANeverStarts`).
+- **Only a reachable bin is protected** (`helpers.ReachableSQL`). A claimed bin that
+  is itself still buried is already behind something, and protecting it would take a
+  running dig's own lane out of the shuffle pool for the whole excavation.
+- **The asker is not exempt.** A dig must not bury a bin its own compound claimed a
+  moment ago. The store side is the other way round: it exempts the asker and
+  protects any claim, since a store has no business parking in front of anything
+  spoken for.
+- **A plan does not block a committed robot.** For a claimant the fleet already has,
+  only parties already moving count (`helpers.ComingForBinCommittedSQL`), as the
+  store selector reads it (`TestBurialGuard_APlanNeverBlocksACommittedRobot`).
+
+The dig's other refusal is `store.SlotsThatWouldEntombASpokenForSlot`: a slot whose
+filling would seal an empty slot deeper in the lane that a live order is coming to
+fill (`helpers.EntombsASpokenForSlotSQL`). It is owner-blind, and the store selector
+has no entombment term: one there refuses the five-store burst that packs a lane
+back to front.
+
+### Who asks the dig-lock question
+
+"Does the dig holding this lane exclude the order asking?" has one Go answer,
+`domain.DigAsker.ExcludedBy`, and one SQL spelling, `reservations.DigExclusionSQL`,
+rendered into every query that asks rather than written out. The asker and the
+order that owns lane locks on its behalf (its compound parent) are both exempt:
+in expose mode a dig's lane claim passes to the complex parent, whose own pickup
+ends it, so refusing that owner would be a wedge, not a wait. Its readers:
+
+- **admission** — `dispatch.Dispatcher.ownsDig`;
+- **sourcing** — `store.DB.ListChildNodesUnlocked` (and the pass-scoped
+  `store.GroupPassReads.ListChildNodesUnlocked`), which drop a lane a foreign
+  dig holds;
+- **dig planning** — `findShuffleSlots` in dispatch, which takes the asker;
+- **empty selection** — the empty finders in `store/bins`, through
+  `bins.NotForeignDugArm`;
+- **the bin claim** — `reservations.Acquire`'s dig arm, the one reader that is
+  not a filter. A find-time answer cannot hold: a dig can take the lane between
+  the find and the claim, leaving the claimant owning the one bin the dig must
+  move, in a corridor it can never enter. The acquire is the serialization
+  point, so it asks against the insert's own snapshot
+  (`TestAcquire_RefusesABinInsideAForeignDugLane`). A dig lock and a foreign
+  claim committing at once can still miss each other; reconciliation counts
+  that state (`claim_inside_foreign_dug_lane`).
+
+Guards: `TestDigExclusionHasExactlyOneSQLSpelling` and
+`TestDigOwnerComparisonHasExactlyOneSpelling` keep the spelling single;
+`TestDigExclusion_GoAndSQLAgree` holds the Go answer and the SQL to one verdict
+for admission and sourcing (not for planning, the finders or the claim).
 
 ### The standoff tripwire
 

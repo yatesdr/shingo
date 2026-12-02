@@ -8,26 +8,26 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// [S.6] reads the sim counter's file beside the database and folds the log by
-// component, docker prefix and both timestamps stripped.
+// TestEdgeWork_ReadsStatementsAndLogComponents: [S.6] reads the sim counter's
+// file beside the database and folds the log by component, docker prefix and
+// both timestamps stripped; with no counter file it reads no statements and
+// is no error.
 func TestEdgeWork_ReadsStatementsAndLogComponents(t *testing.T) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "shingoedge.db")
 	tsv := "SELECT orders\t12\nUPDATE bins\t3\n"
-	if err := os.WriteFile(filepath.Join(dir, "edge-statements.tsv"), []byte(tsv), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(dir, "edge-statements.tsv"), []byte(tsv), 0o644), "")
 	log := []byte(
 		"edge-1  | 2026-10-10T20:28:00.353622785Z 2026-10-10T20:28:00.353Z [plc] counter delta: rp=6\n" +
 			"edge-1  | 2026-10-10T20:28:00.401531279Z 2026-10-10T20:28:00.401Z [production_ticks] sent n=5\n" +
 			"2026-10-10T20:28:01.000Z [plc] counter delta: rp=7\n" +
 			"edge-1  | a line with no component\n")
 	w, err := readEdgeWork(db, log)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !w.stmtsRead || w.stmtTotal != 15 || w.stmts["SELECT orders"] != 12 {
 		t.Errorf("statements: read=%v total=%d by key=%v, want read, 15, SELECT orders 12", w.stmtsRead, w.stmtTotal, w.stmts)
 	}
@@ -60,14 +60,10 @@ const taggedTSV = "tag\tverb\ttable\tstatements\tpath\n" +
 func writeEdgeFixture(t *testing.T, tsv string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "edge")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.MkdirAll(dir, 0o755), "")
 	dbPath := filepath.Join(dir, "shingoedge.db")
 	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer db.Close()
 	for _, s := range []string{
 		`CREATE TABLE process_nodes (id INTEGER PRIMARY KEY, core_node_name TEXT)`,
@@ -81,18 +77,14 @@ func writeEdgeFixture(t *testing.T, tsv string) string {
 			t.Fatalf("%s: %v", s, err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "edge-statements.tsv"), []byte(tsv), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(dir, "edge-statements.tsv"), []byte(tsv), 0o644), "")
 	return dbPath
 }
 
 func edgeWorkOutput(t *testing.T, dbPath string, completed reading) string {
 	t.Helper()
 	e, err := readEdge(edgeSource{label: "edge", dbPath: dbPath})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var b bytes.Buffer
 	printEdgeWork(&b, []*edgeReading{e}, completed)
 	return b.String()
@@ -110,9 +102,10 @@ func wantLines(t *testing.T, out string, want ...string) {
 	}
 }
 
-// [S.6] reads the Pi's work per PLC tick and as the run's total, with per
-// completed order as a third column; the top statements by table each with its
-// tag mix and its most frequent code path; and the split by caller tag.
+// TestEdgeWork_PerTickTotalTopTen: [S.6] reads the Edge's work per PLC tick and
+// as the run's total, with per completed order as a third column; the top
+// statements by table each with its tag mix and its most frequent code path;
+// and the split by caller tag.
 func TestEdgeWork_PerTickTotalTopTen(t *testing.T) {
 	out := edgeWorkOutput(t, writeEdgeFixture(t, taggedTSV), reading{n: 10})
 	wantLines(t, out,
@@ -133,9 +126,9 @@ func TestEdgeWork_PerTickTotalTopTen(t *testing.T) {
 	}
 }
 
-// A run dir from before the tagged counter: the old "VERB table<TAB>count"
-// file still reads, per tick and total, with a note that it has no tags or
-// code paths and that its names are the first table in the text.
+// TestEdgeWork_OldFormatDegradesWithANote: the old two-column "VERB
+// table<TAB>count" file still reads, per tick and total, with a note that it
+// has no tags or code paths and that its names are the first table in the text.
 func TestEdgeWork_OldFormatDegradesWithANote(t *testing.T) {
 	out := edgeWorkOutput(t, writeEdgeFixture(t, "SELECT payload_catalog\t120\nSELECT orders\t80\n"), reading{n: 10})
 	wantLines(t, out,
@@ -145,8 +138,8 @@ func TestEdgeWork_OldFormatDegradesWithANote(t *testing.T) {
 	)
 }
 
-// No completed orders read still prints per tick and the total; the per-order
-// column reads n/a.
+// TestEdgeWork_NoCompletedOrdersStillPerTick: with no completed orders read it
+// still prints per tick and the total; the per-order column reads n/a.
 func TestEdgeWork_NoCompletedOrdersStillPerTick(t *testing.T) {
 	out := edgeWorkOutput(t, writeEdgeFixture(t, taggedTSV), reading{failed: true})
 	wantLines(t, out,

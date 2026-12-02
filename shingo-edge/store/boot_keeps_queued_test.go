@@ -7,19 +7,15 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestBoot_AQueuedOrderStaysQueuedWithItsReason — red at the base, green since
-// the Pi-diet phase deleted the boot fixup.
+// TestBoot_AQueuedOrderStaysQueuedWithItsReason pins that a restart leaves a
+// queued order queued, its queue reason beside it. The first open creates the
+// schema; the order is written between the two opens, as a running Edge would
+// have left it.
 //
-// The migration chain runs on every Edge start, and its data fixups included
-// `UPDATE orders SET status='pending' WHERE status='queued'`, unguarded. So an
-// Edge restarted while one of its orders was waiting at Core under a cause
-// showed that order as `pending` until Core's next update happened to arrive:
-// the word that says "Core has it and is waiting on something" replaced by the
-// one that says "not yet acknowledged", and the reason beside it read against
-// the wrong status. Flat bug, SYNTH §0 (the boot-fixup row).
-//
-// The first open is the one that creates the schema; the order is written
-// between the two opens, as a running Edge would have left it.
+// Scar: the retired chain ran `UPDATE orders SET status='pending' WHERE
+// status='queued'` at every start, unguarded, so an Edge restarted while Core
+// held one of its orders under a cause showed it pending until Core's next
+// update, its reason read against the wrong status.
 func TestBoot_AQueuedOrderStaysQueuedWithItsReason(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "boot.db")

@@ -74,24 +74,18 @@ delegateActions(document.body, {
 }, { events: ['click'] });
 
 // ── Refresh on Core's containment changes ────────────────────────────────
-//
-// The page renders the Edge's held copy of Core's containment feed. The Edge
-// sends the SSE `containment` event when that copy changes — Core pushes it on
-// every known containment write, and the heartbeat heals a missed push — and
-// the page reloads on it. No poll: an unchanged copy sends nothing.
-//
-// A reload must never reach up and kill a verification the inspector is
-// mid-way through, so while a dialog is open the reload is HELD, and applied
-// when the dialog closes without acting (a confirmed verb reloads the page
-// itself on success, and applies the held reload on failure).
-//
-// The page carries no inputs, so a reload is lossless — which is why the
-// reload-based approach beats a client-side re-render here: one rendering
-// path (the server template), zero drift between it and the page.
+// The page renders the Edge's held copy of Core's containment feed and reloads
+// on the SSE `containment` event the Edge sends when that copy changes (Core
+// pushes every containment write; the heartbeat heals a missed push). No poll.
+// A reload is held while a dialog is open, so it cannot kill a verification
+// mid-way, and applied when the dialog closes without acting (a confirmed verb
+// reloads on success and applies the held reload on failure). The page has no
+// inputs, so a reload loses nothing and the server template is the one render.
+// PIN: TestJSUnits/containment.feedspin.test.js
 var _reloadHeld = false;
 
 // dialogOpen asks the layer (shared/layer.js), which holds every confirm
-// and modal open on the page: the confirm is no longer a .confirm-overlay.
+// and modal open on the page.
 function dialogOpen() {
     return layerDepth() > 0;
 }

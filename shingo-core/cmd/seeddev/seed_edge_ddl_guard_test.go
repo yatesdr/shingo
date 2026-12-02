@@ -9,47 +9,39 @@ import (
 	"testing"
 )
 
-// ---------------------------------------------------------------------------
-// The hand-copied edge DDL must not fall behind the real schema.
-//
-// edgeDDL exists so this test can validate the seeder's raw INSERT column names
-// without importing the edge module. It is a COPY, and it was a copy of the
-// subset the seeder happened to write — so the "no such column" tripwire only
-// guarded columns already being written. A column the seeder does not write yet
-// was absent from both, and the day somebody adds it to the seeder the test
-// fails for a reason that looks like a typo rather than like drift.
-//
-// So the copy is held to the whole table. The authoritative shape is the
-// committed schema snapshot, read as a FILE — cross-module import is what
-// edgeDDL exists to avoid, and reading a checked-in artefact is not one.
-// ---------------------------------------------------------------------------
+// The hand-copied Edge DDL must not fall behind the real schema. edgeDDL lets
+// the seeder's raw INSERT column names be checked without importing the edge
+// module, and a copy of only the columns the seeder writes would let a column
+// it starts writing fail as if it were a typo. So the copy is held to the whole
+// table, against the Edge's committed baseline read as a file (reading a
+// checked-in artefact is not the cross-module import edgeDDL avoids).
 
-// edgeSchemaSnapshot is the committed dump of a fresh edge database, relative to
-// this package.
-const edgeSchemaSnapshot = "../../../shingo-edge/store/schema/schema.snapshot.sql"
+// edgeBaseline is the Edge's committed baseline, the schema a new edge
+// database is born on, relative to this package.
+const edgeBaseline = "../../../shingo-edge/store/schema/baseline.sql"
 
 // guardedTables are the tables edgeDDL must mirror COMPLETELY. Others are
 // present only to satisfy foreign keys and may stay minimal.
 //
-// style_node_claims is here because it is the table the seeder's coverage gap
-// was found in and the one that grows every round.
+// style_node_claims is here because the seeder's coverage gap was found in it
+// and it grows most often.
 var guardedTables = []string{"style_node_claims", "process_routing_nodes", "process_payloads"}
 
-func TestEdgeDDLMatchesTheSchemaSnapshot(t *testing.T) {
+func TestEdgeDDLMatchesTheEdgeBaseline(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile(filepath.Clean(edgeSchemaSnapshot))
+	raw, err := os.ReadFile(filepath.Clean(edgeBaseline))
 	if err != nil {
-		t.Fatalf("read %s: %v\n(the snapshot is committed; regenerate with `make schema-snapshot` in shingo-edge)",
-			edgeSchemaSnapshot, err)
+		t.Fatalf("read %s: %v\n(the baseline is committed; regenerate with `make schema-baseline` in shingo-edge)",
+			edgeBaseline, err)
 	}
-	snapshot := string(raw)
+	baseline := string(raw)
 
 	for _, table := range guardedTables {
-		want, ok := tableColumns(snapshot, table)
+		want, ok := tableColumns(baseline, table)
 		if !ok {
-			t.Errorf("no CREATE TABLE %s in %s — the snapshot or the table name has moved",
-				table, edgeSchemaSnapshot)
+			t.Errorf("no CREATE TABLE %s in %s — the baseline or the table name has moved",
+				table, edgeBaseline)
 			continue
 		}
 		got, ok := tableColumns(edgeDDL, table)
@@ -74,7 +66,7 @@ func TestEdgeDDLMatchesTheSchemaSnapshot(t *testing.T) {
 				"A column it does not declare is one the tripwire cannot guard, so the coverage "+
 				"is exactly as wide as this copy — not as wide as the schema. Copy the "+
 				"declarations across from %s.",
-				table, len(missing), strings.Join(missing, "\n  "), edgeSchemaSnapshot)
+				table, len(missing), strings.Join(missing, "\n  "), edgeBaseline)
 		}
 	}
 }

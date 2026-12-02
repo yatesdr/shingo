@@ -8,23 +8,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// order_tell.go — the station's tell, queued by the write it reports.
-//
-// ONE TELL, AT THE WRITE. Every write Core tells an order's station about — a
-// status, a robot that changed, a wait that changed while the order waits —
-// queues one order.update on that write's own transaction, built from the row
-// the write's statement read back (orders.Told) and carrying the version the
-// same statement bumped. The outbox row commits if and only if the write does:
-// a write with no tell, or a tell for a write that never landed (a refused
-// transition, a lost compare-and-swap), cannot happen. Before this, each call
-// site told the station beside the write, after its commit, and five writers
-// told nobody (a release, a coordinated dispatch, a reshuffle start, a
-// force-recover, the bypass fails), so the station showed `staged` while the
-// robot drove.
-//
+// order_tell.go queues the station's tell with the write it reports. Every
+// write Core tells an order's station about (a status, a changed robot, a
+// changed wait while the order waits) queues one order.update on that write's
+// own transaction, built from the row the statement read back (orders.Told)
+// with the version it bumped, so the outbox row commits iff the write does.
 // The dedicated messages (order.staged, order.delivered, order.error,
-// order.cancelled, order.skipped, the waybill and the ack) are unchanged: they
-// carry the facts a status does not. This tell is the status.
+// order.cancelled, order.skipped, the waybill, the ack) carry the facts a
+// status does not; this tell is the status.
 
 // stationTells is where a tell is queued: the dispatch topic and this Core's
 // station, the envelope's sender.
@@ -47,10 +38,9 @@ func (db *DB) SetStationTells(topic, coreStation string) {
 //
 // Nothing is queued for an order no station holds: one with no requester (no
 // station and no Core actor) or no edge uuid, or one its station has no row
-// for (station_unaware). A Core actor's order is told at the actor's name, as
-// it was when the actor sat in the station column: a row nobody reads. The queue
-// fields ride only while the order waits, exactly as before: an empty one on
-// the wire reads as absent, and the station keeps a reason only while waiting.
+// for (station_unaware). A Core actor's order is told at the actor's name, a
+// row nobody reads. The queue fields ride only while the order waits: an empty
+// one on the wire reads as absent.
 func (db *DB) queueTellTx(tx *sql.Tx, told orders.Told, tmpl protocol.OrderUpdate, detail string) error {
 	t := db.tells.Load()
 	if t == nil || t.topic == "" || told.EdgeUUID == "" || told.Requester() == "" || told.StationUnaware {

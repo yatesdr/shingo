@@ -74,39 +74,17 @@ func setupTwoLanesOneShuffle(t *testing.T, db *store.DB) (grp *nodes.Node, laneA
 	return grp, laneA, laneB, slotsA, slotsB, shufs[0], bp
 }
 
-// TestFindShuffleSlots_TwoDigsMustNotShareASlot pins the bug the houseserver sim
-// exposed on 2026-07-13 (D83a).
+// TestFindShuffleSlots_TwoDigsMustNotShareASlot: shuffle slots are a
+// group-scoped resource while the lane lock is keyed on the lane being dug, so
+// digs in different lanes both proceed. A dig leg is dispatched with no
+// destination and picks one at release, so both digs are driven to their
+// release on a pool of one: exactly one leg is inbound to the slot and the
+// other waits holding its blocker (the plan-time count asks the group as it
+// stands, so both digs may start).
 //
-// Shuffle slots are a GROUP-scoped shared resource, but the lane lock is keyed on
-// the lane being dug -- so two digs in DIFFERENT lanes take different locks and
-// both proceed. findShuffleSlots used to ask only "is this node empty RIGHT NOW",
-// which is true of a slot that another dig already has a blocker in flight to. So
-// both digs picked the same slot, the second blocker landed on the first, and
-// EvictStaleGhostBinsTx threw the first bin to _TRANSIT. On the sim, lane 1 and lane
-// 2 each unburied into SMN_008 + SMN_009 three seconds apart: two bins orphaned,
-// and lane 1's restore compound left with nothing to restock.
-//
-// The dig legs carry delivery_node, so CheckDropoffCapacity -- the gate every
-// other dropoff in the system passes -- already counted them. findShuffleSlots
-// just never asked.
-//
-// ── RE-POINTED TO THE MOMENT THE CHOICE IS NOW MADE ───────────────────────
-//
-// Under the outbound dwell a dig leg is dispatched with NO destination and picks
-// one at release, so the collision this test is about cannot happen at plan time
-// any more — there is nothing to collide. The defect is unchanged and so is the
-// mechanism that prevents it (findShuffleSlots + CheckDropoffCapacity); only the
-// moment moved. So the fixture drives both digs to their release and asserts the
-// same invariant there: exactly one leg inbound to the one slot, and the other
-// WAITS holding its blocker rather than landing on top.
-//
-// ONE BEHAVIOUR GENUINELY CHANGED, and it is recorded rather than absorbed. Dig B
-// now PLANS where it used to be refused: the plan-time count check asks whether
-// the group has room right now, and dig A's plan no longer books anything, so on
-// a pool of one both digs start. The wait moves from a `pending` row to a robot
-// holding a bin — the residual SHAPE §7.8 names and accepts, bounded by the same
-// congestion that would have blocked the leg anyway. What must NOT change is that
-// two blockers never share a slot, which is what this now pins.
+// Scar: on the houseserver sim two digs chose the same slot three seconds
+// apart; the second blocker landed on the first, EvictStaleGhostBinsTx threw
+// the first to _TRANSIT, and two bins were orphaned.
 func TestFindShuffleSlots_TwoDigsMustNotShareASlot(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -144,16 +122,14 @@ func TestFindShuffleSlots_TwoDigsMustNotShareASlot(t *testing.T) {
 			releasedA.DeliveryNode, shuf.Name)
 	}
 
-	// Dig 2 (lane B) plans while dig A's blocker is in flight to SHUF-1. Its leg
-	// must NOT take that slot. Nothing physically occupies SHUF-1 yet -- that is
-	// exactly the trap.
+	// Dig 2 (lane B) plans while dig A's blocker is in flight to SHUF-1; its
+	// leg does not take that slot, though nothing physically occupies it yet.
 	orderB := &orders.Order{EdgeUUID: "dig-b", StationUID: "line-1", OrderType: OrderTypeRetrieve, Status: StatusPending, Quantity: 1, PayloadCode: bp.Code, DeliveryNode: lineNode(t, db, "1SHUF-LINE-B").Name}
 	testutil.MustNoErr(t, db.CreateOrder(orderB), "create order B")
 	_, peB := d.planner.planBuriedReshuffle(orderB, &BuriedError{Bin: targetB, Slot: slotsB[1], LaneID: laneB.ID})
 	if peB != nil {
-		// The count check is asked against the group as it stands, and A's leg has
-		// booked the only slot by now, so this arm is the pre-dwell disposition
-		// still holding — a refusal here must still be the transient one.
+		// The count check asks the group as it stands, and A's leg has booked the
+		// only slot, so a refusal here is the transient one.
 		if peB.Code != codeNoShuffleSlot {
 			t.Fatalf("dig B refused with code %q (%s), want %q — a crowded group is not a broken lane; "+
 				"it must WAIT for a slot (D18-Q4 wait-not-fail)", peB.Code, peB.Detail, codeNoShuffleSlot)
@@ -162,7 +138,7 @@ func TestFindShuffleSlots_TwoDigsMustNotShareASlot(t *testing.T) {
 			t.Errorf("dig B's refusal is not Transient() — it will terminally fail the order instead of retrying")
 		}
 	} else {
-		// It planned. Then its leg must DWELL rather than take the booked slot.
+		// It planned, so its leg dwells rather than take the booked slot.
 		legsB := legsOf(t, db, orderB.ID)
 		if len(legsB) == 0 {
 			t.Fatal("dig B planned but wrote no legs")
@@ -186,7 +162,7 @@ func TestFindShuffleSlots_TwoDigsMustNotShareASlot(t *testing.T) {
 		}
 	}
 
-	// THE INVARIANT, WHICHEVER WAY DIG B WENT: exactly one leg is inbound to SHUF-1.
+	// The invariant, whichever way dig B went: exactly one leg is inbound to SHUF-1.
 	var inbound int
 	testutil.MustNoErr(t, db.DB.QueryRow(
 		`SELECT count(*) FROM orders WHERE delivery_node = $1 AND parent_order_id IS NOT NULL`, shuf.Name,
@@ -200,28 +176,14 @@ func TestFindShuffleSlots_TwoDigsMustNotShareASlot(t *testing.T) {
 	_ = grp
 }
 
-// TestFindShuffleSlots_TwoDigsDivertOntoDifferentSlots is the gate's OTHER arm,
-// and the one the D83a fix was actually for.
+// TestFindShuffleSlots_TwoDigsDivertOntoDifferentSlots is the other arm: on a
+// group with room, the second dig sees the first's slot as spoken for and takes
+// another, rather than waiting or landing on top, and both digs then run to
+// the end, where a leaked slot or lock would show.
 //
-// The test above proves the gate REFUSES when the pool is one deep. That is the
-// starvation shape, and on its own it is compatible with a gate that has simply
-// become too strict — a walk that offers nothing passes it. What the fix
-// is supposed to buy is the opposite behaviour on a group with room: the second
-// dig sees the first one's slot as spoken for and TAKES THE OTHER ONE, rather than
-// waiting for it or landing on top of it. Neither of those two facts implies the
-// other, and only one of them was pinned.
-//
-// So this asserts the diversion and then follows both digs to the end. "Both
-// complete" is the half a refusal test can never reach, and it is where a gate
-// that diverts correctly and then leaks — a slot never released, a lock held past
-// the compound — would show up.
-//
-// MUTATION (verified against the pre-D83a body): make the shuffle walk's
-// availability test count bins only — reduce nodes.SlotTakeableSQL, as
-// TakeableSlotsInGroup asks it, to its bin clause. Both digs then pick the
-// same empty slot and the "different drop-offs" assertion fires — the second
-// blocker lands on the first, which is the SMN_008/SMN_009 orphaning the sibling
-// test above describes.
+// MUTATION: reduce nodes.SlotTakeableSQL, as TakeableSlotsInGroup asks it, to
+// its bin clause; both digs pick the same empty slot and the "different
+// drop-offs" assertion fires.
 func TestFindShuffleSlots_TwoDigsDivertOntoDifferentSlots(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -250,9 +212,8 @@ func TestFindShuffleSlots_TwoDigsDivertOntoDifferentSlots(t *testing.T) {
 	if _, pe := d.planner.planBuriedReshuffle(demandA, &BuriedError{Bin: targetA, Slot: slotsA[1], LaneID: laneA.ID}); pe != nil {
 		t.Fatalf("dig A must plan against an empty pool of two, got %s: %s", pe.Code, pe.Detail)
 	}
-	// Dig B plans while dig A's blocker is IN FLIGHT — nothing physically occupies
-	// A's slot yet, which is the trap the gate exists for. With room in the group
-	// the answer is not "wait", it is "take the other one".
+	// Dig B plans while dig A's blocker is in flight: nothing physically occupies
+	// A's slot yet, and with room in the group the answer is the other slot.
 	if _, pe := d.planner.planBuriedReshuffle(demandB, &BuriedError{Bin: targetB, Slot: slotsB[1], LaneID: laneB.ID}); pe != nil {
 		t.Fatalf("dig B was refused (%s: %s) with a free slot standing in the group. A gate that cannot "+
 			"tell 'spoken for' from 'no room' turns every second dig into a wait", pe.Code, pe.Detail)
@@ -263,18 +224,9 @@ func TestFindShuffleSlots_TwoDigsDivertOntoDifferentSlots(t *testing.T) {
 		t.Fatalf("legs = %d / %d, want an unbury and a retrieve each", len(legsA), len(legsB))
 	}
 
-	// ── TWO DWELLERS RELEASED IN THE SAME BREATH ──────────────────────────────
-	//
-	// This is the diversion, moved to the moment it now happens. Both legs are
-	// standing in their own lanes holding blockers with no destination; releasing
-	// them back to back is the concurrency this test always described (dig B
-	// choosing while dig A's blocker is in flight and nothing physically occupies
-	// A's slot) and it is now literal rather than simulated by planning order.
-	//
-	// They must come out on DIFFERENT slots. What makes that true is that the
-	// resolver claims the slot at the moment it selects, so the second chooser
-	// cannot see the first's as free — the two are not serialized by anything
-	// else, being in different lanes and therefore under different mutexes.
+	// Two dwellers released back to back, each holding its blocker with no
+	// destination: they come out on different slots because the resolver claims
+	// the slot as it selects; nothing else serializes them (different lanes).
 	releasedA := releaseDwell(t, d, db, legsA[0])
 	releasedB := releaseDwell(t, d, db, legsB[0])
 	if releasedA.DeliveryNode == releasedB.DeliveryNode {
@@ -298,7 +250,7 @@ func TestFindShuffleSlots_TwoDigsDivertOntoDifferentSlots(t *testing.T) {
 		}
 	}
 
-	// ── AND BOTH RUN OUT ──────────────────────────────────────────────────────
+	// ── and both run out ──────────────────────────────────────────────────────
 	for _, demand := range []*orders.Order{demandA, demandB} {
 		legs := legsOf(t, db, demand.ID)
 		landLeg(t, d, db, legs[0])
@@ -321,8 +273,8 @@ func TestFindShuffleSlots_TwoDigsDivertOntoDifferentSlots(t *testing.T) {
 		}
 	}
 
-	// The blockers really are in two different places, physically. The order rows
-	// agreeing is the plan; the bins agreeing is the outcome.
+	// The blockers are in two different places: the order rows are the plan,
+	// the bins the outcome.
 	landedA, err := db.GetBin(blockerA.ID)
 	testutil.MustNoErr(t, err, "reload blocker A")
 	landedB, err := db.GetBin(blockerB.ID)
@@ -343,7 +295,7 @@ func TestFindShuffleSlots_TwoDigsDivertOntoDifferentSlots(t *testing.T) {
 		}
 	}
 
-	// THE LEDGER IS CLEAN — both locks lifted, no occupancy left behind.
+	// The ledger is clean: both locks lifted, no occupancy left behind.
 	for _, lane := range []*nodes.Node{laneA, laneB} {
 		if d.laneLock.IsLocked(lane.ID) {
 			t.Errorf("lane %s is still locked after its dig completed", lane.Name)

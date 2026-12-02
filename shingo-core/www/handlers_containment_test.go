@@ -35,8 +35,8 @@ func holdOf(t *testing.T, f *doorFix, label string) (bool, string, bool) {
 // that did nothing; it names no node, so the refusal carries no rows. A write
 // the database refuses is a fault, 500, not a bad request.
 //
-// CHANGED (RULINGS D2): an unknown id was answered ok and wrote nothing, no
-// bin_id likewise, and a database fault was 400.
+// Scar: an unknown id was answered ok and wrote nothing, no bin_id likewise,
+// and a database fault was a 400.
 func TestBinQualityHoldDoor_Arms(t *testing.T) {
 	t.Parallel()
 	onStorage := func(t *testing.T, f *doorFix, label string) *bins.Bin {

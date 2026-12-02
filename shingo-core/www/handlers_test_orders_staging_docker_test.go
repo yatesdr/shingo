@@ -7,24 +7,19 @@ import (
 	"net/http"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 )
 
-// handlers_test_orders_staging_docker_test.go — the behaviour half of unit 2d,
-// pinning what the fence (handlers_test_orders_staging_test.go) checks at the
-// source level, on the PERSISTED steps of a real submission.
-//
-// The fence walks the builders; this drives the handler. Both matter for the
-// reason the operator-door test's own doc records: the fix's first pass was
-// written against one author (the Edge builders) while a second author (the
-// operator door) kept the whole bug. A fence that walks builders and a test
-// that drives the door together say the plan that reached the DATABASE is the
-// plan the fence approved.
-//
-// steps_json is the view that counts: slotNeeds reads the persisted steps on
-// every scanner replay, not the struct the handler built.
+// handlers_test_orders_staging_docker_test.go pins what the fence
+// (handlers_test_orders_staging_test.go) checks at the source level, on the
+// PERSISTED steps of a real submission: the fence walks the builders, this
+// drives the handler, and together they say the plan that reached the database
+// is the plan the fence approved. steps_json is the view that counts: slotNeeds
+// reads the persisted steps on every scanner replay, not the struct the
+// handler built.
 
 // submitDirectTwoRobotSwap drives apiDirectComplexOrderSubmit in two_robot
 // mode and returns the two created orders.
@@ -65,18 +60,14 @@ func TestDirectSwap_ResupplyLegDeclaresItsStagingDropoff(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 
 	staging := &nodes.Node{Name: "STAGE-DIRECT-SWAP", Enabled: true}
-	if err := db.CreateNode(staging); err != nil {
-		t.Fatalf("create staging node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(staging), "create staging node")
 
 	if n := submitDirectTwoRobotSwap(t, h, sd.LineNode.Name, staging.Name, sd.StorageNode.Name, sd.StorageNode.Name); n != 2 {
 		t.Fatalf("two_robot produced %d orders, want 2 (supply + removal)", n)
 	}
 
 	rows, err := db.ListOrdersByStation("core-direct", 10)
-	if err != nil {
-		t.Fatalf("list direct orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list direct orders")
 	if len(rows) != 2 {
 		t.Fatalf("got %d orders, want 2", len(rows))
 	}
@@ -107,9 +98,9 @@ func TestDirectSwap_ResupplyLegDeclaresItsStagingDropoff(t *testing.T) {
 					"robot arrives to a full node holding a bin", o.ID, i, staging.Name)
 			}
 		}
-		// AND THE CELL DROPOFF ON THE SAME LEG MUST NOT BE DECLARED — the
-		// location field is the cell the swap happens at; gating it re-creates
-		// the 2b05dce deadlock.
+		// AND THE CELL DROPOFF ON THE SAME LEG MUST NOT BE DECLARED: the
+		// location field is the cell the swap happens at, and gating a
+		// line/cell dropoff deadlocks the swap.
 		for i, s := range steps {
 			if s.Action == "dropoff" && s.Node == sd.LineNode.Name && s.ExclusiveSlot {
 				t.Errorf("order %d step %d: the CELL dropoff at %s is declared exclusive — gating a "+

@@ -8,29 +8,15 @@ import (
 	"shingocore/store"
 )
 
-// lane_gate_census.go — the one line per group that says whether the gate is
-// configured, and whether it is configured WRONG.
+// lane_gate_census.go logs one line per group saying whether the gate is
+// configured, and whether it is configured wrong. The write doors (the seeder,
+// the UI save) refuse a duplicate point where a person types it, and the read
+// path refuses nothing (a refusal there strands robots), so the census is where
+// bad config shows:
 //
-// ── WHY A CENSUS RATHER THAN A REFUSAL ────────────────────────────────────
-//
-// The two write doors (the seeder and the UI save) refuse a duplicate point,
-// because that is where a person is typing one and can be told. The READ path
-// deliberately refuses nothing: a config check on the dispatch hot path strands
-// every robot already standing at that point, which punishes the floor for a
-// mistake made in an office.
-//
-// So the bad config has to be VISIBLE somewhere that is neither. This is that
-// place, and it does three jobs in one line each so that none of them can be the
-// one nobody built:
-//
-//	the enablement checklist   — which groups are gated at all, and with how many
-//	                             spots. "No plant sets a mark" was true for a year
-//	                             and was discovered by reading code.
-//	the duplicate report       — a point shared between two groups, named on both.
-//	the config smell           — lanes still carrying their own legacy override,
-//	                             counted. A part-migrated group is the worst
-//	                             regression fixture there is, because its numbers
-//	                             are an average of two behaviours.
+//	the enablement checklist   which groups are gated, with how many spots
+//	the duplicate report       a point shared between two groups, named on both
+//	the config smell           lanes still carrying their own legacy override
 
 // GateCensusLine is one group's gate configuration as the census sees it.
 type GateCensusLine struct {

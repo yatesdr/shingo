@@ -1,27 +1,30 @@
 package engine
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingoedge/release"
 	"shingoedge/store/orders"
+	"shingoedge/store/processes"
 )
 
 // orderPlacesBinAtAny reports whether a live order will place a bin at any of
-// the given nodes. It is the destination question both changeover gates ask,
-// answered by protocol.OrderPlacesBinAt, the one rule both modules read: a
-// complex order by its steps, any other order by its delivery node (the
-// delivery_node comment on the orders table, store/schema/baseline.sql, says
-// which column is authoritative for which shape). A plain order is never asked
-// for its steps, so it costs no read here.
-//
-// FAILS CLOSED where a complex order's shape cannot be established: an
-// unreadable row, steps never stored, and undecodable steps are "we cannot
-// prove this leg is irrelevant", which is different from "this order has no
-// steps because plain orders never write any".
+// the given nodes: the destination question the changeover start gates and a
+// landing's stranger test (strangerBy) ask, answered by
+// protocol.OrderPlacesBinAt, the one rule both modules read (a complex order by
+// its steps, any other by its delivery node; the orders table's delivery_node
+// comment in shingo-edge/store/schema/baseline.sql says which column answers
+// which shape). A plain order's steps are not read. It fails closed where a
+// complex order's shape cannot be established (an unreadable row, steps never
+// stored, undecodable steps): that cannot prove the leg irrelevant, unlike a
+// plain order, which stores no steps.
 func (e *Engine) orderPlacesBinAtAny(o *orders.Order, nodes []string) bool {
 	var steps []protocol.ComplexOrderStep
 	if o.OrderType == protocol.OrderTypeComplex {
@@ -38,12 +41,11 @@ func (e *Engine) orderPlacesBinAtAny(o *orders.Order, nodes []string) bool {
 	return false
 }
 
-// orderRefillsNodeItself reports whether this order's OWN plan already brings
-// coreNode its replacement carrier — the question ensureSequentialBackfill has
-// to ask before minting a second one.
-//
-// It is a property of the order, not of the order's origin. The two sequential
-// Order A shapes come out of two builders and differ in exactly this:
+// orderRefillsNodeItself reports whether this order's own plan already brings
+// coreNode its replacement carrier, which ensureSequentialBackfill asks before
+// minting a second one. It is a property of the order's steps, not its origin
+// (a sequential Order A is complex, so its steps answer); the two Order A
+// shapes come from two builders and differ in exactly this:
 //
 //	BuildSequentialRemovalSteps        wait(N) pickup(N) dropoff(OUT)
 //	  removes only — the position gets nothing back, so a backfill is the
@@ -55,15 +57,10 @@ func (e *Engine) orderPlacesBinAtAny(o *orders.Order, nodes []string) bool {
 //	  one slot. (A tool change's leg, toolingPositionAction, has the same
 //	  tail and is covered by the same read.)
 //
-// Asking the shape rather than "is a changeover running" is what keeps the two
-// answers from drifting: a builder that starts or stops refilling its own node
-// changes this predicate's answer on the same commit that changes the plan.
-//
-// Pinned by TestSequentialChangeover_OnePositionGetsOneCarrier and its mirror
-// TestSequentialSteadyState_RemovalStillMintsTheBackfill.
-//
-// A sequential Order A is always complex, so its steps answer;
-// protocol.OrderPlacesBinAt reads the delivery node only for a plain order.
+// Asking the shape rather than "is a changeover running" keeps the two answers
+// from drifting: a builder that starts or stops refilling its own node changes
+// this predicate's answer in the same change as the plan.
+// PIN: TestSequentialChangeover_OnePositionGetsOneCarrier, TestSequentialSteadyState_RemovalStillMintsTheBackfill
 func (e *Engine) orderRefillsNodeItself(order *orders.Order, coreNode string) bool {
 	if order == nil || coreNode == "" {
 		return false
@@ -92,8 +89,8 @@ const (
 	// liftHeld: a lift is ahead and the order is not yet released towards it;
 	// the bin is still on the node and no robot is going for it.
 	liftHeld
-	// liftLeaving: the order is released towards the lift and the node's seat
-	// still holds a bin; the bin is leaving.
+	// liftLeaving: the order is released towards the lift and the node still
+	// holds a bin (binAt); the bin is leaving.
 	liftLeaving
 )
 
@@ -107,14 +104,16 @@ const (
 //     order has been released past the k-th. A lift with no station wait before
 //     it has nothing to hold it once the order is with the fleet, and an order
 //     not yet with the fleet has no robot going for anything;
-//   - once released, the node's seat (seatAt): the planner's own question, is
-//     a bin on the node. A seat that still holds one, or cannot say, is a lift
-//     still ahead; a seat whose carrier has left is a lift behind the order.
+//   - once released, whether a bin is on the node (binAt): the one answer
+//     (binOnNode), the planner's and REQUEST's, never the seat, which says
+//     empty from the operator's produce RELEASE, before the robot lifts. A
+//     node that still holds a bin, or that the answer is unsure of, is a lift
+//     still ahead; one it reads empty is a lift behind the order.
 //
-// Before the release no lift can have happened, so the seat is not asked. An
+// Before the release no lift can have happened, so the node is not asked. An
 // unreadable row answers liftNone. The placing question (orderPlacesBinAtAny)
 // fails closed on the same row, so the start gate still sees it.
-func (e *Engine) orderLiftAheadAt(o *orders.Order, nodes []string, seat func(coreNode string) Seat) (liftAhead, string) {
+func (e *Engine) orderLiftAheadAt(o *orders.Order, nodes []string, bin func(coreNode string) bool) (liftAhead, string) {
 	steps, ok := e.orderSteps(o)
 	if !ok {
 		return liftNone, ""
@@ -133,7 +132,7 @@ func (e *Engine) orderLiftAheadAt(o *orders.Order, nodes []string, seat func(cor
 			return liftHeld, s.Node
 		case waits > 0 && releasedWaits(o) < waits:
 			return liftHeld, s.Node
-		case seat(s.Node) != SeatEmpty:
+		case bin(s.Node):
 			return liftLeaving, s.Node
 		}
 	}
@@ -191,7 +190,7 @@ const (
 // name: the seat, the carrier's part and the counter's drain answer, all from
 // the node's one runtime row. It is the one reader behind the changeover
 // planner's passes (the reuse shortcut's drain, ApplyNodeState, the old
-// carrier's aim) and the start gate's seat read (seatAt): the process and its
+// carrier's aim) and the start gate's read (binAt): the process and its
 // nodes are read once, and each node's row at most once, however many passes
 // ask. A node the process does not own answers the zero NodeState: seat
 // unknown, part unknown, drain unknown.
@@ -203,21 +202,21 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 		return func(string) NodeState { return NodeState{} }
 	}
 	read := map[string]NodeState{}
+	var record map[string]binAnswer // Core's bins record of the process's nodes, read once on first ask
 	return func(coreNode string) NodeState {
 		if st, ok := read[coreNode]; ok {
 			return st
 		}
+		if record == nil {
+			record = e.processRecord(nodes)
+		}
 		var st NodeState
 		if node := findNodeByCoreName(nodes, coreNode); node != nil {
-			if rt, err := e.db.GetProcessNodeRuntime(node.ID); err == nil && rt != nil {
-				st = NodeState{Part: string(rt.LinesidePayloadCode), PartKnown: rt.LinesidePayloadKnown,
-					Drain: drainOf(rt, wired)}
-				switch {
-				case rt.ActiveBinID != nil:
-					st.Seat = SeatBin
-				case carrierGone(rt):
-					st.Seat = SeatEmpty
-				}
+			// A node with no runtime row has recorded no landing: Core's record
+			// answers. A row that cannot be read is unsure: the zero NodeState.
+			rt, err := e.db.GetProcessNodeRuntime(node.ID)
+			if err == nil || errors.Is(err, sql.ErrNoRows) {
+				st = nodeStateOf(rt, wired, record, coreNode, clock.Now())
 			}
 		}
 		read[coreNode] = st
@@ -225,11 +224,55 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 	}
 }
 
-// seatAt is nodeStateAt's seat alone, for the start gate (orderLiftAheadAt),
-// which asks only whether a bin is on a node.
-func (e *Engine) seatAt(processID int64) func(coreNode string) Seat {
+// nodeStateOf is what nodeStateAt reads at one process node: Empty and
+// Answered are the one answer (binOnNode, over Core's record and the node's
+// runtime row), and the seat, the part and the drain are the Edge's own, from
+// the row. rt nil is a node with no runtime row: no landing, no seat, no part,
+// no drain.
+func nodeStateOf(rt *processes.RuntimeState, wired bool, record map[string]binAnswer, coreNode string, now time.Time) NodeState {
+	a := binOnNode(record, coreNode, rt, now)
+	st := NodeState{Empty: a == binNone, Answered: a != binUnanswered}
+	if rt == nil {
+		return st
+	}
+	st.Part, st.PartKnown, st.Drain = string(rt.LinesidePayloadCode), rt.LinesidePayloadKnown, drainOf(rt, wired)
+	switch {
+	case rt.ActiveBinID != nil:
+		st.Seat = SeatBin
+	case carrierGone(rt):
+		st.Seat = SeatEmpty
+	}
+	return st
+}
+
+// processRecord is Core's bins record of a process's nodes as REQUEST reads
+// one cell's (claimOccupancy, recordKnownNodesOnly): one read of the Edge's
+// in-memory copy (binsForDecision), no query and no round trip; a name the
+// copy holds no row for, a copy that may not be decided from, and a name
+// Core's node list does not know each cannot answer (coreRecordAt).
+func (e *Engine) processRecord(nodes []processes.Node) map[string]binAnswer {
+	rec := map[string]binAnswer{}
+	names := make([]string, 0, len(nodes))
+	for i := range nodes {
+		names = append(names, nodes[i].CoreNodeName)
+		rec[nodes[i].CoreNodeName] = binUnanswered
+	}
+	rows, err := e.binsForDecision(names...)
+	if err != nil {
+		return rec
+	}
+	for _, n := range names {
+		rec[n], _ = coreRecordAt(rows, n)
+	}
+	return e.recordKnownNodesOnly(rec, "the changeover's nodes")
+}
+
+// binAt is nodeStateAt's one answer to "is there a bin on this node"
+// (binOnNode; NodeState.Empty is its negation) alone, for the start gate
+// (orderLiftAheadAt), which asks only that.
+func (e *Engine) binAt(processID int64) func(coreNode string) bool {
 	state := e.nodeStateAt(processID)
-	return func(coreNode string) Seat { return state(coreNode).Seat }
+	return func(coreNode string) bool { return state(coreNode).answer().bin() }
 }
 
 // storedStepsOf is a stored order's steps.

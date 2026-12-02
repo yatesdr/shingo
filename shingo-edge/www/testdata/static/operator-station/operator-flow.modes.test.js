@@ -1,15 +1,11 @@
-// operator-flow.modes.test.js — the PER-MODE characterisation of the cell
-// picture, run by operator_flow_modes_test.go, which builds one station view
-// per swap mode through the real BuildView and hands them over as file paths.
-//
-// This is the POST-REWRITE record of the module picture: for each of the four
-// choreographies, which modules the picture builds, which moves its chevrons
-// draw (and in which robot's colour), what each card reads, what the dock
-// notes say, whether a route strip or a staging slot is drawn, and which
-// robots the legend lists. The words here changed from the pre-change record
-// only where the design's owner rulings changed them (see
-// PREDICTED-DIFFS-edge-setup-ux-2026-10-05.md §4); every other diff is a
-// ruling to cite or a bug to name.
+// operator-flow.modes.test.js, run by TestOperatorFlowPerModeCharacterisation:
+// the per-mode characterisation of the cell picture, over one station view per
+// swap mode the Go test builds through the real BuildView and hands over as
+// file paths. For each of the four choreographies: which modules the picture builds,
+// which moves its chevrons draw (and in which robot's colour), what each card
+// reads, what the dock notes say, whether a route strip or a staging slot is
+// drawn, and which robots the legend lists. A diff here is a decision to
+// name or a bug.
 
 'use strict';
 
@@ -49,7 +45,7 @@ function load() {
     const raw = fs.readFileSync(path.join(SRC_DIR, 'operator-flow.js'), 'utf8');
     const src = raw.replace(/^import[^;]+;\s*/mg, '').replace(/^export /mg, '');
     if (src === raw) throw new Error('operator-flow.js no longer starts its imports/exports at line start; update load()');
-    vm.runInContext(src + '\n__out = { renderFlowPicture, sentencesFromView };', ctx);
+    vm.runInContext(src + '\n__out = { renderFlowPicture, sentencesFromView, M: window.ComposerModel };', ctx);
     return ctx.__out;
 }
 
@@ -79,7 +75,6 @@ function characterise(label, file, want) {
     const flat = svg.replace(/<tspan[^>]*>/g, '').replace(/<\/tspan>/g, '');
 
     // ── the moves ───────────────────────────────────────────────────────────
-    //
     // One move is one <g class="mv"> holding TWO chevron paths in the trip's
     // robot colour — a pair reads as "this way" from across a cell. The counts
     // are of paths with the move glyph's own "d": the legend draws chevrons
@@ -221,8 +216,8 @@ characterise('single robot — in and out on one robot', singlePath, {
 
 // ── sequential — the A/B pair ───────────────────────────────────────────────
 // One TWO-CARD module: one press bar over both, one move from A up into B and
-// one out of B. Two orders, one after the other, as the work list names them
-// (round 4): Robot 1, Order A, takes the old bin out, and Robot 2, Order B,
+// one out of B. Two orders, one after the other, as the work list names them:
+// Robot 1, Order A, takes the old bin out, and Robot 2, Order B,
 // brings the new one — the cards, the dock and the legend say both.
 characterise('sequential — the A/B pair', seqPath, {
     moves: 2, r1Chevrons: 2, r2Chevrons: 2,
@@ -320,24 +315,14 @@ characterise('mixed — single_robot beside two_robot', mixedPath, {
 
 // ── every leg is drawn once, and every node a claim names is in its module ──
 //
-// The rule the module picture is built on: a module is one position and
-// everything its claim names, and every leg the model gives is drawn once.
-// Checked over EVERY fixture, against the model's own legs — the ones the
-// picture reads (sentencesFromView) — rather than against a count written
-// down per mode, so a leg a template has no place for cannot hide behind a
-// count that was wrong when it was written.
-//
-// A move says which two boxes it joins (data-from, data-to; 'dock' is the
-// dock band). The pin does not take that on trust: the pair of chevrons has
-// to sit in the gap between those two boxes, inside that module, pointing from
-// the first towards the second, in the leg's robot's colour.
-//
-// The nodes a claim names are the ones its choreography uses: the inbound
-// staging, the outbound staging (except a two-robot swap's, which flowspec
-// forbids for that mode — Robot 2 takes the old bin straight to the dock), and
-// the paired position of an index or A/B claim. Each is a card or a slot in
-// the claim's own module. The inbound and outbound source and destination are
-// the dock's, not the module's.
+// A module is one position and everything its claim names (the inbound
+// staging, the outbound staging except a two-robot swap's, which flowspec
+// forbids, the paired position of an index or A/B claim; source and
+// destination are the dock's), and every leg the model gives
+// (sentencesFromView) is drawn once, checked over EVERY fixture rather than a
+// count per mode. A move's chevrons sit in the gap between the two boxes it
+// names (data-from, data-to; 'dock' is the dock band), inside its module,
+// pointing from the first to the second, in the leg's robot's colour.
 const BOX = { card: [188, 92], deck: [188, 56], slot: [116, 44] };
 
 function boxesIn(chunk) {
@@ -379,10 +364,16 @@ function between(mv, a, b) {
     return Math.cos(th) * dx + Math.sin(th) * dy > 0;
 }
 
+// namedNodes is every node a claim names that its module draws: each staging
+// the type's own swap reads (the model's stagingShownFor, the setup screens'
+// one answer, which every picture asks), and
+// its partner. An Index Swap's inbound staging, read only by a tool change,
+// is not one (the press index staged view's SLN_013).
 function namedNodes(claim) {
     const out = [];
-    if (claim.inbound_staging) out.push(claim.inbound_staging);
-    if (claim.outbound_staging && claim.swap_mode !== 'two_robot') out.push(claim.outbound_staging);
+    for (const f of ['inbound_staging', 'outbound_staging']) {
+        if (claim[f] && m.M.stagingShownFor(claim.swap_mode, f)) out.push(claim[f]);
+    }
     if (claim.paired_core_node && (claim.swap_mode === 'two_robot_press_index' || claim.swap_mode === 'sequential')) {
         out.push(claim.paired_core_node);
     }
@@ -438,6 +429,10 @@ function namedNodes(claim) {
                 check(name + ': ' + p.core_node_name + "'s module draws " + n + ' (named by its claim)',
                     names.has(n), [...names].join(', '));
             }
+        }
+        if (name === 'press index staged') {
+            check(name + ': SLN_013, read only by a tool change, is drawn in no module',
+                !/data-staging="SLN_013"/.test(svg), '');
         }
     }
 }

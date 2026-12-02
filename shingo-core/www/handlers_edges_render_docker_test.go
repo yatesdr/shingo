@@ -18,17 +18,14 @@ import (
 	"shingocore/store"
 )
 
-// TestEdgesPage_RowsLineUpWithHostAndSchema renders /edges through the
-// real handler and pins the table's shape, the Host column, and the station
-// schema column.
+// TestEdgesPage_RowsLineUpWithHostAndSchema renders /edges through the real
+// handler and pins the table's shape (a header/cell count per row), the Host
+// column, and the station schema column: each station's hostname and its
+// reported schema version (vN, or "unknown" when no register carried one).
 //
-// THE SHAPE FIRST. The Schema column once REPLACED the Host cell instead of
-// joining it: eight headers over seven cells, every column from Host rightward
-// sitting under the wrong heading, and the station's hostname gone from the
-// page. A header/cell count per row is the check that catches that class.
-//
-// THEN THE FACTS. Each station's hostname, and its reported schema version (vN,
-// or "unknown" when no register carried one).
+// Scar: the Schema column once REPLACED the Host cell instead of joining it:
+// eight headers over seven cells, every column from Host rightward under the
+// wrong heading, and the station's hostname gone from the page.
 func TestEdgesPage_RowsLineUpWithHostAndSchema(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
@@ -185,10 +182,10 @@ func TestEdgesPage_WhatAStaleStationsRowOffers(t *testing.T) {
 // TestEdgesRemoveDoor: the removal door. With no session the router refuses it
 // before the handler. The server, not the page, holds "stale only": an active
 // station is refused and keeps its row and its claims. A stale one loses its
-// claims mirror, the report rows of the processes that cleared, and its row;
-// its derived demand registry rows go too (closing ruling 2026-11-22); the
-// removal is audited, and what else names the station stays. A process
-// another station reported last is that station's and stays.
+// claims mirror, the report rows of the processes that cleared, its derived
+// demand registry rows and its row; the removal is audited, and what else
+// names the station stays. A process another station reported last is that
+// station's and stays.
 func TestEdgesRemoveDoor(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)

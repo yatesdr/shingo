@@ -25,34 +25,15 @@ let loadViewRef = null;
 export function setModalLoadView(fn) { loadViewRef = fn; }
 
 // ── Don't rebuild the modal out from under a finger ──────────────────────────
-//
-// renderModal ends in `nodeModalContent.innerHTML = html`, which DESTROYS every
-// button and builds new ones. If that lands between an operator's pointerdown
-// and the click, the element the press started on no longer exists, so the
-// browser never generates a click for it — the tap is silently swallowed and
-// nothing reaches the server.
-//
-// The board refreshes on every changed view, and on a live plant the view
-// changes constantly: Springfield 2026-07-31 measured ~30 view-changing events
-// per minute sustained for a full hour (a consume node's PLC ticks alone
-// guarantee it), i.e. a full modal teardown roughly every 2 seconds the whole
-// time an operator was trying to press RELEASE.
-//
-// So: hold repaints for the duration of a press and apply the last one after.
-// The narrow window is the fix — the alternative (skip repaints whenever the
-// modal is open) leaves the operator looking at stale buttons for as long as
-// they leave it open, which is a worse failure. The real end state is a keyed
-// render that never replaces unchanged elements at all; see SHINGO_TODO "C3".
-//
-// Precedent: operator.js already skips the repaint while the release prompt is
-// up, for the same underlying reason. This covers the modal itself.
-// pressStartedAt is the RELEASE VALVE. pointerup/pointercancel are not
-// guaranteed to arrive — a backgrounded tab, a gesture captured by the browser
-// or a kiosk shell, a pointer that leaves the window — and without a valve a
-// missed one would leave pressInFlight stuck true and freeze the modal forever
-// on stale buttons. That is exactly the failure this mechanism exists to avoid,
-// so it must not be able to cause it. A press outlives its own window: anything
-// older than PRESS_MAX_MS is treated as never having ended.
+// renderModal ends in `nodeModalContent.innerHTML = html`, which replaces every
+// button: a repaint between pointerdown and the click removes the element the
+// press started on, so the browser sends no click and the tap is lost. The view
+// changes many times a minute on a live line, so a repaint during a press is
+// held (pendingEntry) and the last one applied after it. A press older than
+// PRESS_MAX_MS is treated as ended (pressIsStale): a pointerup can go missing
+// (a backgrounded tab, a gesture the kiosk shell takes), and a stuck press
+// would freeze the modal on stale buttons.
+// Scar: edge-www-modal-repaint-under-a-finger
 const PRESS_MAX_MS = 2000;
 let pressInFlight = false;
 let pressStartedAt = 0;
@@ -94,7 +75,7 @@ for (const evt of ['pointerup', 'pointercancel']) {
 // opening numbers each time the modal opens; 0 while it is closed. A request
 // sent from the modal remembers the opening it came from and closes only that
 // one when it answers (closeModalFrom): the modal can be closed mid-request,
-// and another node's opened. Pinned by operator-safe-taps.test.js.
+// and another node's opened. PIN: TestJSUnits/operator-safe-taps.test.js
 let openings = 0;
 let opening = 0;
 
@@ -131,7 +112,7 @@ export function closeModalFrom(from) {
 
 export function renderModal(entry) {
     // A press is in flight — defer, so the button under the finger survives
-    // long enough to fire its click. See the pressInFlight comment above.
+    // long enough to fire its click (the block above PRESS_MAX_MS).
     // A stale press (no pointerup ever arrived) releases the hold rather than
     // freezing the modal.
     if (pressIsStale()) {
@@ -208,7 +189,8 @@ export function renderModal(entry) {
     }
 
     // A live order on the tile counts as well as the runtime pointer: a loader
-    // home's clear is Core's and sets no pointer (operator-modal-clear-running.test.js).
+    // home's clear is Core's and sets no pointer.
+    // PIN: TestJSUnits/operator-modal-clear-running.test.js
     if (isReplenishing(entry) || (entry.orders || []).some(o => isActive(o.status))) {
         const activeOrders = (entry.orders || []).filter(o => isActive(o.status));
         // EVERY non-terminal order is listed, departed ones included — the
@@ -267,15 +249,13 @@ export function renderModal(entry) {
             'This payload is quality-contained — its finished-goods deliveries divert to the hold spot until released.');
     }
 
-    // Skip-note chip: surfaces when a linked changeover complex order
-    // reached terminal "skipped" — Core's no_source_bin path (the source
-    // node was emptied externally, e.g. operator pulled the bin to quality
-    // hold before the evac dispatched). The changeover state machine has
-    // already advanced past this leg; the chip exists so the operator
-    // knows the auto-skip happened and can recover manually if the
-    // physical world doesn't actually match. Cleared by the next
-    // state-advancing operator action.
-    const skipNote = entry.changeover_task && entry.changeover_task.skip_note;
+    // Skip-note chip: a linked changeover complex order ended "skipped" (Core's
+    // no_source_bin: its source was emptied outside Shingo), and the changeover
+    // went past the leg; the chip says so, to recover by hand if the floor does
+    // not match. A task in error carries START's reason (failNodeTask) for the
+    // desktop's Retry and Skip: not a skip, so no chip here.
+    const skipNote = entry.changeover_task && entry.changeover_task.state !== 'error' &&
+        entry.changeover_task.skip_note;
     if (skipNote) {
         html += '<div class="os-skip-note-chip" style="' +
             'margin:8px 0;padding:10px 14px;border-radius:6px;' +
@@ -286,19 +266,16 @@ export function renderModal(entry) {
             '</div>';
     }
 
-    // Actions — state machine: only show the next step in the cycle.
+    // Actions, a state machine showing the next step in the cycle:
     // Consume:  IDLE → REQUEST MATERIAL → (stage) → RELEASE → (drop) → CONFIRM
-    // Produce:  same but REQUEST SWAP (the /finalize route) when node has parts;
-    //           the manifest count locks at RELEASE, not here (Fix D).
+    // Produce:  the same, but REQUEST SWAP (the /finalize route) when the node
+    //           has parts; the manifest count locks at RELEASE, not here.
     html += '<div class="modal-actions">';
 
-    // CHILD TILE — this node is shown here only because the node it extends
-    // lives on this station (a press-index position with no station of its own).
-    // It owns no changeover task and no orders, so there is NOTHING to release
-    // from here. Offering a release button would either no-op or, worse, act on
-    // the parent's work from a tile that does not represent it. Render the
-    // relationship and stop; the position is visible (which is the point — it used
-    // to be invisible and got fork-trucked) but not actionable.
+    // A child tile is shown only because the node it extends is on this
+    // station (a press-index position with no station of its own): it owns no
+    // changeover task and no orders, so it offers no release, which would no-op
+    // or act on the parent's work. It shows the relationship, not actions.
     if (entry.child_of_node) {
         html += '<div style="padding:12px 16px;border-radius:8px;background:#1a1a1a;border:1px solid #444;color:#aab;font-size:14px;line-height:1.5">' +
             'Indexed-over position of <strong>' + esc(entry.child_of_node) + '</strong>.' +
@@ -314,39 +291,25 @@ export function renderModal(entry) {
             const activeOrders = (entry.orders || []).filter(o => isActive(o.status));
             const hasDemand = activeOrders.length > 0;
             const delivered = activeOrders.find(o => o.status === 'delivered');
-            // Keep acknowledged separate from in_transit: a robot actually en
-            // route is "IN TRANSIT"; an acknowledged order (fleet accepted,
-            // pre-dispatch) is NOT in transit and gets its own summary line.
-            // A dispatched order is in transit here: it read so when its waybill
-            // wrote the status, and still does now that Core tells `dispatched`.
+            // acknowledged apart from in_transit: a robot en route (in_transit,
+            // or dispatched) is IN TRANSIT; an acknowledged order (fleet
+            // accepted, before dispatch) gets its own summary line.
             const inTransit = activeOrders.find(o => o.status === 'in_transit' || o.status === 'dispatched');
             const acknowledged = activeOrders.find(o => o.status === 'acknowledged');
-            // PRE-DISPATCH, not literals. This read `'queued' || 'pending'` and
-            // so left a waiting rung out (`sourcing`, while it was one) — an order
-            // out hunting for material showed no demand card and no cause here,
-            // on the one screen a floor operator actually uses.
+            // Pre-dispatch by the predicate (isPreDispatch), not by literals,
+            // so a waiting status is not left out of the demand card.
             const queued = activeOrders.filter(o => isPreDispatch(o.status));
-            // Loader can fill a parked empty bin even without a delivered L1
-            // order. Post-2026-05-12, L1 retrieve_empty IS created when demand
-            // fires but Core queues it (dropoff-capacity gate) until the
-            // parked bin clears — so the demand-card sits in 'queued', not
-            // 'delivered', while the bin is right there ready to fill.
-            // LoadBin's no-L1 fallback (engine.LoadBin) creates the
-            // L2 move-out directly, so any allowed payload is a valid pick.
-            // Treat each card as if it were delivered for the purpose of
-            // click-handling.
-            //
-            // Not while an unfinished order holds that empty (a home's clear):
-            // Core would refuse the LOAD (emptyCarrierHeld).
+            // A loader can fill a parked empty bin with no delivered L1: the
+            // L1 can sit queued at Core (the dropoff-capacity gate) while the
+            // bin is here, and a LOAD with no delivered L1 files the L2 itself
+            // (engine afterLoad), so every card is clickable as if delivered.
+            // Not while an unfinished order holds that empty (emptyCarrierHeld).
             const parkedEmptyAtLoader = tileRole(entry) === 'produce' &&
                 hasBin && binState && !binState.payload_code && !emptyCarrierHeld(entry);
 
-            // Symmetric unloader case: full bin parked at unloader, U1 was
-            // skipped (unloaderHasUsableFullPresent). No operator click action
-            // is needed — the bin drains via PLC counters as parts are pulled
-            // downstream — but the matching payload card should signal "this
-            // is here, ready" instead of leaving the operator to think the
-            // demand is unmet.
+            // A full bin parked at an unloader needs no tap (it drains through
+            // the PLC counters as parts are pulled), but its card says it is
+            // here and ready rather than leave the demand looking unmet.
             const parkedFullPayload = (tileRole(entry) === 'consume' && hasBin && binState && binState.payload_code)
                 ? binState.payload_code : null;
 
@@ -372,13 +335,10 @@ export function renderModal(entry) {
                 html += '</div>';
             }
             if (queued.length > 0) {
-                // "2 orders waiting" tells the loader operator nothing they can
-                // act on. Core's cause sentence does — and it is already on the
-                // row. One line per distinct cause so a pair parked for the
-                // same reason does not print it twice.
-                //
-                // WAITING, NOT QUEUED: this set is isPreDispatch — pending and
-                // queued — so naming one rung mislabels the other.
+                // Core's cause sentence, one line per distinct cause, beside the
+                // count of orders waiting, so a pair parked for one reason
+                // prints it once. "Waiting", not "queued": the set is
+                // isPreDispatch, pending and queued both.
                 var causes = distinctQueueCauses(queued);
                 html += '<div style="color:#999;font-size:12px;margin-bottom:10px">' + queued.length + ' order' + (queued.length > 1 ? 's' : '') + ' waiting</div>';
                 causes.forEach(function(c) {
@@ -386,15 +346,11 @@ export function renderModal(entry) {
                 });
             }
 
-            // The node's own empty-out (U2) names no part, so it is matched by
-            // source_node (isOwnEmptyOut) — but only where the node has ONE
-            // row. With several rows a blank U2 belongs to none of them in
-            // particular, and lighting all of them would be a false IN TRANSIT
-            // on every part (operator-modal-home-transit.test.js).
-            //
-            // A card is active with a live order of its part; with none, on
-            // the empty-bin-parked manual-request phase only (an empty bin and
-            // demand, and no active order naming a part).
+            // The node's own empty-out names no part, so it is matched by
+            // source_node (isOwnEmptyOut), where the node has one row: with
+            // several, lighting all would be a false IN TRANSIT on every part
+            // (PIN: TestJSUnits/operator-modal-home-transit.test.js). With no
+            // live order, a card is active only on an empty bin with demand.
             var nodeBinIsEmpty = !!(binState && binState.occupied && !binState.payload_code);
             var cards = allowed.map(function(code) {
                 var orders = activeOrders.filter(function(o) {
@@ -409,9 +365,8 @@ export function renderModal(entry) {
                 return { code: code, orders: orders, active: active, since: since };
             });
             // The badge is a card's place in the queue by age: its oldest live
-            // order first, a card with no order last, ties in the list's order
-            // (a bug fixed: it counted the cards in the list's order).
-            // Pinned by operator-safe-taps.test.js.
+            // order first, a card with no order last, ties in the list's order.
+            // PIN: TestJSUnits/operator-safe-taps.test.js
             var place = {};
             cards.filter(function(c) { return c.active; })
                 .map(function(c, i) { return { c: c, i: i }; })
@@ -422,48 +377,27 @@ export function renderModal(entry) {
                 var payloadOrders = card.orders;
                 var isActive = card.active;
                 var payloadDelivered = payloadOrders.find(function(o) { return o.status === 'delivered'; });
-                // Keep acknowledged separate from in_transit: the card renders a
-                // real transit order as IN TRANSIT and an acknowledged order as
-                // its own ACKNOWLEDGED step, not a moving robot.
-                // A dispatched order is in transit here, as above.
+                // acknowledged apart from in_transit: a real transit order (or a
+                // dispatched one) is IN TRANSIT, an acknowledged one its own
+                // ACKNOWLEDGED step, not a moving robot.
                 var payloadInTransit = payloadOrders.find(function(o) { return o.status === 'in_transit' || o.status === 'dispatched'; });
                 var payloadAcknowledged = payloadOrders.find(function(o) { return o.status === 'acknowledged'; });
-                // Same widening as the summary block above, and `submitted` stays
-                // beside the predicate rather than inside it: it is an Edge-lifecycle
-                // word with no member in Core's pre-dispatch chapter, so folding it
-                // into the shared list would put a status in a drift-pinned array
-                // that the Go projector does not have.
+                // `submitted` sits beside the predicate, not in it: an
+                // Edge-lifecycle word with no member in Core's pre-dispatch
+                // chapter, so it has no place in PRE_DISPATCH_STATUSES.
                 var payloadQueued = payloadOrders.find(function(o) { return isPreDispatch(o.status) || o.status === 'submitted'; });
 
                 var parkedFullThisCode = parkedFullPayload === code;
-                // BANDAID — pull this manual-request path when proper demand
-                // signals land for loaders / unloaders.
-                //
-                // Idle-state clickability: when there's no bin and no order
-                // for this payload, let the operator tap the card to issue a
-                // Request Empty (produce loader) or Request Full (consume
-                // unloader). Otherwise the loader HMI has no way to
-                // create demand from the station — operators get a wall of
-                // "no demand" cards with nothing actionable.
-                //
-                // Long term, loader demand should flow in automatically
-                // (auto_push drains unloaders; upstream consume-side
-                // reorder feeds loaders), so the operator never has
-                // to manually request a bin from this screen. (The threshold
-                // / lineside demand-signal route this list used to name was
-                // deleted 2026-08, and Auto request part, which had no
-                // trigger reader, was dropped by Edge v55.) Once that's
-                // wired up, the canRequest branch — and the matching
-                // /request-empty / /request-full URLs below — becomes dead
-                // code and should be deleted instead of being left as a
-                // permanent escape hatch.
+                // Idle: with no bin and no order for this payload, a tap asks
+                // Request Empty (produce) or Request Full (consume), so the
+                // station can make demand where none flows in by itself. The
+                // path (with /request-empty and /request-full) should go once
+                // loader and unloader demand arrives on its own.
                 var idleNoDemand = !hasBin && !payloadOrders.length && !hasDemand;
-                // NOT WHILE THE BINS ARE NOT KNOWN: "no bin" is then nobody's
-                // finding, and a request would be made for a window that may
-                // hold one (a bug fixed; operator-refresh.test.js). NOR AT A
-                // STAGE 2 (takesBare): stage 1 brings its carts, and nothing is
-                // asked into it (a bug fixed: one listing a part offered TAP TO
-                // REQUEST FULL; operator-loader-station.test.js section 17).
+                // Not while the bins are not known: "no bin" is then nobody's
+                // finding (PIN: TestJSUnits/operator-refresh.test.js). Nor at a
+                // stage 2 (takesBare), which stage 1 feeds and nothing is asked
+                // into (PIN: TestJSUnits/operator-loader-station.test.js, section 17).
                 var canRequest = idleNoDemand && binsKnown(getView()) && !takesBare(entry);
                 var clickable = !!payloadDelivered || parkedEmptyAtLoader || canRequest;
                 var requestUrl = '';
@@ -546,12 +480,10 @@ export function renderModal(entry) {
             html += '</div>'; // close demand queue
 
             if (delivered) {
-                // Guard delivered.id before building the URL: a half-built
-                // complex order (Order B never created) can leave the order
-                // record with a missing/zero ID. Posting that to chi yields
-                // a default 404 from an unmatched route, which surfaces as
-                // a useless "404 page not found" toast. Render the button
-                // disabled so the operator refreshes instead of hammering.
+                // A half-built complex order can leave the delivered record
+                // with a missing or zero id, and posting it would meet chi's
+                // bare 404: the button is drawn disabled, so the operator
+                // refreshes instead.
                 if (Number.isInteger(delivered.id) && delivered.id > 0) {
                     html += actionBtn('CONFIRM DELIVERY', 'request', true,
                         '/api/confirm-delivery/' + delivered.id);
@@ -573,9 +505,8 @@ export function renderModal(entry) {
                 html += actionBtn('BRING PARTIAL HOME', 'request', true, 'bring-home');
             }
             // CLEAR BIN. An unloader's goes through the CLEAR panel the board's
-            // tap opens, which names the carrier type (a bug fixed: it posted
-            // clear-bin with no type, around the panel); a loader's posts as it
-            // always did.
+            // tap opens, which names the carrier type; a loader's posts
+            // clear-bin itself.
             if (loaderOffersClear(binState, remaining)) {
                 html += tileRole(entry) === 'consume'
                     ? actionBtn('CLEAR BIN', 'empty-tools', true, 'unload-panel:' + entry.node.id)
@@ -595,11 +526,10 @@ export function renderModal(entry) {
             }
 
             // Quality containment: a produce node whose claim declares a
-            // containment route can park the bin standing here into it. One
-            // button, acts on the present bin (the screens show one bin per
-            // node); the engine refuses when no bin is there. Shows whenever
-            // the route is configured — alongside the card's own action, not
-            // instead of it.
+            // containment route can park the bin standing here into it, one
+            // button on the present bin (the engine refuses when none is
+            // there), shown beside the card's own action whenever the route is
+            // configured.
             if (claim && claim.role === 'produce' && claim.containment_destination &&
                 entry.bin_state && entry.bin_state.occupied) {
                 html += actionBtn('SEND TO QUALITY HOLD', 'empty-tools', true,
@@ -607,13 +537,11 @@ export function renderModal(entry) {
             }
         }
     } else if (entry.containment_release_target) {
-        // CONTAINMENT POSITION: this tile carries no claim by design — it must
-        // stay inert to demand and sourcing — and the view stamped it because
-        // some producing claim names it as a containment destination. Its one
-        // verb is Verify Good: a bin the inspector has checked walks to that
-        // claim's outbound (the FG drop). The release verb re-checks the bin
-        // is still standing here before it creates anything, so a stale
-        // screen cannot move a bin a robot already took.
+        // A containment position carries no claim (it stays inert to demand
+        // and sourcing); the view stamps it because a producing claim names it
+        // as a containment destination. Its one verb, Verify Good, walks a
+        // checked bin to that claim's outbound; the release verb re-checks the
+        // bin still stands here, so a stale screen cannot move a taken bin.
         const binState = entry.bin_state;
         if (binState && binState.occupied && binState.bin_id) {
             html += '<div style="font-size:12px;color:#999;margin-bottom:8px">Contained bin — releases to <strong style="color:#ccc">' +
@@ -626,55 +554,11 @@ export function renderModal(entry) {
         }
     }
 
-    // 4-step CO ladder (STAGE → EMPTY → RELEASE → SWITCH) only renders for
-    // tool-change-style flows where the operator must manually advance each
-    // phase. For a regular swap with no tool change, the top-region RELEASE
-    // (swap_ready path) does the whole thing in one click; showing the ladder
-    // implies a workflow the operator shouldn't be doing and makes EMPTY FOR
-    // TOOL CHANGE clickable when no tool change is actually required.
-    //
-    // Marker logic:
-    //   - situation='evacuate': a tool change at this node (the outgoing
-    //     claim marks it; domain.ChangeoverSituation). Always show.
-    //   - situation='drop' + the from-claim marks this node for a tool change
-    //     (the planner keeps the task at empty_requested until pickup).
-    //   - Otherwise: hide. The simple top-region RELEASE covers the case.
-    const marks = (claim && claim.changeover_evac_nodes) || [];
-    const needsToolChangeFlow = task && (
-        task.situation === 'evacuate' ||
-        (task.situation === 'drop' && marks.indexOf(entry.node.core_node_name) >= 0)
-    );
-    if (task && needsToolChangeFlow) {
-        const view = getView();
-        const pid = view.process.id;
-        const nid = entry.node.id;
-        const hasTarget = !!entry.target_claim;
-
-        html += '<div class="modal-divider"></div>';
-
-        html += actionBtn('STAGE NEXT MATERIAL', 'stage',
-            task.state === 'pending' && hasTarget,
-            '/api/processes/' + pid + '/changeover/stage-node/' + nid);
-
-        html += actionBtn('EMPTY FOR TOOL CHANGE', 'empty-tools',
-            task.state === 'staging_requested',
-            '/api/processes/' + pid + '/changeover/evacuate-node/' + nid);
-
-        html += actionBtn('RELEASE INTO PRODUCTION', 'release-production',
-            task.state === 'empty_requested',
-            '/api/processes/' + pid + '/changeover/deliver-material/' + nid);
-
-        html += actionBtn('SWITCH TO TARGET', 'switch-target',
-            task.state === 'release_requested' || task.state === 'released',
-            '/api/processes/' + pid + '/changeover/switch-node/' + nid);
-    }
-
     // ABANDON - SKIP THIS STEP: the per-node exit from a changeover stuck on
-    // material that is not coming. The server decides when it is offered
-    // (can_skip — domain.AbandonRefusal, the rule the abandon itself refuses on),
-    // so it is never shown with a delivery on its way or a robot moving at the
-    // node. Its own verb with a confirm, not the toast exit: that one re-sends
-    // the refused REQUEST, which a skip must not do.
+    // material that is not coming. The server decides when (can_skip,
+    // domain.AbandonRefusal, the rule the abandon refuses on), so it is not
+    // offered with a delivery on its way or a robot moving at the node. Its own
+    // verb with a confirm, not the toast exit, which re-sends the REQUEST.
     if (task && entry.can_skip) {
         html += '<div class="modal-divider"></div>';
         html += actionBtn('ABANDON - SKIP THIS STEP', 'empty-tools', true, 'skip-step:' + entry.node.id);
@@ -686,17 +570,11 @@ export function renderModal(entry) {
     html += '<button type="button" class="os-action-btn close" data-action="close">CLOSE</button>';
     html += '</div>';
 
-    // THE SUPPLY REFUSAL, BELOW EVERYTHING ELSE AND BEHIND A RULE.
-    //
-    // Every other control on this modal acts on the material in front of the
-    // operator. This one tells somebody at another node that their parts are not
-    // coming, which is a different kind of act, so it does not share a row with
-    // them. Last and separated, not hidden: reaching it must never require
-    // knowing it is there.
-    //
-    // Only on loader windows, matching what the server will accept — a node that
-    // is not a manual-swap window renders no loader card, so a refusal against it
-    // could not have come from a person looking at one.
+    // The supply refusal, below everything else and behind a rule: it tells
+    // someone at another node their parts are not coming, a different act from
+    // the rest, so it is last and separated, not hidden. On loader windows,
+    // which is what the server accepts: a node with no loader card cannot be
+    // the window a person refused at.
     if (loader) {
         const refusable = partCodes(entry);
         if (refusable.length > 0) {
@@ -725,90 +603,55 @@ export function renderModal(entry) {
 }
 
 // loaderOffersClear decides whether a loader window's modal offers CLEAR BIN:
-// for a carrier with units, as always, and for one that came back labelled but
-// not stocked (Core's count at 0 or below, binState.stocked false). That carrier has no outbound move
-// coming; LOAD refuses it and names the clear (row L item 5), so the clear must
-// be on the card. Pure, so operator-modal-loader-clear.test.js drives it.
+// for a carrier with units, and for one that came back labelled but not
+// stocked (Core's count at 0 or below, binState.stocked false), which has no
+// outbound move coming and whose LOAD is refused naming the clear.
+// PIN: TestJSUnits/operator-modal-loader-clear.test.js
 function loaderOffersClear(binState, remaining) {
     if (!binState || !binState.occupied) return false;
     if (remaining > 0) return true;
     return !!binState.payload_code && !binState.stocked;
 }
 
-// cellCardAction decides the ONE button a swap cell's card offers, and returns
-// it as {label, cls, enabled, action} — or null when the cell has nothing to
-// offer at all.
-//
-// ── WHY IT IS A FUNCTION AND NOT AN IF/ELSE INSIDE renderModal ────────────
-//
-// The bug this chain shipped was a HIDDEN BUTTON: the operator wanted REQUEST
-// SWAP, the backend would have accepted it, and the card rendered a disabled
-// ROBOT IN TRANSIT instead. That is a decision, not a rendering, and a decision
-// buried in a DOM-writing function is one nothing can test. Pulled out here it
-// is pure — entry, claim, remaining in, one button description out — and
-// operator-modal-departed.test.js drives the whole ladder through it.
-//
-// The arm order IS the contract. Each arm below carries the incident that put
-// it where it is; moving one moves a fix.
+// cellCardAction decides the one button a swap cell's card offers, as {label,
+// cls, enabled, action[, why]}, or null when the cell has nothing to offer. A
+// function and not an if/else inside renderModal, so the decision is pure
+// (entry, claim and remaining in, one button out) and a test drives the whole
+// ladder. The arm order is the contract: moving an arm moves a fix.
+// PIN: TestJSUnits/operator-modal-departed.test.js
 function cellCardAction(entry, claim, remaining) {
     const orders = entry.orders || [];
-    // DEPARTED LEGS DRIVE NOTHING HERE, and that is the whole point of this
-    // filter. A departed leg is a robot carrying a bin AWAY from a cell whose
-    // positions are all filled — it is still a live order, it is still LISTED
-    // on the card as TO MARKET, and the operator can still see the tote is on
-    // its way out. What it must not do is decide this button.
-    //
-    // Springfield press trial 2026-09-02: under the flip, R1 clears the press
-    // and drives to the supermarket while R2 puts the fresh carrier on.
-    // `inFlight` picked up the departed R1 and rendered a disabled ROBOT IN
-    // TRANSIT, so the operator watched a balanced cell sit idle for the length
-    // of a supermarket round trip with no button to press. The button they
-    // wanted existed; the card would not show it.
-    //
-    // Three consumers take this list whole — staged, inFlight and swapPair.
-    // `delivered` is the one exception; see below.
+    // A departed leg (a robot carrying a bin away from a filled cell) is still
+    // listed on the card as TO MARKET and drives nothing here: staged, inFlight
+    // and swapPair take this list, so it cannot hold the cell busy. delivered
+    // is the one exception (below).
+    // PIN: TestJSUnits/operator-modal-departed.test.js (its story)
     const active = orders.filter(o => isActive(o.status) && !o.departed);
     const staged = active.find(isStationReleasable);
-    // DEPARTED IS NOT UNCONFIRMABLE, and this fallback is the exception the
-    // filter above must not swallow. single_robot's one leg places the fresh
-    // bin on the press at step 7, departs at step 8 when it lifts the old bin
-    // off outbound staging, and reaches `delivered` at step 9 — so its CONFIRM,
-    // the cell's only count receipt, would never be offered. A departed leg
-    // still cannot hold the cell BUSY (it stays out of staged / inFlight /
-    // swapPair); it can still be signed for.
-    //
-    // !auto_confirm IS ON BOTH TERMS, and it closes a hazard that predates
-    // departure entirely. An auto-confirming leg passes through `delivered` for
-    // about a second on its way to confirmed, and a card refreshed inside that
-    // window armed CONFIRM on it — a receipt for a tote nobody at the press can
-    // see, on a leg that was going to close itself. Nothing is lost by refusing:
-    // an auto-confirm leg's receipt is automatic, so there was never a tap for
-    // this arm to take. Unflipped press-index R1 is the case that needs it on
-    // the FIRST term — it auto-confirms and never departs, so the fallback's
-    // copy never sees it.
-    //
-    // Two terms rather than one, and the order is the point: a leg still working
-    // the cell outranks one that has left. They differ only in scope.
+    // delivered is the exception the filter above must not swallow: a
+    // single_robot leg departs (step 8) before it is delivered (step 9), and its
+    // CONFIRM is the cell's count receipt, so a departed leg can still be signed
+    // for. !auto_confirm on both terms: an auto-confirming leg passes delivered
+    // for a second and needs no tap. PIN: TestJSUnits/operator-modal-departed.test.js
     const delivered = active.find(o => o.status === 'delivered' && !o.auto_confirm)
         || orders.find(o => o.status === 'delivered' && !o.auto_confirm);
     const inFlight = active.find(o => !staged && !delivered);
 
-    // FG light-curtain interlock (render half): curtain_ok === false greys
-    // the release. The real interlock is the gate at the release verbs,
-    // which reads WarLink directly at the click; this is the button only
-    // promising what the gate will allow. curtain_ok is absent when the
-    // node is not gated - the button behaves exactly as before.
+    // FG light-curtain interlock (render half): curtain_ok === false greys the
+    // release. The interlock is the gate at the release verbs, which reads
+    // WarLink at the click; this button only promises what the gate allows.
+    // curtain_ok is absent on a node that is not gated.
     const curtainHeld = entry.curtain_ok === false;
     // A produce RELEASE that will ship the bin short reads RELEASE SHORT: the
     // server's release_short, from the one helper the release's declaration
-    // reads (NodeClaim.ReleaseShort), so the word and what Core books cannot
-    // disagree. One tap either way; the operator may wait for the pack. The
-    // changeover arms below keep their own words: a changeover never declares.
+    // reads (NodeClaim.ReleaseShort), so the word and what Core books agree.
+    // One tap either way; the operator may wait for the pack. The changeover
+    // arms below keep their own words: a changeover does not declare.
     const releaseWord = entry.release_short ? 'RELEASE SHORT' : 'RELEASE';
-    // A changeover tile's RELEASE names the decision it makes (SHAPE 3.8):
-    // the purpose of the station wait a leg is parked at, from the server's
-    // release_purposes. It posts that purpose, so a "ready" press can never
-    // carry a leg through "tooling done".
+    // A changeover tile's RELEASE names the decision it makes: the purpose of
+    // the station wait a leg is parked at, from the server's release_purposes.
+    // It posts that purpose, so a "ready" press cannot carry a leg through
+    // "tooling done".
     const coPurpose = changeoverReleasePurpose(entry);
     if (coPurpose) {
         if (curtainHeld) {
@@ -830,40 +673,12 @@ function cellCardAction(entry, claim, remaining) {
             action: 'release-prompt:/api/process-nodes/' + entry.node.id + '/release-staged' };
     }
     if (entry.releases_as_pair && swapPair(active).length >= 2) {
-        // A pair released as one, in progress with BOTH legs still alive but
-        // swap_ready false — the gating robot hasn't reached its wait point.
-        // Show explicit waiting state instead of the per-order RELEASE
-        // branch (would release one leg, bypass disposition prompt) or
-        // idle REQUEST SWAP/REQUEST (don't apply mid-swap).
-        //
-        // THE ORDER GRAPH AND A DECLARED PROPERTY, NEVER THE MODE NAME. This arm
-        // tested swap_mode === 'two_robot', so a press-index pair — released as
-        // one just the same — fell through to a single leg's button and never
-        // read as one wait. Two linked legs alone is not the test either:
-        // sequential and single_robot link their legs and release them one at a
-        // time, so keyed on the graph alone this arm would take their RELEASE.
-        // releases_as_pair is the server's answer to "is this pair released
-        // together" (store.ReleasesAsPair) — the gate swap_ready sits behind.
-        //
-        // COUNT THE PAIR, NOT THE ROOM. This guard is the recovery
-        // surface: when one leg dies the count drops to <=1, this arm
-        // steps aside, and the survivor's own staged/delivered/inFlight
-        // branch offers a working button. Counting every active order at
-        // the node instead of the pair's own legs let ANY unrelated
-        // order pad the count and hold the disabled button up — and a
-        // finished order can linger in that list indefinitely, because
-        // `delivered` is not terminal and a Core-side confirm used to
-        // never reach the Edge. Springfield ALN_001 carried such a row
-        // for 2½ hours. The escape hatch was hostage to a ghost.
-        //
-        // A DEPARTED leg is out of `active` before the count is taken, so a
-        // pair whose evac has left the cell no longer reads as two legs in
-        // flight — which is exactly the state the next swap may start from.
-        //
-        // The label carries the REASON (waitingLabel): this arm sits
-        // above the inFlight arm, so without it the operator gets the
-        // one label in this chain that explains nothing. The blocker is
-        // the leg that is not parked — the robot they are waiting on.
+        // A pair released as one, both legs alive and swap_ready false: an
+        // explicit wait, not a single leg's RELEASE or a mid-swap REQUEST. Keyed
+        // on releases_as_pair (store.ReleasesAsPair) and the pair's own legs
+        // (swapPair), not the mode name or every order at the node, so one dead
+        // leg drops the count and the survivor's own arm offers a button.
+        // PIN: TestJSUnits/operator-modal-swap-pair.test.js, operator-modal-pair-wait.test.js
         const pair = swapPair(active);
         return { label: pairWaitingLabel(pair), cls: 'close', enabled: false, action: '' };
     }
@@ -877,14 +692,8 @@ function cellCardAction(entry, claim, remaining) {
             action: 'release-prompt:/api/orders/' + staged.id + '/release' };
     }
     if (delivered) {
-        // A part-count label on this button was attempted and never worked: it
-        // gated on Array.isArray of a manifest Core has always shipped as an
-        // object, and summed a `quantity` field the manifest line no longer
-        // carries at all. Deleted rather than annotated — git remembers, and
-        // ten lines of prose explaining unreachable code is a thing every
-        // future reader has to disprove. If the label is wanted, the count is
-        // derived from uop_remaining by protocol.ManifestItem's count rule and
-        // Core is where it would come from.
+        // No part count on the label: it would come from uop_remaining by
+        // protocol.ManifestItem's count rule, which is Core's to derive.
         const confirmLabel = 'CONFIRM';
         if (Number.isInteger(delivered.id) && delivered.id > 0) {
             return { label: confirmLabel, cls: 'request', enabled: true,
@@ -896,18 +705,11 @@ function cellCardAction(entry, claim, remaining) {
         return { label: 'CONFIRM (refresh)', cls: 'close', enabled: false, action: '' };
     }
     if (inFlight) {
-        // Disabled button when any non-staged/non-delivered active
-        // order exists for this node. Catches the duplicate-order
-        // case (operator presses swap, sees nothing happen because
-        // it's queued, presses again) without any backend dedup —
-        // the HMI just won't let them re-submit while one is in
-        // flight. Backend safety-net dedup is a separate Core
-        // concern; this is the cheap visible-to-the-operator fix.
-        //
-        // Status-aware label so a queued order doesn't pretend a
-        // robot is moving when capacity gating is actually what's
-        // holding it. queue_reason is pushed by Core via OrderUpdate
-        // and stored on the edge order row; show it when available.
+        // Disabled while any non-staged, non-delivered order is live here, so
+        // a second press of a queued swap re-submits nothing (Core dedups as
+        // well). The label says what holds it, Core's queue_reason (pushed by
+        // OrderUpdate onto the Edge row) when there is one, so a queued order
+        // does not pretend a robot is moving.
         if (inFlight.status === 'queued') {
             return { label: inFlight.queue_reason ? 'IN QUEUE: ' + inFlight.queue_reason : 'IN QUEUE',
                 cls: 'close', enabled: false, action: '' };
@@ -929,9 +731,10 @@ function cellCardAction(entry, claim, remaining) {
         if (inFlight.status === 'faulted') {
             return { label: inFlight.fault_line || 'Replanning', cls: 'close', enabled: false, action: '' };
         }
-        // ROBOT IN TRANSIT is a cell WAITING on a delivery. Its opposite
-        // number is TO MARKET — a cell already balanced, with a robot taking
-        // the old bin away — and a departed leg can never reach this arm.
+        // ROBOT IN TRANSIT is a cell waiting on a delivery. Its opposite is TO
+        // MARKET, a balanced cell with a robot taking the old bin away, and a
+        // departed leg does not reach this arm.
+        // PIN: TestJSUnits/operator-modal-departed.test.js
         return { label: 'ROBOT IN TRANSIT', cls: 'close', enabled: false, action: '' };
     }
     if (claim.role === 'produce' && remaining > 0) {
@@ -954,44 +757,27 @@ function cellCardAction(entry, claim, remaining) {
         if (allowed.length === 0) {
             return null; // nothing configured to ask for
         }
-        // At a manual_swap claim no part is sent (ruling 1): Core chooses the
-        // empty from the loader's mix; the first allowed would pick a home.
+            // At a manual_swap claim no part is sent: Core chooses the empty
+            // from the loader's mix, where the first allowed would pick a home.
         const url = '/api/process-nodes/' + entry.node.id + '/request-empty';
         return { label: 'REQUEST EMPTY', cls: 'request', enabled: true,
             action: claim.swap_mode === 'manual_swap' ? url : url + '|' + allowed[0] };
     }
-    // RELEASE EMPTY and RELEASE PARTIAL removed from operator HMI;
-    // backend endpoints stay for changeover/supervisor use.
+    // The cell's card offers no RELEASE EMPTY or RELEASE PARTIAL: those
+    // endpoints serve the changeover and a supervisor.
     return { label: 'REQUEST MATERIAL', cls: 'request', enabled: true,
         action: '/api/process-nodes/' + entry.node.id + '/request' };
 }
 
-// swapPair narrows a node's active orders to the two legs that are actually a
-// coordinated pair, following the durable sibling pointer both legs carry
-// (LinkOrderSiblings, stamped at creation by every site that creates a pair).
-//
-// THE NODE'S ACTIVE LIST IS NOT THE PAIR. It is "every non-terminal order whose
-// process_node_id is this node", which includes leftovers: `delivered` is not a
-// terminal status, so an order Core finished but Edge never heard about stays in
-// it forever. Springfield ALN_001, 2026-08-03 — order 3980 sat there from 18:49
-// to 22:39. Two consumers read that list positionally and both got the wrong
-// answer from it: the blocker label (`find` first non-staged, over a list sorted
-// by created_at, so the OLDEST leftover won and the operator was shown a stale
-// "Waiting for material: SYN-PART13E.06" naming the style they were changing
-// away from) and the >=2 count that decides whether the disabled WAITING button
-// appears at all.
-//
-// Resolution order matters. Anchor on the staged leg first: during a swap that
-// is the parked robot, the one fact the operator can see with their own eyes.
-// Fall back to any leg carrying a sibling pointer, so a pair with neither leg
-// parked still resolves.
-//
-// Returns [] when no pair can be resolved — a missing sibling pointer is a real
-// state (changeover_applier's LinkOrderSiblings is log-and-continue). Empty
-// fails the >=2 guard, so the chain falls through to the per-order branches and
-// the operator keeps a working button. That is the safe direction: the failure
-// mode of guessing is a disabled button with a false explanation, which is
-// exactly what this replaces.
+// swapPair narrows a node's active orders to the two legs that are a
+// coordinated pair, by the sibling pointer both legs carry (LinkOrderSiblings,
+// stamped at creation). The node's active list is not the pair: `delivered` is
+// not terminal, so an order Core finished and the Edge never heard about stays
+// in it, and read positionally it names the oldest leftover. It anchors on the
+// staged leg (the parked robot), else any leg with a sibling pointer. It
+// returns [] when no pair resolves (a missing pointer is a real state:
+// LinkOrderSiblings is log-and-continue), which fails the >=2 guard so the
+// operator keeps a working button. PIN: TestJSUnits/operator-modal-swap-pair.test.js
 function swapPair(active) {
     const anchor = active.find(o => o.status === 'staged' && o.sibling_order_id)
         || active.find(o => o.sibling_order_id);
@@ -1000,44 +786,11 @@ function swapPair(active) {
     return sibling ? [anchor, sibling] : [];
 }
 
-// waitingLabel explains WHY a two-robot swap is not releasable yet, reading it
-// off the leg that is not yet parked.
-//
-// THE BRANCH THIS SERVES USED TO SAY NOTHING. The two-robot "waiting" arm sits
-// ABOVE the inFlight arm in renderModal's if/else chain, and inFlight is the
-// only place that renders queue_reason / ACKNOWLEDGED / IN QUEUE / ROBOT IN
-// TRANSIT. So for a two-robot swap — the one case where the operator cannot act
-// and most needs to know why — the chain terminated on a bare "WAITING FOR
-// OTHER ROBOT" and every explanatory label below was unreachable.
-//
-// Springfield ALN_003, 2026-07-31: 32 minutes of bare "WAITING FOR OTHER ROBOT"
-// while the supply leg fought three navigation faults the Edge had already
-// recorded, then the abandon sweep took both legs. Measured again the same day
-// on the next pair: 38 minutes reading "acknowledged" on the board while Core
-// held it queued on `waiting_for_material` with no bin in the pool.
-//
-// queue_reason is preferred over the status word because it is a whole sentence
-// from Core ("Waiting for material: SYN-PART07A.06") and because it survives
-// the status-write path independently — SetOrderQueueReason bypasses the
-// transition validator, so the reason lands on the Edge row even in the window
-// where the status push itself was refused.
-// isStationReleasable reports whether a staged order's wait belongs to THIS
-// station, and is therefore something the RELEASE button can satisfy.
-//
-// A LANE-HELD order is staged on a wait CORE owns: the robot is parked at a
-// lane's gate point and the precondition is a lane being safe to enter, which
-// nobody at a station can observe or bring about. Core refuses such a release
-// outright, so a button here would be one whose only correct outcome is an error.
-//
-// The order still renders — it drops through to the waiting arm, which shows its
-// status and, when Core has given one, its reason. The CONTROL goes; the
-// information stays. Suppressing the status instead would leave the tile claiming
-// a parked robot is still driving.
 // changeoverReleasePurpose is the changeover decision a tile's RELEASE makes:
 // the first purpose, in the order a cell owes them, that a leg at this node is
 // parked at, or null. A node the changeover leaves unchanged keeps its
-// production button (L10), and so does a node whose legs carry no stored
-// purposes (orders created before Edge v8).
+// production button, and so does a node whose legs carry no stored purposes
+// (orders created before Edge v8).
 function changeoverReleasePurpose(entry) {
     const task = entry.changeover_task;
     if (!task || task.situation === 'unchanged') return null;
@@ -1057,8 +810,13 @@ function changeoverReleaseAction(entry, purpose) {
     };
 }
 
-// A leg whose release for its wait has gone out (release_sent) is released,
-// still staged until Core says its robot moves: RELEASE goes at the tap.
+// isStationReleasable reports whether a staged order's wait is this station's,
+// so RELEASE can satisfy it. A lane-held order waits on Core (a robot parked at
+// a lane's gate point, for the lane to be safe to enter), which Core refuses a
+// release on, so it gets no button: it drops to the waiting arm, which shows
+// its status and Core's reason (the control goes, the information stays). A
+// leg whose release has gone out (release_sent) is released, still staged
+// until Core says its robot moves. PIN: TestJSUnits/operator-modal-lane-held.test.js
 function isStationReleasable(o) {
     return o.status === 'staged' && !o.lane_held && !o.release_sent;
 }
@@ -1068,12 +826,9 @@ const WAITING_BASE = 'WAITING FOR OTHER ROBOT';
 // waiting_for_outside): a carrier coming to it, or one a move is taking away.
 const OUTSIDE_WAIT = 'WAITING FOR OUTSIDE MATERIAL';
 
-// blockerPhrase is what ONE leg is doing, without the base label.
-//
-// Split out of waitingLabel so the pair-shaped label below can say the same
-// thing about a named leg mid-sentence. Every string it returns is what
-// waitingLabel already produced — the pins in operator-modal-waiting.test.js
-// assert the composed output and are unchanged.
+// blockerPhrase is what one leg is doing, without the base label, so
+// waitingLabel and pairWaitingLabel say the same thing about a leg.
+// PIN: TestJSUnits/operator-modal-waiting.test.js
 function blockerPhrase(blocker) {
     if (!blocker) return '';
     if (blocker.queue_reason) return blocker.queue_reason;
@@ -1084,7 +839,7 @@ function blockerPhrase(blocker) {
             return 'queued';
         case 'acknowledged':
             return 'acknowledged, not yet dispatched';
-        // dispatched reads as in transit, as it did when the waybill made it so.
+        // dispatched reads as in transit.
         case 'dispatched':
         case 'in_transit': {
             const eta = formatETA(blocker.eta);
@@ -1095,40 +850,29 @@ function blockerPhrase(blocker) {
     }
 }
 
+// waitingLabel says why a pair is not releasable yet, off the leg not yet
+// parked (blockerPhrase): this arm sits above the inFlight arm in
+// cellCardAction, so without it the operator who cannot act would read a bare
+// "WAITING FOR OTHER ROBOT". Core's queue_reason is preferred over the status
+// word: a whole sentence, written apart from the status on the Edge row.
+// PIN: TestJSUnits/operator-modal-waiting.test.js (its story)
 function waitingLabel(blocker) {
     const phrase = blockerPhrase(blocker);
     return phrase ? WAITING_BASE + ' — ' + phrase : WAITING_BASE;
 }
 
-// pairWaitingLabel renders a held pair as ONE wait.
-//
-// THE PAIR IS ONE OBJECT AT THE RELEASE CLICK AND TWO OBJECTS AT REST, and the
-// rest state is the one a person is looking at when a cell is stopped. This site
-// used to take a single leg — `pair.find(o => o.status !== 'staged')` — and show
-// only its cause. So a pair parked for two different reasons told the operator
-// about one of them, chosen by list order, and said nothing about where the
-// other leg was. Two rows, two causes, one shown.
-//
-// Three things, in the order a person needs them:
-//
+// pairWaitingLabel renders a held pair as one wait: the pair is one object at
+// the release click and two at rest, and the rest state is what a person reads
+// when a cell is stopped. In the order a person needs them:
 //   POSITION  how many legs are parked, so "waiting" is not the whole story.
-//   RELEASER  the leg the cell is actually waiting on, named by order id so the
-//             two rows can be correlated on the orders page. Only when there is
-//             exactly ONE such leg — naming two releasers names none.
-//   CAUSE     every DISTINCT cause across the pair. distinctQueueCauses exists
-//             for exactly this ("a swap pair parked for the same reason has one
-//             reason, not two identical lines") and was not being called here.
-//
-// IT DECIDES NOTHING. This is a label. The release affordance, the >=2 guard and
-// every admission gate are untouched — a pair that could not be released before
-// still cannot, and one that could still can.
-//
-// Anything that is not a resolvable pair falls through to waitingLabel, so every
-// single-blocker shape it pins renders exactly as it did.
-//
-// A PAIR CORE HOLDS FOR ITS ON-DECK says so first: WAITING FOR OUTSIDE MATERIAL
-// in place of the other-robot base, keyed on the queue code
-// (waiting_for_outside), never on the sentence, which is Core's to reword.
+//   RELEASER  the leg the cell waits on, by order id so the two rows can be
+//             matched on the orders page; named when there is exactly one.
+//   CAUSE     every distinct cause across the pair (distinctQueueCauses).
+// It decides nothing: the release, the >=2 guard and every admission gate are
+// the same. Anything not a resolvable pair falls through to waitingLabel. A
+// pair Core holds for its on-deck says WAITING FOR OUTSIDE MATERIAL first,
+// keyed on the queue code (waiting_for_outside), not on Core's sentence.
+// PIN: TestJSUnits/operator-modal-swap-pair.test.js, operator-modal-waiting.test.js
 function pairWaitingLabel(pair) {
     const legs = (pair || []).filter(Boolean);
     if (legs.length < 2) return waitingLabel(legs[0] || null);
@@ -1176,15 +920,11 @@ const TO_MARKET_LABEL = 'TO MARKET';
 // leaves. One short phrase, the tile pill's too.
 const RELEASED_SENT_LABEL = 'RELEASED · SENT';
 
-// orderStatusChip renders one order for the modal's status line, returning
-// ESCAPED HTML (its caller no longer escapes, because a departed chip carries
-// a span).
-//
-// The status word stays for a live order and the cause is appended to it: an
-// operator reading "retrieve: queued" cannot tell a capacity gate from a
-// missing bin, and Core already generated the sentence that distinguishes them.
-// A departed leg has no cause worth showing and no status the operator can act
-// on — it is leaving — so it collapses to the one word for it, greyed.
+// orderStatusChip renders one order for the modal's status line as escaped
+// HTML (its caller does not escape it: a departed chip carries a span). A live
+// order keeps its status word with the cause appended, since "retrieve:
+// queued" alone cannot tell a capacity gate from a missing bin and Core's
+// sentence does; a departed leg, leaving, is the one greyed word for it.
 function orderStatusChip(o) {
     if (o.departed) {
         return '<span class="os-order-departed" style="color:#777">' +
@@ -1193,8 +933,6 @@ function orderStatusChip(o) {
     return esc(withQueueCause(o.order_type + ': ' + o.status, o));
 }
 
-// actionBtn is one modal button. A button whose request is in flight is drawn
-// disabled, so a repaint mid-request cannot put it back (posting).
 // sendBackCard renders a tote press's SEND BACK line, as the server decided it
 // (entry.send_back: its state, the outside, the cart's name, the outbound,
 // whether CANCEL can act, and the pull's own queue reason). It spells no rule:
@@ -1213,7 +951,7 @@ function sendBackCard(sb, nodeID) {
     } else {
         html += '<div>Sends it to ' + esc(sb.outbound) + ' and brings tops &amp; bottoms</div>';
         html += actionBtn('SEND BACK', 'empty-tools', sb.state === 'enabled', base,
-            'A swap or another delivery is on its way to this press');
+            'A swap or another delivery is on its way to this position or its outside');
     }
     return html + '</div>';
 }
@@ -1228,7 +966,8 @@ function panelNote(cls, colours, text) {
 
 // actionBtn is one of the panel's buttons. why, given, is the reason a button
 // its own state disables cannot be tapped, written under it: a touch panel has
-// no hover. A button greyed only while its own post is in flight says nothing.
+// no hover. A button whose request is in flight (posting) is drawn disabled, so
+// a repaint mid-request cannot put it back, and says nothing.
 function actionBtn(label, cls, enabled, action, why) {
     const said = why && !enabled ? '<div class="os-action-why">' + esc(why) + '</div>' : '';
     enabled = enabled && !posting.has(action);
@@ -1376,7 +1115,7 @@ const ACTION_HANDLERS = {
 // posting holds the modal's actions whose request is in flight: one tap, one
 // request. A second tap on the same action does nothing until the first is
 // answered, and actionBtn draws its button disabled across any repaint.
-// Pinned by operator-safe-taps.test.js.
+// PIN: TestJSUnits/operator-safe-taps.test.js
 const posting = new Set();
 
 export async function handleModalAction(evt) {

@@ -7,22 +7,13 @@ import (
 	"shingo/protocol/migrate"
 )
 
-// TestMigrationList_Shape pins the migration list by its structure rather than
-// by a head number. A hard-coded head conflicts with every stream that adds a
-// migration; what it was guarding — a migration added below the head, or a
-// version used twice — is a property of the list, checked here directly.
-//
-// Since the squash at v184 the list holds only the migrations above the
-// retired chain, so it may be empty, and every entry must sit above
-// RetiredChain: one at or below it would never run on a database born on the
-// baseline (which records 1..RetiredChain) and would on an upgraded one.
-// LatestMigrationVersion is the last entry, or RetiredChain while there is
-// none; it is what CoreSchemaVersion reports and an Edge reads.
-//
-// The entries also run on from RetiredChain with no gap, each with its down
-// step: the rollback install-core.sh prints runs `migrate down v` for every v
-// between the version a deploy found and the one it reached, so a missing
-// version would put a down in the recipe that this build refuses.
+// TestMigrationList_Shape pins the migration list by its structure, not a head
+// number (which conflicts with every stream that adds one): every entry above
+// RetiredChain (one at or below would run on an upgraded database and never on
+// one born on the baseline), running on from it with no gap, each with its down
+// step (install-core.sh's rollback runs `migrate down v` for each v in turn).
+// LatestMigrationVersion is the last entry, or RetiredChain while there is none;
+// CoreSchemaVersion reports it and an Edge reads it.
 func TestMigrationList_Shape(t *testing.T) {
 	ms := migrationList()
 	list := make([]migrate.Migration, len(ms))

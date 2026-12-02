@@ -49,24 +49,13 @@ type ToteDraw struct {
 //	front   = max(k, filled)
 //
 // With no UOP per tote, or no count to trust (nil, or below 0), both are
-// unknown.
-//
-// AN OUTSIDE KNOWN AT 0 STAYS 0. It had no totes to give, so whatever the
-// count says was built, nothing was drawn from it: it is written 0 (tops &
-// bottoms) with or without a count to trust, and raises no overdraw. Asked
-// before the no-count return.
-//
-// AN OVERDRAWN OUTSIDE IS UNKNOWN, NOT 0. When drawn exceeds H the count says
-// more than the cart held, so one of the numbers is wrong and the cart's
-// totes cannot be known: writing 0 would declare it tops & bottoms, a cart the
-// keeper's rows and the unloader's card treat as a line of its own.
-//
-// UNKNOWN k COUNTS AS 0, AND THAT ONLY EVER UNDER-STATES. If the front carried
-// k > 0 totes nobody counted, the operators drew at most filled − k from the
-// outside, so the outside truly holds at least H − filled, which is what this
-// writes; and the front truly holds max(k, filled) ≥ filled. Neither number
-// claims a tote that is not there. Pinned by TestDeriveToteDraw's "unknown
-// front" row.
+// unknown. An outside known at 0 (tops & bottoms) stays 0 with or without a
+// count: it had no totes to give, and raises no overdraw. An overdrawn outside
+// (drawn > H) is unknown, not 0: one number is wrong, and 0 would declare a
+// tops & bottoms cart, which the keeper's rows and the unloader's card treat
+// as a line of its own. Counting an unknown k as 0 only under-states: neither
+// number claims a tote that is not there.
+// PIN: TestDeriveToteDraw_UnknownFrontNeverClaimsMore
 func DeriveToteDraw(in ToteDrawInput) ToteDraw {
 	zeroOutside := in.OutsideTotes != nil && *in.OutsideTotes == 0
 	if in.Cycles == nil || *in.Cycles < 0 || in.UOPPerTote == nil || *in.UOPPerTote < 1 {

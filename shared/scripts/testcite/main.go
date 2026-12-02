@@ -1,39 +1,9 @@
-// Command testcite reports Go comments that cite a test which does not exist.
-//
-// WHY. A comment that names a test is read as "this is pinned". When the test
-// was renamed, folded or deleted, the comment is a coverage claim with nothing
-// behind it, and a review that leans on it goes looking for a pin that is not
-// there. Nothing fails when it happens: deadident reads code-shaped citations
-// only, and a test name in a comment is a bare word.
-//
-// WHAT COUNTS AS A CITATION. In any Go comment under the five modules, a bare
-// word Test[A-Z]... and, after a `PIN:` marker, Test, Fuzz or Benchmark
-// followed by an upper-case letter. A citation may carry a subtest path
-// (`/case/inner` after the name); a trailing `.` or `...` is prose. Not
-// citations: a prefix pattern (a name ending in `_`, or followed by `*` or
-// `.*`), TestMain, a name after a dot (a selector), and a name the repo
-// declares as something other than a test function (a type or a method
-// spelled Test...); deadident owns whether such a symbol is live.
-//
-// GRAVESTONES ARE EXEMPT, by the words touching the name. A comment that says
-// a test is gone records history on purpose (docs/ground-rules.md: retire by rewriting,
-// and say so). The word just before the name is one of was, were, called,
-// "used to be", replaces, replaced, inverts, inverted, ports, previously,
-// formerly, deleted, removed, "at base"; or the words just after it are
-// "was here", "stood here", "was/were/is deleted", "was removed", "was
-// renamed", "is gone", deleted, removed. A wider net (any line holding
-// "removed") would hide a real pin that sits in a sentence about a removed bin.
-// A PIN: marker names a test by contract, so neither this exemption nor the
-// symbol one above applies to it.
-//
-// WHAT RESOLVES. A top-level name resolves to a func Test... (or Fuzz,
-// Benchmark) without a receiver in any _test.go file of the five modules,
-// build tags ignored: a comment in one module may cite another module's test.
-// After a -run flag the name is a pattern, as go test reads it: it resolves
-// when some test's name contains it, unless a `$` anchors it.
-// A subtest segment resolves against the names that test can give t.Run,
-// read statically from its body, with spaces read as `_` the way go test
-// prints them:
+// Command testcite reports Go comments that cite a test which does not exist:
+// a bare word Test[A-Z]..., or after `PIN:` a Test, Fuzz or Benchmark name, and
+// an optional subtest path (not a prefix pattern, TestMain, a selector, a name
+// declared as something else, or a gravestone by graveBefore and graveAfter
+// unless after PIN:). A name resolves to a top-level test in any _test.go of the
+// five modules; a subtest, to the names its test gives t.Run, read statically:
 //
 //   - a string literal first argument, t.Run("case", ...);
 //   - a field, t.Run(tc.name, ...): every keyed name: "..." literal in the
@@ -42,12 +12,7 @@
 //   - an identifier, t.Run(name, ...): the string keys of a map literal, or
 //     the elements of a string-slice literal, in the same places.
 //
-// A name built at run time (fmt.Sprintf, a concatenation, string(mode)) or a
-// positional table row cannot be read, so a citation of one is reported: cite
-// the parent, or give the case a literal name.
-//
-// With -docs the same rules read the in-scope markdown docs instead, and a
-// go test -run argument in a doc is judged as the regex it is (docs.go).
+// PIN: TestCitations_Shapes, TestCitations_Gravestones, TestScan_Fixture
 //
 // Usage: go run ./scripts/testcite [-root DIR] [-docs] [-graves]   (exit 1 on a dangling citation)
 package main

@@ -4,31 +4,24 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
-// ResolveSwapPair anchored on two columns of one runtime row — the record
-// fourteen call sites used to write absolutely, each able to drop a live
-// sibling it did not own. The staged legs themselves are durable: they carry
-// their own process_node_id and their own sibling_order_id, and nothing that
-// mutates a runtime slot can unlink them.
-//
-// ListStagedOrdersByProcessNode and idx_orders_process_node_id had both existed
-// for this the whole time with no production caller.
+// seedStagedPair is a node with two staged orders on it, linked as siblings
+// when link is set, and both runtime order pointers nil, so ResolveSwapPair has
+// the durable record to go on: each staged leg's own process_node_id and
+// sibling_order_id, which no runtime-slot write can unlink.
 func seedStagedPair(t *testing.T, prefix string, link bool) (db *DB, runtime *processes.RuntimeState, a, b int64) {
 	t.Helper()
 	db = coverageDB(t)
 	processID, err := db.CreateProcess(prefix, "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: prefix + "-N", Code: prefix,
 		Name: prefix, Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
@@ -45,19 +38,22 @@ func seedStagedPair(t *testing.T, prefix string, link bool) (db *DB, runtime *pr
 	}
 	a, b = mk(prefix+"-a"), mk(prefix+"-b")
 	if link {
-		if err := db.LinkOrderSiblings(a, b); err != nil {
-			t.Fatalf("link siblings: %v", err)
-		}
+		testutil.MustNoErr(t, db.LinkOrderSiblings(a, b), "link siblings")
 	}
-	// Both runtime pointers nil — the state that used to fall straight to the
-	// node-task fallback and, without a task, error out.
+	// Both runtime pointers nil.
 	runtime, err = db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("read runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read runtime")
 	return db, runtime, a, b
 }
 
+// TestResolveSwapPair_FindsThePairFromTheDurableRecord: with both runtime
+// pointers nil and no task, the linked staged legs on the node resolve as the
+// pair, the first staged leg as evac.
+//
+// Scar: ResolveSwapPair once anchored on the runtime row's two order pointers,
+// which call sites wrote absolutely, each able to drop a live sibling it did
+// not own; with both nil it fell to the task fallback and, with no task,
+// errored.
 func TestResolveSwapPair_FindsThePairFromTheDurableRecord(t *testing.T) {
 	t.Parallel()
 	db, runtime, a, b := seedStagedPair(t, "DURABLE", true)
@@ -75,8 +71,9 @@ func TestResolveSwapPair_FindsThePairFromTheDurableRecord(t *testing.T) {
 	}
 }
 
-// Two staged legs that are not linked to each other are not a pair. Guessing
-// would be worse than the error: these callers release both halves together.
+// TestResolveSwapPair_UnlinkedStagedOrdersAreNotAPair: two staged legs not
+// linked to each other are not a pair. Guessing would be worse than the error:
+// these callers release both halves together.
 func TestResolveSwapPair_UnlinkedStagedOrdersAreNotAPair(t *testing.T) {
 	t.Parallel()
 	db, runtime, _, _ := seedStagedPair(t, "UNLINKED", false)
@@ -87,8 +84,8 @@ func TestResolveSwapPair_UnlinkedStagedOrdersAreNotAPair(t *testing.T) {
 	}
 }
 
-// The runtime pointers still win when they are populated: this rung is for the
-// case where they say nothing, not a replacement for them.
+// TestResolveSwapPair_RuntimePointersStillLead: populated runtime pointers
+// name the legs; the durable rung answers when they say nothing.
 func TestResolveSwapPair_RuntimePointersStillLead(t *testing.T) {
 	t.Parallel()
 	db, runtime, a, b := seedStagedPair(t, "PTRLEAD", true)
@@ -98,9 +95,7 @@ func TestResolveSwapPair_RuntimePointersStillLead(t *testing.T) {
 	runtime.ActiveOrderID = &a
 
 	evacID, supplyID, err := ResolveSwapPair(db, runtime, nil)
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve")
 	if evacID == nil || *evacID != b || supplyID == nil || *supplyID != a {
 		t.Errorf("evac/supply = %v/%v, want %d/%d — populated runtime pointers name the legs; "+
 			"the durable rung only answers when they do not.", evacID, supplyID, b, a)

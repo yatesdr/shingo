@@ -1,14 +1,19 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"shingo/protocol/testutil"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"shingo/protocol"
+	"shingoedge/config"
 	"shingoedge/release"
+	"shingoedge/uop"
 )
 
 // release_s5_test.go — S5's pins: the intent, its wakes, and G7 over Core's
@@ -133,7 +138,7 @@ func TestReleaseS5Pins(t *testing.T) {
 			act: seq(pairClick(dispEmpty), func(h *relHarness) error { h.restart(); return nil },
 				stagesAt("supply", 0), lifts("evac", fxPress)),
 			probe: pIntents},
-		// N-b: R2 staged, R1 still driving to its wait. Both hold (R2 waits on
+		// R2 staged, R1 still driving to its wait. Both hold (R2 waits on
 		// R1's lift, R1's co-release partner is not going); they go together
 		// when R1 parks.
 		{name: "S5/press-index unflipped, R1 driving: both hold, then go together when R1 parks",
@@ -198,4 +203,187 @@ func TestReleaseS5Pins(t *testing.T) {
 			act:   seq(pairClick(dispEmpty), stagesAt("supply", 0), confirms("evac")),
 			probe: pIntents},
 	})
+}
+
+// ── A stopped engine ──────────────────────────────────────────────────────
+
+// engineLog collects an engine's log lines. A started engine logs from its own
+// goroutines, which can outlive the test that started it: t.Logf there would
+// panic the binary, so the lines are kept and a failure prints them.
+type engineLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *engineLog) logf(format string, args ...any) {
+	l.mu.Lock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+	l.mu.Unlock()
+}
+
+// holding is the lines that contain s.
+func (l *engineLog) holding(s string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []string
+	for _, line := range l.lines {
+		if strings.Contains(line, s) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// startOn starts an engine on the harness's database the way a plant's
+// composition root does (engine.New, Start, then its own delta accumulator),
+// with the harness's fake Core and curtain script behind it. Stopped at the
+// test's end; a test that stops it sooner stops its accumulator first, as the
+// root does.
+func (h *relHarness) startOn() (*Engine, *uop.Mutator, *engineLog) {
+	h.t.Helper()
+	lg := &engineLog{}
+	eng := New(Config{
+		AppConfig: &config.Config{StationUID: "test.station", Web: config.WebConfig{AutoConfirm: true}},
+		DB:        h.db, LogFunc: lg.logf, Warlink: h.wl,
+	})
+	eng.SetReleasePointSource(h.core)
+	eng.Start()
+	h.t.Cleanup(eng.Stop)
+	bridgeCore(h.t, eng, h.core.srv.URL)
+	eng.cfg.SimCoreAPI = h.core.srv.URL
+	mut := uop.New(h.db, "test.station", h.db, h.db)
+	eng.SetInventoryDeltaSink(mut)
+	return eng, mut, lg
+}
+
+// intentWorkerRunning reports whether eng's release-intent worker goroutine is
+// still there to drain a wake.
+func intentWorkerRunning(eng *Engine) bool {
+	eng.intents.mu.Lock()
+	defer eng.intents.mu.Unlock()
+	return eng.intents.running
+}
+
+// TestIntentWorker_AStoppedEngineReleasesNothing: Stop ends the release-intent
+// worker and its 15 s floor, and a wake on a stopped engine does nothing.
+// Engine A is started and stopped; engine B is started on the same database
+// with its own accumulator, counts six strokes at a consume seat, and holds
+// both legs of the seat's swap with an unsent intent (Core's point unreachable
+// at the click). A's floor then runs and releases nothing. B's own floor is the
+// control: it releases the same leg once, declaring the seat's 36 as of net -6.
+//
+// Scar: A kept its worker and floor for the process's life, re-planned the held
+// legs and released the cart with a fence of net 0; Core applied B's six draws
+// a second time on top of the declared count (two engines on one database is
+// the scenario rig's world; a plant builds one).
+func TestIntentWorker_AStoppedEngineReleasesNothing(t *testing.T) {
+	t.Parallel()
+	h := newRelHarness(t)
+	pairAt(pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume},
+		"evac", protocol.StatusStaged, "supply", protocol.StatusStaged)(h)
+	style, err := h.db.GetActiveStyleID(h.processID)
+	testutil.MustNoErr(t, err, "read the active style")
+
+	a, aSink, aLog := h.startOn()
+	aSink.Stop()
+	a.Stop()
+
+	b, bSink, _ := h.startOn()
+	h.eng, h.mutator, h.handler = b, bSink, newEdgeHandlerFor(b)
+	for i := 0; i < 6; i++ {
+		b.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: 1})
+	}
+	h.core.mu.Lock()
+	h.core.pointsDown = true
+	h.core.mu.Unlock()
+	h.mark()
+	clickErr := b.ReleaseStagedOrders(h.nodeID, ReleaseDisposition{Mode: DispositionSendPartialBack, CalledBy: "operator"})
+	var held *release.HeldError
+	if !errors.As(clickErr, &held) || held.Gate != release.G3 {
+		t.Fatalf("the click with Core's point unreachable = %v, want it held at G3", clickErr)
+	}
+	if got := intentOf(h, "evac"); got != "held@0" {
+		t.Fatalf("the evac's intent after the held click = %s, want held@0", got)
+	}
+	testutil.MustNoErr(t, coreBack(h), "Core's point back")
+
+	a.wakeIntentNodes("floor")
+	// A's worker leaves on the stop channel, and until Stop joins it that is
+	// off Stop's goroutine: wait for it to have left, or, where it never
+	// leaves, for the release it makes of this wake. Each ends on a fact.
+	deadline := time.Now().Add(10 * time.Second)
+	for intentWorkerRunning(a) && intentOf(h, "evac") == "held@0" {
+		if time.Now().After(deadline) {
+			t.Fatal("the stopped engine's worker neither left nor released in 10 s")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if intentWorkerRunning(a) {
+		t.Errorf("the stopped engine's release-intent worker is still running")
+	}
+	if lines := aLog.holding("release intent: order"); len(lines) != 0 {
+		t.Errorf("the stopped engine released on its floor: %q", lines)
+	}
+
+	b.wakeIntentNodes("floor")
+	for intentOf(h, "evac") == "held@0" {
+		if time.Now().After(deadline) {
+			t.Fatal("the running engine's floor did not release the held evac in 10 s")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// The intent is marked sent inside the act, under the node's lock: taking
+	// the lock once waits the rest of the act out, so the test does not end
+	// under it.
+	b.lockNode(h.nodeID)()
+	envs := h.releaseEnvelopes()["evac"]
+	if len(envs) != 1 {
+		t.Fatalf("the evac got %d OrderRelease envelopes, want 1 (the running engine's): %+v", len(envs), envs)
+	}
+	rel := envs[0]
+	if rel.AsOf == nil || rel.AsOf.AsOfNet != -6 {
+		t.Errorf("the evac's release fence = %+v, want as of net -6: the six draws the running engine holds unflushed", rel.AsOf)
+	}
+	if rel.RemainingUOP == nil || *rel.RemainingUOP != fxCount-6 {
+		t.Errorf("the evac's declared count = %d, want %d", deref(rel.RemainingUOP), fxCount-6)
+	}
+}
+
+// TestEngineStop_TheLastFlushCarriesEveryCount: the delta accumulator is its
+// owner's, and the flush the owner runs after Stop carries every count the
+// engine took before it (cmd/shingoedge main stops the engine, then the
+// deferred accumulator stop flushes, uop.Mutator.Stop). A characterisation of
+// what the stop's join must keep.
+func TestEngineStop_TheLastFlushCarriesEveryCount(t *testing.T) {
+	t.Parallel()
+	h := newRelHarness(t)
+	pairAt(pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume},
+		"evac", protocol.StatusStaged, "supply", protocol.StatusStaged)(h)
+	style, err := h.db.GetActiveStyleID(h.processID)
+	testutil.MustNoErr(t, err, "read the active style")
+	eng, sink, _ := h.startOn()
+	h.mark()
+	for i := 0; i < 6; i++ {
+		eng.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: 1})
+	}
+	eng.Stop()
+	sink.Stop()
+	var net int
+	for _, m := range h.sinceMark() {
+		if m.MsgType != protocol.SubjectBinUOPDelta {
+			continue
+		}
+		var env struct {
+			P struct {
+				Data protocol.BinUOPDelta `json:"data"`
+			} `json:"p"`
+		}
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "decode BinUOPDelta envelope")
+		if env.P.Data.BinID == fxBin {
+			net += env.P.Data.Delta
+		}
+	}
+	if net != -6 {
+		t.Errorf("the flush after Stop sent bin %d a net of %d, want -6: every count taken before Stop", fxBin, net)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -115,16 +116,14 @@ func TestLoaderIdentity_IsTheLoaderKey(t *testing.T) {
 	eng := testEngine(t, db)
 
 	procID, err := db.CreateProcess("CUT-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	for _, w := range []string{"CUT-W1", "CUT-W2"} {
 		if _, err := db.CreateProcessNode(processes.NodeInput{ProcessID: procID, CoreNodeName: w, Code: w, Name: w, Sequence: 1, Enabled: true}); err != nil {
 			t.Fatalf("create window %s: %v", w, err)
 		}
 	}
 
-	if err := db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
 		Name: "Syn", LoaderKey: "loader:77", Role: "produce",
 		Layout: "shared_window", Replenishment: "threshold",
 		Payloads: []protocol.LoaderPayloadInfo{{PayloadCode: "PART-A"}},
@@ -132,9 +131,7 @@ func TestLoaderIdentity_IsTheLoaderKey(t *testing.T) {
 			{CoreNodeName: "CUT-W1"},
 			{CoreNodeName: "CUT-W2"},
 		},
-	}}); err != nil {
-		t.Fatalf("seed cache: %v", err)
-	}
+	}}), "seed cache")
 	// Build the aggregate store against the freshly-seeded cache (its constructor
 	// Refresh()es the immutable snapshot from ListCoreLoaders).
 	eng.loaderStore = newAggregateLoaderStore(eng.db, eng.logFn)

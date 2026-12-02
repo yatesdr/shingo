@@ -13,6 +13,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/engine"
@@ -26,8 +27,8 @@ import (
 // feed for the board's whole list (its tiles, its dedicated loaders' buffer
 // spots, its consume loaders' outbound-group members), stamped onto the
 // tiles' bin_state, a home's buffer_partial, a dedicated loader's buffer strip
-// and the board's empties; and the Core calls a build makes (none), counted
-// on a Core stub.
+// and the board's empties; and the asks a build makes of Core (none), counted
+// in the outbox (asksSent).
 
 // coreStub answers the Core calls the station tests make and counts
 // every request it sees, by path.
@@ -149,9 +150,7 @@ func newBinsRig(t *testing.T) *binsRig {
 	cfg := config.Defaults()
 	eng := engine.New(engine.Config{AppConfig: cfg, DB: db, LogFunc: t.Logf})
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	_, router, stop := NewRouter(eng, dbg, nil)
 	t.Cleanup(stop)
 	mux, ok := router.(*chi.Mux)
@@ -219,26 +218,18 @@ func (r *binsRig) holdStubBins(t *testing.T) {
 	}
 	r.core.mu.Unlock()
 	d, err := protocol.NodeBinsDigest(snap)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	snap.Digest = d
-	if err := r.eng.ApplyNodeBinsSnapshot(snap); err != nil {
-		t.Fatalf("apply the bins copy: %v", err)
-	}
+	testutil.MustNoErr(t, r.eng.ApplyNodeBinsSnapshot(snap), "apply the bins copy")
 }
 
 // station seeds a process with one station holding the named nodes.
 func (r *binsRig) station(t *testing.T, code string, nodes ...string) {
 	t.Helper()
 	pid, err := r.db.CreateProcess(code+"-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	sid, err := r.db.CreateOperatorStation(stations.Input{ProcessID: pid, Code: code, Name: code, Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	for i, n := range nodes {
 		if _, err := r.db.CreateProcessNode(processes.NodeInput{
 			ProcessID: pid, OperatorStationID: &sid, CoreNodeName: n, Code: n, Name: n, Sequence: i + 1, Enabled: true,
@@ -276,9 +267,7 @@ func tileByNode(t *testing.T, view map[string]any, coreNode string) map[string]a
 func jsonOf(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	return string(b)
 }
 
@@ -288,9 +277,7 @@ func jsonOf(t *testing.T, v any) string {
 func asksSent(t *testing.T, eng *engine.Engine) int {
 	t.Helper()
 	var n int
-	if err := eng.DB().QueryRow(`SELECT COUNT(*) FROM outbox WHERE msg_type = ?`, protocol.SubjectEdgeAsk).Scan(&n); err != nil {
-		t.Fatalf("count asks: %v", err)
-	}
+	testutil.MustNoErr(t, eng.DB().QueryRow(`SELECT COUNT(*) FROM outbox WHERE msg_type = ?`, protocol.SubjectEdgeAsk).Scan(&n), "count asks")
 	return n
 }
 
@@ -298,11 +285,10 @@ func asksSent(t *testing.T, eng *engine.Engine) int {
 // whatever Core speaks: its bins are the copy's and its containment the
 // containment copy's. Counted as the asks the build writes, of any kind, with
 // Core answering every kind, so an ask a build made could not be refused
-// unseen. CHANGED: a build made one node-bins call for its whole list against
-// a Core that did not serve the bins feed; and the count was the bridge's
-// calls, which saw only the kinds it bridges and none while the ack named no
-// kind.
+// unseen; a Core that does not serve the bins feed gets no node-bins call
+// either.
 func TestStationView_NoCoreReadPerBuild(t *testing.T) {
+	t.Parallel()
 	rig := newBinsRig(t)
 	for _, ack := range []*protocol.EdgeHeartbeatAck{{Asks: protocol.AskKinds()},
 		{Feeds: map[string]string{}, Asks: protocol.AskKinds()}} {
@@ -329,6 +315,7 @@ func TestStationView_NoCoreReadPerBuild(t *testing.T) {
 // in the plant's order, and no other tile does; the unloader's board carries
 // its outbound group's empties.
 func TestStationView_BinsStampedFromTheCopy(t *testing.T) {
+	t.Parallel()
 	rig := newBinsRig(t)
 	rig.holdStubBins(t)
 
@@ -374,6 +361,7 @@ func TestStationView_BinsStampedFromTheCopy(t *testing.T) {
 // without the key, as an older Core sends it, keeps the clear: the key is
 // absent on the tile and the home names its spot.
 func TestStationView_ClearPartialsOffFromTheWire(t *testing.T) {
+	t.Parallel()
 	rig := newBinsRig(t)
 	rig.holdStubBins(t)
 	h1 := tileByNode(t, rig.view(t, "LDR"), "SMN_H1")
@@ -385,9 +373,7 @@ func TestStationView_ClearPartialsOffFromTheWire(t *testing.T) {
 	}
 
 	resp := binsRigNodeList()
-	if err := json.Unmarshal([]byte(`{"no_clear_partials": true}`), &resp.Loaders[0]); err != nil {
-		t.Fatalf("decode the key onto loader:1: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"no_clear_partials": true}`), &resp.Loaders[0]), "decode the key onto loader:1")
 	rig.eng.ApplyNodeList(resp)
 	h1 = tileByNode(t, rig.view(t, "LDR"), "SMN_H1")
 	if v := h1["loader"].(map[string]any)["no_clear_partials"]; v != true {
@@ -407,13 +393,9 @@ func containmentRig(t *testing.T) *binsRig {
 	rig.core.rows["H1"] = protocol.NodeBinInfo{NodeName: "H1", BinID: 20, BinLabel: "BIN-20", PayloadCode: "PART-S", UOPRemaining: 9, Occupied: true}
 	rig.station(t, "QA", "H1")
 	pid, err := rig.db.CreateProcess("PRESS-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	styleID, err := rig.db.CreateStyle("PRESS-RUN", "", pid)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	if _, err := rig.db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: "PLN-1", Role: "produce",
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-S", UOPCapacity: 20,
@@ -431,10 +413,11 @@ func containmentRig(t *testing.T) *binsRig {
 // Edge's copy of the containment feed, a group destination's children
 // included, and make no containment or children read. With nothing held there
 // is no fallback read: the chip is not drawn and a tile under a group
-// destination has no target. CHANGED: against a Core with nil Feeds, which
-// never sends a copy, there is no containment read either (it went with
-// GetContainment); that Core's flags are not drawn. A read is counted as the
-// asks a stamp writes, of any kind (asksSent), with Core answering every kind.
+// destination has no target. Against a Core with nil Feeds, which never
+// sends a copy, there is no containment read either, and that Core's flags
+// are not drawn. A read is counted as the asks a stamp writes, of any kind
+// (asksSent), with Core answering every kind.
+// serial: containmentRig writes binsRigRows, which every bins rig's Core stub reads
 func TestContainmentStamp_ReadsTheHeldCopyOnly(t *testing.T) {
 	rig := containmentRig(t)
 	rig.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: protocol.AskKinds()})
@@ -466,14 +449,12 @@ func TestContainmentStamp_ReadsTheHeldCopyOnly(t *testing.T) {
 	}
 
 	// Feeds, the copy held: the group's child is matched and the flag drawn.
-	if err := rig.eng.ApplyContainmentSnapshot(protocol.ContainmentSnapshot{Digest: "c1",
+	testutil.MustNoErr(t, rig.eng.ApplyContainmentSnapshot(protocol.ContainmentSnapshot{Digest: "c1",
 		Flags:    []protocol.PayloadContainmentRow{{PayloadCode: "PART-S", Active: true}},
 		HeldBins: []protocol.HeldBinRow{},
 		Destinations: []protocol.ContainmentDestination{{Node: "HOLD-GRP", Children: []string{"HOLD-GRP.H1"},
 			Bins: []protocol.ContainmentBin{}}},
-	}); err != nil {
-		t.Fatalf("apply containment: %v", err)
-	}
+	}), "apply containment")
 	target, flagged, asked = stamp()
 	if target != "ULN-X" || !flagged {
 		t.Errorf("copy held: target %q flagged %v, want ULN-X and flagged", target, flagged)
@@ -522,14 +503,15 @@ func TestSSE_NodeBinsEventIsSentAsBins(t *testing.T) {
 // versions of the node-bins feed. The bins are the copy's and nothing else's,
 // so no build calls Core:
 //
-//   - a Core with no feeds, or feeds and no bins.watch answer: nothing published, the
-//     bins not known (CHANGED: they were read over HTTP);
+//   - a Core with no feeds, or feeds and no bins.watch answer: nothing
+//     published, the bins not known;
 //   - a Core serving the feed: the first ack publishes the watch list, and
 //     until the snapshot arrives the bins are not known; once applied (one
 //     round trip after the first ack) the view is stamped from the copy;
 //   - Core rolled back under the running Edge: the next ack lacks the family,
-//     and the copy held is drawn still (CHANGED: the build read HTTP).
+//     and the copy held is drawn still.
 func TestStationView_BinsFromTheCopyOnly(t *testing.T) {
+	t.Parallel()
 	rig := newBinsRig(t)
 	var published []*protocol.Envelope
 	rig.eng.SetSendFunc(func(env *protocol.Envelope) error {
@@ -575,13 +557,9 @@ func TestStationView_BinsFromTheCopyOnly(t *testing.T) {
 		{Node: "SMN_H2", Occupied: true, BinID: 2, BinLabel: "BIN-2", BinTypeCode: "KD-1"},
 	}, Groups: []protocol.NodeBinsGroup{}}
 	d, err := protocol.NodeBinsDigest(snap)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	snap.Digest = d
-	if err := rig.eng.ApplyNodeBinsSnapshot(snap); err != nil {
-		t.Fatalf("apply: %v", err)
-	}
+	testutil.MustNoErr(t, rig.eng.ApplyNodeBinsSnapshot(snap), "apply")
 	v, calls = build()
 	h1 = tileByNode(t, v, "SMN_H1")
 	if len(calls) != 0 || jsonOf(t, v["bins"]) != `{"known":true}` {
@@ -634,9 +612,9 @@ func TestBinsAsOf(t *testing.T) {
 
 // TestStationView_SaysWhenContainmentIsNotKnown: with nothing held the view
 // says containment is not known (view.containment.known false), so the
-// station's sign can say so; with the copy held the key is absent. CHANGED:
-// against a Core with no feeds, which never sends a copy, it is not known
-// either, where the HTTP containment read answered the flags.
+// station's sign can say so; with the copy held the key is absent. Against a
+// Core with no feeds, which never sends a copy, it is not known either.
+// serial: containmentRig writes binsRigRows, which every bins rig's Core stub reads
 func TestStationView_SaysWhenContainmentIsNotKnown(t *testing.T) {
 	rig := containmentRig(t)
 	if got := jsonOf(t, rig.view(t, "QA")["containment"]); got != `{"known":false}` {
@@ -646,11 +624,9 @@ func TestStationView_SaysWhenContainmentIsNotKnown(t *testing.T) {
 	if got := jsonOf(t, rig.view(t, "QA")["containment"]); got != `{"known":false}` {
 		t.Errorf("feeds, nothing held: containment = %s, want {\"known\":false}", got)
 	}
-	if err := rig.eng.ApplyContainmentSnapshot(protocol.ContainmentSnapshot{Digest: "c1",
+	testutil.MustNoErr(t, rig.eng.ApplyContainmentSnapshot(protocol.ContainmentSnapshot{Digest: "c1",
 		Flags: []protocol.PayloadContainmentRow{}, HeldBins: []protocol.HeldBinRow{},
-		Destinations: []protocol.ContainmentDestination{}}); err != nil {
-		t.Fatalf("apply containment: %v", err)
-	}
+		Destinations: []protocol.ContainmentDestination{}}), "apply containment")
 	if _, ok := rig.view(t, "QA")["containment"]; ok {
 		t.Error("feeds, copy held: the view carries containment; want it absent")
 	}
@@ -697,6 +673,7 @@ func TestSSE_RefusalAndSourcingEventsAreSent(t *testing.T) {
 // assignment, each cart's tote numbers on its bin, and the empties' wants per
 // type and per wanted height; with no copy held, none of it.
 func TestStationView_AssignmentsAndHeightsFromTheCopy(t *testing.T) {
+	t.Parallel()
 	rig := newBinsRig(t)
 	rig.eng.SetSendFunc(func(*protocol.Envelope) error { return nil })
 	n := func(v int) *int { return &v }
@@ -723,13 +700,9 @@ func TestStationView_AssignmentsAndHeightsFromTheCopy(t *testing.T) {
 		Assignments: []protocol.NodeBinsAssignment{{Node: "ULN_1", BinType: "TOTE-1", Layers: n(3)}},
 	}}}
 	d, err := protocol.NodeBinsDigest(snap)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	snap.Digest = d
-	if err := rig.eng.ApplyNodeBinsSnapshot(snap); err != nil {
-		t.Fatalf("apply: %v", err)
-	}
+	testutil.MustNoErr(t, rig.eng.ApplyNodeBinsSnapshot(snap), "apply")
 	v = rig.view(t, "UNL")
 	u1 := tileByNode(t, v, "ULN_1")
 	if got := jsonOf(t, u1["assignment"]); got != `{"bin_type":"TOTE-1","layers":3}` {

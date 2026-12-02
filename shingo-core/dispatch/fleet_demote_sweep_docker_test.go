@@ -10,16 +10,12 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// TestFleetRefusal_ADemotedOrderIsWatched: a fleet-demoted order rests where the
-// anomaly board reports it, and nothing cancels it on a timer (Core's stuck sweep,
-// which round 6 worried a long outage could age a demoted burst into, is gone).
-//
-// A demoted order that keeps being refused writes NOTHING on its retries:
-// Park self-skips queued→queued, and setQueueReason short-circuits an unchanged
-// cause. So the staleness clock — MAX(order_history.created_at), since the
-// retrying-order fix — stays at the demote's own row, and ListAnomalies raises
-// the order after its bound. That is a REPORT, not a reap: a fleet outage lasting
-// half an hour is exactly what somebody should be told about.
+// TestFleetRefusal_ADemotedOrderIsWatched: a fleet-demoted order rests where
+// the anomaly board reports it, and nothing cancels it on a timer. A demoted
+// order refused again writes nothing on its retries (Park skips
+// queued-to-queued, setQueueReason short-circuits an unchanged cause), so its
+// staleness clock, MAX(order_history.created_at), stays at the demote's row,
+// and ListAnomalies raises the order after its bound: a report, not a reap.
 func TestFleetRefusal_ADemotedOrderIsWatched(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -41,8 +37,7 @@ func TestFleetRefusal_ADemotedOrderIsWatched(t *testing.T) {
 
 	got, gerr := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, gerr, "re-read the order")
-	// It IS watched: the anomaly board reports it. A demoted order nobody can
-	// see is the failure this pins.
+	// It is watched: the anomaly board reports it.
 	if !protocol.IsRuntimeStuckCandidate(got.Status) {
 		t.Errorf("a fleet-demoted order rests in %q, which nothing flags as runtime-stuck.\n"+
 			"An outage long enough to strand a burst has to reach somebody; a population that is "+

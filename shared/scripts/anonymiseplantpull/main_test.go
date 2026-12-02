@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The goldens were produced by the anonymiser this program replaced, from
@@ -25,13 +27,9 @@ func TestRun_MatchesTheGolden(t *testing.T) {
 				t.Fatalf("exit %d: %s", rc, stderr.String())
 			}
 			got, err := os.ReadFile(out)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			want, err := os.ReadFile("testdata/want-" + tag + ".json")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			if !bytes.Equal(got, want) {
 				t.Errorf("output differs from testdata/want-%s.json:\n%s", tag, got)
 			}

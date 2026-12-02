@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // heartbeat_feedspin_test.go — what the heartbeater sends and how often: the
@@ -51,9 +53,7 @@ func TestFeedsPin_HeartbeatBodyBytes(t *testing.T) {
 			h := NewHeartbeater(nil, "edge.test", "v-test", "inst-1", "shingo.orders")
 			tc.wire(h)
 			got, err := json.Marshal(h.HeartbeatBody())
-			if err != nil {
-				t.Fatalf("marshal heartbeat: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal heartbeat")
 			if string(got) != tc.want {
 				t.Errorf("heartbeat bytes:\n got  %s\n want %s", got, tc.want)
 			}
@@ -77,9 +77,7 @@ func TestFeedsPin_HeartbeatCountsActiveOrdersEveryBeat(t *testing.T) {
 		{"heartbeat interval", func() any { return h.interval }, 60 * time.Second},
 		{"active_orders on the heartbeat body", func() any {
 			b, err := json.Marshal(h.HeartbeatBody())
-			if err != nil {
-				t.Fatalf("marshal heartbeat body: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal heartbeat body")
 			return strings.Contains(string(b), "active_orders")
 		}, false},
 	}
@@ -119,21 +117,16 @@ func TestFeedsPin_NodeAndCatalogRequestBodies(t *testing.T) {
 	}
 }
 
-// TestFeedsPin_HeartbeatLoopReasksEverySecondTick is a source-shape pin: the
-// loop is a goroutine on a real ticker with no seam, so the branch is pinned
-// as written. Every tick sends a heartbeat first. The every-second-tick
-// (~2 min at the 60 s interval) re-ask of the node list and the catalog is not
-// the unconditional form: since "perf(core,edge): node list, scene and catalog
-// sent when the digest differs, not every two minutes" it runs only while
-// !coreSpeaksFeeds (the predicate is TestHeartbeater_FeedsAndTheReAsk's). The
-// guard is pinned only by the unconditional pattern's absence; the name is
-// the unconditional re-ask the pin was written against.
+// TestFeedsPin_HeartbeatLoopReasksEverySecondTick reads the loop's source: it
+// is a goroutine on a real ticker with no seam, so the branch is held as
+// written. Every tick sends a heartbeat first; the every-second-tick re-ask of
+// the node list and catalog runs only while !coreSpeaksFeeds (the predicate is
+// TestHeartbeater_FeedsAndTheReAsk's), which this holds only by the absence of
+// the unconditional pattern its name describes.
 func TestFeedsPin_HeartbeatLoopReasksEverySecondTick(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("heartbeat.go")
-	if err != nil {
-		t.Fatalf("read heartbeat.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read heartbeat.go")
 	cases := []struct {
 		name string
 		re   *regexp.Regexp

@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestPressIndexPair_StepsGolden pins the press-index pair's two legs as the
 // bytes that go on the wire, for each shape the builder makes: unflipped and
-// flipped, two positions and three. TestBuildPressIndexSwapSteps_FlippedShapes
+// flipped. TestBuildPressIndexSwapSteps_FlippedShapes
 // and _UnflippedIsUnchanged pin the action@node trace; this pins every field
 // of every step (the empty flags, the wait's kind and purpose, and that no
 // other key is sent), so a field added to a step moves a byte here.
@@ -24,10 +25,8 @@ func TestPressIndexPair_StepsGolden(t *testing.T) {
 		toMarket  = `{"action":"dropoff","node":"MARKET"}`
 		fetch     = `{"action":"pickup","node":"MARKET-EMPTIES","empty":true}`
 		liftB     = `{"action":"pickup","node":"INDEX-B","empty":true}`
-		liftC     = `{"action":"pickup","node":"INDEX-C","empty":true}`
 		toPress   = `{"action":"dropoff","node":"PRESS"}`
 		toB       = `{"action":"dropoff","node":"INDEX-B"}`
-		toC       = `{"action":"dropoff","node":"INDEX-C"}`
 	)
 	leg := func(steps ...string) string {
 		out := "["
@@ -41,36 +40,25 @@ func TestPressIndexPair_StepsGolden(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name           string
-		secondPaired   string
 		flipped        bool
 		wantR1, wantR2 string
 	}{
-		{"two positions, unflipped", "", false,
+		{"two positions, unflipped", false,
 			leg(waitPress, liftPress, toMarket, fetch, toB),
 			leg(waitB, liftB, toPress)},
-		{"two positions, flipped", "", true,
+		{"two positions, flipped", true,
 			leg(waitPress, liftPress, toMarket),
 			leg(waitB, liftB, toPress, fetch, toB)},
-		{"three positions, unflipped", "INDEX-C", false,
-			leg(waitPress, liftPress, toMarket, fetch, toC),
-			leg(waitB, liftB, toPress, liftC, toB)},
-		{"three positions, flipped", "INDEX-C", true,
-			leg(waitPress, liftPress, toMarket),
-			leg(waitB, liftB, toPress, liftC, toB, fetch, toC)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			render := func() (string, string) {
 				r1, r2 := BuildTwoRobotPressIndexSwapSteps(
-					flipClaim(protocol.ClaimRoleProduce, tc.secondPaired, tc.flipped))
+					flipClaim(protocol.ClaimRoleProduce, tc.flipped))
 				a, err := json.Marshal(r1)
-				if err != nil {
-					t.Fatalf("marshal R1: %v", err)
-				}
+				testutil.MustNoErr(t, err, "marshal R1")
 				b, err := json.Marshal(r2)
-				if err != nil {
-					t.Fatalf("marshal R2: %v", err)
-				}
+				testutil.MustNoErr(t, err, "marshal R2")
 				return string(a), string(b)
 			}
 			r1, r2 := render()

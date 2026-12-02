@@ -32,7 +32,7 @@ func pointIndexScene() *PointIndex {
 	)
 }
 
-// TestPointIndex_Resolve pins D5: a route's bare ids become the scene's names
+// TestPointIndex_Resolve: a route's bare ids become the scene's names
 // in order, and an id that names no point, or names two, leaves the robot
 // with no route at all rather than a route with a hole in it.
 func TestPointIndex_Resolve(t *testing.T) {

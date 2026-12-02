@@ -1,12 +1,10 @@
-// dashboard-landing.maxwait.test.js — W4 follow-up (ui-cleanup 2026-10-07).
-// The Dashboard's Active Orders card refreshes on order-update through
+// dashboard-landing.maxwait.test.js — the Dashboard's Active Orders card refreshes on order-update through
 // debounceMaxWait(refreshActiveOrders, 1500, 10000). A plain trailing debounce
-// never fired under a steady stream (events < 1.5 s apart); the max wait makes
+// does not fire under a steady stream (events < 1.5 s apart); the max wait makes
 // it fire at least every 10 s. With sparse events it is the trailing debounce.
 //
-// Runs under plain node through its Go wrapper
-// (dashboard_landing_maxwait_wrapper_test.go). debounceMaxWait is cut out of
-// the page script by name and run on a fake clock.
+// Run under plain node by TestJSUnits (jsunits_test.go). debounceMaxWait is
+// cut out of the page script by name and run on a fake clock.
 
 'use strict';
 

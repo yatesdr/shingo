@@ -34,18 +34,15 @@ func queueDetailWrites(t *testing.T, db *store.DB) func() int {
 	}
 }
 
-// A BURIED DEMAND WAITING BEHIND ANOTHER DIG IS NOT REWRITTEN ON EVERY PASS.
+// TestBuriedReplay_AnIdlePassWritesNothingAndTellsNobody pins that a buried demand
+// waiting behind another dig is not rewritten on every pass: the scanner re-drives
+// a parked complex demand each pass into handleComplexBurial, and the first pass
+// writes the wait once while every later pass with the same answer writes nothing
+// and tells nobody.
 //
-// The scanner re-drives a parked complex demand on every pass, and each pass
-// lands in handleComplexBurial again. It used to write "storage is being
-// rearranged" before deciding the outcome, and then the outcome's own cause, so
-// a demand whose lane another dig held flipped between two causes twice a pass:
-// two UPDATEs, updated_at bumped each time, and two messages to the station
-// whenever the outcome's sentence names the dig (here it does). Nothing about
-// the wait had changed.
-//
-// Wanted: the first pass writes the wait once; every later pass with the same
-// answer writes nothing and tells nobody.
+// Scar: the handler wrote "storage is being rearranged" before deciding and then
+// the outcome's own cause, so the demand flipped between two causes twice a pass,
+// two UPDATEs and two messages to its station, with nothing changed.
 func TestBuriedReplay_AnIdlePassWritesNothingAndTellsNobody(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

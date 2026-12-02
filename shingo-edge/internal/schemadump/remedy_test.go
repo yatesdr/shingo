@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/internal/schemadump"
 	"shingoedge/store"
 )
@@ -14,9 +15,7 @@ import (
 func plant(t *testing.T, path string, stmts ...string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatalf("raw open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "raw open")
 	defer db.Close()
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
@@ -53,9 +52,7 @@ func TestTheRefusalsRemedy(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path, err := schemadump.BuildFresh(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			plant(t, path, c.plant)
 			refusedWhole(t, path)
 			if _, err := rel.Boot(ctx, path); err != nil {

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 )
 
@@ -20,9 +21,7 @@ func containmentTestSnapshot(t *testing.T, reason string) protocol.ContainmentSn
 			Bins: []protocol.ContainmentBin{{Node: "QH.A", BinID: 11, Label: "BIN-11", PayloadCode: "PART-A", UOP: 7}}}},
 	}
 	d, err := protocol.ContainmentDigest(snap)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	snap.Digest = d
 	return snap
 }
@@ -112,9 +111,7 @@ func TestContainmentCopy_SurvivesARestart(t *testing.T) {
 	db := testEngineDB(t)
 	first := testEngine(t, db)
 	snap := containmentTestSnapshot(t, "burr")
-	if err := first.ApplyContainmentSnapshot(snap); err != nil {
-		t.Fatalf("apply: %v", err)
-	}
+	testutil.MustNoErr(t, first.ApplyContainmentSnapshot(snap), "apply")
 
 	second := testEngine(t, db)
 	second.loadFeedCopies()
@@ -130,10 +127,8 @@ func TestContainmentCopy_SurvivesARestart(t *testing.T) {
 		t.Errorf("after restart: heartbeat quotes %q, want %q", got, snap.Digest)
 	}
 
-	if err := db.SaveFeedCopy(store.FeedCopy{Feed: protocol.FeedContainment, Digest: snap.Digest,
-		Body: "{not json", ReceivedAt: time.Now()}); err != nil {
-		t.Fatalf("corrupt the body: %v", err)
-	}
+	testutil.MustNoErr(t, db.SaveFeedCopy(store.FeedCopy{Feed: protocol.FeedContainment, Digest: snap.Digest,
+		Body: "{not json", ReceivedAt: time.Now()}), "corrupt the body")
 	third := testEngine(t, db)
 	third.loadFeedCopies()
 	third.loadContainmentCopy()
@@ -173,9 +168,7 @@ func TestContainment_AckConfirmsTheCopy(t *testing.T) {
 	t.Parallel()
 	e := testEngine(t, testEngineDB(t))
 	snap := containmentTestSnapshot(t, "burr")
-	if err := e.ApplyContainmentSnapshot(snap); err != nil {
-		t.Fatalf("apply: %v", err)
-	}
+	testutil.MustNoErr(t, e.ApplyContainmentSnapshot(snap), "apply")
 	if st, _ := e.LocalContainment(); !st.ConfirmedAt.IsZero() {
 		t.Fatalf("confirmed before any ack: %v", st.ConfirmedAt)
 	}

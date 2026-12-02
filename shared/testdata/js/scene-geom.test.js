@@ -1,26 +1,13 @@
-// scene-geom.test.js — the agreement test for the promoted scene geometry.
-//
-// scene-geom.vectors.json is the recorded output of the Core copy this module
-// was promoted from (shingo-core/www/static/components/scene-geom.js at the
-// promoting commit): five segments — a BezierPath, a DegenerateBezier, and
-// three synthetic cases around the origin — pushed through the projection in
-// both orientations, the cubic length, the midpoint, the coordinate predicate
-// and the lane key. Every one is re-derived here through THIS file and
-// compared exactly. A mismatch is a behaviour change to both surfaces that
-// draw the plant, and the way to make one is to change the vector on purpose
-// in the same commit, never to loosen the comparison.
-//
-// THE INPUTS ARE LITERALS HERE, NOT A FIXTURE READ. The two non-synthetic
-// segments used to be looked up by name in the committed Springfield pull, so
-// that the test did not take its inputs from the file it is checking. The pull
-// is gone (owner ruling 2026-09-13) and the synthetic plant that replaced it
-// moves every coordinate — which would invalidate an ORACLE that cannot be
-// rebuilt, because the Core copy these numbers came from was deleted by the
-// promotion. So the two rows are frozen below instead: still not read from the
-// vector file, and the recorded outputs still mean what they meant. They are
-// two anonymous segments, no name and no identity attached.
-//
-// Run under plain Node via the Go wrapper scene_geom_test.go. Exit 0 on pass.
+// scene-geom.test.js — the agreement test for the shared scene geometry, run
+// by TestSceneGeomAgreesWithTheRecordedVectors. scene-geom.vectors.json is
+// the recorded output of the Core copy this module was promoted from: five
+// segments (a BezierPath, a DegenerateBezier and three synthetic cases)
+// through both projections, the cubic length, the midpoint, the coordinate
+// predicate and the lane key, each re-derived here and compared exactly. A
+// mismatch is a behaviour change on every surface: change the vector on
+// purpose, never loosen the comparison. The inputs are literals below, not
+// read from the vector file, and frozen: the copy that made the outputs is
+// gone, so new inputs would need an oracle nobody can rebuild.
 
 'use strict';
 
@@ -116,12 +103,10 @@ for (const rec of vectors.laneKey) {
     check('laneKey(' + rec.a + ', ' + rec.b + ') = ' + rec.key, g.laneKey(rec.a, rec.b) === rec.key, g.laneKey(rec.a, rec.b));
 }
 
-// rotate90For is new with the promotion — it was an inline expression in
-// Core's computeView — so it is pinned on whole-plant bounds rather than on a
-// vector: a portrait plant rotates, a landscape one does not, and the decision
-// is over whatever bounds are handed in, which the callers make the FULL
-// plant's. The first two are the extents two real plants have; a bounding box
-// is four numbers and names nothing.
+// rotate90For is held on whole-plant bounds rather than on a vector: a
+// portrait plant rotates, a landscape one does not, over whatever bounds are
+// handed in, which the callers make the full plant's. The first two are two
+// real plants' extents; a bounding box is four numbers and names nothing.
 console.log('rotate90For');
 check('a 116.8 m x 164.0 m plant rotates', g.rotate90For(-99.412, 17.392, -103.309, 60.697) === true);
 check('a 75.7 m x 102.9 m plant rotates', g.rotate90For(-52.621, 23.061, -22.377, 80.529) === true);

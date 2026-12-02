@@ -8,18 +8,13 @@ import (
 	"shingo/protocol/clock"
 )
 
-// containment_feed.go — the FeedContainment builder and the push after a known
-// containment write (protocol/feeds.go has the rule).
-//
-// THREE STATEMENTS PER BUILD, whatever the number of destinations: the flags,
-// the held bins, and one read of every containment destination with its
-// children and the bins standing there. The Edge's containment page used to
-// make one HTTP read for the state, one per group destination for its children
-// and one per destination for its bins, on every render and every 5 s poll.
-
-// buildContainmentSnapshot reads the whole containment state and digests it.
-// Any read error fails the build: a digest of a partial read would confirm a
-// copy nobody read. Empty lists are sent as [], never null.
+// buildContainmentSnapshot reads the whole containment state (FeedContainment;
+// protocol/feeds.go has the rule) and digests it, in three statements whatever
+// the number of destinations: the flags, the held bins, and every containment
+// destination with its children and the bins standing there. Any read error
+// fails the build: a digest of a partial read would confirm a copy nobody
+// read. Empty lists are sent as [], never null.
+// PIN: TestBuildContainmentSnapshot_ThreeStatements
 func (s *CoreDataService) buildContainmentSnapshot() (*protocol.ContainmentSnapshot, error) {
 	flags, err := s.db.ListPayloadContainment()
 	if err != nil {
@@ -51,16 +46,12 @@ func (s *CoreDataService) buildContainmentSnapshot() (*protocol.ContainmentSnaps
 // ContainmentChanged is called after a known write to containment state (a
 // flag set or cleared, a bin held or unheld, a diverted bin stamped on
 // arrival). It drops the memo, rebuilds once and broadcasts the snapshot to
-// every Edge, so a flag set on Core reaches the Edge screens in seconds rather
-// than at the next heartbeat. The rebuilt value is the memo's, so the next
-// heartbeats compare against exactly what was broadcast. The broadcast is
-// recorded as a push for each station that quotes the feed, so a heartbeat
-// quoting it while a newer one is on its way is converging (pinned by
-// TestContainmentChanged_ABroadcastQuotedBackConverges).
-//
-// Writers with no hook (a bin moved into a destination by an ordinary order)
-// are caught by the heartbeat once the memo expires. An Edge older than this
-// subject logs "no handler" once per broadcast and is otherwise unaffected.
+// every Edge; the rebuild is the memo's, so the next heartbeats compare against
+// what was broadcast, and the broadcast is recorded as a push for each station
+// that quotes the feed. A writer with no hook (a bin moved into a destination
+// by an ordinary order) is caught by the heartbeat once the memo expires. An
+// Edge older than this subject logs "no handler" and is otherwise unaffected.
+// PIN: TestContainmentChanged_ABroadcastQuotedBackConverges
 func (s *CoreDataService) ContainmentChanged() {
 	s.feeds.drop(protocol.FeedContainment)
 	now := clock.Now()

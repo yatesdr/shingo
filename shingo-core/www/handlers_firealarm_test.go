@@ -257,9 +257,7 @@ func TestApiFireAlarmTrigger_HappyPath(t *testing.T) {
 
 	// An audit row should have been appended for the firealarm entity.
 	entries, err := db.ListEntityAudit("firealarm", 0)
-	if err != nil {
-		t.Fatalf("list audit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list audit")
 	foundActivated := false
 	for _, e := range entries {
 		if e.Action == "activated" {

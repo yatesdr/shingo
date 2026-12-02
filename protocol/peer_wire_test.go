@@ -3,6 +3,7 @@ package protocol
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,38 +11,19 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
-// peer_wire_test.go — the bodies released peers encode, decoded both ways. The
-// floor's (v0.19.0) are peer_floor_wire_test.go's. The cases below are older.
-//
-// Their peers are a v0.18.0 Core and a v0.17.2 Edge, below the floor. Every message here
-// keeps the shape it has at both tags (git diff v0.17.2 v0.18.0 changes none of
-// these types), so one frozen copy of each type, below, stands for both peers,
-// and testdata/peerwire holds the body both tags encode, every field set
-// (testdata/peerwire/gen.go, run inside each tag's protocol tree, wrote them).
-// They are the peers' bytes: never regenerate them from this tree.
-//
-// Each case names the keys it lets differ (deletable): the keys proposed for
-// deletion because no deployed peer is thought to read them. The list is not
-// proof that nothing reads them; the change that deletes one searches both tags
-// for a reader. Every other key must survive both directions with the value
-// the peer encoded:
-//
-//   - a peer's body decodes on today's type, and today's encoding of it
-//     carries each of the golden's other keys with the golden's value;
-//   - today's encoding decodes on the peer's frozen type, and the peer then
-//     holds each other key as it held the golden's.
-//
-// A case also names the keys this tree adds to the message (added), each with
-// a value: absent from the peers' golden, carried by today's type, and ignored
-// by the peer's, which decodes a body that has them and holds exactly what it
-// held of its own.
-//
-// Pattern: plant_claim_legs_test.go (oldCorePlantClaim). The frozen copies use
-// the underlying kind (string, int64) where today's type is a named one, so a
-// method added to a named type later cannot change what the copy decodes.
-
+// peerWireCase is one message as a released peer encodes it, which the
+// TestPeerWire_* tests decode both ways. testdata/peerwire/<name>.json is the
+// peer's body with every field set, written by gen.go there run inside the
+// tag's protocol tree: never regenerate it from this tree. deletable lists the
+// keys proposed for deletion because no deployed peer is thought to read them;
+// that is not proof, and the change that deletes one searches the tags for a
+// reader. A frozen copy uses the underlying kind (string, int64) where today's
+// type is a named one, so a method added to a named type cannot change what
+// the copy decodes.
 type peerWireCase struct {
 	name      string   // the type; testdata/peerwire/<name>.json
 	sender    string   // the deployed peer that encodes it
@@ -55,6 +37,10 @@ func peerWireCases() []peerWireCase {
 	return append(deployedPeerWireCases(), peerFloorWireCases()...)
 }
 
+// deployedPeerWireCases are the cases whose peers are a v0.18.0 Core and a
+// v0.17.2 Edge, below the floor (FloorCore, FloorEdge; the floor's own cases
+// are peerFloorWireCases). git diff v0.17.2 v0.18.0 changes none of these
+// types, so one frozen copy of each stands for both peers.
 func deployedPeerWireCases() []peerWireCase {
 	const core, edge = "the v0.18.0 Core", "the v0.17.2 Edge"
 	return []peerWireCase{
@@ -70,7 +56,7 @@ func deployedPeerWireCases() []peerWireCase {
 			func() any { return &EdgeRegisterRequest{} }, func() any { return &peerEdgeRegisterRequest{} }, nil},
 		{"OrderProjection", core, []string{"station_id"},
 			func() any { return &OrderProjection{} }, func() any { return &peerOrderProjection{} }, nil},
-		{"OrderStatusSnapshot", core, []string{"station_id", "source_node", "delivery_node", "vendor_order_id"},
+		{"OrderStatusSnapshot", core, []string{"station_id", "source_node", "delivery_node", "vendor_order_id", "fault_notice"},
 			func() any { return &OrderStatusSnapshot{} }, func() any { return &peerOrderStatusSnapshot{} }, nil},
 		{"LinesideLevelReport", edge, []string{"station"},
 			func() any { return &LinesideLevelReport{} }, func() any { return &peerLinesideLevelReport{} }, nil},
@@ -79,7 +65,7 @@ func deployedPeerWireCases() []peerWireCase {
 		{"SupplyRefusalSnapshot", core, []string{"digest"},
 			func() any { return &SupplyRefusalSnapshot{} }, func() any { return &peerSupplyRefusalSnapshot{} }, nil},
 		// The failed tell's code: the Edge clears a changeover drop on it.
-		{"OrderUpdate", core, nil,
+		{"OrderUpdate", core, []string{"fault_notice"},
 			func() any { return &OrderUpdate{} }, func() any { return &peerOrderUpdate{} },
 			map[string]string{"error_code": `"no_bin"`}},
 	}
@@ -98,13 +84,9 @@ func TestPeerWire_TheGoldensAreThePeersWholeShape(t *testing.T) {
 			t.Parallel()
 			golden := readPeerGolden(t, c.name)
 			peer := c.peer()
-			if err := json.Unmarshal(golden, peer); err != nil {
-				t.Fatalf("the golden does not decode on the frozen copy: %v", err)
-			}
+			testutil.MustNoErr(t, json.Unmarshal(golden, peer), "the golden does not decode on the frozen copy")
 			again, err := json.Marshal(peer)
-			if err != nil {
-				t.Fatalf("marshal the frozen copy: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal the frozen copy")
 			if !bytes.Equal(again, golden) {
 				t.Fatalf("the frozen copy encodes\n%s\nbut %s encoded\n%s\nThe copy has drifted from the tag: copy the type "+
 					"from that release's protocol/ (git show <tag>:protocol/) again; do not regenerate the golden from this tree", again, c.sender, golden)
@@ -129,8 +111,8 @@ func TestPeerWire_TheGoldensAreThePeersWholeShape(t *testing.T) {
 
 // TestPeerWire_AnAddedKeyIsTodaysAndThePeersIgnoreIt: a key this tree adds to
 // a peer's message is today's (a body with it set re-encodes with its value)
-// and harmless to the deployed peer, which decodes that body and holds exactly
-// what it held of its own.
+// and harmless to the deployed peer, which decodes that body and holds what it
+// held of its own, but for the keys the case lets differ.
 func TestPeerWire_AnAddedKeyIsTodaysAndThePeersIgnoreIt(t *testing.T) {
 	t.Parallel()
 	checked := 0
@@ -169,13 +151,8 @@ func TestPeerWire_AnAddedKeyIsTodaysAndThePeersIgnoreIt(t *testing.T) {
 				t.Fatalf("the deployed peers' %s no longer decodes today's body with %v: %v\n%s", c.name, c.added, err, now)
 			}
 			held, err := json.Marshal(peer)
-			if err != nil {
-				t.Fatalf("marshal the peer's copy: %v", err)
-			}
-			if !bytes.Equal(held, golden) {
-				t.Errorf("a deployed peer decoding today's %s with %v holds\n%s\nwant what it held of its own body\n%s",
-					c.name, c.added, held, golden)
-			}
+			testutil.MustNoErr(t, err, "marshal the peer's copy")
+			assertPeerKeysKept(t, c, golden, held, fmt.Sprintf("a deployed peer decoding today's %s with %v", c.name, c.added))
 		})
 	}
 	if checked == 0 {
@@ -227,9 +204,7 @@ func TestPeerWire_TodaysBodyDecodesOnAPeersType(t *testing.T) {
 				t.Fatalf("today's %s no longer decodes on the deployed peers' type: %v\n%s", c.name, err, now)
 			}
 			held, err := json.Marshal(peer)
-			if err != nil {
-				t.Fatalf("marshal the peer's copy: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal the peer's copy")
 			assertPeerKeysKept(t, c, golden, held, "a deployed peer decoding today's "+c.name)
 		})
 	}
@@ -264,9 +239,7 @@ func assertPeerKeysKept(t *testing.T, c peerWireCase, golden, got []byte, who st
 func readPeerGolden(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", "peerwire", name+".json"))
-	if err != nil {
-		t.Fatalf("read golden: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read golden")
 	return bytes.TrimSuffix(b, []byte("\n"))
 }
 

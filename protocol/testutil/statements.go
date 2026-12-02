@@ -20,15 +20,13 @@ func FirstBegin(stmts []string) int {
 
 // StatementBreakdown summarises what a counted path sent to its database: the
 // total, then each statement kind (SELECT, INSERT, UPDATE, DELETE, BEGIN,
-// COMMIT, ...) with its count, then each (kind, table) pair. It reads the SQL a
-// store's QueryCounter recorded, on either side: Core's pgx tracer and the
-// Edge's counting driver hand it the same thing, the statement text.
+// COMMIT, ...) with its count, then each (kind, table) pair. Its input is the
+// statement text a store's QueryCounter recorded, Core's or the Edge's.
 //
-// It is for budget EVIDENCE, logged beside a count: a number alone says a path
-// got dearer, and the breakdown says whether it was a read or a write and which
-// table. The table is the first one the statement names after FROM, INTO or
-// UPDATE, which is right for the single-table statements that dominate these
-// paths and names the driving table of a join.
+// It is budget evidence, logged beside a count: the count says a path got
+// dearer, the breakdown whether by reads or writes and on which table. The
+// table is the first one named after FROM, INTO or UPDATE: right for the
+// single-table statements that dominate these paths, and a join's driving table.
 func StatementBreakdown(stmts []string) string {
 	kinds := map[string]int{}
 	tables := map[string]int{}

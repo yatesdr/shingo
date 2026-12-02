@@ -9,16 +9,16 @@ import (
 	"shingoedge/store/orders"
 )
 
-// release_render.go — the board's half of the release layer (SHAPE §3.8):
+// The functions in this file are the board's half of the release layer,
 // built from columns on the order rows the view build already holds, with no
-// read, steps decode, Core call or tag read of its own. The act at the click
-// decides; this only shows which decisions the node owes.
+// read, steps decode, Core call or tag read of their own. The act at the click
+// decides; these show which decisions the node owes.
 
 // releasePurposes is one entry per purpose present at the node, in the order a
 // cell owes them (ready, tooling done, swap): a live leg standing at, or
 // heading to, a station wait of that purpose. Ready when some leg is parked at
 // it; a leg at a lane wait, still driving, or not yet moving makes the purpose
-// present but not ready (SHAPE 3.8: disabled). A row with no stored release
+// present but not ready (drawn disabled). A row with no stored release
 // facts (created before Edge v8) says nothing here, and the tile keeps its
 // other arms.
 func releasePurposes(legs []orders.Order) []domain.ReleasePurpose {

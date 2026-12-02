@@ -7,23 +7,19 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store/audit"
 )
 
-// cycle_time_docker_test.go — ListCycleEvents against real Postgres.
-//
-// The drift guards in cycle_time_test.go hold this package's claims about the
-// APPLIER's source. This file holds the claims about the QUERY, and it needs a
-// database because every one of them is a property of SQL rather than of Go:
-// that metadata->>'reason' selects on jsonb the way the filter assumes, that the
-// op filter excludes the observation rows, that the cap keeps the NEWEST rows
-// rather than an arbitrary page, and that the result comes back oldest-first.
-//
-// The failure mode without it is quiet. A query that ERRORS renders the page's
-// read-failure card, which is at least honest; a query that RUNS and selects the
-// wrong rows renders a distribution that looks exactly like a real one.
+// cycle_time_docker_test.go — ListCycleEvents against real Postgres: the
+// claims about the QUERY (cycle_time_test.go holds those about the applier's
+// source), each a property of SQL: that metadata->>'reason' selects on jsonb
+// as the filter assumes, that the op filter excludes the observation rows,
+// that the cap keeps the NEWEST rows, and that rows come back oldest-first. A
+// query that errors renders the page's read-failure card; one that runs and
+// selects the wrong rows renders a distribution that looks like a real one.
 
 func seedDelta(t *testing.T, db *sql.DB, op, payload, station, reason string, at time.Time) {
 	t.Helper()
@@ -77,9 +73,7 @@ func TestListCycleEvents_SelectsOnlyAppliedCycleTicks(t *testing.T) {
 	seedDelta(t, db, "cycle_count", "PART-A", station, "", base.Add(45*time.Second))
 
 	events, truncated, err := audit.ListCycleEvents(db, base.Add(-time.Minute), 500)
-	if err != nil {
-		t.Fatalf("ListCycleEvents: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListCycleEvents")
 	if truncated {
 		t.Error("the cap bit on a ten-row fixture")
 	}
@@ -148,9 +142,7 @@ func TestListCycleEvents_WindowAndCap(t *testing.T) {
 
 	// The window excludes what predates it.
 	events, _, err := audit.ListCycleEvents(db, base.Add(3*time.Minute), 500)
-	if err != nil {
-		t.Fatalf("ListCycleEvents: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListCycleEvents")
 	if got := len(onlyStation(events, station)); got != 3 {
 		t.Errorf("a window from base+3m returned %d rows for this station, want 3", got)
 	}
@@ -160,16 +152,12 @@ func TestListCycleEvents_WindowAndCap(t *testing.T) {
 	// arbitrary page, would leave gaps that skip over unread rows and read as
 	// long cycles that never happened.
 	var newest time.Time
-	if err := db.QueryRow(`SELECT MAX(applied_at) FROM bin_uop_ledger
+	testutil.MustNoErr(t, db.QueryRow(`SELECT MAX(applied_at) FROM bin_uop_ledger
 		WHERE op = 'bin_uop_delta'
-		  AND metadata->>'reason' IN ('produce_tick','consume_tick')`).Scan(&newest); err != nil {
-		t.Fatalf("read newest qualifying row: %v", err)
-	}
+		  AND metadata->>'reason' IN ('produce_tick','consume_tick')`).Scan(&newest), "read newest qualifying row")
 
 	events, truncated, err := audit.ListCycleEvents(db, base.Add(-time.Minute), 2)
-	if err != nil {
-		t.Fatalf("ListCycleEvents: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListCycleEvents")
 	if !truncated {
 		t.Error("the cap bit but was not reported — a distribution over a silently " +
 			"shortened window misreports its own n")

@@ -19,18 +19,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// stranded_placement_docker_test.go — the 2026-08-24 incident, pinned.
-//
-// Order 5427 was cancelled while AMR-09 carried bin 5. The deck emptied at
-// AP102 — Core's own SMN_007 — and the station field held that value for 19
-// two-second ticks before decaying through LM100, LM7, LM8, LM9 to PP95, a park
-// point 12.3 m away, where it sat for another 50 ticks. Every tick rewrote the
-// bin's anomaly note, so the pin an operator eventually read was at the wrong
-// end of the aisle, and the bin had to be moved by hand.
-//
-// Two things had to be true for that: the point never resolved (identity only,
-// and no live Springfield robot_station value has ever been a node name), and
-// the answer was re-sampled rather than frozen.
+// stranded_placement_docker_test.go pins the carried-bin placement: the
+// reading is frozen on the first at-rest empty tick and resolved through the
+// node and its scene alias, so a station field that decays as the robot drives
+// on does not move the placement or the note.
 
 // atPoint is a parked robot with an empty deck, reporting one point.
 //
@@ -61,15 +53,17 @@ func binNote(t *testing.T, db *store.DB, binID int64) string {
 
 // ── The incident replay ────────────────────────────────────────────────────
 
-// BIN 5. The deck empties at AP102, the robot then drives away and the station
-// field decays through five more points. The placement and the note name
-// SMN_007, from the FIRST reading — which is the whole of fix B.
+// TestCarriedBin_PlacementSurvivesTheStationFieldDecaying replays the incident:
+// the deck empties at AP102, the robot drives away and the station field decays
+// through five more points, and the placement and the note name SMN_007 from
+// the first reading. SMN_007 holds a stale record: a robot cannot set a bin
+// down onto one really there, so the watched set-down is placed as a delivery
+// is, on that tick, the stale record evicted to _TRANSIT and surfaced.
 //
-// AND SMN_007 HOLDS A STALE RECORD. A robot cannot set a bin down onto one that
-// is really there, so the watched set-down is placed the way a delivery is: on
-// that tick, with the record standing there evicted to _TRANSIT and surfaced,
-// not refused while the robot drives on (SPR 2026-10-08: CARRIER-0019 refused
-// at ALN_006 over CARRIER-0031's stale record, then credited to SLN_005).
+// Scar: bin 5's note, rewritten every tick from the live reading, drifted to a
+// park point 12.3 m away and pointed the floor at the wrong end of the aisle;
+// later a carrier was refused at its slot over a stale record and then
+// credited to the next slot the robot reached.
 func TestCarriedBin_PlacementSurvivesTheStationFieldDecaying(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -563,11 +557,14 @@ func TestBranchA_FreshPickupStillPlaces(t *testing.T) {
 	}
 }
 
-// NO PICKUP LEG FAILS CLOSED, AND BLAMES NO ROBOT. SPR bin 146 and HK bin 13
-// (2026-09-23) reached _TRANSIT by a hand move and a ghost eviction; the robot
-// of their last order never lifted them. A robot parked at a resolvable node
-// must not place the bin, a loaded deck must not adopt it, and the note must
-// not name the robot.
+// TestBranchA_MissingPickupRowFailsClosed pins that a bin with no pickup leg
+// fails closed and blames no robot: a robot parked at a resolvable node must
+// not place it, a loaded deck must not adopt it, and the note must not name
+// the robot.
+//
+// Scar: SPR bin 146 reached _TRANSIT by a hand move, and its note blamed the
+// robot whose JackLoad never finished; a bin evicted there before its order
+// ran was told it had been picked up over two hours before.
 func TestBranchA_MissingPickupRowFailsClosed(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

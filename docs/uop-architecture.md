@@ -1,6 +1,6 @@
 # UOP Architecture
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 UOP (Unit of Production) is one assembly cycle's worth of a part: what one cycle of the assembly that consumes it
 takes. **Shingo never stores it.** Every stored count is what is physically there: a bin's, a lineside pile's, a pack,
@@ -81,8 +81,8 @@ The Edge-side mutator. Holds:
 - Narrow store interfaces (`store_iface.go`: `runtimeWriter`, `bucketStore`) so the package never imports engine.
   `*store.DB` satisfies both at the composition root.
 - `archtest_test.go` — CI tests: no production file outside `uop/` records a delta directly (every emission routes
-  through a named verb), and only the known files write `node_lineside_bucket` (the pile store, process delete and
-  the migrations), so every pile write marks its level.
+  through a named verb), and only the known files write `node_lineside_bucket` (the pile store, and the process
+  store's process and node deletes, whose levels the node retire sends), so every pile write marks its level.
 
 ### `shingo-core/uop/`
 
@@ -111,7 +111,7 @@ Engine and other callers route every UOP state mutation through a named verb on 
 | **Ticker** | the PLC tick path's delta emission (`tick.go`), called from `wiring_counter_delta.go` | `Consumed` (active pile drained first, then a `consume_tick` bin delta), `Produced` (`produce_tick`, bin only), `Fallthrough` (pile drains, then `ab_fallthrough` when no active-pull consume node is visible) |
 | **SlotWriter** | `process_node_runtime_states` writes, one store statement each | `Land` (bind the carrier Core placed, refusing an older placement: `processes.BindLanding`), `BindActiveBin`, `BindFromCore` (Core's word on carrier, count and generation), `BindStagedUnlessDeparted`, `ClearActiveBin` (pointer and count together; claim and `active_order_id` left alone), `LeaveAtPickup`, `SetClaim` (the claim only, never the count), `SetClaimCountAndEpoch` (the clear shape), `ManualLoad` (a LOAD, with Core's count) |
 | **Capturer** | the release's capture (`capture.go`) | `CaptureToLineside`: add each part's qty to its active pile (never a stranded one), mark its level, and emit the paired `capture_reduction` bin delta |
-| **Piles** | pile writes made outside the capture and the tick (`piles.go`) | `PilesChanged` (the caller wrote the rows — the cutover's strand, the admin Clear, a process delete), `ResendLevels` (boot: every row's level, unconditionally) |
+| **Piles** | pile writes made outside the capture and the tick (`piles.go`) | `PilesChanged` (the caller wrote the rows — the cutover's strand, the admin Clear, a node retire and so a process delete), `ResendLevels` (boot: every row's level, unconditionally) |
 | **Pickup** | the robot's lift | `TakeAfterLift` (take back windows counted after the lift), `OnBinPickedUp` (flush so in-flight ticks attribute to the lifted bin) |
 | **Boundary** | non-UOP orchestration boundaries | `MarkAttributionBoundary` (flush before the A/B active-pull flip, `commitFlip`; engine owns the flip, UOP owns the flush) |
 
@@ -163,6 +163,31 @@ reaches each station it is addressed to as a `UOPAdjustment` fenced at the net t
 (`AsOfNet`/`AsOfSeq`; net 0, seq 0 for a station with no messages applied in the generation); a reset bumps
 `delta_epoch`, which retires the old generation's in-flight deltas, and its declaration is fenced at net 0, seq 0 of
 the new generation, so a station that already holds that generation rebases it instead of overwriting.
+
+### How Core judges a bin delta
+
+`ApplyBinUOPDelta` reads the bin's generation and Core's cursor in the message's scope (station, bin, wire epoch) in
+one statement, the bin row locked (`readBinScope`), then judges in this order; the first judgment that decides ends
+the message:
+
+1. **At or below the high-water mark** (`atOrBelowHighWater`), before the generation: a duplicate, late, reordered or
+   requeued message is skipped with no row; a later window on the live generation is a station whose counter went
+   backward (`recordEdgeRollback`: an `edge_rollback` exception and a new generation); a later window on a retired
+   generation goes on to the retired-generation judgment.
+2. **After a lift** (`refuseAfterLift`): a window of the generation a lift ended, or of the next while the bin is in
+   transit, that started at or after `lifted_at` is refused with one observation row.
+3. **A retired generation** is dropped, recorded (an observation row, a `bin_uop_exception` row, `anomaly_at`) and
+   answered with the bin's current generation (`repairEpoch`). Generation 0 is not dropped; one ahead of Core's is
+   logged and applied.
+4. **The apply rule** (`effectiveDelta`): what the scope's running net says has not landed, with the seq claimed
+   (`claimDeltaSequence`); a seq that does not advance the scope skips.
+5. **The payload**: a produce tick whose label disagrees binds or rebinds it; any other mismatch is refused, the
+   transaction rolled back, and recorded on its own (`recordRejectedDelta`).
+6. **The writes**, in the one transaction: the count, its `bin_uop_ledger` row, the negative-crossing exception, the
+   capture clear ("Manifest-clearing trigger", below) and the late-draw announcement.
+
+A refused message consumes neither its seq nor its net, so with a running net its parts land with the next accepted
+message.
 
 ## Process semantics
 
@@ -264,6 +289,19 @@ A count a person enters (the bins page, the line's Record Count) writes the coun
 same write, at any count, and lifts the stop; on a seat with no cart bound it binds the counted cart, its pile dropped
 in the bind's write. Core's lifecycle announcements never touch the hold or the stop, and never bind an empty seat.
 
+**A produce hold has a part, and waits only for a coming carrier.** A hold records the part of the ticks it holds
+(`pending_uop_payload`) and replays only onto a bound bin of that part; a bound bin of another part takes the tick
+alone and the hold is kept. With nothing chargeable, a produce tick first asks whether a live order is placing a
+carrier at the node (`Engine.carrierComing`). If one is, the tick is held when the hold is empty or of its part;
+beside another part's hold it is neither held nor charged, logged once per episode (`noteUnheldTick`). If none is, the
+tick is logged and not held, a standing pile is dropped with a `hold_dropped` row, and the stretch's strokes go as one
+`no_bin` row when it ends. A seat between bins (its last carrier departed through Shingo, `betweenBins`) holds with
+none coming; the stranded monitor's produce arm (`sweepProduceHold`) drops any other such pile between ticks and at
+boot. A carrier coming does not lift the one-pack cap (`TestThrowAway_ACarrierComingNoLongerGrowsThePile`,
+`TestHoldCap_EverySiteStopsAtTheSameNumber`). A strict seat (`NodeClaim.StrictPackApplies`) stops at the pack: the bin
+takes what fits and the rest waits for the next bin of the part (`chargeStrict`, `splitStrict`); nothing is written
+down, and what fits nowhere is dropped with a `hold_dropped` row.
+
 ## Release dispositions
 
 The operator's release and its count, capture and finalize are one commit, `engine/release_commit.go`: the
@@ -304,7 +342,7 @@ to operator-declared paths means the manifest stays until the operator confirms 
 ## Audit log
 
 Every mutation of `bins.uop_remaining` writes a row to `bin_uop_ledger`
-([data-model.md](data-model.md#core-bin_uop_ledger) has the columns; retention and the two permanent tables beside it
+([baseline.sql](../shingo-core/store/schema/baseline.sql) has the columns; retention and the two permanent tables beside it
 are [data-model.md](data-model.md#bin)'s). Notes the schema does not say:
 
 - `source` is the writer's file and function; `actor` is the station, operator or system.
@@ -318,6 +356,43 @@ are [data-model.md](data-model.md#bin)'s). Notes the schema does not say:
 The writers are `ApplyBinUOPDelta` (one row per applied delta) and `shingo-core/service/bin_manifest.go`
 (manifest-imprint, manifest-clear, partial-back UOP sync, release override), each calling `audit.AppendBinUOP`
 inside its own transaction.
+
+### Binding boundaries
+
+A binding is the span in which Core believes one carrier holds one payload; every delta it accepts is counted
+against that belief. `audit.EpochBumpOps` are the ops whose write bumps the bin's `delta_epoch` and so starts the
+next binding. Every bump but the residuals below writes one of them in the same transaction, so
+`bins.CarrierBindings` and the daily roll-up read bindings off `bin_uop_ledger` alone.
+`TestEpochBumpOpsCoversEveryBumpSite` counts the `s.bumpEpoch` sites in `service/bin_manifest.go`, so a new one
+cannot arrive unseen; the lift's bump rides its own UPDATE (`bins.LiftToTransitTx`) and writes `lifted`.
+
+Out of the set, each for a checked reason (`TestEpochBumpOpsIsASupersetOfTheReleaseFamily` names these and the
+other non-boundary ops):
+
+- `cycle_count`: `BinService.RecordCount` corrects the count inside the binding and does not bump. As a boundary it
+  would cut one long binding in two.
+- `manifest_confirmed`: a confirmation of the manifest just written.
+- the two drop ops and the two payload-bind ops: observation rows (before equals after) that the applier writes
+  without a bump (`shingo-core/uop/applier.go`).
+- `operator_override_release_partial` and `operator_override_pull_parts`: `AuditReleaseOverride` writes them with
+  no bump, beside the release's own row; they record that the operator's number differed, not a new binding.
+- the release declarations (`audit.ReleaseDeclarationOps`): a fenced release declares the count with no bump and
+  fences the stream; the binding ends at the lift (`lifted`).
+
+`edge_rollback` is in although the payload does not change: the station adopts Core's number under the new
+generation and its stream restarts at seq 1. `released_capture_empty` and `clear_for_reuse` reach the clear site,
+which bumps.
+
+Residuals:
+
+- A release with no fence (from an Edge that sends none) or with a fence for another generation still bumps at the
+  release and writes no boundary row; its binding is cut at the lift instead, until the unfenced arm in
+  `syncOrClearForReleased` is removed.
+- Ledger history from before releases stopped bumping has release rows that did bump: a carrier released then and
+  not lifted, loaded or claimed since reads its binding from the load before.
+- A capture clear of a bin below zero is labelled `released_overpack`. Its boundary row on the exceptions ledger is
+  written (`BinUOPContext.Boundary`), but a reader of `EpochBumpOps` over the raw ledger reads that carrier's binding
+  on to its next boundary.
 
 ## Operational characteristics
 

@@ -6,34 +6,15 @@ import (
 	"shingo/protocol"
 )
 
-// pending.go — what the accumulator holds that Core does not have yet, for the
-// lineside report.
-//
-// The report states each seat's count AS OF the carrier's FlushedSeq: the
-// runtime count minus the counts recorded here and not yet in the scope's net.
-// A tick moves the runtime row at once and reaches the outbox up to one flush
-// interval later; subtracting what is still here makes the reported count the
-// one Core will hold once it has applied every seq up to FlushedSeq, with no
-// flush and no statement added.
-//
-// The bucket term is a level, not a count: it is stated as the last level
-// enqueued for the seat's active pile of the payload, which is what Core holds
-// once it has applied everything ahead of the report in the outbox. A write
-// the flush has not sent yet therefore never reads as a divergence.
-//
-// CONSISTENCY. WithPending takes this snapshot and runs the caller under
-// flushMu, the lock every flush holds from its seq allocation to its in-memory
-// commit. So no flush lands between the caller's read (FlushedSeq, from
-// inventory_delta_seq) and the snapshot (what is not yet flushed) — a count is
-// never subtracted twice or not at all across a flush — nor between the read
-// and the caller's own outbox enqueue, so every delta flushed before the
-// snapshot is ahead of the report in the outbox and every later one behind it.
-// The other writer is the record path, which does not take flushMu; the engine
-// closes that side by holding its own count lock across each tick's database
-// write and record, and across this call (engine.Engine.countMu).
-
 // Pending is the accumulator's unflushed counts, and the pile levels it has
-// sent, at one instant.
+// sent, at one instant, for the lineside report. The report states a seat's
+// count as of the carrier's FlushedSeq (the runtime count less what is still
+// here) and a pile as the last level enqueued, so a write the flush has not
+// sent never reads as a divergence. WithPending runs the report under flushMu,
+// which every flush holds from its seq allocation to its commit: no flush
+// lands between the report's read of FlushedSeq, the snapshot and the report's
+// own enqueue. The record path does not take flushMu; the engine's count lock
+// (Engine.countMu), held across each tick and this call, closes that side.
 type Pending struct {
 	bins    map[int64]pendingBin
 	buckets map[pendingBucketKey]int

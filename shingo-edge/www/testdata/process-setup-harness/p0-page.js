@@ -1,57 +1,35 @@
-// p0-page.js — the Processes page's P0 pins, beside U0-page's (pins.js runs
-// both and prints one JSON object; processes_desktop_setup_pins_test.go
-// compares it against testdata/process-setup-page/*).
-//
-// EACH FAMILY IS WHAT THE PAGE DOES TODAY, bugs included (a bug is named in a
-// comment where the pin meets it, and stays pinned as is):
-//
-//   requests-*.txt (new ones): the acts U0 left out — the health strip's
-//     verbs, the style row menu, station counters, Add/Remove positions, the
-//     loader-board bind, catalog sync, Delete process, Add group, the PLC
-//     suggestions, the Recipes tab's rename/archive/apply, and the reads the
-//     tab clicks and the rail's re-read send. Same format as U0's.
-//
-//   refusals-*.txt: every write of every act pinned (U0's and these), run
-//     again with that one write answered the way the Edge refuses: the
-//     handler's own 4xx shape (writeError's {"error"}, and flow's 409/422
-//     shapes where the handler has them, handlers_flow.go), a 500 with no
-//     body (chi's Recoverer on a panic, router.go:195), no answer at all
-//     (fetch rejects, a dead Edge), and — for the admin routes only — the
-//     login page an expired session's 303 lands on (adminMiddleware,
-//     router.go:820). Each says what followed, what text appeared and where,
-//     whether the sheet is open and its OK pressable, and whether the page
-//     let a rejection go unhandled.
-//
-//   sheet-stack.txt: the page's sheet stack — openSheet, runSheet's one run
-//     per press, what closeSheet clears, the Escape rule innermost first, the
-//     discard question, Set for this style's list — and the facts about scroll lock
-//     and focus.
-//
-// THE PLANT IS U0's (fixture.json); the routes an act needs that the base
-// plant does not answer (a health strip, a station counter) are added per act
-// here, synthetic like the rest.
+// p0-page.js holds the Processes page's pins beside pins.js's, run as its
+// groups (groups()) on its drivers and plant, fixture.json; the routes an act
+// needs that the plant does not answer are added per act here:
+//   requests-*.txt: the acts pins.js does not drive (Settings' health verbs,
+//     the style row menu, station counters, positions, the loader-board
+//     bind, catalog sync, Delete process, Add group, the PLC suggestions, the
+//     Recipes tab's rename, archive and apply, and the reads tab clicks and
+//     the rail's re-read send), in pins.js's format;
+//   refusals-*.txt: every write of every act run again with that one write
+//     refused each way the Edge refuses (answersFor): what followed, what text
+//     appeared and where, the sheet and its OK, and any unhandled rejection;
+//   sheet-stack.txt: the sheet stack on shared/layer.js;
+//   door-bugs.txt: what must hold when a write meets no answer, a bodiless
+//     500 or a lapsed session.
 
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
 
-let T = null;               // pins.js's helpers: see run()
+let T = null;               // pins.js's helpers: see groups()
 const MSG = 'the Edge refused it';
 const PAGE = path.join(__dirname, '..', '..', 'static', 'js', 'pages', 'processes-desktop.js');
 
 // ── unhandled rejections, per run ────────────────────────────────────────────
 //
-// A page act whose fetch rejects with no catch is an unhandled rejection: in a
-// browser it reaches the page's own window listener (processes-desktop.js:43,
-// which writes body[data-pd-error]) and the console, and the engineer sees
-// nothing. Here it reaches node's, which hands it to the page that is running
-// and records it for the run's outcome.
-//
-// THE WORDS ARE THE PIN'S, NOT V8's: a SyntaxError's message (JSON.parse of
-// the login page) is the engine's sentence and moves with node's version, so
-// a rejection is its name, and its message only when this harness wrote it
-// (fetch's "Failed to fetch").
+// A page act whose fetch rejects with no catch is an unhandled rejection: a
+// browser hands it to the page's unhandledrejection listener (which writes
+// body[data-pd-error]) and the console, and the engineer sees nothing. Here
+// node's handler hands it to the running page and records it. A rejection is
+// written as its name, and its message only when this harness wrote it
+// ("Failed to fetch"): V8's own sentences move with node's version.
 const reasonOf = r => (!r || !r.name ? String(r)
     : r.name === 'SyntaxError' ? 'SyntaxError (JSON.parse of a body that is not JSON)' : r.name + ': ' + r.message);
 let running = null;
@@ -161,21 +139,19 @@ function noticeLines(list) {
 
 // ── refusal answers ──────────────────────────────────────────────────────
 //
-// The answers a write is refused with. The 4xx shapes are the handler's own:
-// writeError's {"error": msg} (handlers_api.go:28) for every write on this
-// page, plus, for the flow routes, the shapes handlers_flow.go writes beside
-// it — 409 from writeFlowRefusal (:84-91, with stale:true for a stale
-// fingerprint), 422 with the validation findings (:219-223, :307-311), 422
-// from writeMintRefusal (:263-275), and the preview's 400 that carries the
-// findings and fingerprint (:133-146). writeAdvisoryRefusal (notice:true)
-// and writeErrorWithExit (exit) are station-action shapes
-// (handlers_operator_actions.go) that no route this page writes answers.
+// The answers a write is refused with. The 4xx shapes are the handlers' own:
+// writeError's {"error": msg} for every write on this page, plus, for the
+// flow routes, writeFlowRefusal's 409 (stale:true for a stale fingerprint),
+// the 422 with validation findings (apiSaveFlow, apiMintFlow),
+// writeMintRefusal's 422, and apiPreviewFlow's 400 carrying findings and
+// fingerprint. writeAdvisoryRefusal and writeErrorWithExit answer no route
+// this page writes.
 const FINDING = { core_node_name: 'POS_A1', side: 'to', field: 'inbound_source', severity: 'error', message: 'POS_A1 needs a source' };
-// THE PUBLIC ROUTES this page calls: router.go:290-413 sit outside the admin
-// group, so no session answers them. Every other route it calls, read or
-// write, is behind adminMiddleware (router.go:414-415), which answers a
-// caller with no session by a 303 to /login (:820): fetch follows it and the
-// page gets the login page, 200 text/html. A lapsed session lapses for every
+// THE PUBLIC ROUTES this page calls: NewRouter's /api routes before its admin
+// group (router.go) sit outside it, so no session answers them. Every other
+// route it calls, read or write, is behind adminMiddleware (the r.Use in that
+// group), which answers a caller with no session by a 303 to /login: fetch
+// follows it and the page gets the login page, 200 text/html. A lapsed session lapses for every
 // later call too, so that answer is STICKY: the refused write and every admin
 // call after it get the login page.
 const PUBLIC = [
@@ -328,8 +304,8 @@ const route = (table) => (method, url) => {
 const OK = () => ({ status: 'ok' });
 
 // The health items: Press A with one item of each kind that carries a verb
-// (catid-health.js actionsHTML), drawn on its Settings tab (S4: the list shows
-// one count per row; the items and their verbs are inside the process).
+// (catid-health.js actionsHTML), drawn on its Settings tab; the list shows one
+// count per row.
 const CATID_ITEMS = [
     { kind: 'wrong_part', severity: 'red', headline: 'The PLC is on CAT-B', detail: 'no changeover is open',
         action: { kind: 'start_changeover', to_style_id: 2, to_style_name: 'Style B' } },
@@ -399,8 +375,7 @@ const ON_SETTINGS = { hash: '#tab=settings', extra: CATID_ROUTES };
 const D = {
     chStart: Object.assign({ drive: strip('ch-start') }, ON_SETTINGS),
     chPin: Object.assign({ drive: async page => { await strip('ch-pin')(page); await pressOK(page); } }, ON_SETTINGS),
-    // "Pin to a style…" is the shared picker (slice 5); the first style, as
-    // the select it replaced opened on.
+    // "Pin to a style…" is the shared picker; the first style is picked.
     chPinPick: Object.assign({ drive: async page => {
         await strip('ch-pin-pick')(page);
         T.pickerRow(page, 'pd-stpop', '1');
@@ -458,8 +433,8 @@ const countedAt = (node, value) => async page => {
     if (value === undefined) return;
     await pickCounter(page, node, value);
 };
-// A Counted at row's counter is the shared picker (slice 5): its button, then
-// the counter's row.
+// A Counted at row's counter is the shared picker: its button, then the
+// counter's row.
 async function pickCounter(page, node, value) {
     const btn = page.root.querySelectorAll('[data-act="ca-pick"]').find(el => el.dataset.node === String(node));
     if (!btn) throw new Error('Settings draws no Counted at for ' + node);
@@ -495,14 +470,14 @@ Object.assign(D, {
         await saveSettings(page);
     } },
     // Two positions in one + Add, one row each at Station 1: one save, one
-    // write, one reload (owner ruling 2026-11-14, REPORT-slice1).
+    // write, one reload.
     scCountedAtTwo: { hash: '#tab=settings', extra: COUNTER_ROUTES, drive: async page => {
         await countedAdd([201, 202])(page);
         await saveSettings(page);
     } },
     // Two positions in one + Add on a process with two counters: each row
-    // waits for its counter, and the first chosen is both rows' (owner ruling
-    // 2026-11-14: one pick, one counter). One save, one write.
+    // waits for its counter, and the first chosen is both rows' (one pick,
+    // one counter). One save, one write.
     scCountedAtTwoOfTwo: { hash: '#tab=settings', extra: TWO_COUNTER_ROUTES, drive: async page => {
         await countedAdd([201, 202])(page);
         await pickCounter(page, 201, '52');
@@ -514,8 +489,7 @@ Object.assign(D, {
     } },
 });
 // PRESS A WITH ONE SCREEN: Unloader A gone, ULD_1 on no screen with the back
-// positions, so Settings offers "Put them on Screen A" (a line has one
-// screen, ruling 2026-11-15).
+// positions, so Settings offers "Put them on Screen A".
 const oneScreenPage = () => withPage(p => ({ stations: p.stations.filter(st => st.id !== 12),
     stationNodes: { 11: p.stationNodes['11'] } }));
 const ONE_SCREEN_ROUTES = route([
@@ -527,15 +501,13 @@ const ONE_SCREEN_ROUTES = route([
 ]);
 Object.assign(D, {
     // A position is ticked in the Positions box under Positions and routing
-    // (the set pick, ruling 2026-11-15), then Save: it goes on the line's
-    // first screen.
+    // (the set pick), then Save: it goes on the line's first screen.
     posAdd: { hash: '#tab=settings', drive: async page => {
         T.setPick(page, 'st', 'positions', 'NEW_1');
         await T.stSave(page);
     } },
     // And taken out there: what still names it is read first, and Save again
-    // takes it off (Settings' per-row Remove was a second door to the same
-    // write).
+    // takes it off.
     posUntick: { hash: '#tab=settings', drive: async page => {
         T.setPick(page, 'st', 'positions', 'POS_A11', 'drop');
         await T.stSave(page);
@@ -543,8 +515,8 @@ Object.assign(D, {
     } },
     // Settings opened and read, nothing pressed.
     scrLines: { hash: '#tab=settings', drive: async () => {} },
-    // A line with two screens offers the positions on no screen to each
-    // (round 4): Unloader A's, the lines it leaves, and then its Save.
+    // A line with two screens offers the positions on no screen to each:
+    // Unloader A's, the lines it leaves, and then its Save.
     posLooseOntoSecond: { hash: '#tab=settings', drive: async page => {
         page.click('root', drawn(page, 'pd-scrlines', 'loose-onto', { station: 12 }));
         await page.settle();
@@ -560,7 +532,7 @@ Object.assign(D, {
     // A move and a take-off in one Save, on a one-screen line: "Put them on
     // Screen A" moves the positions on no screen onto it, and POS_A11 comes
     // off. Only the take-off is asked about: a move keeps its curtain and
-    // counter (slice 5); the screen's write takes the moved ones.
+    // counter; the screen's write takes the moved ones.
     posMoveAndUntick: { hash: '#tab=settings', page: oneScreenPage, extra: ONE_SCREEN_ROUTES, drive: async page => {
         T.setPick(page, 'st', 'positions', 'POS_A11', 'drop');
         page.click('root', drawn(page, 'pd-scrlines', 'loose-onto'));
@@ -642,55 +614,58 @@ function specOf(title, d, more) {
     return Object.assign({ title: title }, d, { page: d.page && d.page() }, more || {});
 }
 
-async function pinRequests() {
-    await requests('requests-catid-strip.txt', [
-        ['Settings\' Health: Start changeover to Style B (one tap, no sheet)', D.chStart],
-        ['Pin to Style B (the suggestion), then the sheet\'s Pin', D.chPin],
-        ['the chooser\'s Pin, on its first option (Style A), then the sheet\'s Pin', D.chPinPick],
-        ['Count Slot2, then the sheet\'s Count', D.chRepoint],
-        ['Charge: its preview, then the sheet\'s Charge', D.chCharge],
-        ['Write off, then the sheet\'s Write off', D.chWriteOff],
-    ], ['Press A\'s Settings tab, its Health section drawn from /api/processes/1/catid-health: one item of each',
-        'kind that carries a verb (S4: the items open inside the process). Each act on a fresh tab.']);
-    await requests('requests-style-menu.txt', [
-        ['Style B ⋯ › Rename: Style B2', D.styleRename],
-        ['Style A ⋯ › Expected CATID: CAT-A2', D.styleCatid],
-        ['Style A ⋯ › Clone, the name as it opens', D.styleClone],
-        ['Style B ⋯ › Mark as running (no changeover open)', D.styleRunning],
-        ['Style B ⋯ › Mark as running with a changeover to Style B open (the sheet reads the gate first)', D.styleRunningOpen],
-        ['Style B ⋯ › Delete', D.styleDelete],
-    ]);
-    await requests('requests-station-counters.txt', [
-        ['Settings › + Add station counter: Station 2 on S2.Count', D.scNew],
-        ['Settings › Station 1 › Edit: Station 1b', D.scEdit],
-        ['Settings › Position settings › Counted at › + Add a position: POS_A1 (at Station 1, the only counter), then Save settings', D.scCountedAt],
-        ['Settings › Position settings › Counted at › + Add a position: POS_A2, New station counter… (Station 3 on S3.Count), then Save settings', D.scCountedAtNew],
-        ['Settings › Position settings › Counted at › + Add a position: POS_A1 and POS_A2 in one pick, then Save settings', D.scCountedAtTwo],
-        ['With two counters: POS_A1 and POS_A2 in one pick, Station 2 chosen on POS_A1’s row, then Save settings', D.scCountedAtTwoOfTwo],
-        ['Settings › Station 1 › Remove', D.scDelete],
-    ], ['Settings with one station counter on Press A (Station 1, id 51), every position countable.']);
-    await requests('requests-positions.txt', [
-        ['Settings on Press A, two screens (Screen A, Unloader A) and POS_B1-POS_B4 on none: the screen lines', D.scrLines, scrLines],
-        ['…Put them on Unloader A, the second screen: the lines', D.posLooseOntoSecond, scrLines],
-        ['…Put them on Unloader A, then Save (Unloader A\'s write takes POS_B1-POS_B4)', D.posLooseOntoSecondSave],
-        ['Settings › Positions and routing › the Positions box: NEW_1, Save (it goes on Screen A, the first)', D.posAdd],
-        ['Settings › Positions and routing › the Positions box: POS_A11 off, Save, and Save again (the impact is read first)', D.posUntick],
-        ['Settings › Positions and routing on a one-screen Press A: POS_A11 off and Put them on Screen A, Save (the move is not asked about)', D.posMoveAndUntick],
-        ['Settings › Positions and routing › Loader windows › Make a screen on Press A (LDR_1)', D.bindLoader],
-    ]);
-    await requests('requests-settings-misc.txt', [
-        ['Settings › Sync from Core', D.sync],
-        ['Settings › Delete process: the name typed, then Delete Press A', D.deleteProcess],
-        ['the list › Add group: Welders 2', D.addGroup],
-    ]);
-    await requests('requests-presets.txt', [
-        ['Recipes › Recipe One ⋯ › Rename: Recipe Uno', D.presetRename],
-        ['Recipes › Recipe One ⋯ › Archive', D.presetArchive],
-        ['Recipes › Apply to parts…: tick Style B (its preview), each "which part?" answered with its first part', D.applyPreview,
-            page => '-- apply OK ' + JSON.stringify(T.text(okButton(page).innerHTML)) + (okButton(page).disabled ? ' disabled' : ' enabled')],
-        ['…then Save to 1 part', D.applySave],
-    ]);
-    await pinReads();
+// THE REQUEST GOLDENS, a group each (pins.js groups()), in the order a whole
+// run takes them: [golden, acts, head].
+function requestPins() {
+    return [
+        ['requests-catid-strip.txt', [
+            ['Settings\' Health: Start changeover to Style B (one tap, no sheet)', D.chStart],
+            ['Pin to Style B (the suggestion), then the sheet\'s Pin', D.chPin],
+            ['the chooser\'s Pin, on its first option (Style A), then the sheet\'s Pin', D.chPinPick],
+            ['Count Slot2, then the sheet\'s Count', D.chRepoint],
+            ['Charge: its preview, then the sheet\'s Charge', D.chCharge],
+            ['Write off, then the sheet\'s Write off', D.chWriteOff],
+        ], ['Press A\'s Settings tab, its Health section drawn from /api/processes/1/catid-health: one item of each',
+            'kind that carries a verb (S4: the items open inside the process). Each act on a fresh tab.']],
+        ['requests-style-menu.txt', [
+            ['Style B ⋯ › Rename: Style B2', D.styleRename],
+            ['Style A ⋯ › Expected CATID: CAT-A2', D.styleCatid],
+            ['Style A ⋯ › Clone, the name as it opens', D.styleClone],
+            ['Style B ⋯ › Mark as running (no changeover open)', D.styleRunning],
+            ['Style B ⋯ › Mark as running with a changeover to Style B open (the sheet reads the gate first)', D.styleRunningOpen],
+            ['Style B ⋯ › Delete', D.styleDelete],
+        ]],
+        ['requests-station-counters.txt', [
+            ['Settings › + Add station counter: Station 2 on S2.Count', D.scNew],
+            ['Settings › Station 1 › Edit: Station 1b', D.scEdit],
+            ['Settings › Position settings › Counted at › + Add a position: POS_A1 (at Station 1, the only counter), then Save settings', D.scCountedAt],
+            ['Settings › Position settings › Counted at › + Add a position: POS_A2, New station counter… (Station 3 on S3.Count), then Save settings', D.scCountedAtNew],
+            ['Settings › Position settings › Counted at › + Add a position: POS_A1 and POS_A2 in one pick, then Save settings', D.scCountedAtTwo],
+            ['With two counters: POS_A1 and POS_A2 in one pick, Station 2 chosen on POS_A1’s row, then Save settings', D.scCountedAtTwoOfTwo],
+            ['Settings › Station 1 › Remove', D.scDelete],
+        ], ['Settings with one station counter on Press A (Station 1, id 51), every position countable.']],
+        ['requests-positions.txt', [
+            ['Settings on Press A, two screens (Screen A, Unloader A) and POS_B1-POS_B4 on none: the screen lines', D.scrLines, scrLines],
+            ['…Put them on Unloader A, the second screen: the lines', D.posLooseOntoSecond, scrLines],
+            ['…Put them on Unloader A, then Save (Unloader A\'s write takes POS_B1-POS_B4)', D.posLooseOntoSecondSave],
+            ['Settings › Positions and routing › the Positions box: NEW_1, Save (it goes on Screen A, the first)', D.posAdd],
+            ['Settings › Positions and routing › the Positions box: POS_A11 off, Save, and Save again (the impact is read first)', D.posUntick],
+            ['Settings › Positions and routing on a one-screen Press A: POS_A11 off and Put them on Screen A, Save (the move is not asked about)', D.posMoveAndUntick],
+            ['Settings › Positions and routing › Loader windows › Make a screen on Press A (LDR_1)', D.bindLoader],
+        ]],
+        ['requests-settings-misc.txt', [
+            ['Settings › Sync from Core', D.sync],
+            ['Settings › Delete process: the name typed, then Delete Press A', D.deleteProcess],
+            ['the list › Add group: Welders 2', D.addGroup],
+        ]],
+        ['requests-presets.txt', [
+            ['Recipes › Recipe One ⋯ › Rename: Recipe Uno', D.presetRename],
+            ['Recipes › Recipe One ⋯ › Archive', D.presetArchive],
+            ['Recipes › Apply to parts…: tick Style B (its preview), each "which part?" answered with its first part', D.applyPreview,
+                page => '-- apply OK ' + JSON.stringify(T.text(okButton(page).innerHTML)) + (okButton(page).disabled ? ' disabled' : ' enabled')],
+            ['…then Save to 1 part', D.applySave],
+        ]],
+    ];
 }
 
 // The reads the tab clicks, the rail's re-read, the part popover and the
@@ -740,112 +715,92 @@ async function pinReads() {
 
 // ── the refusal goldens ──────────────────────────────────────────────────
 //
-// BUGS THESE PIN, AS THEY ARE (each is a line of a golden below, and stays
-// one until a named change moves it; processes-desktop.js unless named):
-//   - A 500 with no body previews as "Preview OK · null orders": runPreview
-//     parses whatever came back (:2400) with no res.ok, and the bar prints
-//     the count it did not get (composer-model.js:2053, :2074).
-//   - A preview with no answer is silent: the catch (:2404) swallows it and
-//     the bar keeps the last preview's words. Save style with no answer is
-//     an unhandled rejection and nothing on screen (FINDINGS F22's silence;
-//     every postJSON write with no answer is the same: :6049 has no catch).
-//   - A lapsed session's write reads as done: adminMiddleware's 303 lands on
-//     the login page, 200, and postJSON takes any 2xx as ok with an empty
-//     body (:6056). Add process then writes to /api/processes/NaN/… (:6785),
-//     recipes and the catalog sync claim "Saved", and the next read throws.
-//   - A refused routing-set write shows nothing: the refusal is set (:3715)
-//     and loadRouting's next good read clears it (:3746) before the draw.
-//   - A refused Save settings throws the typed draft away: the draft is
-//     rebuilt from the stored process whatever the answer (:5368). With no
-//     answer it clears its own messages (:5306) and never redraws.
-//   - The catalog sync drops the server's sentence for its status (:7084).
-//   - Apply with no answer wedges the modal: S.papply.running stays true,
-//     runSheet's finally re-enables the button (:5917), and every press after
-//     returns at :7895 — "Saving…", forever.
-//   - A refusal midway through a chain is retried from the top by the next
-//     press: Add process POSTs a second process, New station counter… a
-//     second counter (:4825), the mint a second mint.
-//   - "Creating…" stays on Add process's status line on a dead Edge (:6781).
-//   - Apply retries a plain 409 as if it were stale (desktop-bodies.js:431).
-async function pinRefusals() {
+// THE REFUSAL GOLDENS record what the page does under each refusal; what it
+// must not do (a silent or unhandled no-answer, a lapsed session read as
+// done, a chain retried from the top) is door-bugs.txt's and page-bugs.txt's.
+// A group each (pins.js groups()), in the order a whole run takes them:
+// [golden, its specs], the specs built when the group runs.
+function refusalPins() {
     const U = T.DRIVE;
-    await refusals('refusals-flow.txt', [
-        specOf('flow edit: the debounced preview (POS_A5 source, POS_A1 key route)', U.flowEdit, { previews: true }),
-        specOf('Save style', U.flowSave),
-    ]);
-    await refusals('refusals-style-create.txt', [specOf('+ New style with no recipe (Style C, CAT-C)', U.styleCreate, { again: true })]);
-    await refusals('refusals-flow-mint.txt', [specOf('+ New style from Recipe One, a part per slot and a CATID', U.mint, { again: true })]);
-    await refusals('refusals-add-process.txt', [specOf('Add process (its five writes: the process, its screen, its positions, its routing set, its part set)', U.addProcess, { again: true })]);
-    await refusals('refusals-settings-save.txt', [specOf('Save settings (U0\'s act: five writes)', U.settingsSave)]);
-    await refusals('refusals-screen-sheet.txt', [
-        specOf('Edit Screen A (the note)', U.screenEdit, { again: true }),
-        specOf('+ Add a screen on Press A with no screen (Screen C, taking its positions)', U.screenAdd, { again: true }),
-        specOf('the Positions box on Settings (POS_A11 off, NEW_3 on), Save', U.screenPositions),
-    ]);
-    await refusals('refusals-part-set.txt', [
-        specOf('Part popover: + PART-12 (on a fresh page)', U.partPopAdd),
-        specOf('Part popover: × PART-11 (on a fresh page)', U.partPopDrop),
-        specOf('Settings › Parts: + PART-13', U.partSettingsAdd),
-        specOf('Settings › Parts: × PART-11', U.partSettingsDrop),
-    ]);
-    await refusals('refusals-routing-set.txt', [
-        specOf('Routing set: add SRC_2 (POST)', U.routingAddNew),
-        specOf('Routing set: add DST_9 (PATCH adopts)', U.routingAdopt),
-        specOf('Routing set: × STG_3 (DELETE)', U.routingDrop),
-        specOf('Routing set: click STG_1 (DELETE)', U.routingToggleOff),
-        specOf('Routing set: Turn all 1 on (Staging)', U.routingAllOn),
-    ]);
-    await refusals('refusals-recipe-create.txt', [
-        specOf('Save as recipe… on Style A', U.recipeFromStyle, { again: true }),
-        specOf('Save recipe… on a new draft (cells)', U.recipeCells, { again: true }),
-        specOf('Save recipe… with groups', U.recipeGrouped, { again: true }),
-    ]);
-    await refusals('refusals-catid-strip.txt', [
-        specOf('Start changeover to Style B', D.chStart),
-        specOf('Pin to Style B', D.chPin, { again: true }),
-        specOf('the chooser\'s Pin (Style A)', D.chPinPick, { again: true }),
-        specOf('Count Slot2', D.chRepoint, { again: true }),
-        specOf('Charge: the sheet its preview opens', D.chChargeAsk),
-        specOf('Charge: the sheet\'s Charge', D.chCharge, { again: true, refuse: /mode=charge/ }),
-        specOf('Write off', D.chWriteOff, { again: true }),
-    ]);
-    await refusals('refusals-style-menu.txt', [
-        specOf('Rename Style B', D.styleRename, { again: true }),
-        specOf('Expected CATID on Style A', D.styleCatid, { again: true }),
-        specOf('Clone Style A', D.styleClone, { again: true }),
-        specOf('Mark Style B as running', D.styleRunning, { again: true }),
-        specOf('Delete Style B', D.styleDelete, { again: true }),
-    ]);
-    await refusals('refusals-station-counters.txt', [
-        specOf('+ Add station counter', D.scNew, { again: true }),
-        specOf('Edit Station 1', D.scEdit, { again: true }),
-        specOf('Counted at › + Add: POS_A1, Save settings', D.scCountedAt),
-        specOf('Counted at › + Add: POS_A2, New station counter…, Save settings', D.scCountedAtNew),
-        specOf('Counted at › + Add: POS_A1 and POS_A2 in one pick, Save settings (one write)', D.scCountedAtTwo),
-        specOf('Remove Station 1', D.scDelete, { again: true }),
-    ]);
-    await refusals('refusals-positions.txt', [
-        specOf('the Positions box: NEW_1, Save', D.posAdd),
-        specOf('the Positions box: POS_A11 off, Save, its list write refused', D.posUntick, { refuse: /^PUT / }),
-        specOf('Make a screen for LDR_1', D.bindLoader),
-    ]);
-    await refusals('refusals-settings-misc.txt', [
-        specOf('Sync from Core', D.sync),
-        specOf('Delete process', D.deleteProcess, { again: true }),
-        specOf('Add group', D.addGroup, { again: true }),
-    ]);
-    await refusals('refusals-presets.txt', [
-        specOf('Rename Recipe One', D.presetRename, { again: true }),
-        specOf('Archive Recipe One', D.presetArchive, { again: true }),
-        specOf('Apply: the tick\'s preview (and each pick\'s)', D.applyPreview),
-        specOf('Apply: Save to 1 part', D.applySave, { again: true }),
-    ]);
+    return [
+        ['refusals-flow.txt', () => [
+            specOf('flow edit: the debounced preview (POS_A5 source, POS_A1 key route)', U.flowEdit, { previews: true }),
+            specOf('Save style', U.flowSave),
+        ]],
+        ['refusals-style-create.txt', () => [specOf('+ New style with no recipe (Style C, CAT-C)', U.styleCreate, { again: true })]],
+        ['refusals-flow-mint.txt', () => [specOf('+ New style from Recipe One, a part per slot and a CATID', U.mint, { again: true })]],
+        ['refusals-add-process.txt', () => [specOf('Add process (its five writes: the process, its screen, its positions, its routing set, its part set)', U.addProcess, { again: true })]],
+        ['refusals-settings-save.txt', () => [specOf('Save settings (U0\'s act: five writes)', U.settingsSave)]],
+        ['refusals-screen-sheet.txt', () => [
+            specOf('Edit Screen A (the note)', U.screenEdit, { again: true }),
+            specOf('+ Add a screen on Press A with no screen (Screen C, taking its positions)', U.screenAdd, { again: true }),
+            specOf('the Positions box on Settings (POS_A11 off, NEW_3 on), Save', U.screenPositions),
+        ]],
+        ['refusals-part-set.txt', () => [
+            specOf('Part popover: + PART-12 (on a fresh page)', U.partPopAdd),
+            specOf('Part popover: × PART-11 (on a fresh page)', U.partPopDrop),
+            specOf('Settings › Parts: + PART-13', U.partSettingsAdd),
+            specOf('Settings › Parts: × PART-11', U.partSettingsDrop),
+        ]],
+        ['refusals-routing-set.txt', () => [
+            specOf('Routing set: add SRC_2 (POST)', U.routingAddNew),
+            specOf('Routing set: add DST_9 (PATCH adopts)', U.routingAdopt),
+            specOf('Routing set: × STG_3 (DELETE)', U.routingDrop),
+            specOf('Routing set: click STG_1 (DELETE)', U.routingToggleOff),
+            specOf('Routing set: Turn all 1 on (Staging)', U.routingAllOn),
+        ]],
+        ['refusals-recipe-create.txt', () => [
+            specOf('Save as recipe… on Style A', U.recipeFromStyle, { again: true }),
+            specOf('Save recipe… on a new draft (cells)', U.recipeCells, { again: true }),
+            specOf('Save recipe… with groups', U.recipeGrouped, { again: true }),
+        ]],
+        ['refusals-catid-strip.txt', () => [
+            specOf('Start changeover to Style B', D.chStart),
+            specOf('Pin to Style B', D.chPin, { again: true }),
+            specOf('the chooser\'s Pin (Style A)', D.chPinPick, { again: true }),
+            specOf('Count Slot2', D.chRepoint, { again: true }),
+            specOf('Charge: the sheet its preview opens', D.chChargeAsk),
+            specOf('Charge: the sheet\'s Charge', D.chCharge, { again: true, refuse: /mode=charge/ }),
+            specOf('Write off', D.chWriteOff, { again: true }),
+        ]],
+        ['refusals-style-menu.txt', () => [
+            specOf('Rename Style B', D.styleRename, { again: true }),
+            specOf('Expected CATID on Style A', D.styleCatid, { again: true }),
+            specOf('Clone Style A', D.styleClone, { again: true }),
+            specOf('Mark Style B as running', D.styleRunning, { again: true }),
+            specOf('Delete Style B', D.styleDelete, { again: true }),
+        ]],
+        ['refusals-station-counters.txt', () => [
+            specOf('+ Add station counter', D.scNew, { again: true }),
+            specOf('Edit Station 1', D.scEdit, { again: true }),
+            specOf('Counted at › + Add: POS_A1, Save settings', D.scCountedAt),
+            specOf('Counted at › + Add: POS_A2, New station counter…, Save settings', D.scCountedAtNew),
+            specOf('Counted at › + Add: POS_A1 and POS_A2 in one pick, Save settings (one write)', D.scCountedAtTwo),
+            specOf('Remove Station 1', D.scDelete, { again: true }),
+        ]],
+        ['refusals-positions.txt', () => [
+            specOf('the Positions box: NEW_1, Save', D.posAdd),
+            specOf('the Positions box: POS_A11 off, Save, its list write refused', D.posUntick, { refuse: /^PUT / }),
+            specOf('Make a screen for LDR_1', D.bindLoader),
+        ]],
+        ['refusals-settings-misc.txt', () => [
+            specOf('Sync from Core', D.sync),
+            specOf('Delete process', D.deleteProcess, { again: true }),
+            specOf('Add group', D.addGroup, { again: true }),
+        ]],
+        ['refusals-presets.txt', () => [
+            specOf('Rename Recipe One', D.presetRename, { again: true }),
+            specOf('Archive Recipe One', D.presetArchive, { again: true }),
+            specOf('Apply: the tick\'s preview (and each pick\'s)', D.applyPreview),
+            specOf('Apply: Save to 1 part', D.applySave, { again: true }),
+        ]],
+    ];
 }
 
 // ── the sheet stack ──────────────────────────────────────────────────────
 //
-// The overlay stack (shared/layer.js, which this page's own stack moved into):
-// what opening, running, closing and Escape do, one act per block. Every block
+// The overlay stack (shared/layer.js): what opening, running, closing and
+// Escape do, one act per block. Every block
 // starts on a fresh page. A sheet is the layer's shell (pageSheet) or
 // #pd-scrim (the apply modal, which draws its own markup); the
 // discard question is the layer's confirm, on the stack above the sheet.
@@ -931,7 +886,7 @@ async function pinSheetStack() {
         rows.push('after Cancel: ' + stackFacts(page), focusSince(page, f1));
         block('pageSheet: the style menu\'s Rename sheet, then Cancel', rows);
     }
-    {   // the backdrop (ruling 2): Escape for the innermost, opt-in, never a drag from the card
+    {   // the backdrop: Escape for the innermost, opt-in, never a drag from the card
         const rows = [];
         let page = await open({ extra: STYLE_ROUTES });
         await openRename(page);
@@ -1055,17 +1010,9 @@ async function pinSheetStack() {
         await esc(page, rows);
         block('Escape: a popover in a sheet (#pd-advpop), then the sheet (nothing typed)', rows);
     }
-    // SET FOR THIS STYLE IS NO SHEET (slice 3: it replaced the Advanced
-    // sheet). Its + Add a setting is a popover the first Escape closes, and a
-    // value typed into it is the style's draft, which Save style or Discard
-    // changes answers; Escape takes nothing away.
-    const pickIn = async (page, id, value) => {
-        const r = page.byId(id).querySelectorAll('.picker-row').find(x => x.getAttribute('data-value') === value);
-        if (!r) return false;
-        r.click();
-        await page.settle();
-        return true;
-    };
+    // A POSITION'S ADVANCED SHEET (adv-open) edits the style's draft, which
+    // Save style or Discard changes answers: the first Escape closes it and
+    // takes nothing away.
     {
         const page = await open();
         const rows = [];
@@ -1155,13 +1102,11 @@ async function pinSheetStack() {
 
 // ── the door bugs ────────────────────────────────────────────────────────
 //
-// THE S2 DOOR BUGS the refusal pins found (REPORT-v2-stop1-P0, the bug table:
-// "S2 HTTP door on the Processes page", "S2 door conversion", ruling 3), each
-// driven on a fresh page with the one answer that shows it, and what must hold
-// once it is fixed. A line is "ok   <what holds>" or "BUG  <what holds>:
-// <what happened>". The golden holds only ok lines, so each block was red
-// before its fix and goes red again if the bug comes back. The refusal
-// goldens say what the page does; these say what it must not do.
+// DOOR_BUGS: what must hold when a write meets no answer, a bodiless 500 or a
+// lapsed session, each block on a fresh page with the one answer that shows
+// it. A line is "ok   <what holds>" or "BUG  <what holds>: <what happened>";
+// the golden holds only ok lines, so a bug that comes back turns its block
+// red. The refusal goldens say what the page does; these, what it must not.
 const NO_ANSWER = { reject: 'Failed to fetch' };
 const LAPSED = { status: 200, raw: '<!doctype html><title>Log in</title>', redirected: true, sticky: true };
 const BODILESS_500 = { status: 500, raw: '' };
@@ -1278,9 +1223,9 @@ async function pinDoorBugs() {
 
 // ── the request site table (`node pins.js --sites`) ─────────────────────
 //
-// Every line of the page that calls the HTTP door (send, shared/http.js),
-// which replaced its 41 bare fetch( sites, then every line that calls
-// sheetSubmit, the page's one sheet write over the door.
+// Every line of the page that calls the HTTP door (send, over shared/http.js),
+// then every line that calls sheetSubmit, the page's one sheet write over the
+// door.
 function sitesTable(seen) {
     const src = fs.readFileSync(PAGE, 'utf8').split('\n');
     const rows = [];
@@ -1318,13 +1263,19 @@ function sitesTable(seen) {
         via.length + ' sheetSubmit( call sites\n';
 }
 
-async function run(t) {
+// groups is these pins as pins.js's groups(), in the order a whole run takes
+// them: the request goldens, the reads, the refusal goldens, the sheet stack,
+// the door bugs. A group's name is its golden's, less .txt.
+function groups(t) {
     T = t;
-    await pinRequests();
-    await pinRefusals();
-    T.lastPage = await T.openPage();
-    await pinSheetStack();
-    await pinDoorBugs();
+    const name = golden => golden.replace(/\.txt$/, '');
+    return [
+        ...requestPins().map(([golden, acts, head]) => ({ name: name(golden), run: () => requests(golden, acts, head) })),
+        { name: 'requests-reads', run: pinReads },
+        ...refusalPins().map(([golden, specs]) => ({ name: name(golden), run: () => refusals(golden, specs()) })),
+        { name: 'sheet-stack', run: async () => { T.lastPage = await T.openPage(); await pinSheetStack(); } },
+        { name: 'door-bugs', run: pinDoorBugs },
+    ];
 }
 
-module.exports = { run, sitesTable, noticeLines };
+module.exports = { groups, sitesTable, noticeLines };

@@ -16,32 +16,15 @@ import (
 	"shingocore/store/reservations"
 )
 
-// lane_gate_widen_docker_test.go — the oracle widening to the group.
-//
-// ── CONVERTED WITH C2c (Lane C, 2026-10-10) ───────────────────────────────
-//
-// The widen arm these tests were written for (widenDropoffToGroup and
-// widenRefusedDropoff, behind the in-lane re-bind) is deleted: C2c ruling 1
-// leaves one spelling for choosing a drop in a group, asked across the group at
-// every release, and ruling 3 makes a refused mouth the next candidate, not a
-// wait, while the group has one (DESIGN-C2c §7.3). The claims are kept, and
-// their fixtures are the drop C2c chooses across the group: a coordinated swap
-// standing at its group's waiting spot with its interior drop pencilled in lane
-// A, stamped with the group, holding paper (c2c_group_choice_pins). A drop with
-// no group stamp — the plain stores these fixtures used to stage — is asked of
-// its own lane only (D13 Q-NAMED), so it could not carry the claims any more.
-//
-// Named moves (DESIGN-C2c §5.2): TestWiden_ClaimedBlockerWithAFreeSiblingWidens,
-// TestWiden_ConcurrentRebindsDoNotDoubleAppend and
-// TestWiden_ATierTwoWallIsAReasonToReAim keep their outcome (the sibling).
-// TestWiden_ADigIsSummonedOnlyWhenNoLaneOfTheGroupCanTakeTheDrop (D13 F3) was
-// TestWiden_ADigThatWouldHelpIsPreferredToWidening, and
-// TestWiden_ATransientRefusalIsReAimedWhileTheGroupHasRoom (D13 F4) was
-// TestWiden_ATransientRefusalIsNotReAimed: both FLIP and are renamed for what
-// they now pin.
+// The release chooses a drop across the group, so a drop its pencilled lane
+// cannot take goes to another lane of the group. The fixture is the group
+// drop: a coordinated swap at its group's waiting spot, its interior drop
+// pencilled in lane A, stamped with the group, holding paper
+// (c2c_group_choice_pins_docker_test.go). A drop with no group stamp is asked
+// of its own lane only, so it cannot carry these claims.
 
-// c2cWidenWall puts a bin at slot claimed by a live order, so no dig would help
-// (acceptanceDigNeeded's rule 3: a hard claim is a robot in motion).
+// c2cWidenWall puts a bin at slot claimed by a live order, so no dig would help:
+// a hard claim is a robot in motion.
 func c2cWidenWall(t *testing.T, db *store.DB, payload, label string, slot, line *nodes.Node) {
 	t.Helper()
 	blocker := createTestBinAtNode(t, db, payload, slot.ID, label)
@@ -50,7 +33,7 @@ func c2cWidenWall(t *testing.T, db *store.DB, payload, label string, slot, line 
 		o.DeliveryNode = line.Name
 		o.Status = "in_transit"
 	})
-	// RESERVE THEN CLAIM: a bare claim is refused by design (store/bins.go).
+	// Reserve, then claim: a bare claim is refused by design (store/bins.go).
 	testdb.ReserveBin(t, db, claimant.ID, blocker.ID)
 	testutil.MustNoErr(t, db.ClaimBin(blocker.ID, claimant.ID), "a live order claims the wall bin")
 }
@@ -66,12 +49,11 @@ func c2cWaitLaneAt(steps []resolvedStep) (int64, bool) {
 }
 
 // TestWiden_ClaimedBlockerWithAFreeSiblingWidens: a drop pencilled into a lane
-// it cannot use, where a dig is NOT the answer (the walling bin is claimed by a
-// live order, so it is leaving anyway), with a sibling lane of the same group
-// empty. Standing still while the group has room is the state the group gate
-// exists to end: the release chooses across the group and the drop lands in
-// the sibling, and the wait moves with it (a stale WaitLane takes the wrong
-// lane's occupancy at append, F-12's shape).
+// it cannot use, where a dig is not the answer (the walling bin is claimed by a
+// live order, so it is leaving), with a sibling lane of the group empty: the
+// release chooses across the group, the drop lands in the sibling, and the wait
+// moves with it (a stale WaitLane would take the wrong lane's occupancy at
+// append).
 func TestWiden_ClaimedBlockerWithAFreeSiblingWidens(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -107,17 +89,13 @@ func TestWiden_ClaimedBlockerWithAFreeSiblingWidens(t *testing.T) {
 	}
 }
 
-// TestWiden_ADigIsSummonedOnlyWhenNoLaneOfTheGroupCanTakeTheDrop was
-// TestWiden_ADigThatWouldHelpIsPreferredToWidening ("heal first", F-11), and it
-// FLIPS with C2c (D13 F3): a walled slot is not reachable, so it is not a
-// candidate (ruling 1), and a refused or walled lane is the next candidate, not
-// a wait, while the group has one (ruling 3). Heal first holds only for a group
-// with no other lane that can take the drop (DESIGN-C2c §7.3.4), which is the
-// shape here: the pencilled lane's only free slot is behind an UNCLAIMED bin (a
-// dig would open it), and the sibling lane is full. The group offers nothing,
-// so the release refuses and the pass summons the order's own dig of its lane;
-// the order stays at the spot. The flip's other half — the same wall with room
-// in the sibling, released there with no dig — is
+// TestWiden_ADigIsSummonedOnlyWhenNoLaneOfTheGroupCanTakeTheDrop: a walled slot
+// is no candidate, and a refused lane is the next candidate while the group has
+// one, so heal first holds only for a group with no lane that can take the
+// drop. Here the pencilled lane's only free slot is behind an unclaimed bin (a
+// dig would open it) and the sibling is full: the release refuses, the pass
+// summons the order's own dig of its lane, and the order stays at the spot. The
+// same wall with room in the sibling is
 // TestC2cPin_ADropPlannedOnAFullLaneLandsInASiblingWithNoWait.
 func TestWiden_ADigIsSummonedOnlyWhenNoLaneOfTheGroupCanTakeTheDrop(t *testing.T) {
 	t.Parallel()
@@ -125,13 +103,10 @@ func TestWiden_ADigIsSummonedOnlyWhenNoLaneOfTheGroupCanTakeTheDrop(t *testing.T
 	sd := testdb.SetupStandardData(t, db)
 	d, _ := newTestDispatcherWithResolver(t, db)
 	g := c2cTwoLaneGroup(t, db, "WIDEN2", 2, 2)
-	// Somewhere for the dig to park the blocker, outside both lanes: a flat
-	// child of the group. CONVERTED (RULINGS-C2c-run-through §3.2, "the chooser
-	// considers every child of the group"): the release used to pass a flat child
-	// over, and now offers it, so the child declares another payload — the
-	// store's chooser refuses it (payloadAllowedAt) and the dig still parks there
-	// (its walk asks no payload fence, D13 Q-SCOPE). The group still has no
-	// candidate for this drop, which is the shape under test.
+	// Somewhere for the dig to park the blocker: a flat child of the group,
+	// declaring another payload so the store's chooser refuses it
+	// (payloadAllowedAt) while the dig, whose walk asks no payload fence, parks
+	// there. The group still has no candidate for this drop.
 	park := &nodes.Node{Name: "WIDEN2-PARK", Enabled: true, ParentID: &g.grp.ID}
 	testutil.MustNoErr(t, db.CreateNode(park), "create a parking child")
 	parkOnly := &payloads.Payload{Code: "WIDEN2-PARKONLY"}
@@ -165,14 +140,13 @@ func TestWiden_ADigIsSummonedOnlyWhenNoLaneOfTheGroupCanTakeTheDrop(t *testing.T
 	}
 }
 
-// TestWiden_ConcurrentRebindsDoNotDoubleAppend: TWO waiters, ONE free sibling
-// slot. Each release is driven directly, one after the other, as two passes
-// would; what arbitrates is the release hand's slot claim (DB.ConfirmReleaseDrop:
-// the reservation is exclusive per node), so exactly one takes the slot, the
-// other does not append, and neither ends up holding a destination the other
-// owns. (Two passes over one GROUP cannot interleave in-process since C2c: the
-// gate's mutex is the group's, ruling 4. The claim still arbitrates against
-// every other chooser.)
+// TestWiden_ConcurrentRebindsDoNotDoubleAppend: two waiters, one free sibling
+// slot. Each release is driven directly, one after the other; the release
+// hand's slot claim (DB.ConfirmReleaseDrop, exclusive per node) arbitrates, so
+// exactly one takes the slot, the other does not append, and neither holds a
+// destination the other owns. Two passes over one group cannot interleave
+// (the gate's mutex is the group's); the claim arbitrates against every other
+// chooser.
 func TestWiden_ConcurrentRebindsDoNotDoubleAppend(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -190,7 +164,7 @@ func TestWiden_ConcurrentRebindsDoNotDoubleAppend(t *testing.T) {
 		swaps = append(swaps, s)
 	}
 	// The pencilled lane is walled and claimed (no dig wanted), and the sibling
-	// has exactly ONE free slot for the two of them.
+	// has exactly one free slot for the two of them.
 	c2cWidenWall(t, db, sd.Payload.Code, "BIN-WIDEN3-WALL", g.a[0], press)
 	fillLaneSlots(t, db, sd.Payload.Code, "WIDEN3-SIB", g.b[1:]...) // leave b[0] free, and only b[0]
 
@@ -223,10 +197,9 @@ func TestWiden_ConcurrentRebindsDoNotDoubleAppend(t *testing.T) {
 	}
 }
 
-// newTestDispatcherWithResolver is newTestDispatcher with a REAL resolver.
-// The widening's whole question is "does this group have somewhere else", which
-// only the resolver can answer; under resolver=nil it returns no-widening and
-// every test here would pass by never taking the arm it is about.
+// newTestDispatcherWithResolver is newTestDispatcher with a real resolver: only
+// the resolver can say whether the group has somewhere else, and under none
+// every test here would pass by never choosing across the group.
 func newTestDispatcherWithResolver(t *testing.T, db *store.DB) (*Dispatcher, *testdb.MockTrackingBackend) {
 	t.Helper()
 	backend := testdb.NewTrackingBackend()
@@ -253,26 +226,14 @@ func binsIn(t *testing.T, db *store.DB, slots ...*nodes.Node) int {
 	return n
 }
 
-// TestWiden_ATierTwoWallIsAReasonToReAim is the shape the whole oracle round is
-// for.
+// TestWiden_ATierTwoWallIsAReasonToReAim: the deepest store of a lane cannot
+// move (it waits on a swap partner) and stillComingToLane counts it, as it is
+// not dispatched, so the next store is walled by Tier 2. The Tier-2 wall is a
+// lane fact asked after the group's choice, and a refusal sends the drop to the
+// group's next lane: the drop lands in the free sibling, and the wait names it.
 //
-// ── THE SHAPE, FROM THE PLANT ─────────────────────────────────────────────
-//
-// demo.yaml 2026-08-30, Lane_06:
-//
-//	134  complex ASSY  staged  lane-deeper-pending  AMR-03  -> SMN_016 (depth 1)
-//	132  move    ASSY  staged  lane-deeper-pending  AMR-02  -> SMN_017 (depth 2)
-//	128  complex PANEL-A queued  swap-hold                  -> SMN_018 (depth 3)
-//
-// 128 is the deepest and cannot move: it waits on a swap partner that waits on
-// PANEL-A the plant does not have. stillComingToLane counts it — correctly, it
-// is not dispatched and is genuinely still coming — so 132 is walled by Tier 2,
-// and 134 is walled behind 132. Two robots stood 39 minutes while their group
-// had free lanes.
-//
-// Since C2c the Tier-2 wall is a lane fact asked AFTER the group's choice, and a
-// refusal sends the drop to the group's next lane (rulings 3 and 4; DESIGN-C2c
-// §7.4). Outcome kept: the drop lands in the free sibling, and the wait names it.
+// Scar: in the demo run two robots stood 39 minutes behind such a wall while
+// their group had free lanes.
 func TestWiden_ATierTwoWallIsAReasonToReAim(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -283,9 +244,8 @@ func TestWiden_ATierTwoWallIsAReasonToReAim(t *testing.T) {
 	elsewhere := lineNode(t, db, "WIDEN4-EMPTYSRC")
 	testdb.CreateBinAtNode(t, db, "", elsewhere.ID, "WIDEN4-EMPTY")
 
-	// THE DEEPER STORE THAT CANNOT PLACE. Not dispatched — which is exactly what
-	// makes it a legitimate blocker (stillComingToLane's first arm) and exactly
-	// what makes the wait it creates unbounded.
+	// The deeper store that cannot place: not dispatched, which makes it a
+	// legitimate blocker (stillComingToLane) and its wall unbounded.
 	stuck := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.DeliveryNode = g.a[2].Name
 		o.Status = "queued"
@@ -297,8 +257,7 @@ func TestWiden_ATierTwoWallIsAReasonToReAim(t *testing.T) {
 		c2cSwapPlan(g, press.Name, g.a[1].Name, elsewhere.Name, press2.Name, true))
 	c2cPaper(t, db, swap.ID, g.a[1])
 
-	// The refusal really is Tier 2 and not something else — if it were, this test
-	// would be about a different arm and would pass for the wrong reason.
+	// The refusal is Tier 2, or this test is about a different arm.
 	v, err := d.gateEntryVerdict(g.laneA, swap, g.a[1], false)
 	testutil.MustNoErr(t, err, "classify the swap at its pencilled lane")
 	if v.Admitted() || v.Cause() != CauseLaneDeeperPending {
@@ -329,16 +288,11 @@ func TestWiden_ATierTwoWallIsAReasonToReAim(t *testing.T) {
 	}
 }
 
-// TestWiden_ATransientRefusalIsReAimedWhileTheGroupHasRoom was
-// TestWiden_ATransientRefusalIsNotReAimed, and it FLIPS with C2c (D13 F4).
-//
-// A lane-occupied refusal means a robot is INSIDE the corridor right now, and
-// the old rule held the waiter there because occupancy is transient: re-aiming
-// spends a drive to skip a wait that was already ending (refusalCanWiden's named
-// set). Ruling 3 decides it the other way: "a refused mouth is the next
-// candidate, not a wait, while the group has one". The cost the old rule avoided
-// is accepted and measured in the pair (re-aims per run). The event-driven twin
-// is TestC2cPin_AWaiterIsReleasedByABinLeavingAnotherLaneOfItsGroup.
+// TestWiden_ATransientRefusalIsReAimedWhileTheGroupHasRoom: a lane-occupied
+// refusal (a robot inside the corridor now) is the next candidate while the
+// group has one, not a wait, at the cost of a drive to skip a wait that may
+// already be ending. The event-driven twin is
+// TestC2cPin_AWaiterIsReleasedByABinLeavingAnotherLaneOfItsGroup.
 func TestWiden_ATransientRefusalIsReAimedWhileTheGroupHasRoom(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -349,7 +303,7 @@ func TestWiden_ATransientRefusalIsReAimedWhileTheGroupHasRoom(t *testing.T) {
 	elsewhere := lineNode(t, db, "WIDEN5-EMPTYSRC")
 	testdb.CreateBinAtNode(t, db, "", elsewhere.ID, "WIDEN5-EMPTY")
 
-	// SOMEBODY IS IN LANE A'S CORRIDOR, and stays.
+	// Somebody is in lane A's corridor, and stays.
 	occupant := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.DeliveryNode = g.a[0].Name
 		o.Status = "in_transit"
@@ -372,24 +326,13 @@ func TestWiden_ATransientRefusalIsReAimedWhileTheGroupHasRoom(t *testing.T) {
 	}
 }
 
-// ── P7: TWO FLAT BUGS IN THE WIDEN ARM (DESIGN-C2c §0.5, §9 P7) ───────────
-//
-// Found by C2c's P0 (2026-10-10) reading widenDropoffToGroup; neither was
-// exercised by any test. Both die with the arm when C2c deletes it (one chooser,
-// ruling 1), so they are pinned here and reported as flat bugs the deletion
-// fixes rather than fixed separately. The fixture is C2c's (c2c_group_choice_pins).
+// ── the chooser's own payload and set-aside ────────────────────────────────
 
-// TestWiden_ACarriedEmptyIsAskedAsAnEmpty is P7 (i), §0.5(a). The swap carries
-// an EMPTY from the press into G (its drop's payload is "": plan.DropPayload)
-// and lane A filled while it drove. Lane B is declared for another payload Q,
-// which refuses a full of P but not an empty (payloadAllowedAt: "an empty
-// carrier has no payload to check against a declaration"). So the group has
-// room for this drop, in B. C2c ruling 1's hard rules ask with the drop's own
-// payload and carrier (DESIGN-C2c §7.1 `need`).
-//
-// RED AT BASE, by reading: the widen asks Resolve(G) with order.PayloadCode (P,
-// the full's payload) and UnknownBinType, B refuses P, A is full, and the swap
-// waits at G's spot under gate-rebind-unavailable — the C2b Q4 leak, at release.
+// TestWiden_ACarriedEmptyIsAskedAsAnEmpty: the swap carries an empty from the
+// press into G (its drop's payload is "": plan.DropPayload) and lane A filled
+// while it drove. Lane B is declared for another payload Q, which refuses a
+// full of P but not an empty (payloadAllowedAt), so the group has room in B:
+// the chooser asks with the drop's own payload and carrier, not the order's.
 func TestWiden_ACarriedEmptyIsAskedAsAnEmpty(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -419,17 +362,12 @@ func TestWiden_ACarriedEmptyIsAskedAsAnEmpty(t *testing.T) {
 	}
 }
 
-// TestWiden_AWidenNeverAnswersTheLaneItWalled is P7 (ii), §0.5(b). Order 266's
-// shape with one fact added: lane A also holds a full of the swap's payload, so
-// the group's like-kind answer IS lane A. The re-bind sets A aside (its only
-// slot walls the swap's own empty at A1) and widens; the widen asks the group
-// without setting A aside, the group answers A, and "same lane" reads as "no
-// widening". B is empty the whole time. C2c ruling 1: never burying the order's
-// own later pickup is a hard rule, applied before the group's algorithm
-// (ExcludeLanes from every later pickup, DESIGN-C2c §7.1), so the answer is B.
-//
-// RED AT BASE, by reading: the swap waits at G's spot under
-// gate-rebind-unavailable although a sibling has room.
+// TestWiden_AWidenNeverAnswersTheLaneItWalled: order 266's shape with one fact
+// added: lane A also holds a full of the swap's payload, so the group's
+// like-kind answer is lane A, where the drop would wall the swap's own empty at
+// A1. Never burying the order's own later pickup is a hard rule applied before
+// the group's algorithm (the plan's later pickups' lanes are excluded), so the
+// answer is B, empty throughout.
 func TestWiden_AWidenNeverAnswersTheLaneItWalled(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

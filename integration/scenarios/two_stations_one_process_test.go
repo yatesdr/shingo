@@ -14,6 +14,7 @@ package scenarios
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -25,8 +26,6 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/router"
 
-	coremessaging "shingocore/messaging"
-	"shingocore/service"
 	coreharness "shingocore/testharness"
 
 	"shingoedge/config"
@@ -45,19 +44,17 @@ type twinEdge struct {
 	db  *store.DB
 }
 
-// Each station heartbeats every minute, the second 30 s after the first. Core
-// keeps one report row per station and process (plant_claims_reports, keyed by
-// both since v186) and quotes each station its own: so each station's first
-// report is quoted back to it on every ack after, and neither re-sends, while
-// the mirror holds the last writer's. Core's "reported by both" flag goes up on
-// both stations at the second station's first report and stays up; neither
-// Edge flags anything of its own. All four are asserted below.
+// TestScenario_TwoStationsOneProcess_EachSendsOnce: each station heartbeats
+// every minute, the second 30 s after the first. Core keeps one report row per
+// station and process (plant_claims_reports) and quotes each station its own,
+// so each station's first report is quoted back to it on every ack after and
+// neither re-sends, while the mirror holds the last writer's. Core's "reported
+// by both" flag goes up on both stations at the second station's first report
+// and stays up; neither Edge flags anything of its own.
 //
-// Until v186 a process had one report row, the last writer's: each report took
-// the process off the other station's ack, and each station re-sent every 2
-// minutes, forever (the first on the guard, protocol/resend Guard; the second
-// on the "Core lost what it held" rule, resend.Record.Send), and the first
-// station's Edge flagged the process not converging.
+// Scar: with one report row per process, each report took the process off the
+// other station's ack, so each station re-sent every 2 minutes forever and the
+// first station's Edge flagged the process not converging.
 func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 	t.Parallel()
 	const process = "TWIN-PROC"
@@ -78,9 +75,6 @@ func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 	for _, c := range held {
 		mustNil(t, c.Close(), "return a Core connection")
 	}
-
-	svc := coremessaging.NewCoreDataService(coreDB,
-		coremessaging.NewCoreHandler(coreDB, nil, "core", "shingo.dispatch", nil), service.EpochAnnounce{})
 
 	twins := make([]*twinEdge, 2)
 	for i, uid := range []string{"edge.twin-a", "edge.twin-b"} {
@@ -124,24 +118,23 @@ func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 		var mu sync.Mutex
 		reports := map[string][]time.Duration{} // station → when Core received each of its reports
 
-		coreSubjects := router.NewSubject()
-		router.RegisterSubject(coreSubjects, protocol.SubjectEdgeHeartbeat, svc.HandleEdgeHeartbeat)
-		// The ack carries the bins watch digest, and an Edge re-sends a list
-		// Core does not hold under the same guard: Core takes it, as
-		// cmd/shingocore buildSubjectRouter routes it.
-		router.RegisterSubject(coreSubjects, protocol.SubjectBinsWatch, svc.HandleBinWatch)
-		router.RegisterSubject(coreSubjects, protocol.SubjectPlantClaims, func(env *protocol.Envelope, r *protocol.PlantClaimsReport) {
-			if r.ProcessID == process {
-				mu.Lock()
-				reports[env.Src.Station] = append(reports[env.Src.Station], time.Since(start))
-				mu.Unlock()
-			}
-			svc.HandlePlantClaims(env, r)
-		})
-		coreRouter := router.New[string]()
-		router.Register(coreRouter, protocol.TypeData, func(env *protocol.Envelope, p *protocol.Data) { coreSubjects.Dispatch(env, p) })
-		coreIngestor := protocol.NewIngestor(nil)
-		coreIngestor.Dispatch = func(env *protocol.Envelope) { coreRouter.Dispatch(env, env.Type) }
+		// Core: main's tables with no engine, routing the heartbeat and the
+		// claims report, each report of the process timed on the way in. The
+		// ack carries the bins watch digest, and an Edge re-sends a list Core
+		// does not hold under the same guard: Core takes it too.
+		core := coreharness.NewTables(t, coreDB, nil,
+			coreharness.RoutesOnly(protocol.SubjectEdgeHeartbeat, protocol.SubjectBinsWatch, protocol.SubjectPlantClaims),
+			coreharness.Tap(func(env *protocol.Envelope, _ string) {
+				var data protocol.Data
+				mustNil(t, env.DecodePayload(&data), "decode a claims report's envelope")
+				var r protocol.PlantClaimsReport
+				mustNil(t, json.Unmarshal(data.Body, &r), "decode a claims report")
+				if r.ProcessID == process {
+					mu.Lock()
+					reports[env.Src.Station] = append(reports[env.Src.Station], time.Since(start))
+					mu.Unlock()
+				}
+			}, protocol.SubjectPlantClaims))
 
 		// One Edge-side door for both: the ack goes to the station it names.
 		edgeSubjects := router.NewSubject()
@@ -161,14 +154,13 @@ func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 		for _, x := range twins {
 			buses[x.uid] = harness.NewBus(t,
 				harness.EdgeSide{EdgeStore: x.db, EdgeIngestor: edgeIngestor},
-				harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreIngestor})
+				harness.CoreSide{CoreStore: coreDB, CoreIngestor: core.Ingestor})
 		}
-		// beat is one heartbeat from x and everything it sets moving: Core's
-		// ack, the Edge's reconcile, the report it sends, until both sides are
-		// quiet. Feeds and Owned are the engine's own (FeedDigests, OwnedDigests,
-		// as cmd/shingoedge wires the heartbeater); the feeds Core sends back are
-		// not applied here, which leaves the claims, the bins watch list and the
-		// ack's quote of each as they are.
+		// beat is one heartbeat from x and everything it sets moving, until both
+		// sides are quiet. Feeds and Owned are the engine's own (FeedDigests,
+		// OwnedDigests, as cmd/shingoedge wires the heartbeater); the feeds Core
+		// sends back are not applied, which leaves the claims, the watch list
+		// and the ack's quote of each as they are.
 		beat := func(x *twinEdge) {
 			env, err := protocol.NewDataEnvelope(protocol.SubjectEdgeHeartbeat,
 				protocol.Address{Role: protocol.RoleEdge, Station: x.uid}, protocol.Address{Role: protocol.RoleCore},
@@ -182,10 +174,10 @@ func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 		}
 		bothFlagged := func(when string) {
 			for _, x := range twins {
-				if !slices.ContainsFunc(svc.EdgeFeedFlags(x.uid), func(f string) bool {
+				if !slices.ContainsFunc(core.Data.EdgeFeedFlags(x.uid), func(f string) bool {
 					return strings.Contains(f, "process "+process+" reported by both")
 				}) {
-					t.Errorf("%s: Core's flags for %s are %v, want the process reported by both", when, x.uid, svc.EdgeFeedFlags(x.uid))
+					t.Errorf("%s: Core's flags for %s are %v, want the process reported by both", when, x.uid, core.Data.EdgeFeedFlags(x.uid))
 				}
 			}
 		}
@@ -226,25 +218,16 @@ func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 	})
 }
 
-// Every Edge-owned family on two Edges, both sides real: each Edge's plant
-// claims (its publisher), its bins watch list (a process node: every process
-// node is on the list, shingoedge service withClaimPlaces) and its cell catalog
-// (a reporting point on its process's counter, read as cmd/shingoedge main.go
-// reads it), quoted on its heartbeat (Engine.OwnedDigests) and taken by Core's
-// own handlers (HandleEdgeHeartbeat's owned answer, HandlePlantClaims,
-// HandleBinWatch, HandleEdgeCells), after the register a boot burst sends with
-// the catalog on it. Heartbeats every minute, the second Edge 30 s after the
-// first, for seven minutes: past the Edge's five-minute rebuild of every family
-// (engine ownedFloor).
-//
-// At the first ack Core holds none of an Edge's claims and none of its watch
-// list, and its cells with no digest (the register's: HandleEdgeRegister keeps
-// them unconfirmed), so every family differs and the Edge sends each once: its
-// report, its list, its catalog. From then on Core's digest for every family is
-// the Edge's quote and the answer carries no members, and nothing is sent
-// again, the floor's rebuild included. A family that never converges fails here
-// three ways: the last answer is not the quote, its carrier reaches Core again
-// (the resend guard's two minutes), and the Edge flags it not converging.
+// TestScenario_TwoEdges_EveryOwnedFamilyConverges: every Edge-owned family on
+// two Edges (plant claims, the bins watch list, the cell catalog), quoted on
+// each heartbeat (Engine.OwnedDigests) and taken by Core's own handlers, with
+// heartbeats every minute, the second Edge 30 s after the first, for seven
+// minutes: past the Edge's five-minute rebuild of every family (ownedFloor).
+// At the first ack Core holds none of an Edge's claims or watch list, and its
+// cells undigested (HandleEdgeRegister leaves them unconfirmed), so the Edge
+// sends each once; from then on the answer is the quote and nothing is sent
+// again. A family that never converges fails three ways: the last answer is
+// not the quote, its carrier reaches Core again, or the Edge flags it.
 func TestScenario_TwoEdges_EveryOwnedFamilyConverges(t *testing.T) {
 	t.Parallel()
 
@@ -264,9 +247,6 @@ func TestScenario_TwoEdges_EveryOwnedFamilyConverges(t *testing.T) {
 	for _, c := range conns {
 		mustNil(t, c.Close(), "return a Core connection")
 	}
-
-	svc := coremessaging.NewCoreDataService(coreDB,
-		coremessaging.NewCoreHandler(coreDB, nil, "core", "shingo.dispatch", nil), service.EpochAnnounce{})
 
 	type ownedEdge struct {
 		twinEdge
@@ -335,27 +315,12 @@ func TestScenario_TwoEdges_EveryOwnedFamilyConverges(t *testing.T) {
 			mu.Unlock()
 		}
 
-		// Core: what a boot and its heartbeats send, as cmd/shingocore
-		// buildSubjectRouter routes it, each family's carrier counted.
-		coreSubjects := router.NewSubject()
-		router.RegisterSubject(coreSubjects, protocol.SubjectEdgeRegister, svc.HandleEdgeRegister)
-		router.RegisterSubject(coreSubjects, protocol.SubjectEdgeHeartbeat, svc.HandleEdgeHeartbeat)
-		router.RegisterSubject(coreSubjects, protocol.SubjectPlantClaims, func(env *protocol.Envelope, r *protocol.PlantClaimsReport) {
-			counted(env, protocol.SubjectPlantClaims)
-			svc.HandlePlantClaims(env, r)
-		})
-		router.RegisterSubject(coreSubjects, protocol.SubjectBinsWatch, func(env *protocol.Envelope, l *protocol.BinWatchList) {
-			counted(env, protocol.SubjectBinsWatch)
-			svc.HandleBinWatch(env, l)
-		})
-		router.RegisterSubject(coreSubjects, protocol.SubjectEdgeCells, func(env *protocol.Envelope, c *protocol.CellCatalog) {
-			counted(env, protocol.SubjectEdgeCells)
-			svc.HandleEdgeCells(env, c)
-		})
-		coreRouter := router.New[string]()
-		router.Register(coreRouter, protocol.TypeData, func(env *protocol.Envelope, p *protocol.Data) { coreSubjects.Dispatch(env, p) })
-		coreIngestor := protocol.NewIngestor(nil)
-		coreIngestor.Dispatch = func(env *protocol.Envelope) { coreRouter.Dispatch(env, env.Type) }
+		// Core: main's tables with no engine, routing what a boot and its
+		// heartbeats send, each family's carrier counted on the way in.
+		core := coreharness.NewTables(t, coreDB, nil,
+			coreharness.RoutesOnly(protocol.SubjectEdgeRegister, protocol.SubjectEdgeHeartbeat, protocol.SubjectPlantClaims,
+				protocol.SubjectBinsWatch, protocol.SubjectEdgeCells),
+			coreharness.Tap(counted, protocol.SubjectPlantClaims, protocol.SubjectBinsWatch, protocol.SubjectEdgeCells))
 
 		// One Edge-side door for both: the ack goes to the station it names.
 		edgeSubjects := router.NewSubject()
@@ -376,7 +341,7 @@ func TestScenario_TwoEdges_EveryOwnedFamilyConverges(t *testing.T) {
 		for _, x := range edges {
 			buses[x.uid] = harness.NewBus(t,
 				harness.EdgeSide{EdgeStore: x.db, EdgeIngestor: edgeIngestor},
-				harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreIngestor})
+				harness.CoreSide{CoreStore: coreDB, CoreIngestor: core.Ingestor})
 		}
 		// send is one message from x and everything it sets moving, until both
 		// sides are quiet.

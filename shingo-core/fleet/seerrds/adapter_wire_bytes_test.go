@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
@@ -104,9 +105,7 @@ func sendWireOrder(t *testing.T, create, appendBlocks []fleet.OrderBlock) (setOr
 	}); err != nil {
 		t.Fatalf("CreateOrder: %v", err)
 	}
-	if err := a.ReleaseOrder("sg-7-abcd1234", appendBlocks, true); err != nil {
-		t.Fatalf("ReleaseOrder: %v", err)
-	}
+	testutil.MustNoErr(t, a.ReleaseOrder("sg-7-abcd1234", appendBlocks, true), "ReleaseOrder")
 	sets, adds := bodies("/setOrder"), bodies("/addBlocks")
 	if len(sets) != 1 || len(adds) != 1 {
 		t.Fatalf("posted %d /setOrder and %d /addBlocks bodies, want one of each", len(sets), len(adds))
@@ -132,9 +131,7 @@ func TestWireBytes_TestCommandSendsNoBinTask(t *testing.T) {
 	t.Parallel()
 	a, bodies := wireBodies(t)
 	res, err := a.ExecuteVendorCommand(fleet.VendorCommand{Type: "move", RobotID: "AMR-02", Location: "PARK-01"})
-	if err != nil {
-		t.Fatalf("ExecuteVendorCommand: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ExecuteVendorCommand")
 	sets := bodies("/setOrder")
 	if len(sets) != 1 {
 		t.Fatalf("posted %d /setOrder bodies, want one", len(sets))

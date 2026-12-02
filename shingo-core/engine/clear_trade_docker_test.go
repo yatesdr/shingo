@@ -396,7 +396,7 @@ func TestClearHome_TradeThatCannotBeBorn_RefusedBeforeAnyWrite(t *testing.T) {
 	r := newClearRig(t, "CTB", false)
 	other := &bins.BinType{Code: "CTB-OTHER"}
 	testutil.MustNoErr(t, r.db.CreateBinType(other), "another carrier type")
-	testutil.MustNoErr(t, r.db.SetLoaderHomeBinTypes(r.loaderID, r.s.ID, []int64{other.ID}), "S takes the other type only")
+	testutil.MustNoErr(t, r.db.SetNodeBinTypes(r.s.ID, []int64{other.ID}), "S takes the other type only")
 	ans := r.tap(t)
 	if ans.Status != http.StatusBadRequest || !strings.Contains(ans.Body.Error, r.s.Name+" does not take "+r.e.Label) ||
 		ans.Body.DeltaEpoch != 0 {

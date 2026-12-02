@@ -119,18 +119,37 @@ func shapeAgainst(got, want map[string]bool) []string {
 	return out
 }
 
-// keptRows is every row of every table the born database has, over that
-// database's columns, and those tables' AUTOINCREMENT sequences: what v60
-// keeps of a plant's file.
-func keptRows(t *testing.T, path, born string) map[string]string {
+// keptColumns is every table the born database has, with those of its columns
+// the file at path has too: the columns a start keeps of a plant's file. A
+// column a migration above v60 adds (v61's orders.cancel_intent) is not one of
+// them, so it is read neither before the start nor after it.
+func keptColumns(t *testing.T, path, born string) map[string][]string {
 	t.Helper()
 	db, shape := rawDB(t, path), rawDB(t, born)
-	out := map[string]string{}
+	out := map[string][]string{}
 	tables := queryLines(t, shape, `SELECT name FROM sqlite_master
 		WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'schema_migrations' ORDER BY name`)
 	for _, table := range tables {
-		cols := queryLines(t, shape, `SELECT name FROM pragma_table_info(?)`, table)
-		lines := queryLines(t, db, `SELECT "`+strings.Join(cols, `", "`)+`" FROM "`+table+`"`)
+		has := queryLines(t, db, `SELECT name FROM pragma_table_info(?)`, table)
+		for _, col := range queryLines(t, shape, `SELECT name FROM pragma_table_info(?)`, table) {
+			if slices.Contains(has, col) {
+				out[table] = append(out[table], col)
+			}
+		}
+	}
+	testutil.MustNoErr(t, db.Close(), "close")
+	testutil.MustNoErr(t, shape.Close(), "close")
+	return out
+}
+
+// keptRows is every row of every table in cols, over its columns there, and
+// those tables' AUTOINCREMENT sequences: what v60 keeps of a plant's file.
+func keptRows(t *testing.T, path string, cols map[string][]string) map[string]string {
+	t.Helper()
+	db := rawDB(t, path)
+	out := map[string]string{}
+	for table, columns := range cols {
+		lines := queryLines(t, db, `SELECT "`+strings.Join(columns, `", "`)+`" FROM "`+table+`"`)
 		slices.Sort(lines)
 		out[table] = strings.Join(lines, "\n")
 		if seq := queryLines(t, db, `SELECT seq FROM sqlite_sequence WHERE name = ?`, table); len(seq) > 0 {
@@ -138,7 +157,6 @@ func keptRows(t *testing.T, path, born string) map[string]string {
 		}
 	}
 	testutil.MustNoErr(t, db.Close(), "close")
-	testutil.MustNoErr(t, shape.Close(), "close")
 	return out
 }
 
@@ -151,14 +169,15 @@ func TestPlantShapes_WhatAStartLeaves(t *testing.T) {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 			path, born := plantShapeDB(t, file), bornDB(t)
-			before := keptRows(t, path, born)
+			cols := keptColumns(t, path, born)
+			before := keptRows(t, path, cols)
 			db, err := Open(path)
 			testutil.MustNoErr(t, err, "start")
 			if drift := db.DriftAtBoot(); len(drift) > 0 {
 				t.Errorf("the start reports drift:\n  %s", strings.Join(drift, "\n  "))
 			}
 			testutil.MustNoErr(t, db.Close(), "close")
-			after := keptRows(t, path, born)
+			after := keptRows(t, path, cols)
 			if len(after) != len(before) || len(before) < 60 {
 				t.Errorf("%d tables and sequences after a start, %d before", len(after), len(before))
 			}

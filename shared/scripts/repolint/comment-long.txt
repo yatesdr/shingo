@@ -1,0 +1,9 @@
+# comment-long: the comment blocks ruled to earn a length past the cap (10
+# lines outside a function body, 5 inside), each with why. Read by the
+# repolint's comment-length rule (commentlists.go). Each line is the lead's
+# ruling; a line whose block fits now, or is gone, fails.
+#
+#   <file> <symbol> <reason>
+#
+# <symbol> is the declaration the block documents or sits in, as the finding
+# names it: Name, Type.Method, Type.Field, or package for a package doc.

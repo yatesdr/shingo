@@ -21,19 +21,24 @@ const (
 	RetiredChainRelease = "v0.19.0"
 )
 
-// edgeMigrations is every migration above RetiredChain, ascending
-// (TestEdgeMigrations_Shape). It is the only place an Edge schema change goes.
-// A new entry's Version is the one before it plus one, and the baseline is
-// regenerated after it (make schema-baseline, then make schema-snapshot). A
-// migration that adds a style_node_claims column adds the same column to
-// style_node_claims_quarantine (TestClaimQuarantine_MirrorsEveryClaimColumn).
-//
-// There is no down step: protocol/migrate has none, and a migration here
-// leaves the previous release able to run on what it leaves.
+// edgeMigrations is every migration above RetiredChain, ascending, each with
+// its down step but v60 (TestEdgeMigrations_Shape): the Edge schema's one home
+// above the baseline (docs/ground-rules.md, "The Edge's schema has the same
+// one home"). A new entry takes the next version, the baseline is regenerated
+// after it (make schema-baseline), and a style_node_claims column it adds goes
+// on style_node_claims_quarantine too
+// (TestClaimQuarantine_MirrorsEveryClaimColumn). v60 has no down step: it
+// deleted columns and tables, so the way back across it is the installer's
+// backup, and RetiredChainRelease runs on what it leaves
+// (TestRetiredChainReleaseRunsOnThisSchema).
 func edgeMigrations() []migrate.Migration {
 	return []migrate.Migration{
 		{Version: 60, Name: "converge_and_drop_dead_columns", Fn: v60Up, Verify: v60Verify},
-		{Version: 61, Name: "core_loaders_hold_loaded", Fn: v61Up, Verify: v61Verify},
+		{Version: 61, Name: "orders_cancel_intent", Fn: v61Up, Verify: v61Verify, Down: v61Down},
+		{Version: 62, Name: "drop_third_press_position", Fn: v62Up, Verify: v62Verify, Down: v62Down},
+		{Version: 63, Name: "changeover_paired_staging", Fn: v63Up, Verify: v63Verify, Down: v63Down},
+		{Version: 64, Name: "tombstones_and_orphan_sweep", Fn: v64Up, Verify: v64Verify, Down: v64Down},
+		{Version: 65, Name: "core_loaders_hold_loaded", Fn: v65Up, Verify: v65Verify, Down: v65Down},
 	}
 }
 
@@ -77,6 +82,33 @@ func applyBaseline(tx *sql.Tx) error {
 // production call is migrate's.
 func (db *DB) runVersioned(ms []migrate.Migration) error {
 	return migrate.Run(db.DB, migrate.SQLite, 0, ms)
+}
+
+// MigrateDown is `shingoedge migrate down N`: the down step of migration N, run
+// on the file at path without migrating it first, by the shared runner's rule
+// (protocol/migrate.Down, which `shingocore migrate down N` runs too): it
+// refuses a version this build carries no down step for, and a file whose
+// newest recorded version is not N; the step and the delete of N's
+// schema_migrations row are one transaction, so a failure changes nothing. A
+// file a start would refuse (checkFile) is refused here too, and one with no
+// tables has nothing to bring down: neither is opened for writing.
+func MigrateDown(path string, version int) error {
+	if err := settleJournal(path, connectSQLite); err != nil {
+		return fmt.Errorf("migrate down %d: roll back the journal a crash left: %w", version, err)
+	}
+	cur, err := checkFile(path, connectSQLite)
+	if err != nil {
+		return fmt.Errorf("migrate down %d: %w", version, err)
+	}
+	if cur == 0 {
+		return fmt.Errorf("migrate down %d: %s holds no Edge database; nothing was changed", version, path)
+	}
+	db, err := connectStore(path, connectSQLite)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return migrate.Down(db.DB, migrate.SQLite, version, edgeMigrations())
 }
 
 // Migrate brings the file at path to this build's versions and does nothing

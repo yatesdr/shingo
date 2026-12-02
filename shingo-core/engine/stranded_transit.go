@@ -1,24 +1,15 @@
-// stranded_transit.go — where did the bin go.
+// stranded_transit.go: where a stranded bin went. TerminalizeOrderWithReason
+// releases a cancelled or failed order's claims without moving its bins
+// (store/orders.go), so a bin the robot had lifted is left unclaimed at
+// _TRANSIT. The robot's telemetry usually says where it went:
 //
-// A bin the robot has picked up sits at `_TRANSIT` with claimed_by set. Cancel
-// or fail the order and TerminalizeOrderWithReason releases the claim without
-// touching node_id (store/orders.go), so the bin is now at `_TRANSIT`,
-// unclaimed, and nobody knows where it physically is. The only exit was an
-// operator finding it and pressing "I found it, it's at X".
+//	A: the deck is empty at a station we can name -> place the bin there
+//	B: the deck is still loaded                    -> the bin rides the robot
+//	C: anything else                               -> anomaly, with the robot's last position
 //
-// Most of that job is the FINDING. RDS can usually tell us: the robot is still
-// in the cache, its deck reports whether it is carrying anything, and the point
-// it is standing at is a Core node name. Three branches:
-//
-//	A — the deck is empty at a station we can name  → place the bin there
-//	B — the deck is still loaded                    → the bin rides the robot (unit 13)
-//	C — anything else                               → anomaly, with the robot's last position
-//
-// A set-down the jack watch saw is an arrival, and is placed the way a delivery
-// is: the robot put the bin there, so a stale record at that node is evicted
-// and surfaced (PlaceObserved). Branch A, one reading of a parked robot, only
-// suggests where the bin went, and declines a node Core shows occupied. A bin
-// that is not placed is lost, and never left recorded on a deck read empty.
+// A set-down the jack watch saw is placed as an arrival (PlaceObserved, which
+// evicts a stale record at the node); branch A's single reading declines a
+// node Core shows occupied. A bin not placed is lost, not left on a deck.
 
 package engine
 
@@ -46,12 +37,10 @@ import (
 const inferredActor = service.InferredActor
 
 // inferStrandedTransitBin runs the A/B/C decision for every bin the terminating
-// order left at _TRANSIT.
-//
-// Called from the terminal handlers (the fast path) and from the reconciliation
-// sweep (the guarantee). Best-effort throughout: this improves an operator's
-// starting position and must never be able to fail a terminal transition, so
-// every branch logs and returns rather than propagating.
+// order left at _TRANSIT. The terminal handlers call it; the reconciliation
+// sweep runs the same decision through sweepStrandedBins. Best-effort: it
+// improves an operator's starting position and must not fail a terminal
+// transition, so every branch logs and returns.
 func (e *Engine) inferStrandedTransitBin(orderID int64) {
 	order, err := e.db.GetOrder(orderID)
 	if err != nil || order == nil {
@@ -90,18 +79,11 @@ const transitNodeName = "_TRANSIT"
 // placeStrandedBin is the decision for one bin. atEnd says it runs at the end of
 // the bin's order (the terminal handlers), not on the later sweep.
 func (e *Engine) placeStrandedBin(binID int64, robotID string, robot fleet.RobotStatus, haveRobot, atEnd bool) {
-	// THE ROBOT MUST HAVE LIFTED THE BIN, or nothing below is about this bin.
-	//
-	// Every branch reads the robot of the last order that claimed the bin, and
-	// every branch assumed that robot put the bin at _TRANSIT. Two other doors
-	// lead there — ghost eviction, and a hand Move before the bins page stopped
-	// offering the node — and through both the robot never touched it. SPR bin
-	// 146 (2026-09-23): moved there by hand, AMR-12's JackLoad never finished,
-	// and the note blamed AMR-12. SPR bin 18 (2026-09-14): evicted, its order
-	// never even ran, and it was told it had been "picked up longer ago than 2h".
-	//
-	// Checked BEFORE branch B as well: a deck that is loaded now is loaded with
-	// something else if this order never lifted anything.
+	// The robot must have lifted the bin, or nothing below is about it: a hand
+	// move or a ghost eviction also reaches _TRANSIT, and the robot of the
+	// bin's last order never touched it. Checked before branch B too: a deck
+	// loaded now holds something else if this order lifted nothing.
+	// PIN: TestBranchA_MissingPickupRowFailsClosed
 	ord, _, haveOrder := e.lastClaimingOrder(binID)
 	var pickedUpAt time.Time
 	lifted := false
@@ -117,16 +99,11 @@ func (e *Engine) placeStrandedBin(binID int64, robotID string, robot fleet.Robot
 		return
 	}
 
-	// THE SET-DOWN THE WATCH SAW WHILE THE ORDER WAS LIVE (watchOrderDeck), and
-	// it is the answer whenever there is one. The deck emptied mid-order — a
-	// failed leg set down, or a person drove the robot back and lowered it —
-	// and by the time the order ends the robot may be anywhere: SPR bin 135
-	// (2026-10-08) was set back on SMN_0013 before its order was cancelled, the
-	// cancel read the robot as busy and declined, and every later sweep read it
-	// at a charger. The frozen sample is placed through the same gate as the
-	// carried-bin watch's (placeInferred): a slot it resolves to takes the bin,
-	// anything else stays stranded with where it was set down. It needs no live
-	// robot and no Busy check — the reading was taken at rest when it was made.
+	// The set-down the watch saw while the order was live (watchOrderDeck) is
+	// the answer whenever there is one: by the order's end the robot may be
+	// anywhere. It goes through the carried-bin gate (placeInferred) with no
+	// live robot and no Busy check: the reading was taken at rest.
+	// PIN: TestStrandedTransit_ASetDownDuringTheOrderIsWhereTheBinWent
 	window := e.strandedSweepWindow()
 	obs, expired, held := e.heldDrop(binID, window)
 
@@ -134,14 +111,10 @@ func (e *Engine) placeStrandedBin(binID int64, robotID string, robot fleet.Robot
 	if haveRobot {
 		carrying, certain = service.RobotCarryingBin(robot)
 	}
-	// Branch B: the bin is still on the deck, so it is not lost and it is not at
-	// a station. It rides the robot until the deck reports empty.
-	//
-	// A LOADED DECK IS THIS BIN ONLY WHILE THE ROBOT IS STILL ON ITS ORDER. At the
-	// order's end it is, and a loaded deck outranks an earlier set-down: the
-	// robot lifted the bin again since, sampled or not. On the sweep, later, the
-	// robot may be working another order, and a deck loaded then is this bin only
-	// if the watch never saw it set down.
+	// Branch B: the bin is still on the deck. A loaded deck is this bin only
+	// while the robot is on its order: at the order's end it outranks an
+	// earlier set-down (the robot lifted the bin again); on the later sweep the
+	// robot may be on other work, so it counts only if no set-down was seen.
 	if certain && carrying && (atEnd || !held) {
 		e.parkOnCarrier(binID, robotID, robot)
 		return
@@ -175,40 +148,25 @@ func (e *Engine) placeStrandedBin(binID int64, robotID string, robot fleet.Robot
 	// Branch A. The deck is empty; if the robot is PARKED somewhere we can
 	// name, that is where it put the bin.
 	if robot.Busy {
-		// A WEAK GUARD, KEPT — and its old comment claimed more than the field
-		// can deliver. `Busy` is the vendor's `procBusiness`
-		// (fleet/seerrds/mappers.go), a TASK flag and not a motion flag: on
-		// 2026-08-24 it was false for the whole of AMR-09's 2 m 18 s drive-off,
-		// because the order carrying the bin had already been cancelled. So it
-		// does not detect a parked robot and never did. It is kept because it
-		// costs nothing and does exclude a robot the fleet is actively driving
-		// under an order; on the sweep path the frozen drop sample is the real
-		// guard, and this path has no freeze to fall back on.
+		// A weak guard: Busy is the vendor's procBusiness
+		// (fleet/seerrds/mappers.go), a task flag and not a motion flag, so it
+		// reads false while a cancelled order's robot drives off. It costs
+		// nothing and excludes a robot driven under an order.
+		// PIN: TestStrandedTransit_MovingRobotIsNotAPlacement
 		e.strandedAnomaly(binID, robotID, robot, true, "robot is under way, not parked")
 		return
 	}
-	// PICKUP AGE, and this is branch A's MISSING PREMISE rather than a patch.
-	//
-	// Branch A never watched the deck empty. It reads one at-rest, empty-deck
-	// sample and concludes the robot set the bin down where it is standing —
-	// which is only sound while the pickup is recent enough that the robot has
-	// not done other work since. Bin 37's cancel came 20 h 54 m after its
-	// pickup, and the robot's position by then described a charging bay.
-	//
-	// MEASURED FROM THE PICKUP LEG, not the terminal row, because
-	// terminalWithin cannot bound this: on the event path the terminal row is
-	// milliseconds old by construction, so that window always passes. The two
-	// clauses bound different intervals and both are kept — see pickupAt.
-	//
-	// Branch B and the carried-bin watch stay exempt: the jack is the jack.
+	// Pickup age is branch A's premise: one at-rest empty reading says where
+	// the robot set the bin down only while the pickup is recent. Measured
+	// from the pickup leg (pickupAt): on the event path the terminal row is
+	// milliseconds old, so terminalWithin cannot bound it. Branch B and the
+	// carried-bin watch are exempt: the jack is the jack.
+	// PIN: TestBranchA_DeclinesAStalePickupThatTheTerminalWindowWouldHaveAllowed
 	if clock.Now().UTC().Sub(pickedUpAt) > e.strandedSweepWindow() {
-		// THE FIRST NOTE OF THIS EPISODE WINS. The sweep crosses this line
-		// exactly one window after the pickup, and it used to overwrite a note
-		// written while the robot's position still meant something with one
-		// saying it no longer does — SPR bins 24, 32 and 147 each lost their
-		// pin that way. anomaly_at is COALESCEd to the first stamp, so a stamp
-		// at or after the pickup is this episode's; an older or absent one is
-		// a leftover and is replaced.
+		// The episode's first note wins: anomaly_at keeps its first stamp
+		// (COALESCE), so a stamp at or after the pickup is this episode's, and
+		// the note written while the position still meant something is kept.
+		// PIN: TestBranchA_AgeDoesNotOverwriteTheEpisodesFirstNote
 		if b, err := e.BinService().GetBin(binID); err == nil && b != nil &&
 			b.AnomalyNote != "" && b.AnomalyAt != nil && !b.AnomalyAt.Before(pickedUpAt) {
 			return
@@ -223,29 +181,17 @@ func (e *Engine) placeStrandedBin(binID int64, robotID string, robot fleet.Robot
 	e.placeInferred(binID, robotID, observeDrop(robotID, robot, clock.Now().UTC()), false)
 }
 
-// pickupAt reports when the order's robot lifted THIS cart, and whether it ever
-// did.
-//
-// THE PICKUP LEG, NOT THE `in_transit` ROW. `in_transit` is RDS reporting the
-// order RUNNING — a robot assigned and driving toward the source — and it was
-// read as the lift for a month. The lift is the pickup block completing:
-// handleBlockCompleted records that leg in mission_events, with the action it
-// read the block as, and then, for a pickup, moves the cart to _TRANSIT. Same
-// action (the leg's, LegBlocks), same event, recorded first — so a cart a robot
-// put at _TRANSIT has this row, and a cart that got there any other way does not.
-// Checked against every inferred placement at SPR and HK up to 2026-09-24:
-// all 50 had one; the three bins that reached _TRANSIT without a robot had none.
-//
-// THE CART'S OWN LIFT: a pickup leg at the node of one of the order's rows for
-// this cart (its pick step, domain.StepNode). It used to be the order's first
-// pickup leg, so a swap's second cart rode on the first cart's lift. The first
-// such leg: a replanned order may report more blocks later; the cart left the
-// floor once.
-//
-// FAIL CLOSED. An unreadable or missing leg, or a row with no pick step (one
-// carried over from before the rows existed), reports false: this gates writes
-// that move a cart, and "no pickup on record" sends an operator to look, where
-// a wrong answer would send the floor to fetch a cart that is not there.
+// pickupAt reports when the order's robot lifted this cart, and whether it
+// did. The lift is the pickup block completing, not the in_transit row (RDS
+// reporting the order running): handleBlockCompleted records the leg in
+// mission_events (BlockLegState) before it moves the cart to _TRANSIT, so a
+// cart a robot put there has the row and one that got there otherwise does
+// not. It is this cart's own lift (a pickup leg at its row's pick step,
+// domain.StepNode), and the first: a replanned order may report more blocks
+// later. A missing or unreadable leg, or a row with no pick step, reports
+// false: this gates writes that move a cart.
+// PIN: TestOrderCartsPin_LiftProofIsTheCartsOwnLift
+// PIN: TestBranchA_AReplanDoesNotLaunderAStalePickup
 func (e *Engine) pickupAt(ord *orders.Order, binID int64) (time.Time, bool) {
 	if ord == nil {
 		return time.Time{}, false
@@ -283,40 +229,18 @@ func (e *Engine) pickupAt(ord *orders.Order, binID int64) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// placeInferred is THE placement gate, shared by both inference paths.
-//
-// One helper and not two call sites, because the two used to duplicate the
-// resolve-then-place shape and a rule added to one would have been forgotten by
-// the other — which is exactly the failure mode the bin-type check below would
-// have had.
-//
-// The order of the gate is the order of what can be known:
-//
-//  1. THE DECK IS AT REST AND EMPTY — the caller's precondition. The sweep has
-//     a frozen sample of the tick it became true; the event path has one live
-//     reading and no witness, which is why only it carries the pickup-age gate.
-//  2. RESOLVE the reported point to a node (identity, then the scene alias).
-//     A miss or an ambiguity declines, naming what the point actually is.
-//  3. THE NODE'S BIN-TYPE CONFIG must admit this bin.
-//  4. THE PLACEMENT, and what an occupied node means depends on what was seen.
-//     A set-down the watch saw (watchedUnload) is an arrival: the robot put the
-//     bin there, which it could not have done onto a bin really standing there,
-//     so it is placed the way a delivery is (PlaceObserved) and a stale record at
-//     the node is evicted and surfaced. A single reading of a parked robot
-//     (branch A) only suggests where the bin went, so a node Core shows occupied
-//     declines it.
-//
-// INTENT IS RECORDED ON EVERY OUTCOME AND GATES NONE OF THEM. The order's
-// delivery node goes into the placement log line, the decline note and the
-// audit row, because "where was it supposed to go" is the first question asked
-// afterwards. It is never a veto and never a substitute: an operator usually
-// cancels BECAUSE the plan was wrong, so observation and intent disagree
-// precisely when the observation is the only true answer. Bin 37's drop was
-// 24.9 m from its order's destination.
-//
-// watchedUnload says whether this path saw the loaded→empty transition. It
-// changes only the words — a path that did not watch must not say the deck
-// emptied here.
+// placeInferred is the placement gate both inference paths share, in the
+// order things can be known: the deck at rest and empty (the caller's
+// precondition); the reported point resolved to a node (identity, then the
+// scene alias), declining a miss or an ambiguity; the node's bin-type config
+// (binTypeRefusal); then the placement. A set-down the watch saw
+// (watchedUnload) is placed as an arrival, and PlaceObserved evicts a stale
+// record there; a single reading of a parked robot declines a node Core shows
+// occupied. The order's intended drop goes into the log line, the note and the
+// audit row on every outcome and gates none: an operator often cancels
+// because the plan was wrong. watchedUnload also picks the words.
+// PIN: TestCarriedBin_ObservationBeatsADisagreeingIntent
+// PIN: TestStrandedTransit_OccupiedNodeFallsToAnomaly
 func (e *Engine) placeInferred(binID int64, robotID string, obs dropObservation, watchedUnload bool) bool {
 	bin, err := e.BinService().GetBin(binID)
 	if err != nil || bin == nil {
@@ -361,32 +285,21 @@ func (e *Engine) placeInferred(binID int64, robotID string, obs dropObservation,
 		return false
 	}
 	e.noteEvictedGhosts(evicted, "observed set-down", binID, node.Name)
-	// FORGET THE NOTE ON EVERY PLACEMENT, not just the sweep's. The map that
-	// suppresses a repeated log line is also a SILENCER when it outlives the
-	// episode it describes: a bin placed by the fast path and later stranded
-	// again in the same way would match its own stale note and say nothing at
-	// all. Only the sweep used to forget, so only the sweep re-armed it.
+	// Forgotten on every placement, so a bin placed here and stranded again
+	// the same way logs again instead of matching its own stale note.
 	e.forgetStrandedNote(binID)
 	e.logFn("engine: stranded transit: bin %d placed at %s (point %s; robot %s; deck read empty %s; %s)",
 		binID, node.Name, point, robotID, obs.At.Format(time.RFC3339), intentPhrase(intent))
 	return true
 }
 
-// declineInferred is branch C from the gate: the honest sentence, with
-// everything the gate knew when it declined.
-//
-// The frozen coordinates come from the sample rather than from the robot, which
-// is the whole of the pin-drift fix: the note now describes the moment the deck
-// emptied and stops moving as the robot drives on.
-//
-// THE DROP INSTANT IS PRINTED ONLY WHEN THERE WAS A DROP TO INSTANT. On the
-// sweep path the sample is frozen, so "set down 21:02:23Z" is both true
-// and the same bytes next pass. On the `_TRANSIT` path there is no freeze —
-// the reading is taken fresh on every pass — so the same field would carry
-// clock.Now(), and a note that changes every pass is a note neither dedup can
-// suppress: not the log's (keyed on the text) and not MarkAnomalyWithNote's
-// (`anomaly_note IS DISTINCT FROM`). The one field guaranteed to differ would
-// have defeated the write-dedup that ships in this same change.
+// declineInferred is branch C from the gate: the note says why, with what the
+// gate knew. Coordinates come from the frozen sample, not the robot, so the
+// note describes where the deck emptied and holds still as the robot drives
+// on. The set-down instant is printed only for a watched drop: the _TRANSIT
+// path reads fresh each pass, and a note that changes every pass defeats both
+// dedups (the log's, on the text, and bins.MarkAnomalyWithNote's).
+// PIN: TestStrandedBin_TransitDeclineIsByteStableAcrossPasses
 func (e *Engine) declineInferred(binID int64, robotID string, obs dropObservation, intent, why string, watchedUnload bool) {
 	parts := []string{why, intentPhrase(intent)}
 	if watchedUnload {
@@ -423,27 +336,16 @@ func intentPhrase(intent string) string {
 	return "bound for " + intent
 }
 
-// binTypeRefusal reports why a node will not accept this bin, or "" when it
-// will. THE MODE IS READ, NOT THE LIST, and that distinction is the whole rule.
-//
-// GetEffectiveBinTypes collapses three different meanings into an empty result:
-// `all` returns nil, `inherit`/absent returns empty when no ancestor assigns
-// anything, and `specific` with no assignments returns empty too. Only the
-// third means "accepts nothing". A gate written as "empty means unrestricted"
-// is fail-OPEN on that misconfiguration; a gate written as "empty means refuse"
-// is fail-CLOSED on every node at Springfield, where node_bin_types is empty
-// and 41 of 52 physical nodes carry no mode row at all.
-//
-// ON THE INFERENCE PATH ONLY — deliberately not inside the placement, even
-// though that would be one place instead of two. A person recording where they
-// found a bin (RecoverTransitAnomaly, the bins page's Move) states a physical
-// fact, and refusing to record a physical
-// fact a human observed because a config row says the node should not hold that
-// type would be wrong. The inference is guessing and should be conservative;
-// the operator is asserting and should be believed.
-//
-// Nothing in dispatch changes: GetEffectiveBinTypes and binTypeAllowed keep
-// their current readings.
+// binTypeRefusal reports why node will not accept bin, or "" when it will. It
+// reads the mode, not just the list: GetEffectiveBinTypes returns nil for
+// `all`, and empty both for an `inherit` node with no assigning ancestor and
+// for `specific` with nothing assigned; only the last accepts nothing.
+// Reading empty as refuse would fail closed on every node with no mode row.
+// It gates the inference only: an operator recording where they found a bin
+// (RecoverTransitAnomaly, the bins page's Move) states a physical fact and is
+// believed; the inference guesses, so it is conservative.
+// PIN: TestCarriedBin_AllAndEmptyInheritAreUnrestricted
+// PIN: TestCarriedBin_SpecificWithNoTypesDeclinesNamingTheConfig
 func (e *Engine) binTypeRefusal(node *nodes.Node, bin *bins.Bin) string {
 	mode := e.NodeService().GetNodeProperty(node.ID, "bin_type_mode")
 	if mode == "all" {
@@ -474,19 +376,12 @@ func (e *Engine) binTypeRefusal(node *nodes.Node, bin *bins.Bin) string {
 		node.Name, bin.BinTypeCode, strings.Join(codes, ", "))
 }
 
-// carrierNodeName is the per-robot synthetic node a bin lives on while it is
-// still on that robot's deck.
-//
-// Synthetic, so every bin-finding query in Core already excludes it — the
-// finders filter `claimed_by IS NULL AND is_synthetic = false`, so a bin here
-// cannot be re-claimed or sourced from without touching a single predicate
-// (docs/bin-transit-state.md). It is never offered as a destination for the
-// same reason.
-//
-// It is deliberately NOT _TRANSIT. _TRANSIT plus no claim IS the anomaly
-// definition, and a bin whose location we know perfectly well — it is on that
-// robot — is not an anomaly. Putting it there would be reporting a lost bin
-// that is not lost.
+// carrierNodeName is the per-robot synthetic node a bin lives on while it
+// rides that robot's deck. Synthetic, so the bin finders skip it (they filter
+// `claimed_by IS NULL AND is_synthetic = false`; docs/bin-transit-state.md):
+// a bin here cannot be claimed or sourced, and the node is not offered as a
+// destination. It is not _TRANSIT: unclaimed at _TRANSIT is the anomaly, and
+// a bin known to be on a robot is not lost.
 func carrierNodeName(robotID string) string { return bins.CarrierNodePrefix + robotID }
 
 // parkOnCarrier is branch B: move the bin onto the robot's own node.
@@ -505,12 +400,10 @@ func (e *Engine) parkOnCarrier(binID int64, robotID string, robot fleet.RobotSta
 		e.strandedAnomaly(binID, robotID, robot, true, "bin still on the robot's deck")
 		return
 	}
-	// Through BinService.Move, not the store: the service owns the occupancy
-	// fail-close and the orphaned-order guard, and the forbidigo rule exists
-	// because bypassing it is exactly the mistake this code would make. A
-	// synthetic destination skips the occupancy check by design — many bins may
-	// not ride one deck, but a carrier node has no slot to contend for — and
-	// the orphan guard passes because the order is already terminal.
+	// Through BinService.Move, not the store (forbidigo guards the store's
+	// moves): the service owns the occupancy fail-close and the orphaned-order
+	// guard. A synthetic destination skips the occupancy check (a carrier node
+	// has no slot to contend for); the orphan guard passes, the order is ended.
 	bin, err := e.BinService().GetBin(binID)
 	if err != nil || bin == nil {
 		e.logFn("engine: stranded transit: read bin %d: %v", binID, err)
@@ -525,12 +418,9 @@ func (e *Engine) parkOnCarrier(binID int64, robotID string, robot fleet.RobotSta
 		"inferred: still on "+robotID+"'s deck", inferredActor); err != nil {
 		e.logFn("engine: stranded transit: audit carrier park for bin %d: %v", binID, err)
 	}
-	// THE WITNESS STARTS HERE. This process has just read the deck LOADED, so
-	// the next empty reading is a transition it watched — which is the whole
-	// difference between an observation and a state Core woke up to.
-	//
-	// Gated on the same liveness as the sweep's: a loaded deck read from a robot
-	// that is not answering is a memory, not an observation.
+	// The witness starts here: this process just read the deck loaded, so the
+	// next empty reading is a transition it watched. Only from a connected
+	// robot: a loaded deck read from one not answering is a memory.
 	if robot.Connected {
 		e.markDeckLoaded(binID)
 	}
@@ -548,20 +438,14 @@ func (e *Engine) carrierNode(robotID string) (*nodes.Node, error) {
 	if node, err := e.db.GetNodeByName(name); err == nil && node != nil {
 		return node, nil
 	}
-	// NO node_type_id, deliberately, and matching `_TRANSIT` is the reason: v15
-	// creates that node as `(name, is_synthetic, enabled)` and nothing else, so
-	// the two bookkeeping nodes have the same shape. Inventing a `carrier` node
-	// type would give the carriers a classification `_TRANSIT` does not have,
-	// for a row nothing groups or filters by type — and every predicate that
-	// matters keys on is_synthetic, which is set.
-	//
-	// The row is temporary besides: DeleteCarrierNodeIfEmpty retires it as soon
-	// as the deck is clear, so a carrier node exists only while a bin is on it.
+	// No node_type_id, matching _TRANSIT's shape (name, is_synthetic,
+	// enabled): every predicate that matters keys on is_synthetic. The row is
+	// temporary: DeleteCarrierNodeIfEmpty retires it once the deck is clear.
 	node := &nodes.Node{Name: name, IsSynthetic: true, Enabled: true}
 	// The tick sweeps carrier nodes only while one may exist: from here on,
 	// one does. Set before the insert and again after it, so a sweep that
 	// counted none an instant before the insert cannot leave the flag clear
-	// past it (the 5-minute reconciliation sweep re-decides it regardless).
+	// past it (the reconciliation sweep re-decides it regardless).
 	e.carriersClear.Store(false)
 	defer e.carriersClear.Store(false)
 	if err := e.db.CreateNode(node); err != nil {
@@ -577,25 +461,15 @@ func (e *Engine) carrierNode(robotID string) (*nodes.Node, error) {
 	return node, nil
 }
 
-// sweepCarriedBins is the watch half of branch B: a bin riding a deck is placed
-// as soon as that deck reports empty.
-//
-// Driven by the robot poll Core already makes every 2 seconds, so it adds no
-// RDS traffic. There is no jack-unload EVENT to subscribe to — the jack is
-// sampled state — which is why this is a watch and not a notification.
-//
-// IT ALSO WATCHES WHAT A LIVE ORDER CARRIES (watchOrderDeck): a bin at
-// _TRANSIT, claimed by the order that lifted it. That half only records — the
-// order's own arrival places the bin — so that when the order ends without
-// arriving, the inference has the reading of where the deck emptied rather
-// than wherever the robot has driven since.
-//
-// THE CARRIER HALF RUNS ONLY WHILE A CARRIER NODE MAY EXIST (carriersClear).
-// A carrier node is made only when a robot picks up a stranded bin, which is
-// rare, and the half cost a DELETE and a list on every 2 s tick of every plant
-// that had none: some 43,000 no-op statements a day. The live-order half below
-// watches orders, not carrier nodes, and always runs. The reconciliation sweep
-// calls sweepCarriedBinsAll, which runs the carrier half regardless.
+// sweepCarriedBins is the watch half of branch B: a bin riding a deck is
+// placed as soon as that deck reports empty. It runs on the robot poll Core
+// already makes (protocol.RobotPollInterval), so it adds no RDS traffic: the
+// jack is sampled state, with no unload event to subscribe to. It also
+// records what a live order's robot carries (watchOrderDeck), so an order
+// that ends without arriving leaves the reading of where the deck emptied.
+// The carrier half runs only while a carrier node may exist (carriersClear);
+// the reconciliation sweep's sweepCarriedBinsAll runs it regardless.
+// PIN: TestSweepCarriedBins_TheTickStopsWhenNoCarrierNodeIsLeft
 func (e *Engine) sweepCarriedBins() {
 	var carried []*bins.Bin
 	if !e.carriersClear.Load() {
@@ -654,17 +528,14 @@ func (e *Engine) sweepCarriedBinsAll() {
 }
 
 // watchOrderDeck records what one live order's robot reports about the bin it
-// lifted: when its deck reads loaded (the witness), and the first at-rest
-// empty reading after that (the frozen drop). It places nothing — the order is
-// still running and its arrival is the answer — and it is what placeStrandedBin
-// reads if the order ends without arriving.
-//
-// A LOADED READING FORGETS AN EARLIER DROP. A swap's supply sets its carrier
-// down at staging and lifts it again, so a set-down the robot has since
-// re-lifted is not where the bin is; the frozen sample stands only while the
-// deck stays empty. Known limit: an order that carries two bins in turn reads
-// one deck for both, so a later lift of the second forgets the first's
-// set-down — that bin falls back to the live reading at the order's end.
+// lifted: a loaded reading (the witness) and the first at-rest empty reading
+// after it (the frozen drop). It places nothing, since the order's arrival is
+// the answer; placeStrandedBin reads it if the order ends without arriving. A
+// loaded reading forgets an earlier drop: a swap's supply sets its carrier
+// down at staging and lifts it again. Known limit: an order carrying two bins
+// in turn reads one deck for both, so the second's lift forgets the first's
+// set-down and that bin falls back to the live reading at the order's end.
+// PIN: TestStrandedTransit_AReliftForgetsAnEarlierSetDown
 func (e *Engine) watchOrderDeck(binID int64, robotID string) {
 	robot, ok := e.GetCachedRobotStatus(robotID)
 	if !ok {
@@ -685,26 +556,15 @@ func (e *Engine) watchOrderDeck(binID int64, robotID string) {
 	}
 }
 
-// retireEmptyCarrierNodes removes carrier nodes nothing is riding any more,
-// BEFORE the walk so a node emptied by a recovery order does not linger a whole
-// tick.
-//
-// By shape, not by name. The per-name retire at the end of the walk only covers
-// bins this watch placed itself; a recovery order's unload ends in the ordinary
-// arrival handling, which knows nothing about carrier nodes, and would
-// otherwise leave permanent furniture on a table operators read.
-//
-// THE BULK DELETE IS ONE STATEMENT, AND ONE PINNED ROW DEFEATS ALL OF IT.
-// Neither `corrections.node_id` nor `cms_transactions.node_id` declares an
-// ON DELETE, so a single carrier node referenced by one of those rows fails the
-// whole DELETE — and the error used to be debug-level, so five stale carrier
-// nodes could sit on the node list forever while the log said nothing. The
-// per-node fallback retires the ones that CAN go, and the error is now visible.
-//
-// IT ALSO DECIDES carriersClear: the same statement counts the carrier nodes a
-// bin still rides, and none left means the tick can stop sweeping. A failed
-// sweep decides nothing, so the flag stays as it was (and the fallback below
-// keeps it false, since it cannot count).
+// retireEmptyCarrierNodes removes the carrier nodes no bin rides, before the
+// walk, by shape rather than by name: a recovery order's unload ends in the
+// ordinary arrival handling, which knows nothing of carrier nodes. The bulk
+// delete is one statement, so one carrier node a foreign key pins
+// (cms_transactions.node_id has no ON DELETE) fails all of it; the per-node
+// fallback retires the rest and logs the error. The same statement counts
+// the carrier nodes still ridden and so decides carriersClear; a failed
+// bulk delete leaves the flag false.
+// Scar: engine-carrier-retire-fk-fallback
 func (e *Engine) retireEmptyCarrierNodes() {
 	n, left, err := e.db.RetireEmptyCarrierNodes(bins.CarrierNodePrefix)
 	if err == nil {
@@ -749,19 +609,11 @@ func (e *Engine) retireEmptyCarrierNodes() {
 func (e *Engine) placeCarriedBinIfSettled(bin *bins.Bin, robotID string, robot fleet.RobotStatus, soleOnNode bool) {
 	carrying, certain := service.RobotCarryingBin(robot)
 	if !certain || carrying {
-		// Still loaded, or the deck is mid-travel. Leave it riding; the next
-		// poll asks again — and record that this process has now SEEN the deck
-		// loaded, which is what makes the eventual empty reading an observation
-		// of a transition rather than a state Core woke up to.
-		//
-		// ONLY FROM A LIVE READING, and this is the difference between a witness
-		// and a memory. robotsCache is never pruned and RDS goes on listing a
-		// robot it has lost (ConnectionStatus 0), so a deck last seen loaded sits
-		// in the cache being re-read by every sweep for as long as the dropout
-		// lasts. Stamping from that would record when Core last looked at ITSELF,
-		// which can never go stale — and the gap decline in freezeDrop would be
-		// unreachable on a real plant while still passing a test that ages the
-		// mark by hand.
+		// Still loaded, or mid-travel: leave it riding, and record that this
+		// process saw the deck loaded, which makes the eventual empty reading a
+		// watched transition. Only from a connected robot: robotsCache keeps a
+		// robot RDS has lost, so a stale entry would re-arm the witness forever.
+		// PIN: TestCarriedBin_ADisconnectedRobotDoesNotRefreshTheWitness
 		if robot.Connected {
 			e.markDeckLoaded(bin.ID)
 		}
@@ -774,41 +626,19 @@ func (e *Engine) placeCarriedBinIfSettled(bin *bins.Bin, robotID string, robot f
 		return
 	}
 
-	// FROZEN FIRST, BEFORE EVERY GATE THAT CAN FAIL. The reading is what decays;
-	// the gates are what may need another tick. A freeze taken after the
-	// stand-down check would be a freeze the robot had already driven away from.
-	//
-	// FROM HERE THE DECK READS EMPTY AT REST, so the bin is not on it, whatever
-	// else is true: it is placed where the deck emptied, or every decline below
-	// takes it off the deck as lost (strandedAnomaly). Left recorded on a deck
-	// seen empty, every later lift and set-down of that robot's other work reads
-	// as this bin's (SPR 2026-10-08: CARRIER-0019 on SLN_005, CARRIER-0010 on
-	// SLN_006).
+	// Frozen first, before any gate that can fail: the reading decays, the
+	// gates may need another tick. From here the deck reads empty at rest, so
+	// the bin is placed where it emptied or taken off the deck as lost by every
+	// decline below (strandedAnomaly).
+	// PIN: TestCarriedBin_AnAisleSetDownStrandsAndTheRobotsNextJobIsNotThisBin
 	window := e.strandedSweepWindow()
 	obs, verdict := e.freezeDrop(bin.ID, observeDrop(robotID, robot, clock.Now().UTC()), window)
 
-	// ── THE CARRIER-NODE GUARD, AND WHY IT IS HERE AND NOT ON THE MOVE ──
-	//
-	// A recovery order (carried_bin_recovery.go) asks this robot to unload at a
-	// chosen destination. While that order is running the deck will report empty
-	// the instant the bin is set down — and this watch would then place the bin
-	// at whatever station resolves for the tick, racing the order's own arrival
-	// handling. Two placements, and the second one wins by accident.
-	//
-	// The order is the better answer whenever there is one: it has a destination
-	// somebody chose, a slot reservation behind it, and the ordinary arrival
-	// path to record where the bin actually landed. So this watch stands down
-	// for the duration.
-	//
-	// AHEAD OF EVERY DECLINE BELOW, because a decline takes the bin off the deck
-	// (strandedAnomaly): while its recovery order runs, the order owns the bin.
-	//
-	// A FAILED READ STANDS DOWN TOO. The error used to be discarded, so a list
-	// that could not be read meant "no live order" and this watch went on to
-	// place the bin — racing the arrival of the very order it was written to
-	// yield to. The two answers do not cost the same: standing down wrongly
-	// costs one tick, and the next poll asks again, while proceeding wrongly is
-	// the double placement.
+	// A live recovery order (carried_bin_recovery.go) owns the bin: it chose a
+	// destination and its arrival records the landing, so this watch stands
+	// down rather than race it, ahead of every decline below. A failed read
+	// stands down too: that costs one tick, proceeding is a double placement.
+	// PIN: TestSweepCarriedBins_StandsDownForALiveRecoveryOrder
 	live, err := e.liveRecoveryOrderForBin(bin.ID)
 	if err != nil {
 		e.logFn("engine: carried bins: bin %d — cannot tell whether a recovery order is live (%v); "+
@@ -822,48 +652,35 @@ func (e *Engine) placeCarriedBinIfSettled(bin *bins.Bin, robotID string, robot f
 	}
 	switch verdict {
 	case dropUnwitnessed:
-		// See freezeDrop: an already-empty deck this process never saw loaded is
-		// a Core that restarted after the unload, and it is not evidence of
-		// anything. The honest answer is the anomaly and the operator button.
-		//
-		// NO POSITION, for the same reason the sentence gives: the reading does
-		// not describe this bin. It also keeps the note constant, so a decline
-		// the sweep repeats every two seconds forever prints one line and not
-		// 43,200 a day.
+		// An empty deck this process never saw loaded is a Core that restarted
+		// after the unload (freezeDrop), and no evidence. No position on the
+		// note, so it stays constant and the repeat each tick logs once.
+		// PIN: TestCarriedBin_UnwitnessedUnloadAfterARestartIsNeverPlaced
 		e.strandedAnomaly(bin.ID, robotID, fleet.RobotStatus{}, false,
 			"deck already empty when Core first looked (Core restarted) — drop not observed")
 		return
 	case dropGapped:
-		// A DIFFERENT SENTENCE, because it is a different fact. Core did not
-		// restart: it was running and heard nothing about this robot for longer
-		// than a deck reading stays worth anything — the fleet went unreachable,
-		// or this AMR dropped off the network. The unload happened somewhere
-		// inside that silence, and so could a person lifting the bin off by
-		// hand. Telling an operator Core restarted when it did not would send
-		// them to check the wrong thing.
-		//
-		// Positionless for the same reason as the restart case, and constant for
-		// the same reason.
+		// A different fact, so a different sentence: Core was up and heard
+		// nothing about this robot for longer than a deck reading stays worth
+		// anything, and the unload (or a hand lift) happened in that silence.
+		// Positionless and constant, as above.
+		// PIN: TestCarriedBin_ATelemetryGapIsNotAWitnessedDrop
 		e.strandedAnomaly(bin.ID, robotID, fleet.RobotStatus{}, false,
 			"deck last read loaded over "+e.deckWitnessRecency().String()+
 				" before it read empty, nothing heard between — drop not observed")
 		return
 	case dropExpired:
-		// The drop WAS watched, and the sentence says so — this is the only one
-		// of the three that keeps its coordinates, because they are a true
-		// record of where the deck emptied. What has run out is the right to act
-		// on them: every retry since has failed, and hours later an operator may
-		// have moved the bin themselves. The sample is kept rather than dropped
-		// so that this stays the answer instead of a fresh reading becoming one.
+		// The drop was watched, so the note keeps its coordinates; what has run
+		// out is the right to act on them. The sample is kept so this stays the
+		// answer rather than a fresh reading becoming one.
+		// PIN: TestCarriedBin_AnExpiredObservationDeclinesAndIsNeverRetaken
 		e.declineInferred(bin.ID, robotID, obs, e.placementIntent(bin.ID),
 			"drop observed more than "+window.String()+" ago, never placed — too old to record", true)
 		return
 	}
 
-	// NO BUSY CHECK. The sample was frozen at rest when the deck emptied; what
-	// the robot is doing now says nothing about where it set the bin down, and
-	// waiting on it kept the bin recorded on a deck that had been seen empty
-	// for as long as the robot went on working (SPR 2026-10-08, CARRIER-0019).
+	// No Busy check: the sample was frozen at rest when the deck emptied, and
+	// what the robot does now says nothing about where it set the bin down.
 	if !e.placeInferred(bin.ID, robotID, obs, true) {
 		return
 	}
@@ -881,38 +698,18 @@ func (e *Engine) placeCarriedBinIfSettled(bin *bins.Bin, robotID string, robot f
 	e.feedDoors.FeedsChangedPlantWide()
 }
 
-// sweepStrandedBins is the reconciliation half: ask the world, not an event.
-//
-// Two populations. Every bin already riding a deck gets its jack re-checked,
-// which is the same work the 2-second poll does. And every bin at _TRANSIT with
-// no claim whose order ended RECENTLY gets the A/B/C decision re-run against
-// that order's robot.
-//
-// THE RESTART PROMISE IS DELIBERATELY NARROWED, and this comment used to make
-// it: "repeated here so a Core that restarted between the unload and the poll
-// still places the bin". It no longer does, and must not. A bin found already
-// on a carrier node with an already-empty deck was unloaded at some unknown
-// point while Core was down, and during that window an operator may have taken
-// it off the deck by hand — so the robot's position describes the robot, not
-// the bin. What the sweep still recovers across a restart is the case where the
-// deck is STILL LOADED: it re-reads the jack, records the witness, and places
-// the bin when that deck later empties under this process's eyes. See
-// freezeDrop for the rule and for why agreement-with-intent is not a safe
-// substitute for having watched.
-//
-// IT DOES NOT BACKFILL HISTORY, and that is the design. An earlier cut of this
-// swept every unclaimed _TRANSIT bin regardless of age, which read as a feature
-// ("the first sweep clears the backlog") and was a defect: the inference is
-// computed from the robot's CURRENT telemetry, so it only answers "where did
-// this bin go" while the robot has not moved on. For a bin stranded days ago the
-// robot has run hundreds of jobs since and its position is unrelated to the bin;
-// an empty node at that position would take the placement and invent a bin the
-// floor would then be dispatched to fetch. Older bins stay anomalies for an
-// operator to resolve, exactly as before any of this shipped. Declining costs
-// nothing; guessing costs a phantom.
-//
-// The window does not apply to carrier bins. The jack is the jack: a deck that
-// reports empty has set its bin down, however long the bin has been riding.
+// sweepStrandedBins is the reconciliation half: it asks the world, not an
+// event. Every bin riding a deck has its jack re-checked (sweepCarriedBinsAll),
+// and every unclaimed _TRANSIT bin whose order ended within the window has the
+// A/B/C decision re-run against that order's robot. Across a restart it
+// recovers only a deck still loaded: a bin found on a carrier node with the
+// deck already empty was unloaded while Core was down, perhaps by hand, so
+// the robot's position describes the robot (freezeDrop). It does not backfill:
+// the inference reads current telemetry, which stops describing an old bin,
+// and an empty node there would take a phantom. Carrier bins are exempt from
+// the window: a deck that reports empty has set its bin down.
+// PIN: TestStrandedSweep_DeclinesABinOlderThanTheWindow
+// PIN: TestStrandedSweep_CarrierBinIsRecheckedDespiteAStaleOrder
 func (e *Engine) sweepStrandedBins() {
 	e.sweepCarriedBinsAll()
 
@@ -925,9 +722,8 @@ func (e *Engine) sweepStrandedBins() {
 	declined := 0
 	for _, bin := range stranded {
 		if bin.NodeName != transitNodeName {
-			// ListAnomalies is "unclaimed at _TRANSIT" since the carrier-node
-			// fix, so this should no longer match. Kept as a cheap assertion:
-			// the carrier bins are handled above and are not anomalies.
+			// ListAnomalies also lists bins stray at other synthetic nodes (a
+			// node group, a lane root); only a _TRANSIT bin has a robot to ask.
 			continue
 		}
 		ord, robotID, ok := e.lastClaimingOrder(bin.ID)
@@ -970,17 +766,12 @@ func (e *Engine) strandedSweepWindow() time.Duration {
 const defaultStrandedSweepWindow = 2 * time.Hour
 
 // terminalWithin reports whether the order ended recently enough for its
-// robot's current position to still mean something, and when it ended.
-//
-// The end time is the TERMINAL HISTORY ROW, not orders.updated_at. updated_at is
-// rewritten by UpdateOrderVendor, which runs after every vendor status change
-// including ones the lifecycle rejected on an already-terminal order — so a
-// stale order can carry a fresh updated_at, which is the wrong direction to be
-// wrong in here. The history row is when the order actually ended.
-//
-// FAIL CLOSED. An unreadable row, a missing one, or a non-terminal order all
-// report false: this gates a write that moves a bin, and declining leaves an
-// anomaly an operator resolves while guessing puts a phantom bin on the floor.
+// robot's position to still mean something, and when it ended. The end time
+// is the terminal history row, not orders.updated_at: UpdateOrderVendor
+// rewrites updated_at on every vendor status change, including ones the
+// lifecycle refused on an ended order, so a stale order can look fresh. An
+// unreadable or missing row, or a live order, reports false: this gates a
+// write that moves a bin.
 func (e *Engine) terminalWithin(ord *orders.Order, window time.Duration) (time.Time, bool) {
 	if ord == nil || !protocol.IsTerminal(ord.Status) {
 		return time.Time{}, false
@@ -1014,10 +805,11 @@ func (e *Engine) lastClaimingOrder(binID int64) (ord *orders.Order, robotID stri
 // strandedAnomaly is branch C: leave the bin at _TRANSIT, stamp it, and record
 // where the robot last was so the operator gets a map pin instead of a search.
 func (e *Engine) strandedAnomaly(binID int64, robotID string, robot fleet.RobotStatus, haveRobot bool, why string) {
-	// A STRANDED BIN IS NEVER ON A DECK. Every caller that reaches here with the
-	// bin recorded on a carrier node has just read that deck empty at rest, so
-	// the bin goes back to _TRANSIT as lost before it is stamped; the empty
-	// carrier node is retired by the next sweep. A bin anywhere else is untouched.
+	// A stranded bin is not left on a deck: every caller that reaches here with
+	// the bin on a carrier node has just read that deck empty at rest, so it
+	// goes back to _TRANSIT as lost before it is stamped; the next sweep
+	// retires the empty carrier node.
+	// PIN: TestCarriedBin_AnAisleSetDownStrandsAndTheRobotsNextJobIsNotThisBin
 	if _, err := e.BinService().TakeOffDeck(binID); err != nil {
 		e.logFn("engine: stranded transit: bin %d: %v", binID, err)
 	}
@@ -1026,23 +818,11 @@ func (e *Engine) strandedAnomaly(binID int64, robotID string, robot fleet.RobotS
 		e.logFn("engine: stranded transit: mark bin %d anomalous: %v", binID, err)
 		return
 	}
-	// THE WRITE REPEATS; THE LOG LINE MUST NOT — AND NOW THE DEDUP IS PERFECT
-	// BY CONSTRUCTION.
-	//
-	// The sweep runs every two seconds and re-marks every stranded bin on every
-	// tick. That used to produce a note that MOVED, because it carried the
-	// robot's latest position: bin 5's note drifted from AP102 to a park point
-	// 12.3 m away over 69 ticks, and the dedup below could not suppress a line
-	// that genuinely changed. Now the carried-bin note renders from the FROZEN
-	// drop sample, so the same episode produces the same bytes every tick and
-	// this map suppresses every repeat rather than most of them.
-	//
-	// The map is still keyed on the NOTE and not on the bin, because that is
-	// what makes a bin whose situation genuinely changes — a different reason, a
-	// different station on the event path — say so. What is suppressed is the
-	// identical line, repeated. The WRITE is deduped one layer down
-	// (bins.MarkAnomalyWithNote), so an unchanged note no longer churns
-	// bins.updated_at every two seconds either.
+	// The write repeats every sweep; the log line must not. The carried-bin
+	// note renders from the frozen sample, so an episode prints the same bytes
+	// each tick; keyed on the note, a bin whose situation changes still says
+	// so. The write is deduped one layer down (bins.MarkAnomalyWithNote).
+	// PIN: TestDeclinedBin_UnchangedNoteDoesNotTouchUpdatedAt
 	e.strandedNotesMu.Lock()
 	if e.strandedNotes == nil {
 		e.strandedNotes = map[int64]string{}
@@ -1060,23 +840,15 @@ func (e *Engine) strandedAnomaly(binID int64, robotID string, robot fleet.RobotS
 	e.logFn("engine: stranded transit: bin %d left at _TRANSIT — %s%s", binID, note, detail)
 }
 
-// ForgetStrandedNote re-arms the log for a bin an OPERATOR has just resolved.
-//
-// For the two doors in www — "I found it, it's at X" (apiClearTransitAnomaly)
-// and the manual bin move. Both clear the anomaly in the database and neither
-// could reach this map, so a bin recovered by hand and later stranded again in
-// exactly the same way was re-flagged correctly and announced not at all:
-// strandedAnomaly saw its own stale entry and suppressed the line. For a bin
-// that strands the same way twice, "until the note changes" is never.
-//
-// THE HANDLER CALLS IT, NOT BinService. RecoverTransitAnomaly holds no Engine
-// and should not grow one for a log silencer.
-//
-// ON RecoveryService, WHICH THE HANDLERS ALREADY REACH, so the narrow
-// ServiceAccess interface does not have to widen to carry it. That width is a
-// tripwire (www/engine_iface_width_test.go) and this is not the change that
-// should trip it: re-arming a log after an operator recovery is the same kind
-// of thing as the other verbs on this service, and it belongs beside them.
+// ForgetStrandedNote re-arms the log for a bin an operator has just resolved,
+// for the two doors in www: "I found it, it's at X" (apiClearTransitAnomaly)
+// and the manual bin move. Both clear the anomaly in the database and cannot
+// reach strandedAnomaly's map, so a bin recovered by hand and stranded again
+// the same way would be re-flagged and not announced. On RecoveryService,
+// which the handlers already reach, so ServiceAccess does not widen (its
+// width is a tripwire, www/engine_iface_width_test.go); RecoverTransitAnomaly
+// holds no Engine.
+// PIN: TestStrandedBin_ReStrandAfterAnOperatorRecoveryIsStampedAndLogged
 func (s *RecoveryService) ForgetStrandedNote(binID int64) { s.engine.forgetStrandedNote(binID) }
 
 // forgetStrandedNote drops a bin's last-logged anomaly note, so the next
@@ -1091,15 +863,12 @@ func (e *Engine) forgetStrandedNote(binID int64) {
 	e.strandedNotesMu.Unlock()
 }
 
-// strandedNote is the line an operator reads on the bins page: why, then which
-// robot and where it stood. SHORT ON PURPOSE — the reason, the robot, the
-// point it reported and its x/y. Angle, the other station field and the
-// jack reading are for whoever debugs the inference, and they go to the log
-// line (strandedDetail), not onto the row.
-//
-// The position is the cache's latest sample, ordered by CORE POLL TIME; the
-// robot's own clock is never consulted, because robot clocks at Springfield are
-// off by days (FINDING-seer-jackunload-vs-block-completion-2026-08-12.md).
+// strandedNote is the line an operator reads on the bins page: why, then the
+// robot, the point it reported and its x/y. Angle, the other station field
+// and the jack reading go to the log line (strandedDetail). The position is
+// the cache's latest sample, ordered by Core's poll time; the robot's own
+// clock is not consulted (robot clocks drift).
+// PIN: TestStrandedNote_IsShort
 func strandedNote(robotID string, robot fleet.RobotStatus, haveRobot bool, why string) string {
 	if robotID == "" {
 		return why
@@ -1116,12 +885,10 @@ func strandedNote(robotID string, robot fleet.RobotStatus, haveRobot bool, why s
 	return why + "; " + where
 }
 
-// strandedDetail is the rest of the reading, for the log line only.
-//
-// NEGATIVE ZERO IS PRINTED AS ZERO. A resting jack reports heights like
-// -0.00001, which %.4f renders "-0.0000"; HK bin 13's note alternated between
-// that and "0.0000" on successive ticks, defeating both dedups and re-logging
-// the same stranding every few minutes.
+// strandedDetail is the rest of the reading, for the log line only. A resting
+// jack's -0.00001 prints as 0.0000, not -0.0000, so successive ticks print the
+// same bytes and both dedups hold.
+// PIN: TestStrandedDetail_NegativeZeroHeightPrintsAsZero
 func strandedDetail(robot fleet.RobotStatus) string {
 	height := fmt.Sprintf("%.4f", robot.LiftHeight)
 	if height == "-0.0000" {

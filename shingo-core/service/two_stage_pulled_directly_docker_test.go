@@ -19,9 +19,9 @@ import (
 // two_stage_pulled_directly_docker_test.go — "Pulled directly by the process"
 // on a two-stage unloader's stage 2: its finished carts stay on its windows,
 // the windows stand in a group Core makes at the first one, in both modes, and
-// a line naming that group sources its empty there. The option off is pinned
-// by TestTwoStage_DirectModeDerivesStage1Destination and
-// TestTwoStage_PullModeSendsStage1ToTheWaitGroup, unchanged.
+// a line naming that group sources its empty there. The option off is the
+// two modes' own tests, unchanged.
+// PIN: TestTwoStage_DirectModeDerivesStage1Destination, TestTwoStage_PullModeSendsStage1ToTheWaitGroup
 
 // pulledDirectly turns the option on (or off) on stage 2, keeping the rest of
 // its setup as stored. outbound is what the form sent, which the option blanks.
@@ -73,12 +73,12 @@ func TestPulledDirectly_GroupsStage2AtItsFirstWindowInBothModes(t *testing.T) {
 
 		one, err := f.db.GetLoader(s1)
 		testutil.MustNoErr(t, err, "read stage 1")
-		g := f.stage2Group(t)
-		if g == nil || !g.IsSynthetic || g.Name != pairGroupName(one) {
-			t.Fatalf("%s mode: stage 2's one window stands in %v, want the group Core made for it", mode, g)
-		}
 		two, err := f.db.GetLoader(s2)
 		testutil.MustNoErr(t, err, "read stage 2")
+		g := f.stage2Group(t)
+		if g == nil || !g.IsSynthetic || g.Name != stageGroupName(one, two) {
+			t.Fatalf("%s mode: stage 2's one window stands in %v, want the group Core made for it", mode, g)
+		}
 		if two.OutboundDest != "" || !two.PulledDirectly {
 			t.Errorf("%s mode: stage 2 stores outbound %q pulled=%v, want blank and on: its carts are not sent anywhere",
 				mode, two.OutboundDest, two.PulledDirectly)
@@ -137,21 +137,24 @@ func TestPulledDirectly_AnyLoaderButAStageOne(t *testing.T) {
 	}
 }
 
-// The option off again gives the pair back today's shape: one direct window is
-// a node stage 1 sends to, and a pull-mode window stands in no group.
-func TestPulledDirectly_OffRestoresTodaysShape(t *testing.T) {
+// The option off again changes where the carts go, not the group: the window
+// stays in stage 2's group (kept with one window and in pull mode), a direct
+// pair's stage 1 still sends into it, and a pull-mode pair's to the wait
+// group.
+func TestPulledDirectly_OffKeepsTheGroup(t *testing.T) {
 	t.Parallel()
 	for _, pull := range []bool{false, true} {
 		f := newTwoStageFixture(t)
 		mode := map[bool]string{false: "DIRECT", true: "PULL"}[pull]
 		s1, s2 := f.setUpMode(t, "TS-PDO-"+mode, pull)
 		testutil.MustNoErr(t, f.pulledDirectly(t, s2, false, f.out.Name), "off")
-		if g := f.stage2Group(t); g != nil {
-			t.Errorf("%s mode: off, the window still stands in %s", mode, g.Name)
+		g := f.stage2Group(t)
+		if g == nil || g.Name != "TS-PDO-"+mode+" · stage 2" {
+			t.Fatalf("%s mode: off, the window stands in %v, want stage 2's group TS-PDO-%s · stage 2", mode, g, mode)
 		}
 		one, err := f.db.GetLoader(s1)
 		testutil.MustNoErr(t, err, "read stage 1")
-		want := f.stage2.Name
+		want := g.Name
 		if pull {
 			want = "TS-PDO-PULL-WAIT"
 		}

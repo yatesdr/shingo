@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 )
 
 // One plant, several Edges: Core broadcasts the loader config to every Edge,
 // and each Edge holds process_node rows only for its own windows. On the
-// two-Edge sim stack (2026-09-07) edge1's unloader sweep resolved edge2's
+// two-Edge sim stack edge1's unloader sweep resolved edge2's
 // FGN_L2_01 window 520 times an hour and each resolution came back
 // sql.ErrNoRows — which the L1/U1 fire closures treated as a hard failure
 // instead of the store's documented "we do not own this destination" answer.
@@ -63,9 +64,7 @@ func TestUnloaderSweep_ForeignWindowSkipsNotErrors(t *testing.T) {
 		}
 	}
 	ords, oerr := db.ListActiveOrders()
-	if oerr != nil {
-		t.Fatalf("list orders: %v", oerr)
-	}
+	testutil.MustNoErr(t, oerr, "list orders")
 	if len(ords) != 0 {
 		t.Errorf("no order may be created against a window this Edge does not own; found %d", len(ords))
 	}

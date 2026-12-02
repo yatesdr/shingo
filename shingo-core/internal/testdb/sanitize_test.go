@@ -6,13 +6,13 @@ import (
 	"testing"
 )
 
-// TestSanitizeIdent_MakesNamesUsableInCreateDatabase pins the fix for a bug
-// that took out twelve CI shards at once.
+// TestSanitizeIdent_MakesNamesUsableInCreateDatabase: $SHINGO_TEST_PG_TEMPLATE
+// is spliced into `CREATE DATABASE %s` unquoted, so sanitizeIdent makes any
+// value a name Postgres can create and look up again.
 //
-// $SHINGO_TEST_PG_TEMPLATE is spliced into `CREATE DATABASE %s` unquoted. A
-// workflow change built the value from a cache-key prefix containing hyphens,
-// and Postgres answered `syntax error at or near "-"` on every shard — which
-// reads like the whole suite breaking and is actually a database name.
+// Scar: a workflow change built the value from a cache-key prefix containing
+// hyphens, and Postgres answered `syntax error at or near "-"` on every one of
+// twelve CI shards, which read like the whole suite breaking.
 func TestSanitizeIdent_MakesNamesUsableInCreateDatabase(t *testing.T) {
 	cases := []struct {
 		name, in, want string
@@ -66,13 +66,14 @@ func TestTemplateName_DefaultsWhenUnset(t *testing.T) {
 	}
 }
 
-// TestTestDBName_TwoSubtestsSharingTheirFirstFortyCharactersGetTwoNames pins
-// the fix for U12's gate failure (2026-11-14): two subtests of
-// TestScenario_KeepStagedRecovery_AfterCancelledChangeover, in one process,
-// asked Open for one database name ("already exists", SQLSTATE 42P04).
+// TestTestDBName_TwoSubtestsSharingTheirFirstFortyCharactersGetTwoNames:
 // sanitize cuts a test name to 40 characters and the pid is the process's, so
-// all that told the subtests apart was a 1-in-100k random number. This
-// test's own name is longer than 40, so its two subtests share the cut.
+// the process's counter is what tells two subtests apart. This test's own name
+// is longer than 40, so its two subtests share the cut.
+//
+// Scar: with a 1-in-100k random suffix in the counter's place, two subtests of
+// TestScenario_KeepStagedRecovery_AfterCancelledChangeover in one process asked
+// Open for one database name ("already exists", SQLSTATE 42P04).
 func TestTestDBName_TwoSubtestsSharingTheirFirstFortyCharactersGetTwoNames(t *testing.T) {
 	var tests, names []string
 	for _, sub := range []string{"consume/sequential/h", "produce/sequential/h"} {
@@ -97,10 +98,9 @@ func TestTestDBName_TwoSubtestsSharingTheirFirstFortyCharactersGetTwoNames(t *te
 	}
 }
 
-// TestTestDBName_OneProcessNeverRepeatsAName asks for more names than the old
-// random suffix had values (100,000), for one test name in one process, and
-// finds no two alike. The old name builder fails this every run, by
-// pigeonhole, not once in a hundred thousand.
+// TestTestDBName_OneProcessNeverRepeatsAName asks for 100,001 names for one
+// test name in one process and finds no two alike: a random suffix of 100,000
+// values would fail it every run, by pigeonhole.
 func TestTestDBName_OneProcessNeverRepeatsAName(t *testing.T) {
 	const n = 100_001
 	seen := make(map[string]bool, n)

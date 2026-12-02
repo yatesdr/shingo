@@ -1,14 +1,11 @@
 // The station's refresh: which events rebuild this station's view, how often,
 // and what a build costs the screen.
 //
-// Loads the SHIPPING modules whole, operator.js last, into one vm with a small
-// fake DOM, a fake clock (every timer the station arms runs on it) and a fake
-// event stream, as operator-safe-taps.test.js loads the modules. The view
-// fetch is answered from `served`, held for `buildMs` of the fake clock when a
-// test needs a build in flight.
-//
-// Runs under plain Node (no npm). Exit 0 = pass, 1 = any failure. Run via the
-// Go wrapper operator_refresh_test.go.
+// A case of TestJSUnits. The SHIPPING modules load whole, operator.js last,
+// into one vm with a small fake DOM, a fake clock (every timer the station
+// arms runs on it) and a fake event stream, as operator-safe-taps.test.js
+// loads them. The view fetch is answered from `served`, held for `buildMs`
+// of the fake clock when a test needs a build in flight.
 
 'use strict';
 
@@ -446,11 +443,10 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
 }
 
 // ── which events rebuild this station ────────────────────────────────────────
-//
-// Each case: an event, then whether this station fetches its view within the
-// debounce (one build) or not at all. The station draws process 1, process
-// nodes 1 and 2 (PLN_1, PLN_2), order 501 on PLN_1, and a served row of process
-// 2 at process node 30.
+// Each case: an event, then whether the station fetches its view within the
+// debounce (one build) or not at all. It draws process 1, process nodes 1 and
+// 2 (PLN_1, PLN_2), order 501 on PLN_1, and a served row of process 2 at
+// process node 30.
 {
     const cases = [
         ['order-update', { order_id: 9, process_node_id: 1 }, 1, 'an order at one of its tiles'],
@@ -515,8 +511,8 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     fire('order-failed', { order_id: 501, order_type: 'retrieve', reason: 'no robot' });
     await advance(600);
     eq(toastTexts().length, 1, 'order-failed for its own order: the toast');
-    // A cancel Core made (HK 400t, 2026-11-04: RDS stopped the swap) is toasted
-    // with Core's reason verbatim — the fleet's code and node name intact.
+    // A cancel Core made (RDS stopped the swap) is toasted with Core's reason
+    // verbatim, the fleet's code and node name intact.
     await settle();
     fire('order-cancelled', { order_id: 9, order_type: 'complex', reason: 'fleet order stopped' });
     await advance(600);
@@ -723,12 +719,10 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
 }
 
 // ── the event stream: the backoff's cap, the URL it reopens, the banners ─────
-//
-// The bus is shared/bus.js's; these are the station's settings of it
-// (operator.js: setSSEReloadOnBuild, setSSEQuery, setSSEWatchdog). The
-// station shows notice.js's lost-connection banner from a drop to the next
-// connect, with the time of the stream's last frame, and no new-build banner:
-// it reloads (S5, ruling 4).
+// The station's settings of shared/bus.js (operator.js: setSSEReloadOnBuild,
+// setSSEQuery, setSSEWatchdog). It shows notice.js's lost-connection banner
+// from a drop to the next connect, with the time of the stream's last frame,
+// and no new-build banner: it reloads.
 {
     await settle();
     reloads = 0;
@@ -863,7 +857,7 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     eq(alertTexts(), ['PRESS-1 reports CAT-9 after the cutover to STYLE-1'],
         'the next view fetch tries the flag again (a bug fixed: a failed fetch was never retried)');
     // A part no other style runs: Changeover, Update CATID and Dismiss, and
-    // no desktop link (owner 2026-11-11: the kiosk does not open /processes).
+    // no desktop link (the kiosk does not open /processes).
     const flagButtons = () => alerts().flatMap(a => a.descendants().filter(n => n.tagName === 'BUTTON').map(n => n.textContent));
     eq(flagButtons(), ['Changeover', 'Dismiss'], 'a part another style runs: no Update CATID');
     cutoverFlag = Object.assign({}, cutoverFlag, { can_update_catid: true });
@@ -1009,13 +1003,11 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     await settle();
 }
 
-// ── the station's toasts: three at most, a sticky one never evicted ──────────
-//
-// Driven through the station's own doors, not its toast helper: a refused
-// action (postAction, a plain error toast in the refusal's words) and the two
-// failures Core sends on the stream (order-failed and order-cancelled for this
-// station's order, each a sticky toast). Every message differs, so a toast
-// that folds repeated words into one cannot pass or fail this for that reason.
+// ── the station's toasts: three at most, a sticky one not evicted ──────────
+// Through the station's own doors: a refused action (postAction, a plain error
+// toast in the refusal's words) and the two failures Core sends on the stream
+// (order-failed, order-cancelled: sticky toasts). Every message differs, so
+// folding repeated words cannot pass or fail this.
 {
     // How this block reads the glass, in one place: the toasts up, oldest
     // first; a toast's words; whether it stays until closed; its ×. These four

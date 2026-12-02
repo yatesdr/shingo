@@ -15,20 +15,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// swap_peer_wiring_docker_test.go — census 7: the death rule's TRIGGER.
+// The swap death rule's trigger. dispatch/swap_peer_test.go holds what
+// HandleSwapPeerTerminal decides, by calling it; what makes it run in a plant
+// is three subscribers in wiring.go (order failed, skipped, cancelled), each
+// ending in a HandleSwapPeerTerminal call, which no dispatch test sees. These
+// emit the real event on the real bus of a started engine, with the dead leg's
+// row already terminal the way the lifecycle leaves it, and read the partner
+// back.
 //
-// dispatch/swap_peer_test.go pins what HandleSwapPeerTerminal decides once it is
-// called, by calling it. What makes it run in a plant is three subscribers in
-// wiring.go — order failed, order skipped, order cancelled — each ending in a
-// HandleSwapPeerTerminal call. None of them had a test: delete any one and every
-// dispatch test still passes while a dead leg's partner flies on.
-//
-// So these emit the real event on the real bus of a started engine, with the dead
-// leg's row already terminal the way the lifecycle leaves it, and read the
-// partner back.
-//
-// COVERAGE PINS. Pass at bcbde0d2. MUTATION: delete the HandleSwapPeerTerminal
-// call from any one of the three subscribers — its case fails naming the event.
+// MUTATION: delete the HandleSwapPeerTerminal call from any one of the three
+// subscribers, and its case fails naming the event.
 
 // swapLegsJSON renders the two_robot legs the peer handler classifies by: the
 // supply sets a carrier on the line, the evac lifts the line's and takes it away.
@@ -101,8 +97,8 @@ func TestSwapDeathRule_ARealTerminalEventReachesThePartner(t *testing.T) {
 					"is pinned; what makes it run in a plant is this subscriber, and it did not unwind the pair",
 					live.EdgeUUID, got.Status, dead.EdgeUUID, tc.deadStatus)
 			}
-			// The partner says WHY its sibling died, not only that it did (HK 400t,
-			// 2026-11-04: the supply's row read "evac … cancelled" while the RDS
+			// The partner says WHY its sibling died, not only that it did (at
+			// Hopkinsville a supply's row read "evac … cancelled" while the RDS
 			// reason sat on the evac's). The dead row's detail is the seeded one.
 			if want := "(died in the test)"; !strings.Contains(got.ErrorDetail, want) {
 				t.Errorf("partner %s error_detail = %q, want it to carry the dead leg's reason %q",

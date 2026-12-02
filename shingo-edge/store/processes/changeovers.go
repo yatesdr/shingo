@@ -1,21 +1,8 @@
-// changeovers.go — process_changeover, station_task, and node_task
-// persistence inside the processes aggregate. The three tables share
-// the same aggregate: a process_changeover owns a set of station_tasks
-// (one per operator station) and node_tasks (one per process_node
-// touched by the changeover).
-//
-// Phase 6.0c folded shingo-edge/store/changeovers/ into store/processes/
-// because changeovers transition processes between styles — the verbs
-// belong to the same domain cluster as Process / Style / NodeClaim.
-// Function names carry Changeover / StationTask / NodeTask prefixes/
-// suffixes so they don't collide with sibling functions in this package.
-//
-// Creating a changeover is not in this package: it runs as a single
-// transaction that also updates the processes table (sets
-// target_style_id) and inserts rows into process_nodes /
-// process_node_runtime_states, so it lives in ChangeoverService.Create
-// (shingoedge/service/changeover_service.go) rather than threading
-// *sql.Tx through several files.
+// changeovers.go — process_changeovers persistence: a changeover owns a
+// station task per operator station and a node task per process_node it
+// touches. Creating one is not here: it is one transaction that also sets
+// the process's target_style_id and inserts process_nodes and runtime rows,
+// so it lives in service ChangeoverService.Create.
 
 package processes
 
@@ -29,13 +16,8 @@ import (
 	"shingoedge/store/internal/helpers"
 )
 
-// Changeover, StationTask, NodeTask, and NodeTaskInput are the
-// changeover-aggregate data types. The structs live in
-// shingoedge/domain (Stage 2A.2); these aliases keep the unprefixed
-// processes.X names used by every scan helper, Create call site,
-// and the outer store/ re-exports. www handlers reference the types
-// via shingoedge/domain instead of importing this persistence
-// sub-package.
+// Changeover, StationTask, NodeTask and NodeTaskInput are aliases of the
+// domain changeover types.
 type (
 	Changeover    = domain.Changeover
 	StationTask   = domain.StationTask
@@ -74,19 +56,11 @@ func ListChangeovers(db *sql.DB, processID int64) ([]Changeover, error) {
 	return listChangeovers(db, processID, 0)
 }
 
-// ListRecentChangeovers is ListChangeovers bounded to the newest `limit`
-// rows.
-//
-// THE HISTORY IS UNBOUNDED AND THE QUESTIONS ARE NOT. Both composer readers —
-// the day each style last ran, and the last four distinct targets — are
-// answered by the newest rows and nothing else, but they were reading the
-// whole table, twice per poll, and re-sorting it in Go. That is the one cost
-// on this path that grows for the life of the plant: 0.28 ms at 600 rows,
-// 12.4 ms at 12,000.
-//
-// A BOUND, NOT A PAGE. The caller is asking "what has happened lately", and
-// idx_changeovers_process_started makes that a partial index scan that stops
-// at the limit instead of a full scan plus a sort.
+// ListRecentChangeovers is ListChangeovers bounded to the newest `limit` rows,
+// for a caller asking what happened lately (service StationService's
+// composer, engine's CATID suggestion and flow mint): the history grows for
+// the plant's life, and idx_changeovers_process_started makes this an index
+// scan that stops at the limit.
 func ListRecentChangeovers(db *sql.DB, processID int64, limit int) ([]Changeover, error) {
 	return listChangeovers(db, processID, limit)
 }
@@ -121,7 +95,7 @@ func listChangeovers(db *sql.DB, processID int64, limit int) ([]Changeover, erro
 }
 
 // GetActiveChangeover returns the active (non-completed,
-// non-cancelled) changeover for a process, if any.
+// non-cancelled) changeover for a process; sql.ErrNoRows when none is open.
 func GetActiveChangeover(db DBTX, processID int64) (*Changeover, error) {
 	c, err := scanChangeover(db.QueryRow(`SELECT `+changeoverSelect+`
 		FROM process_changeovers c
@@ -162,7 +136,8 @@ func GetChangeoverByID(db *sql.DB, id int64) (*Changeover, error) {
 // UpdateChangeoverState changes the state on a process_changeover,
 // setting completed_at when transitioning to a terminal state. Does
 // NOT touch triggered_by — callers that record a trigger source should
-// call UpdateChangeoverStateWithTrigger.
+// call UpdateChangeoverStateWithTrigger. A row that has ended is not written
+// (UpdateChangeoverStateWithTrigger).
 func UpdateChangeoverState(db *sql.DB, id int64, state domain.ChangeoverState) error {
 	return UpdateChangeoverStateWithTrigger(db, id, state, "", "")
 }
@@ -171,30 +146,16 @@ func UpdateChangeoverState(db *sql.DB, id int64, state domain.ChangeoverState) e
 // ended: nothing was written.
 var ErrChangeoverEnded = errors.New("the changeover has already ended")
 
-// UpdateChangeoverStateWithTrigger writes the state and (when
-// non-empty) the triggered_by audit field together. Empty triggeredBy
-// leaves the existing value untouched, so callers that don't have a
-// source distinction don't blank it out on later state writes.
-//
-// A TERMINAL ROW STAYS TERMINAL. This was a bare UPDATE … WHERE id=? with no
-// state guard, so anything holding a changeover id could move a completed or
-// cancelled row back to an active state — and the round-2 review flagged it as
-// a latent hazard on the grounds that nothing then depended on it.
-//
-// Something does now: ProcessChangeoverID keys a demand episode. Reviving a
-// terminal changeover would reopen a demand that already ended, and the episode
-// would have two closes and no defined ending. The guard makes the revival
-// impossible rather than merely unlikely.
-//
-// THE TERMINAL WRITE IS LATCHED. A terminal target is written only to a row
-// that has not ended, and a write that finds the row ended writes nothing and
-// returns ErrChangeoverEnded: a second completion cannot rewrite completed_at
-// or triggered_by, and a cancel cannot overwrite a completed row
-// (TestDoor_TerminalWriteLatchedForCompleteAndCancel). A non-terminal write to
-// an ended row is the silent no-op it always was.
-//
-// notes, when non-empty, is appended to the row's notes (the start's own notes
-// stay): the door writes the blockers a forced completion overrode there.
+// UpdateChangeoverStateWithTrigger writes the state and, when non-empty, the
+// triggered_by audit field (empty leaves it as stored). notes, when non-empty,
+// is appended to the row's notes: the door writes there the blockers a forced
+// completion overrode. A row that has ended is not written: a non-terminal
+// write is a silent no-op (a demand episode is keyed by the changeover, and a
+// revived one would reopen a demand that ended), and a terminal write returns
+// ErrChangeoverEnded, so a second completion keeps the first's completed_at
+// and triggered_by and a cancel cannot overwrite a completion.
+// PIN: TestUpdateChangeoverState_AnEndedRowStaysEnded
+// PIN: TestDoor_TerminalWriteLatchedForCompleteAndCancel
 func UpdateChangeoverStateWithTrigger(db *sql.DB, id int64, state domain.ChangeoverState, triggeredBy, notes string) error {
 	completedAt := sql.NullString{}
 	if state.IsTerminal() {
@@ -412,16 +373,12 @@ func GetChangeoverNodeTaskByNode(db *sql.DB, changeoverID, processNodeID int64) 
 	return &t, nil
 }
 
-// FindChangeoverNodeTaskByOrderID returns the node task that references
-// orderID via NextMaterialOrderID or OldMaterialReleaseOrderID, plus its
-// parent changeover's state.
-//
-// Direct order-ID match — does NOT filter by changeover state, unlike
-// GetActiveProcessChangeover. Used by the orphan-cancellation handler so
-// historical orphans (orders linked to changeover tasks that completed
-// in non-success terminal states outside cancelProcessChangeoverInternal)
-// can be reconciled even when the changeover row itself has already
-// finalized.
+// FindChangeoverNodeTaskByOrderID returns the node task that names orderID as
+// its NextMaterialOrderID or OldMaterialReleaseOrderID, with its changeover's
+// state, whatever that state is: engine's orphan and straggler handlers
+// (handleOrphanedTaskOrderCompleted, stampStragglerFailure) reach a task whose
+// changeover has already finalized, which the active-changeover walk cannot.
+// sql.ErrNoRows when no task names the order.
 func FindChangeoverNodeTaskByOrderID(db *sql.DB, orderID int64) (*NodeTask, domain.ChangeoverState, error) {
 	row := db.QueryRow(`SELECT t.id, t.process_changeover_id, t.process_node_id,
 		t.from_claim_id, t.to_claim_id, t.situation, t.state,
@@ -447,20 +404,12 @@ func FindChangeoverNodeTaskByOrderID(db *sql.DB, orderID int64) (*NodeTask, doma
 	return &t, coState, nil
 }
 
-// GetChangeoverNodeTaskByEvacOrderID returns the node task that
-// references orderID via OldMaterialReleaseOrderID (the evac leg) only.
-// Distinct from FindChangeoverNodeTaskByOrderID, which OR-matches both
-// legs for the orphan-cancellation use case.
-//
-// Used by handler_bin_picked_up.go's deferred-supply auto-release: when
-// the picked-up order is an evac, the paired supply (NextMaterialOrderID
-// on the same task) is the one to release. Matching evac only avoids a
-// degenerate case where a pickup on the supply leg would re-trigger
-// release on itself.
-//
-// Returns sql.ErrNoRows when the order isn't an evac on any task —
-// that's the normal case for non-changeover orders, and callers treat
-// it as "no auto-release to do, move on."
+// GetChangeoverNodeTaskByEvacOrderID returns the node task whose evac leg
+// (OldMaterialReleaseOrderID) is orderID, or sql.ErrNoRows, the usual answer
+// for an order that is no task's evac. Unlike FindChangeoverNodeTaskByOrderID
+// it does not match the supply leg, so a supply leg's pickup is not read as
+// its node's evac (engine advanceEvacDropOnPickup, the release snapshot's
+// ChangeoverEvac).
 func GetChangeoverNodeTaskByEvacOrderID(db *sql.DB, orderID int64) (*NodeTask, error) {
 	t, err := scanNodeTask(db.QueryRow(`SELECT t.id, t.process_changeover_id, t.process_node_id,
 		t.from_claim_id, t.to_claim_id, t.situation, t.state,
@@ -521,14 +470,10 @@ func scanParticipant(row interface{ Scan(...any) error }) (domain.Participant, e
 }
 
 // ListChangeoverParticipants returns every participant row for a changeover.
-//
-// LEGACY FALLBACK: a changeover that was planned before this table existed has
-// zero participant rows but a non-empty task set. Rather than backfill, derive
-// task-role participants from the tasks on read. Such a changeover gets no
-// indexed_over rows — the geometry was never captured and cannot be recovered
-// without re-running the diff pipeline, which is exactly what freezing the set
-// at plan time exists to avoid. Self-deleting: it stops mattering as in-flight
-// changeovers complete.
+// A changeover planned before the table existed has none but has tasks: its
+// task-role participants are derived from the tasks on read
+// (legacyParticipantsFromTasks), with no indexed_over rows, since that
+// geometry was never captured and only the diff pipeline could recover it.
 func ListChangeoverParticipants(db *sql.DB, changeoverID int64) ([]domain.Participant, error) {
 	rows, err := db.Query(`SELECT `+participantSelectCols+`
 		FROM changeover_participants p WHERE p.process_changeover_id=?
@@ -580,16 +525,12 @@ func legacyParticipantsFromTasks(db *sql.DB, changeoverID int64) ([]domain.Parti
 	return out, nil
 }
 
-// IsChangeoverParticipant answers "is this core node part of the active
-// changeover on this process, and in what role" as ONE indexed point query.
-//
-// HOT PATH — CanAcceptOrders calls this from PLC-tick-driven consume paths, not
-// only from operator actions. It must stay a point query; it must never re-run
-// the diff pipeline. That constraint is the reason participants are persisted
-// rather than derived on read.
-//
-// Returns (false, "", nil) when there is no active changeover or the node is
-// not a participant — both are "not gated", and neither is an error.
+// IsChangeoverParticipant reports whether the core node takes part in the
+// process's open changeover, and its role, in one indexed point query; (false,
+// "", nil) when none is open or the node takes no part, neither an error.
+// Every door call and level-sweep pass in a changeover asks it (engine
+// changeoverHolds), so it should stay a point query and never re-run the diff
+// pipeline: that is why participants are persisted, not derived on read.
 func IsChangeoverParticipant(db *sql.DB, processID int64, coreNodeName string) (bool, string, error) {
 	if coreNodeName == "" {
 		return false, "", nil
@@ -611,14 +552,10 @@ func IsChangeoverParticipant(db *sql.DB, processID int64, coreNodeName string) (
 	return true, role, nil
 }
 
-// legacyIsParticipantFromTasks mirrors legacyParticipantsFromTasks for the
-// point query: a pre-table changeover still gates on its task nodes.
-//
-// Note this runs on a participant MISS as well as on a legacy changeover, so it
-// costs one extra indexed lookup for non-participant nodes. That is the correct
-// trade: it keeps a changeover planned by an older binary gating exactly as it
-// did before, rather than silently opening every node the moment the new binary
-// starts.
+// legacyIsParticipantFromTasks is legacyParticipantsFromTasks for the point
+// query: an open changeover with no participant rows gates on its task nodes.
+// It runs on every participant miss, one more indexed lookup, so such a
+// changeover still gates rather than opening every node.
 func legacyIsParticipantFromTasks(db *sql.DB, processID int64, coreNodeName string) (bool, string, error) {
 	var n int
 	err := db.QueryRow(`SELECT COUNT(1)
@@ -653,27 +590,14 @@ type ParticipantWithStation struct {
 	StationSource string
 }
 
-// ListParticipantsWithStation resolves the release station for every
-// participant in a changeover.
-//
-// This is the since-removed `stationForRelease`, expressed as one query rather
-// than a per-node walk, and it is the single definition the affordance and the plan-time
-// assertion both consume — the whole point of the participant work is that
-// "which station owns this node" stops having two answers.
-//
-// Resolution order:
-//
-//  1. OWN — the participant's own process_nodes.operator_station_id.
-//  2. OWNER — its owning task's node's station. This is the case that matters:
-//     a press-index extension position auto-created with no station (see
-//     changeover_service.go's INSERT, which sets only process_id/name/code)
-//     renders as a CHILD of the press it extends, instead of being invisible.
-//
-// Two further fallbacks named in the design — the plan's single station, and
-// called_by — are deliberately NOT applied here. Both are guesses rather than
-// facts about where a node lives, and a guessed tile is worse than an absent
-// one: the operator taps release on a station that does not own the node. They
-// remain useful only as advisory text, which is where they are used.
+// ListParticipantsWithStation resolves the release station of every
+// participant in a changeover, in one query: its own node's station ("own"),
+// else its owning task's node's station ("owner"), which puts a press-index
+// extension position created with no station (service
+// ChangeoverService.Create) on the board of the press it extends. The station
+// view reads it (service StationService). The plan's single station and
+// called_by are not applied: a guessed tile has the operator release at a
+// station that does not own the node.
 func ListParticipantsWithStation(db *sql.DB, changeoverID int64) ([]ParticipantWithStation, error) {
 	rows, err := db.Query(`
 		SELECT p.id, p.process_changeover_id, p.core_node_name, p.process_node_id,

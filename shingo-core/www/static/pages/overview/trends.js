@@ -1,10 +1,9 @@
-// Overview Section B — Mission trends (plan §15.B). A 2×2 Chart.js grid:
-// throughput, success rate, P50/P95 duration, cancellation rate. Driven
-// entirely by the global ops filter (Today/7d/30d + station/robot) — wave 2
-// removed the section-local range toggle (Q-035), so Overview has one range
-// control. Today buckets hourly; 7d/30d bucket by DAY so the x-axis is readable
-// (hourly labels repeated 08:00…08:00 across days were unreadable). One
-// /api/missions/timeseries fetch powers all four.
+// Overview Section B — Mission trends. A 2×2 Chart.js grid:
+// throughput, success rate, P50/P95 duration, cancellation rate, driven by the
+// global ops filter (Today/7d/30d, station/robot), so the Overview has one
+// range control. Today buckets hourly; 7d/30d bucket by DAY so the x-axis
+// reads (hourly labels repeat across days). One /api/missions/timeseries
+// fetch powers all four.
 
 import { apiGet } from '/static/app.js';
 import { formatDuration } from '/static/shared/clock.js';
@@ -14,7 +13,7 @@ import { RUN_TIME_TITLE } from '/static/components/DrillModal.js';
 
 // Minimum completed+failed missions for a bucket's success rate to be plotted.
 // Below this, the rate is pure 100/0 noise (a 1-mission bucket is always 0% or
-// 100%), so we render a gap instead (B4; Q-005 small-denominator fix).
+// 100%), so we render a gap instead.
 const MIN_RATE_DENOM = 3;
 
 export function createTrendsSection(store, opts) {
@@ -24,7 +23,7 @@ export function createTrendsSection(store, opts) {
 
     function mount() {
         installChartThemeHook();
-        // No local toggle anymore — the global ops filter drives the range.
+        // The global ops filter drives the range.
     }
 
     function refresh(state) {
@@ -61,7 +60,7 @@ export function createTrendsSection(store, opts) {
 
         charts.push(buildChart(grid, 'throughput', 'Throughput (missions per ' + bucket + ')', {
             type: 'bar',
-            data: { labels, datasets: [{ data: points.map((p) => p.total), backgroundColor: progressBarColors(c.vizIndigo, live), borderRadius: 2 }] }, // throughput bars = indigo / series-1 (P19)
+            data: { labels, datasets: [{ data: points.map((p) => p.total), backgroundColor: progressBarColors(c.vizIndigo, live), borderRadius: 2 }] }, // throughput bars = indigo / series-1
             options: { scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } },
         }));
 
@@ -74,7 +73,7 @@ export function createTrendsSection(store, opts) {
             type: 'line',
             data: { labels, datasets: [{
                 data: rates,
-                borderColor: c.vizGreen, backgroundColor: withAlpha(c.vizGreen, 0.13), fill: true, // success = green + soft fill (P19)
+                borderColor: c.vizGreen, backgroundColor: withAlpha(c.vizGreen, 0.13), fill: true, // success = green and a soft fill
                 spanGaps: true,
                 segment: progressSegment(live, (ctx) => (ctx.p0.skip || ctx.p1.skip) ? [6, 6] : undefined),
             }] },
@@ -90,8 +89,8 @@ export function createTrendsSection(store, opts) {
             data: {
                 labels,
                 datasets: [
-                    { label: 'P50', data: p50, borderColor: c.vizSky, backgroundColor: c.vizSky, fill: false, segment: progressSegment(live) }, // P19: P50 sky
-                    { label: 'P95', data: p95, borderColor: c.vizViolet, backgroundColor: c.vizViolet, fill: false, segment: progressSegment(live) }, // P19: P95 violet
+                    { label: 'P50', data: p50, borderColor: c.vizSky, backgroundColor: c.vizSky, fill: false, segment: progressSegment(live) }, // P50 sky
+                    { label: 'P95', data: p95, borderColor: c.vizViolet, backgroundColor: c.vizViolet, fill: false, segment: progressSegment(live) }, // P95 violet
                 ],
             },
             options: {
@@ -110,15 +109,15 @@ export function createTrendsSection(store, opts) {
             data: {
                 labels,
                 datasets: [
-                    { label: 'Cancelled', data: points.map((p) => p.total ? round1(p.cancelled / p.total * 100) : null), borderColor: c.vizAmber, backgroundColor: c.vizAmber, fill: false, segment: progressSegment(live) }, // P19: cancelled amber
-                    { label: 'Failed', data: points.map((p) => p.total ? round1((p.failed || 0) / p.total * 100) : null), borderColor: c.vizCoral, backgroundColor: c.vizCoral, fill: false, segment: progressSegment(live) }, // P19: failure = coral (semantic)
+                    { label: 'Cancelled', data: points.map((p) => p.total ? round1(p.cancelled / p.total * 100) : null), borderColor: c.vizAmber, backgroundColor: c.vizAmber, fill: false, segment: progressSegment(live) }, // cancelled amber
+                    { label: 'Failed', data: points.map((p) => p.total ? round1((p.failed || 0) / p.total * 100) : null), borderColor: c.vizCoral, backgroundColor: c.vizCoral, fill: false, segment: progressSegment(live) }, // failure = coral (semantic)
                 ],
             },
             options: { scales: { y: { beginAtZero: true } }, plugins: { legend: { display: true, labels: { color: c.text, boxWidth: 12 } } } },
         }));
 
-        // Initial draw animates; subsequent data sets shouldn't (§4) — handled
-        // by rebuilding fresh charts each refresh, so no per-update jitter.
+        // Each refresh rebuilds fresh charts, so a chart animates its first
+        // draw alone and an update does not jitter.
     }
 
     // buildChart draws one cell. emptyText, when set, replaces the chart with
@@ -139,7 +138,7 @@ export function createTrendsSection(store, opts) {
         const box = document.createElement('div');
         box.className = 'chart-box';
         box.style.height = '200px';
-        box.dataset.action = 'openDrill:' + metric; // §15.B click → drill modal
+        box.dataset.action = 'openDrill:' + metric; // click → drill modal
         const canvas = document.createElement('canvas');
         box.appendChild(canvas);
         cell.appendChild(box);

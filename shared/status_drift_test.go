@@ -9,21 +9,11 @@ import (
 	"shingo/protocol"
 )
 
-// TestStatusClassesCoversAllProtocolStatuses asserts that every value
-// in protocol.AllStatuses() has a corresponding .badge-<status> rule
-// in shared/status-classes.css.
-//
-// Adding a new status to protocol/status.go without adding its CSS
-// class fails this test in CI. Without the test, a missed CSS rule
-// would render the new status as the neutral base .badge (still
-// readable thanks to the fallback styling, but visually wrong).
-//
-// The check parses the CSS file literally and looks for the rule
-// header `.badge-<value>` somewhere in the file (any selector that
-// starts with that class, including comma-separated multi-selector
-// lists for the dark theme block). The presence check is intentionally
-// permissive — a rule may live under :root, [data-theme="dark"], or
-// any other context.
+// TestStatusClassesCoversAllProtocolStatuses asserts that every value in
+// protocol.AllStatuses() has a .badge-<status> rule in
+// shared/status-classes.css, so a new status without one fails rather than
+// rendering as the neutral base .badge. The check is presence only, in any
+// selector or context (:root, [data-theme="dark"], a selector list).
 func TestStatusClassesCoversAllProtocolStatuses(t *testing.T) {
 	src := readShared(t, "status-classes.css")
 	for _, s := range protocol.AllStatuses() {
@@ -93,14 +83,9 @@ func TestTokensCSSHasRequiredSemantic(t *testing.T) {
 		"--text", "--text-muted",
 		"--primary", "--primary-hover",
 		"--success", "--danger", "--warning", "--info",
-		// The substrate ramp (U8). It is theme-dependent in the strongest
-		// sense in this file — dark is the reference and each light step has
-		// its LIGHTNESS separately solved, so the two themes share no value.
-		// A step present in :root and missing from the dark block would not
-		// look broken; it would render a light hairline over a near-black
-		// panel, which reads as a hard white rule rather than as an absent
-		// token. That is the failure mode this list exists to catch, and the
-		// ramp shipped outside it.
+		// The substrate ramp: the themes share no value, so a step missing
+		// from the dark block renders a light hairline over a near-black
+		// panel, a hard white rule that does not look like a missing token.
 		"--sub-1", "--sub-2", "--sub-3", "--sub-4", "--sub-5",
 	}
 	for _, tok := range colorTokens {

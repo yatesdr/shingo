@@ -1,17 +1,11 @@
-// order_intent.go — the future action an order arms when it is dispatched,
-// kept on the order row (orders.pending_intent, Edge v4).
-//
-// One feature arms one: Pull From Market (operator_window_pullback.go), which
-// auto-clears the bin when the pullback order delivers to the loader window.
-//
-// It used to live in a map on the Engine, and an Edge restart between arming
-// and firing lost it: the pulled-back bin arrived with its count still on it.
-// The order row is now the ONLY place an intent lives — one source of truth,
-// no map to disagree with it.
-//
-// NO RESTART RELOAD. The firing site (wiring_delivered.go) reads the row when
-// its event arrives, so after a restart the intent is simply still there.
-// There is deliberately no preload pass on Engine start.
+// order_intent.go: the future action an order arms when it is dispatched, kept
+// on the order row (orders.pending_intent). One feature arms one: Pull From
+// Market (operator_window_pullback.go), which auto-clears the bin when the
+// pullback order delivers to the loader window. The row is the one place an
+// intent lives, so a restart between arming and firing loses nothing: the
+// firing site (handleNodeOrderDelivered) reads the row when its event arrives,
+// and nothing preloads intents at start.
+// PIN: TestPullbackIntentSurvivesRestart
 
 package engine
 
@@ -51,8 +45,8 @@ func decodeOrderIntent(raw string) (orderIntent, error) {
 
 // armOrderIntent persists the intent on the order row. The order is already
 // dispatched when this runs, so a failed write is logged, not returned: the
-// operator's action did happen, and what is lost is only the follow-up — the
-// same outcome a restart used to cause, now named in the log.
+// operator's action did happen, and what is lost is the follow-up, named in
+// the log.
 func (e *Engine) armOrderIntent(orderID int64, it orderIntent) {
 	b, err := json.Marshal(it)
 	if err == nil {

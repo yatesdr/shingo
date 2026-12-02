@@ -3,6 +3,7 @@ package engine
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 )
 
@@ -26,9 +27,7 @@ func TestProjectCoreLoader_BranchesOnLayout(t *testing.T) {
 			},
 			Payloads: []store.CoreLoaderPayload{{PayloadCode: "PART-A"}, {PayloadCode: "PART-B"}},
 		})
-		if err != nil {
-			t.Fatalf("projectCoreLoader: %v", err)
-		}
+		testutil.MustNoErr(t, err, "projectCoreLoader")
 		if !l.IsShared() {
 			t.Fatalf("layout = %v, want shared_window", l.Layout())
 		}
@@ -55,9 +54,7 @@ func TestProjectCoreLoader_BranchesOnLayout(t *testing.T) {
 				{PositionNode: "HOME-2", PayloadCode: "PART-B"},
 			},
 		})
-		if err != nil {
-			t.Fatalf("projectCoreLoader: %v", err)
-		}
+		testutil.MustNoErr(t, err, "projectCoreLoader")
 		if !l.IsDedicated() {
 			t.Fatalf("layout = %v, want dedicated_positions", l.Layout())
 		}

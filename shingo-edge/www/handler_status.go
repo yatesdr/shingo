@@ -5,23 +5,13 @@ import (
 	"time"
 )
 
-// statusResponse is the JSON shape returned by GET /status.
-//
-// On-call diagnostic surface — when the plant calls about a stuck
-// order, hitting this URL gives the first-pass answer in seconds
-// instead of 30 minutes of log hunting.
-//
-// kafka_connected and subscribers_wired are LOAD-BEARING — they
-// surface the deaf-but-running mode the Kafka reconnect retry
-// makes possible (Edge keeps running with an inbound outage
-// instead of crashing). Without these fields the operator has no
-// visibility into that mode.
-//
-// READ outbox_depth AND dead_letters TOGETHER. Depth counts only rows still
-// under the retry cap, so during an outage it rises while rows retry and then
-// falls as they exhaust — a depth returning to zero reads like recovery and
-// can equally mean the backlog was destroyed. Springfield, 2026-08-21: depth
-// zero, kafka_connected true, 120 messages permanently lost.
+// statusResponse is the JSON shape of GET /status, the on-call surface: the
+// first-pass answer about a stuck order. kafka_connected and
+// subscribers_wired show an Edge running deaf after a failed Kafka connect,
+// which it retries instead of crashing. Read outbox_depth and dead_letters
+// together: depth counts only rows under the retry cap, so during an outage
+// it falls back to zero as rows exhaust, which reads like recovery.
+// PIN: TestStatus_ReportsDeadLettersAndLastPublish
 type statusResponse struct {
 	UptimeSeconds    int64     `json:"uptime_seconds"`
 	ProcessStartTime time.Time `json:"process_start_time"`
@@ -41,10 +31,10 @@ type statusResponse struct {
 	// has already happened, not that it might.
 	DeadLetters      int    `json:"dead_letters"`
 	DeadLettersError string `json:"dead_letters_error,omitempty"`
-	// KafkaLastPublishOK is the outcome of the most recent publish attempt —
-	// the actual reachability signal. Absent (with a nil timestamp) until
-	// something has been published, so a freshly booted Edge does not report a
-	// failure it never had.
+	// KafkaLastPublishOK is the outcome of the most recent publish attempt,
+	// the actual reachability signal. Until something has been published it
+	// is false and kafka_last_publish_at is absent: a false with no timestamp
+	// is no attempt yet, not a failure. PIN: TestStatus_NoPublishYetOmitsTimestamp
 	KafkaLastPublishOK bool       `json:"kafka_last_publish_ok"`
 	KafkaLastPublishAt *time.Time `json:"kafka_last_publish_at,omitempty"`
 	StationID          string     `json:"station_id"`

@@ -285,18 +285,15 @@ func TestApiFleetProxy_DefaultsMethodAndPath(t *testing.T) {
 	}
 }
 
-// TestApiFleetProxy_UpstreamUnreachable pins the line this handler has to hold:
-// never reaching the vendor is a proxy failure, not a result.
+// TestApiFleetProxy_UpstreamUnreachable pins that never reaching the vendor is
+// a proxy failure (502), not a result. A vendor's own 404 or 400 is relayed at
+// 200 (the tests above); here no answer came back, so there is nothing to
+// relay. The ENVELOPE stays: the page renders url, method and elapsed_ms from
+// it, so a bare error string would show "undefinedms" beside a blank request
+// line.
 //
-// Relaying a vendor's own 404 or 400 at 200 is deliberate and is what an
-// explorer is for — that case is covered by the tests above and must stay. This
-// is the other one: no answer came back at all, so there is nothing to relay.
-// It used to report 200 with the error inside the body, which is the same
-// mistake the order doors made.
-//
-// The ENVELOPE is unchanged, and that is load-bearing: the page renders url,
-// method and elapsed_ms from it, so a bare error string would leave it showing
-// "undefinedms" beside a blank request line.
+// Scar: the proxy reported 200 with the error inside the body, the mistake the
+// order doors made.
 func TestApiFleetProxy_UpstreamUnreachable(t *testing.T) {
 	t.Parallel()
 	// 127.0.0.1:1 is reliably refused on Linux test runners.

@@ -8,20 +8,13 @@ import (
 	"shingoedge/orders"
 )
 
-// release_guard_test.go — sim gate V6 ("release-while-held: released: 0,
-// pending: 1, no desync") at the unit level.
-//
-// The defect: Manager.ReleaseOrderWithDisposition guards only terminal +
-// pending/submitted, then force-transitions the Edge row to in_transit. Core
-// refuses a release for anything that is not staged or in_transit
-// ("invalid_state", shingo-core/dispatch/complex_release.go). So releasing a
-// leg that is still queued/sourcing/dispatched/acknowledged queued an envelope
-// Core would refuse AND moved the Edge row anyway — a persistent Edge/Core
-// status divergence plus a "released" count that never happened.
-//
-// Reachable today via press-index self-sufficient shapes; it becomes the
-// NORMAL path once pool-sourced supply legs can sit in a wait state, which is
-// why the guard ships ahead of that work.
+// release_guard_test.go: a release while held moves nothing ("released: 0,
+// pending: 1, no desync"). Core refuses a release for anything not staged or in
+// transit (invalid_state, shingo-core/dispatch/complex_release.go), and
+// Manager.ReleaseOrderWithDisposition guards only a terminal row, so the act
+// holds a leg Core would refuse: no envelope queued, the Edge row unmoved, and
+// the leg counted pending. A pool-sourced supply leg sitting in a wait state
+// makes this the normal path.
 
 // TestReleaseChangeoverWait_HeldLegIsNotReleasedAndCountsPending is the V6
 // core: a leg that Core would refuse must not be released, must be counted
@@ -35,13 +28,9 @@ func TestReleaseChangeoverWait_HeldLegIsNotReleasedAndCountsPending(t *testing.T
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "release guard")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.OldMaterialReleaseOrderID == nil {
 		t.Fatal("expected an evac order on the task")
 	}
@@ -58,9 +47,7 @@ func TestReleaseChangeoverWait_HeldLegIsNotReleasedAndCountsPending(t *testing.T
 	}
 
 	result, err := eng.ReleaseChangeoverWait(processID, ReleaseDisposition{CalledBy: "test-operator"})
-	if err != nil {
-		t.Fatalf("ReleaseChangeoverWait: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReleaseChangeoverWait")
 
 	if result.Released != 0 {
 		t.Errorf("Released = %d, want 0 — a leg Core would refuse must not count as released", result.Released)
@@ -78,9 +65,7 @@ func TestReleaseChangeoverWait_HeldLegIsNotReleasedAndCountsPending(t *testing.T
 	// in_transit while Core still held it at queued, and no later
 	// re-release could heal it.
 	got, err := db.GetOrder(evacID)
-	if err != nil {
-		t.Fatalf("re-read evac: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read evac")
 	if got.Status != orders.StatusQueued {
 		t.Errorf("evac status = %q, want %q — the Edge row must not move when the release was never sent",
 			got.Status, orders.StatusQueued)
@@ -98,13 +83,9 @@ func TestReleaseChangeoverWait_StagedLegStillReleases(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "release guard happy path")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.OldMaterialReleaseOrderID == nil {
 		t.Fatal("expected an evac order on the task")
 	}
@@ -117,9 +98,7 @@ func TestReleaseChangeoverWait_StagedLegStillReleases(t *testing.T) {
 	}
 
 	result, err := eng.ReleaseChangeoverWait(processID, ReleaseDisposition{CalledBy: "test-operator"})
-	if err != nil {
-		t.Fatalf("ReleaseChangeoverWait: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReleaseChangeoverWait")
 	if result.Released != 1 {
 		t.Errorf("Released = %d, want 1 — a staged leg must still release", result.Released)
 	}
@@ -140,13 +119,9 @@ func TestReleaseChangeoverWaitForNode_ScopesToThatTask(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "per-node release")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.OldMaterialReleaseOrderID == nil {
 		t.Fatal("expected an evac order on the task")
 	}
@@ -159,9 +134,7 @@ func TestReleaseChangeoverWaitForNode_ScopesToThatTask(t *testing.T) {
 
 	// Wrong node: nothing releases, nothing is queued.
 	result, err := eng.ReleaseChangeoverWaitForNode(processID, nodeID+9999, ReleaseDisposition{CalledBy: "test"})
-	if err != nil {
-		t.Fatalf("scoped release (wrong node): %v", err)
-	}
+	testutil.MustNoErr(t, err, "scoped release (wrong node)")
 	if result.Released != 0 || result.Pending != 0 {
 		t.Errorf("wrong-node release = %+v, want zero activity", result)
 	}
@@ -171,9 +144,7 @@ func TestReleaseChangeoverWaitForNode_ScopesToThatTask(t *testing.T) {
 
 	// Right node: exactly the staged evac releases.
 	result, err = eng.ReleaseChangeoverWaitForNode(processID, nodeID, ReleaseDisposition{CalledBy: "test"})
-	if err != nil {
-		t.Fatalf("scoped release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "scoped release")
 	if result.Released != 1 {
 		t.Errorf("Released = %d, want 1", result.Released)
 	}

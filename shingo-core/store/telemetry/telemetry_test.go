@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/telemetry"
 )
@@ -15,19 +16,13 @@ func TestCoverage_InsertAndListMissionEvents(t *testing.T) {
 	db := testdb.Open(t)
 	orderID := int64(100)
 	e1 := &telemetry.Event{OrderID: orderID, VendorOrderID: "rds-100", OldState: "CREATED", NewState: "RUNNING", RobotID: "AMB-1", RDSStation: "LINE-1", BlocksJSON: "[]", ErrorsJSON: "[]", Detail: "dispatched"}
-	if err := telemetry.InsertEvent(db.DB, e1); err != nil {
-		t.Fatalf("InsertEvent 1: %v", err)
-	}
+	testutil.MustNoErr(t, telemetry.InsertEvent(db.DB, e1), "InsertEvent 1")
 	e2 := &telemetry.Event{OrderID: orderID, VendorOrderID: "rds-100", OldState: "RUNNING", NewState: "FINISHED", RobotID: "AMB-1", RDSStation: "LINE-1", BlocksJSON: "[]", ErrorsJSON: "[]"}
-	if err := telemetry.InsertEvent(db.DB, e2); err != nil {
-		t.Fatalf("InsertEvent 2: %v", err)
-	}
+	testutil.MustNoErr(t, telemetry.InsertEvent(db.DB, e2), "InsertEvent 2")
 	eOther := &telemetry.Event{OrderID: 200, OldState: "CREATED", NewState: "RUNNING", BlocksJSON: "[]", ErrorsJSON: "[]"}
 	telemetry.InsertEvent(db.DB, eOther)
 	events, err := telemetry.ListEvents(db.DB, orderID)
-	if err != nil {
-		t.Fatalf("ListEvents: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListEvents")
 	if len(events) != 2 {
 		t.Fatalf("len = %d, want 2", len(events))
 	}
@@ -50,13 +45,9 @@ func TestCoverage_UpsertAndGetMissionTelemetry(t *testing.T) {
 	created := time.Date(2025, 1, 1, 10, 0, 0, 0, time.UTC)
 	completed := time.Date(2025, 1, 1, 10, 5, 0, 0, time.UTC)
 	mt := &telemetry.Mission{OrderID: 500, VendorOrderID: "rds-500", RobotID: "AMB-1", StationUID: "STN-1", OrderType: "retrieve", SourceNode: "SRC", DeliveryNode: "DST", TerminalState: "FINISHED", CoreCreated: &created, CoreCompleted: &completed, DurationMS: 300000, BlocksJSON: "[]", ErrorsJSON: "[]", WarningsJSON: "[]", NoticesJSON: "[]"}
-	if err := telemetry.UpsertMission(db.DB, mt); err != nil {
-		t.Fatalf("UpsertMission (insert): %v", err)
-	}
+	testutil.MustNoErr(t, telemetry.UpsertMission(db.DB, mt), "UpsertMission (insert)")
 	got, err := telemetry.GetMission(db.DB, 500)
-	if err != nil {
-		t.Fatalf("GetMission: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetMission")
 	if got.OrderID != 500 {
 		t.Errorf("OrderID = %d, want 500", got.OrderID)
 	}
@@ -72,13 +63,9 @@ func TestCoverage_UpsertAndGetMissionTelemetry(t *testing.T) {
 	mt.TerminalState = "FAILED"
 	mt.DurationMS = 450000
 	mt.RobotID = "AMB-2"
-	if err := telemetry.UpsertMission(db.DB, mt); err != nil {
-		t.Fatalf("UpsertMission (update): %v", err)
-	}
+	testutil.MustNoErr(t, telemetry.UpsertMission(db.DB, mt), "UpsertMission (update)")
 	updated, err := telemetry.GetMission(db.DB, 500)
-	if err != nil {
-		t.Fatalf("GetMission (after update): %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetMission (after update)")
 	if updated.TerminalState != "FAILED" {
 		t.Errorf("TerminalState after upsert = %q, want FAILED", updated.TerminalState)
 	}
@@ -109,9 +96,7 @@ func TestCoverage_ListMissionsFilter(t *testing.T) {
 		}
 	}
 	list1, total1, err := telemetry.ListMissions(db.DB, telemetry.Filter{StationID: "STN-1", Limit: 50})
-	if err != nil {
-		t.Fatalf("ListMissions STN-1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListMissions STN-1")
 	if total1 != 3 {
 		t.Errorf("STN-1 total = %d, want 3", total1)
 	}
@@ -121,9 +106,7 @@ func TestCoverage_ListMissionsFilter(t *testing.T) {
 	since := time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC)
 	until := time.Date(2025, 4, 1, 23, 0, 0, 0, time.UTC)
 	list2, total2, err := telemetry.ListMissions(db.DB, telemetry.Filter{Since: &since, Until: &until, Limit: 50})
-	if err != nil {
-		t.Fatalf("ListMissions date-range: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListMissions date-range")
 	if total2 != 3 {
 		t.Errorf("date-range total = %d, want 3", total2)
 	}
@@ -131,9 +114,7 @@ func TestCoverage_ListMissionsFilter(t *testing.T) {
 		t.Errorf("date-range returned = %d, want 3", len(list2))
 	}
 	list3, total3, err := telemetry.ListMissions(db.DB, telemetry.Filter{StationID: "STN-1", Since: &since, Until: &until, Limit: 50})
-	if err != nil {
-		t.Fatalf("ListMissions combined: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListMissions combined")
 	if total3 != 2 {
 		t.Errorf("combined total = %d, want 2", total3)
 	}
@@ -155,9 +136,7 @@ func TestCoverage_GetMissionStats(t *testing.T) {
 		telemetry.UpsertMission(db.DB, r)
 	}
 	stats, err := telemetry.GetStats(db.DB, telemetry.Filter{})
-	if err != nil {
-		t.Fatalf("GetStats: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetStats")
 	if stats.TotalMissions != 4 {
 		t.Errorf("TotalMissions = %d, want 4", stats.TotalMissions)
 	}
@@ -188,9 +167,7 @@ func TestCoverage_GetMissionStats_EmptyPopulation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	stats, err := telemetry.GetStats(db.DB, telemetry.Filter{StationID: "NOBODY"})
-	if err != nil {
-		t.Fatalf("GetStats (empty): %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetStats (empty)")
 	if stats.TotalMissions != 0 {
 		t.Errorf("empty TotalMissions = %d, want 0", stats.TotalMissions)
 	}

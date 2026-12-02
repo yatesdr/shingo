@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -18,19 +19,13 @@ import (
 func mirrorLane(t *testing.T, db *store.DB, name string, slotCount int) int64 {
 	t.Helper()
 	laneType, err := db.GetNodeTypeByCode(protocol.NodeClassLANE)
-	if err != nil {
-		t.Fatalf("get LANE type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE type")
 	lane := &nodes.Node{Name: name, IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID, ParentID: testdb.MarkedGroup(t, db, name+"-GRP")}
-	if err := db.CreateNode(lane); err != nil {
-		t.Fatalf("create lane: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
 	for i := 0; i < slotCount; i++ {
 		d := i
 		slot := &nodes.Node{Name: fmt.Sprintf("%s-S%d", name, i), Enabled: true, ParentID: &lane.ID, Depth: &d}
-		if err := db.CreateNode(slot); err != nil {
-			t.Fatalf("create slot: %v", err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(slot), "create slot")
 	}
 	return lane.ID
 }
@@ -38,9 +33,7 @@ func mirrorLane(t *testing.T, db *store.DB, name string, slotCount int) int64 {
 func digRowCount(t *testing.T, db *store.DB, laneID int64) int {
 	t.Helper()
 	rows, err := reservations.ActiveMouthRows(db.DB, laneID)
-	if err != nil {
-		t.Fatalf("ActiveMouthRows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ActiveMouthRows")
 	n := 0
 	for _, r := range rows {
 		if r.Mode == reservations.ModeDig {
@@ -97,30 +90,19 @@ func TestLaneLockMirror_UnlockByOwnerClearsRows(t *testing.T) {
 	}
 }
 
-// TestLaneLockRestart_DigHoldSurvives simulates a Core restart mid-dig.
-//
-// This test got SHORTER when the in-memory map was deleted, and the deletion is
-// why. It used to seed a durable row, build a fresh dispatcher, assert its map
-// was empty, call RestoreLaneHolds, and then assert the hold was back. All of
-// that was scaffolding around a rebuild step — and a rebuild step only exists
-// because there was a second place for the answer to live.
-//
-// There is one place now. A fresh dispatcher sees the lane as held immediately,
-// because the row never went anywhere. The property the old test was reaching
-// for — a crash cannot drop a lane hold — is asserted directly instead of
-// through the machinery that used to restore it.
+// TestLaneLockRestart_DigHoldSurvives pins that a Core restart mid-dig keeps the
+// lane held: a fresh dispatcher sees the lane as held immediately, because the
+// durable row is the lock and never went anywhere.
 func TestLaneLockRestart_DigHoldSurvives(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	testdb.SetupStandardData(t, db)
 	lane := mirrorLane(t, db, "LANE-RESTART", 3)
-	parent := testdb.CreateOrder(t, db, asDispatched) // (C1.5: a lane holder is dispatched)
+	parent := testdb.CreateOrder(t, db, asDispatched) // a lane holder is dispatched
 	competitor := testdb.CreateOrder(t, db)
 
 	// A dig was in flight before the crash: its durable row exists.
-	if err := reservations.AcquireLanes(db.DB, parent.ID, reservations.ModeDig, "test", lane); err != nil {
-		t.Fatalf("seed dig hold: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, parent.ID, reservations.ModeDig, "test", lane), "seed dig hold")
 
 	// Fresh Core boot. No restore call — there is nothing to restore.
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())

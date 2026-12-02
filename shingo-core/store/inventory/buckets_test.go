@@ -7,31 +7,25 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/inventory"
 	"shingocore/store/nodes"
 	"shingocore/store/plantclaims"
 )
 
-// TestListLinesideBuckets_ReturnsAllRowsOrdered pins the Issue 2
-// listing query: every row in lineside_buckets surfaces with the
-// joined node/cell/lane context, and the result set is ordered by
-// cell → station → node → part so the operator-facing inventory page
-// can render the rows without re-sorting on the client.
-//
-// See lineside-buckets-investigation-2026-05-18.md.
+// TestListLinesideBuckets_ReturnsAllRowsOrdered pins the listing query: every
+// row in lineside_buckets surfaces with the joined node/cell/lane context, and
+// the result set is ordered by cell → station → node → part, so the page
+// renders the rows without re-sorting on the client.
 func TestListLinesideBuckets_ReturnsAllRowsOrdered(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 
 	nodeA := &nodes.Node{Name: "BKT-NODE-A", Zone: "Z1", Enabled: true}
-	if err := nodes.Create(db.DB, nodeA); err != nil {
-		t.Fatalf("create node A: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, nodeA), "create node A")
 	nodeB := &nodes.Node{Name: "BKT-NODE-B", Zone: "Z1", Enabled: true}
-	if err := nodes.Create(db.DB, nodeB); err != nil {
-		t.Fatalf("create node B: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, nodeB), "create node B")
 
 	// Seed three buckets across two stations.
 	if _, err := db.Exec(`INSERT INTO lineside_buckets (station_uid, core_node_name, payload_code, state, qty)
@@ -44,9 +38,7 @@ func TestListLinesideBuckets_ReturnsAllRowsOrdered(t *testing.T) {
 	}
 
 	rows, err := inventory.ListLinesideBuckets(db.DB)
-	if err != nil {
-		t.Fatalf("ListLinesideBuckets: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLinesideBuckets")
 	if len(rows) != 3 {
 		t.Fatalf("row count = %d, want 3; rows=%+v", len(rows), rows)
 	}
@@ -81,26 +73,20 @@ func TestListLinesideBuckets_ReturnsAllRowsOrdered(t *testing.T) {
 	}
 }
 
-// TestListLinesideBuckets_StateIsTheStoredColumn pins the listing's State:
-// the pile's stored state, as the Edge's level set it.
-//
-// This was TestListLinesideBuckets_MarksStranded, which pinned State derived
-// from the plant-claims mirror (a pile whose node's active style no longer
-// covered its payload read "stranded"). FLIPPED BY BRIEF v7 EXPECTED CHANGE
-// #3: stranded is the state set at cutover, so the claims seeded below no
-// longer enter into it: an active row of a part the style does not claim lists
-// as active, and the stranded row lists as stranded beside it.
+// TestListLinesideBuckets_StateIsTheStoredColumn pins the listing's State: the
+// pile's stored state, as the Edge's level set it, not one derived from the
+// plant-claims mirror. Stranded is the state set at cutover, so the claims
+// seeded below do not enter into it: an active row of a part the style does
+// not claim lists as active, and the stranded row lists as stranded beside it.
 func TestListLinesideBuckets_StateIsTheStoredColumn(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 
 	node := &nodes.Node{Name: "BKT-STRAND-NODE", Zone: "Z1", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 
 	// Mirror: the node runs an active style consuming PAY-ACTIVE, not PAY-OLD.
-	if err := plantclaims.ReplaceProcess(db.DB, "PROC-B",
+	testutil.MustNoErr(t, plantclaims.ReplaceProcess(db.DB, "PROC-B",
 		[]plantclaims.StyleRow{{ProcessID: "PROC-B", StyleID: "STYLE-ACTIVE", ConfigGen: 1, IsActive: true}},
 		[]plantclaims.ClaimRow{{
 			ProcessID:           "PROC-B",
@@ -110,9 +96,7 @@ func TestListLinesideBuckets_StateIsTheStoredColumn(t *testing.T) {
 			PayloadCode:         "PAY-ACTIVE",
 			AllowedPayloadCodes: []string{"PAY-ACTIVE"},
 		}}, 0,
-	); err != nil {
-		t.Fatalf("seed plant claims: %v", err)
-	}
+	), "seed plant claims")
 
 	if _, err := db.Exec(`INSERT INTO lineside_buckets (station_uid, core_node_name, payload_code, state, qty)
 		VALUES
@@ -124,9 +108,7 @@ func TestListLinesideBuckets_StateIsTheStoredColumn(t *testing.T) {
 	}
 
 	rows, err := inventory.ListLinesideBuckets(db.DB)
-	if err != nil {
-		t.Fatalf("ListLinesideBuckets: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLinesideBuckets")
 	got := map[string]int{}
 	for _, r := range rows {
 		got[r.PayloadCode+"|"+r.State] = r.Qty
@@ -147,8 +129,7 @@ func TestListLinesideBuckets_StateIsTheStoredColumn(t *testing.T) {
 // seat holds at most one row per state (lineside_buckets_node_payload_state_key,
 // the conflict target of the level wire's upsert in uop/applier.go). An active
 // and a stranded row at one seat both land, so each refusal is its own
-// constraint's. It is the runtime half of store's deleted TestV131_PileMirrorShape;
-// the columns that test found gone are the committed snapshot's to show.
+// constraint's.
 func TestLinesideBuckets_ThePileIsKeyedByItsSeatAndOneOfTwoStates(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -176,9 +157,7 @@ func TestListLinesideBuckets_Empty(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	rows, err := inventory.ListLinesideBuckets(db.DB)
-	if err != nil {
-		t.Fatalf("ListLinesideBuckets: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLinesideBuckets")
 	if len(rows) != 0 {
 		t.Errorf("empty DB len = %d, want 0", len(rows))
 	}
@@ -212,9 +191,7 @@ func TestCountHolders(t *testing.T) {
 		t.Fatalf("seed piles: %v", err)
 	}
 	holders, bins, piles, err := inventory.CountHolders(db.DB, "HOLD-A", 10)
-	if err != nil {
-		t.Fatalf("CountHolders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CountHolders")
 	want := []inventory.Holder{{What: "HB-1", Count: 800}, {What: "HB-2", Count: -5}, {What: "STN · ALN_1", Count: 24, Pile: true}}
 	if bins != 2 || piles != 1 || len(holders) != len(want) {
 		t.Fatalf("CountHolders(HOLD-A) = %+v, %d bins, %d piles; want %+v, 2, 1", holders, bins, piles, want)

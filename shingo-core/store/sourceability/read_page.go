@@ -8,20 +8,19 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// Extra reads for the Core sourcing PAGE's drill-in. The page's verdicts come
-// from the gated monitor snapshot (never a re-derivation); these only add
-// context — which claims a style has, and how the pool splits free vs held — and
-// are pure reads.
+// Extra reads for the Core sourcing page's drill-in. The page's verdicts come
+// from the gated monitor snapshot, not a re-derivation; these add context
+// (which claims a style has, how the pool splits free and held) and are pure
+// reads.
 
 // PoolBreakdown is a payload's pool split: Free is the count dispatch could
 // source now — the one sourcing predicate, helpers.BinSourceableSQL, the same
 // one FindSourceFIFO asks; Held is the rest of that pool (claimed, reserved or
 // locked).
 //
-// FreeByNode names WHERE the free bins physically are, most-first. Free is the
-// sum of its counts. The page renders this so an operator reading "Free 4" also
-// sees "AMR Supermarket ×3 · ALN_012 ×1" — the count alone does not say where to
-// go. Held is left as a per-payload total (its per-location drill-down is banked).
+// FreeByNode names where the free bins physically are, most-first, and Free is
+// the sum of its counts, so an operator reading "Free 4" also sees "AMR
+// Supermarket ×3 · ALN_012 ×1". Held is a per-payload total.
 type PoolBreakdown struct {
 	Free       int
 	Held       int
@@ -41,19 +40,16 @@ func LoadClaims(db *sql.DB) (map[plantclaims.ProcessKey][]plantclaims.ClaimRow, 
 	return claims, err
 }
 
-// PoolBreakdownByPayload returns, per payload, the free-vs-held split over the
-// manifest-confirmed pool on real enabled nodes. Free uses the identical
-// predicate the computation nets against, so the drill-in's "free" always agrees
-// with the verdict; Held is everything else in that pool (the held-vs-free view).
+// PoolBreakdownByPayload returns, per payload, the free-and-held split over the
+// manifest-confirmed pool on live nodes. Free is the predicate the computation
+// nets against, so the drill-in's "free" agrees with the verdict; Held is the
+// rest of that pool.
+// PIN: TestPoolBreakdownByPayload_ByLocation
 func PoolBreakdownByPayload(db *sql.DB) (map[string]PoolBreakdown, error) {
-	// One row per (payload, node): the free count at that node and the pool
-	// total there. Grouping by node — not just payload — is what lets the page
-	// say WHERE the free bins are.
-	//
-	// The pool is helpers.BinSourceableSQL taken in its two halves: membership is
-	// the stock/placement/bin-type half, and the FILTER is the holds half, so
-	// "free" is the whole predicate and "held" is the rest of that same pool.
-	// A free bin here is therefore a bin FindSourceFIFO would pick.
+	// One row per (payload, node). The pool is helpers.BinSourceableSQL in its
+	// two halves: membership is the stock, placement and bin-type half, and the
+	// FILTER the holds half, so "free" is the whole predicate (a bin
+	// FindSourceFIFO would pick) and "held" the rest of the pool.
 	rows, err := db.Query(`
 		SELECT b.payload_code,
 		       n.name AS node,
@@ -93,19 +89,13 @@ func PoolBreakdownByPayload(db *sql.DB) (map[string]PoolBreakdown, error) {
 	return out, rows.Err()
 }
 
-// OnLineBreakdownByProcess is the page-side twin of onLinePoolByProcess: the same
-// staged-in-this-process bins the verdict now counts, plus the node names it does
-// not need. Returns process → payload → the nodes holding them.
-//
-// The predicate is IDENTICAL to onLinePoolByProcess (read.go) and must stay that
-// way, for the reason PoolBreakdownByPayload states about its own twin: a page
-// that disagrees with the verdict beside it is worse than a page with less on it.
-// Two queries for one fact is the accepted shape here only because the page needs
-// a grouping the computation would pay for and never read.
-//
-// This exists because the drill-in's fallback sentence is "no available bin in
-// Shingo", and once a staged bin at the line can turn a style GREEN, that sentence
-// would sit next to a green verdict claiming the opposite.
+// OnLineBreakdownByProcess is the page-side twin of onLinePoolByProcess: the
+// same staged-in-this-process bins the verdict counts, with the node names it
+// does not need, process to payload to nodes. Its predicate is
+// onLinePoolByProcess's and should stay so, or the page would disagree with
+// the verdict beside it; two queries, because the page needs a grouping the
+// computation would pay for and not read. Without it the drill-in would say
+// "no available bin in Shingo" beside a green the staged bin earned.
 func OnLineBreakdownByProcess(db *sql.DB) (map[string]map[string][]NodeCount, error) {
 	rows, err := db.Query(`
 		SELECT sc.process_id, b.payload_code, n.name, COUNT(DISTINCT b.id)

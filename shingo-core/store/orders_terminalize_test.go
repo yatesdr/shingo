@@ -108,19 +108,14 @@ func TestTerminalizeOrder_AnomalyAndDetailByStatus(t *testing.T) {
 }
 
 // TestTerminalizeOrder_ConcurrentTerminalizers pins the compare-and-swap on the
-// terminal chokepoint.
+// terminal chokepoint: of two callers holding a live snapshot (a cancel racing a
+// scanner fail), the second loses rather than flipping one terminal to another,
+// and the loser still releases the order's holds and commits, so no claim is
+// stranded.
 //
-// Two callers can each hold a snapshot showing a live order and both pass
-// lifecycle's guard — an operator cancel racing a scanner fail is the everyday
-// pair. Unguarded, the second write flipped an already-terminal order to a
-// different terminal, added a second terminal row to its audit trail, and fired
-// a second actionMap entry for one order.
-//
-// The subtle half: the LOSER must still release this order's holds and commit.
-// Every release is keyed on the order id and idempotent, so running them twice
-// is a no-op — but returning early would strand a claim on a bin forever, which
-// is precisely the leak this chokepoint exists to prevent. Idempotent release
-// is an invariant here, not luck.
+// Scar: unguarded, the second write flipped a terminal order to a different
+// terminal, added a second terminal history row and fired a second actionMap
+// entry (fireCancelled and fireFailed for one order).
 func TestTerminalizeOrder_ConcurrentTerminalizers(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -170,6 +165,37 @@ func TestTerminalizeOrder_ConcurrentTerminalizers(t *testing.T) {
 	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT claimed_by FROM bins WHERE id=$1`, bin.ID).Scan(&claimedBy), "read bin claim")
 	if claimedBy.Valid {
 		t.Errorf("bin still claimed by order %d — a refused terminalize stranded the hold", claimedBy.Int64)
+	}
+}
+
+// TestTerminalizeOrder_TheWaitGoesWithTheOrder pins that a terminal write clears
+// the order's live wait (queue_reason, queue_code, queue_cause), so no board
+// says a finished order is still waiting. The order is parked with a wait the
+// way the dispatch formatter parks one (SetOrderQueueDetail), then cancelled.
+//
+// Scar: a dig leg dissolved mid-park in the sim went terminal still reading
+// "Waiting for a slot": nothing cleared the queue columns at the end.
+func TestTerminalizeOrder_TheWaitGoesWithTheOrder(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+
+	order := testdb.CreateOrder(t, db)
+	testutil.MustNoErr(t, db.SetOrderQueueDetail(order.ID, "Waiting for a slot",
+		protocol.QueueWaitingForSlot, "no-shuffle-slot"), "park the order with a wait")
+
+	won, err := db.TerminalizeOrder(order.ID, protocol.StatusCancelled, "operator cancel")
+	testutil.MustNoErr(t, err, "TerminalizeOrder")
+	if !won {
+		t.Fatal("the terminalize must land on a live order")
+	}
+
+	var reason string
+	var code, cause sql.NullString
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT queue_reason, queue_code, queue_cause FROM orders WHERE id=$1`,
+		order.ID).Scan(&reason, &code, &cause), "read the queue columns")
+	if reason != "" || code.Valid || cause.Valid {
+		t.Errorf("a cancelled order still reads its wait: reason %q, code %v, cause %v; "+
+			"TerminalizeOrderWithReason's status write should clear all three", reason, code, cause)
 	}
 }
 

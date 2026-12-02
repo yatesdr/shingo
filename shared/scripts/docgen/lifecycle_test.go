@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // lifecycleFixture is a five-status machine: `ghost` is a key nothing enters,
@@ -59,13 +61,9 @@ func (s *LifecycleService) Finish() error { return s.transition(StatusDone) }
 func TestLifecycle_DrawsTheReachableMachine(t *testing.T) {
 	root := gosrcWriteTree(t, lifecycleFixture)
 	edge, err := generators["protocol/types.go validTransitions"].Emit(root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	core, err := generators["shingo-core/dispatch/lifecycle.go actionMap"].Emit(root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, c := range []struct {
 		name, got string
 		want      []string
@@ -99,13 +97,9 @@ func TestLifecycle_DrawsTheReachableMachine(t *testing.T) {
 // edges the hand-drawn copies had lost are drawn.
 func TestLifecycle_TheRealMachine(t *testing.T) {
 	core, err := generators["shingo-core/dispatch/lifecycle.go actionMap"].Emit(repoRoot, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	edge, err := generators["protocol/types.go validTransitions"].Emit(repoRoot, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{"in_transit --> delivered: fireCompleted", "reshuffling --> pending: fireResumed",
 		"pending --> dispatched", "dispatched --> staged", "pending --> queued"} {
 		if !strings.Contains(core, "    "+w+"\n") {

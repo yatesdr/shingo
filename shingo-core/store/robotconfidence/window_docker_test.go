@@ -7,16 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/robotconfidence"
 )
 
-// The windowed board statistic, end to end against a real database.
-//
-// The in-process test proves the histogram arithmetic. This proves the part
-// that arithmetic cannot: that the distribution survives being written to
-// Postgres as an INTEGER[] and read back — the direction pgx's shim does not
-// support, which is why parsePGInt32Array exists and why v78's round-trip test
-// pinning only the WRITE direction was half a behaviour pinned.
+// The windowed board statistic, end to end against a real database: the
+// histogram arithmetic is the in-process test's; this proves the distribution
+// survives being written to Postgres as an INTEGER[] and read back, the
+// direction pgx's shim does not support (parsePGInt32Array).
 
 // A WINDOW IS THE SUM OF ITS DAYS, and the answer matches the readings.
 //
@@ -53,9 +51,7 @@ func TestLaneWindows_SumsDaysAndAgreesWithTheReadings(t *testing.T) {
 	from := testDay.AddDate(0, 0, -2)
 	to := testDay.AddDate(0, 0, 1) // exclusive
 	windows, err := db.LaneWindows(from, to)
-	if err != nil {
-		t.Fatalf("lane windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane windows")
 	if len(windows) != 1 {
 		t.Fatalf("got %d lane windows, want 1: %v", len(windows), windows)
 	}
@@ -115,9 +111,7 @@ func TestLaneWindows_ReportsWhenTheWindowSpansAnEdit(t *testing.T) {
 	}
 
 	windows, err := db.LaneWindows(testDay, testDay.AddDate(0, 0, 1))
-	if err != nil {
-		t.Fatalf("lane windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane windows")
 	var w *robotconfidence.LaneWindow
 	for _, v := range windows {
 		w = v
@@ -157,9 +151,7 @@ func TestLaneWindows_SentinelSurvivesTheRoundTrip(t *testing.T) {
 		t.Fatalf("roll-up: %v", err)
 	}
 	windows, err := db.LaneWindows(testDay, testDay.AddDate(0, 0, 1))
-	if err != nil {
-		t.Fatalf("lane windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane windows")
 	var w *robotconfidence.LaneWindow
 	for _, v := range windows {
 		w = v
@@ -178,13 +170,12 @@ func TestLaneWindows_SentinelSurvivesTheRoundTrip(t *testing.T) {
 	}
 }
 
-// A ZONE WITH READINGS AND NO GEOMETRY MUST STILL BE READABLE.
+// TestAreaWindows_ReadableWithoutAnyGeometry: a zone with readings and no
+// geometry is readable, the state of every plant between the confidence
+// collection starting and its first map fetch.
 //
-// This is the state every plant is in between the confidence collection
-// starting and the first successful map fetch: area_confidence_daily fills up
-// while scene_areas is still empty. An earlier cut of the board keyed its zone
-// list to the polygons, so those numbers were written and never read — the
-// exact defect this project keeps finding, rebuilt one table over.
+// Scar: a cut of the board keyed its zone list to the polygons, so the zone
+// numbers were written and never read.
 func TestAreaWindows_ReadableWithoutAnyGeometry(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -200,9 +191,7 @@ func TestAreaWindows_ReadableWithoutAnyGeometry(t *testing.T) {
 	}
 
 	zones, err := db.AreaWindows(testDay, testDay.AddDate(0, 0, 1))
-	if err != nil {
-		t.Fatalf("area windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "area windows")
 	w := zones["08"]
 	if w == nil {
 		t.Fatalf("zone 08 absent from the window; got %v", zones)

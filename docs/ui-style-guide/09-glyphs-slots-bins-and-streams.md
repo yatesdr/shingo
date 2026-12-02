@@ -1,6 +1,6 @@
 ## Glyphs: slots, bins and streams
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 **A glyph is a picture of the press, not an icon.** Icons are monochrome
 affordances that take `currentColor` and live in the Lucide sprite (see
@@ -10,7 +10,7 @@ is never in the sprite. If you are tempted to add one to `shared/icons.svg`, the
 thing you have is not a glyph.
 
 Source: `shingo-edge/www/static/operator-station/composer-glyphs.js` —
-`glyph(mode, size, {rest})` returns an inline SVG string and is the **only**
+`glyph(mode, size, {rest, one})` returns an inline SVG string and is the **only**
 renderer; its classes are `composer-glyphs.css`. The two files are the
 geometry's source of truth and are not edited per surface: they read `--os-*`
 names with literal fallbacks, and each surface that loads them declares those
@@ -55,6 +55,7 @@ square.
 | `two_robot` | one press slot; white bin straight up into it on Robot 1, grey bin straight out to the right on Robot 2 |
 | `single_robot` | three slots on an equilateral triangle — press (grey bin in it), park (white bin in it), empty park — and three Robot 1 legs round it |
 | `sequential` | A holds the bin the line pulls from; B is where Robot 1 works — new bin up into B from below, empty out of B to the right |
+| `sequential`, `{one}` | a position with no partner, a one-node line: B's slot alone, centred — new bin up into it from below, empty out of it to the right, both Robot 1 |
 
 Any other mode draws the empty glyph: a dashed rounded square in `--sub-3`, with
 the mode's name reading beside it. That is why a retired mode needs no hidden
@@ -65,7 +66,10 @@ option anywhere — an unrecognised mode still draws, as nothing in particular.
 The desktop Processes page draws the glyph at 22 px: on the positions table's
 mode chip and in its picker (`rest` on the modes not chosen), in the
 free-position mode menu, and in a *Found in your flows* row's shape under
-Settings › Operator setup.
+Settings › Operator setup. A Sequential A/B position with no partner draws the
+one-slot variant (`{one: true}`) where the glyph is its own shape: its row's mode
+menu and its card on Setup's First style; a menu offering the mode draws the
+two slots.
 
 **Never below 16 px, never recoloured, never animated.** Below 16 the chevron
 pairs merge and the glyph stops being countable, which is the one property it
@@ -95,8 +99,8 @@ template names a robot.
 |---|---|
 | 1‑Robot Swap | position card over a row of two staging slots, inbound left and outbound right; the new bin rises from the inbound slot and the old bin parks down into the outbound slot, both Robot 1. No move to the dock beside the park: the out-stub by the card's side is only for an old bin that leaves with no park leg drawn |
 | 2‑Robot Swap | position card over its inbound staging slot; the old bin leaves by the side (Robot 2's out-stub). **No outbound slot**, even when the claim names one: Robot 2 takes the old bin straight to the dock, and a slot would draw a trip this choreography never makes |
-| Index Swap | position card over its on-deck card, one module, so no layout can split the pair; next bin in behind the deck, index up into the press, old bin out by the side. An inbound staging the claim names is a slot under the on-deck card (under the press card when there is no deck), captioned `Inbound staging`, with **no chevron**: the running choreography has no leg to it, and its tooltip says it is used at changeover. A partner that runs a claim of its own keeps its own module, and the press draws without a deck |
-| Sequential A/B | A and B side by side in one double-width module under one line-side bar |
+| Index Swap | position card over its on-deck card, one module, so no layout can split the pair; next bin in behind the deck, index up into the press, old bin out by the side. **No staging slot**: its inbound staging and its back's hold pick (`changeover_paired_staging`) are read only by a tool change bringing the style in, and no picture draws them (the owner's eighth answers; the model's `shownCell`); each is a pick in the Advanced sheet's Tool change block, labelled by its position's name. A partner that runs a claim of its own keeps its own module, and the press draws without a deck |
+| Sequential A/B | A and B side by side in one double-width module under one line-side bar; a position with no partner, a one-node line, is the B card alone in one module: the new bin up into it from the dock and the old one out to it. **No staging slot**: each side's inbound staging is read only by a tool change bringing the style in, and no picture draws it (the owner's eighth answers); it is a pick in the Advanced sheet's Tool change block |
 | no claim | the position card, dashed, its bar dimmed. The bar of a position not in the flow is the only thing in the picture that is ever dimmed |
 
 **A staging place is the module's slot, whether or not it is a position.** At
@@ -197,7 +201,17 @@ legitimately serves several positions, so the composer raises a warning
 finding — "staging shared by several positions" — that is shown beside the
 picture and never blocks the save, the same answer the server's claim
 validation gives. A 2‑Robot Swap's outbound staging does not count: its
-module draws no slot for it.
+module draws no slot for it. Every picture is handed only a staging the
+type's own swap reads (composer-model `stagingShown`, the owner's seventh
+answers, A1; `renderFlowPicture` asks the model's `shownCell`, so the
+station board's picture, drawn from its claim view, gives the setup screens'
+answer since his eighth): a 1‑Robot Swap's two, a 2‑Robot Swap's inbound. A
+pick only a tool change reads (an Index Swap's and a Sequential A/B's inbound
+staging, an Index Swap's back's pick, the carry-over's outbound staging of
+every other type) is the Advanced sheet's Tool change block's, and no picture
+draws it. A staging not handed is drawn, captioned and counted nowhere (on
+the desktop its lane is listed with the routing set's unused lanes); its
+value stays stored.
 
 **The dock and the key routes.** The dock strip runs under the modules: an IN
 half and an OUT half, each with its source or destination, one note per robot
@@ -257,7 +271,7 @@ move is drawn on the card that makes it, centred under its words, and nothing
 is drawn in the gaps**: the on-deck card carries Robot 1 up and Robot 2
 toward its press spot, the press card one Robot 2 from the deck's side, a
 lane Robot 1 up and its spot Robot 1 from the lane's side, a 1‑Robot Swap's
-out-lane the old bin from its spot, a Sequential B card Robot 1 up. The
+out-lane the old bin from its spot, a Sequential B card, or a one-node line's one card, Robot 2 up. The
 direction is the grid's (horizontal when the columns between the two cards
 are at least the rows), the robot the model's. **What is not in play fades**
 (`.faint`, opacity .3, dashed; a target never does), a position nothing names

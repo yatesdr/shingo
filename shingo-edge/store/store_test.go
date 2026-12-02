@@ -23,20 +23,29 @@ import (
 	"shingoedge/store/stations"
 )
 
-// coverageDB hands out a fresh migrated DB from a once-per-binary template.
-//
-// It is the same pool as shingo-edge/internal/testdb.Open, kept here because
-// this package's in-package tests cannot import internal/testdb: testdb
-// imports store, so the import would be a cycle. testDB (outbox_test.go) is
-// this pool too. The migration test files still call Open directly — they are
-// ABOUT the chain.
+// coverageTplOnce builds coverageDB's template once per test binary.
 var (
 	coverageTplOnce sync.Once
 	coverageTplPath string
 	coverageTplErr  error
 )
 
+// coverageDB hands out a fresh migrated DB copied from a once-per-binary
+// template, as shingo-edge/internal/testdb.Open does; this package's tests
+// cannot import internal/testdb, which imports store. testDB (outbox_test.go)
+// is this pool too. The migration tests call Open directly: they are about
+// the chain.
 func coverageDB(t *testing.T) *DB {
+	t.Helper()
+	db, err := OpenMigrated(coveragePath(t))
+	testutil.MustNoErr(t, err, "open cov db")
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// coveragePath writes a fresh copy of coverageDB's template into t.TempDir()
+// and returns its path, unopened.
+func coveragePath(t *testing.T) string {
 	t.Helper()
 	coverageTplOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "shingo-edge-store-tpl-*")
@@ -57,23 +66,12 @@ func coverageDB(t *testing.T) *DB {
 		}
 		coverageTplPath = filepath.Join(dir, "template.db")
 	})
-	if coverageTplErr != nil {
-		t.Fatalf("build coverage template: %v", coverageTplErr)
-	}
+	testutil.MustNoErr(t, coverageTplErr, "build coverage template")
 	dst := filepath.Join(t.TempDir(), "cov.db")
 	src, err := os.ReadFile(coverageTplPath)
-	if err != nil {
-		t.Fatalf("read coverage template: %v", err)
-	}
-	if err := os.WriteFile(dst, src, 0o600); err != nil {
-		t.Fatalf("copy coverage template: %v", err)
-	}
-	db, err := OpenMigrated(dst)
-	if err != nil {
-		t.Fatalf("open cov db: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
-	return db
+	testutil.MustNoErr(t, err, "read coverage template")
+	testutil.MustNoErr(t, os.WriteFile(dst, src, 0o600), "copy coverage template")
+	return dst
 }
 
 // seedProcessStyle inserts a process + style and returns their ids, where a
@@ -82,13 +80,9 @@ func coverageDB(t *testing.T) *DB {
 func seedProcessStyle(t *testing.T, db *DB, procName, styleName string) (int64, int64) {
 	t.Helper()
 	pid, err := db.CreateProcess(procName, "desc", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	sid, err := db.CreateStyle(styleName, "style desc", pid)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	return pid, sid
 }
 
@@ -101,17 +95,13 @@ func TestAdminUsers_CreateGetUpdateExists(t *testing.T) {
 	db := coverageDB(t)
 
 	exists, err := db.AdminUserExists()
-	if err != nil {
-		t.Fatalf("exists: %v", err)
-	}
+	testutil.MustNoErr(t, err, "exists")
 	if exists {
 		t.Fatal("expected no admin users in fresh DB")
 	}
 
 	id, err := db.CreateAdminUser("alice", "hash-v1")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	if id == 0 {
 		t.Fatal("expected nonzero id")
 	}
@@ -122,9 +112,7 @@ func TestAdminUsers_CreateGetUpdateExists(t *testing.T) {
 	}
 
 	got, err := db.GetAdminUser("alice")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.Username != "alice" || got.PasswordHash != "hash-v1" {
 		t.Errorf("got %+v", got)
 	}
@@ -134,9 +122,7 @@ func TestAdminUsers_CreateGetUpdateExists(t *testing.T) {
 
 	testutil.MustNoErr(t, db.UpdateAdminPassword("alice", "hash-v2"), "update")
 	got2, err := db.GetAdminUser("alice")
-	if err != nil {
-		t.Fatalf("get after update: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get after update")
 	if got2.PasswordHash != "hash-v2" {
 		t.Errorf("password hash = %q, want hash-v2", got2.PasswordHash)
 	}
@@ -159,9 +145,7 @@ func TestProcesses_CreateListGetUpdateDelete(t *testing.T) {
 	db := coverageDB(t)
 
 	id, err := db.CreateProcess("LINE-A", "main line", "PLC1", "TAG1", true)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 
 	list, err := db.ListProcesses()
 	if err != nil || len(list) != 1 {
@@ -172,9 +156,7 @@ func TestProcesses_CreateListGetUpdateDelete(t *testing.T) {
 	}
 
 	got, err := db.GetProcess(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.CounterPLCName != "PLC1" || got.CounterTagName != "TAG1" {
 		t.Errorf("counter fields wrong: %+v", got)
 	}
@@ -196,16 +178,14 @@ func TestProcesses_CreateListGetUpdateDelete(t *testing.T) {
 	}
 }
 
-// A created process carries no stored state word: the state the screens
-// show derives from the style pointers (migration v16 dropped the column),
-// and a fresh process reads "No part running" until a style goes active.
+// TestProcesses_CreateStoresNoStateWord pins that a created process has
+// neither style pointer set: the state word the screens show derives from
+// them, and reads "No part running" until a style goes active.
 func TestProcesses_CreateStoresNoStateWord(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	id, err := db.CreateProcess("DEF", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	got, _ := db.GetProcess(id)
 	if got.ActiveStyleID != nil || got.TargetStyleID != nil {
 		t.Errorf("fresh process pointers = active %v target %v, want both nil", got.ActiveStyleID, got.TargetStyleID)
@@ -219,9 +199,7 @@ func TestProcesses_ActiveAndTargetStyle(t *testing.T) {
 
 	// No active style initially.
 	active, err := db.GetActiveStyleID(pid)
-	if err != nil {
-		t.Fatalf("get active: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get active")
 	if active != nil {
 		t.Errorf("active style = %v, want nil", active)
 	}
@@ -256,18 +234,12 @@ func TestStyles_CRUDAndListing(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	pid, err := db.CreateProcess("P", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 
 	s1, err := db.CreateStyle("WIDGET-A", "first", pid)
-	if err != nil {
-		t.Fatalf("create s1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create s1")
 	s2, err := db.CreateStyle("WIDGET-B", "second", pid)
-	if err != nil {
-		t.Fatalf("create s2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create s2")
 
 	all, err := db.ListStyles()
 	if err != nil || len(all) != 2 {
@@ -297,10 +269,10 @@ func TestStyles_CRUDAndListing(t *testing.T) {
 	}
 }
 
-// TestStyles_ExpectedCATIDRoundTrip pins the A5 schema plumbing: a style's
-// expected_catid defaults to ” (inert guard), survives a Set, is readable back
-// through every style read path, and can be cleared. Guards the scan column
-// order in styleSelectColumns against silent drift.
+// TestStyles_ExpectedCATIDRoundTrip pins a style's expected_catid: empty by
+// default (the guard is inert), kept by a Set and by a plain Update, read back
+// through GetStyle and ListStylesByProcess, and cleared by an empty Set. It
+// holds the scan order of processes' styleSelectColumns.
 func TestStyles_ExpectedCATIDRoundTrip(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -317,7 +289,7 @@ func TestStyles_ExpectedCATIDRoundTrip(t *testing.T) {
 		t.Fatalf("fresh expected_catid = %q, want empty", got.ExpectedCATID)
 	}
 
-	// Set it, then confirm it reads back through every path.
+	// Set it, then read it back through GetStyle and ListStylesByProcess.
 	testutil.MustNoErr(t, db.SetStyleExpectedCATID(sid, "70000001"), "set catid")
 	got, _ = db.GetStyle(sid)
 	if got.ExpectedCATID != "70000001" {
@@ -468,9 +440,7 @@ func TestReportingPoints_CreateReadUpdate(t *testing.T) {
 	_, sid := seedProcessStyle(t, db, "P", "S1")
 
 	id, err := db.CreateReportingPoint("PLC1", "COUNTER_A", sid)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 
 	list, err := db.ListReportingPoints()
 	if err != nil || len(list) != 1 {
@@ -479,7 +449,7 @@ func TestReportingPoints_CreateReadUpdate(t *testing.T) {
 	if list[0].PLCName != "PLC1" || list[0].TagName != "COUNTER_A" {
 		t.Errorf("got %+v", list[0])
 	}
-	// Default created with enabled=false per schema; confirm fields.
+	// A new point's last_count is 0.
 	if list[0].LastCount != 0 {
 		t.Errorf("default last_count = %d", list[0].LastCount)
 	}
@@ -489,7 +459,7 @@ func TestReportingPoints_CreateReadUpdate(t *testing.T) {
 		t.Errorf("get: %v %+v", err, got)
 	}
 
-	// Enable + rename + change style
+	// Enable, rename and move to another style.
 	_, sid2 := seedProcessStyle(t, db, "P2", "S2")
 	testutil.MustNoErr(t, db.UpdateReportingPoint(id, "PLC2", "COUNTER_B", sid2, true), "update")
 	got2, _ := db.GetReportingPoint(id)
@@ -555,16 +525,12 @@ func TestReportingPoints_ListPolledAndLookups(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateReportingPoint(id2, "PLC2", "T2", sid, false), "disable id2")
 
 	polled, err := db.ListPolledReportingPoints()
-	if err != nil {
-		t.Fatalf("list polled: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list polled")
 	if len(polled) != 1 || polled[0].ID != id1 || polled[0].ProcessID != pid {
 		t.Errorf("polled = %+v, want only id1=%d on process %d", polled, id1, pid)
 	}
 	stray, err := db.ListStrayReportingPoints()
-	if err != nil {
-		t.Fatalf("list stray: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list stray")
 	if len(stray) != 1 || stray[0].ID != id3 {
 		t.Errorf("stray = %+v, want only id3=%d", stray, id3)
 	}
@@ -591,10 +557,9 @@ func TestReportingPoints_LookupMissingReturnsError(t *testing.T) {
 // counter_snapshots.go
 // ============================================================================
 
-// TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord: every row is written
-// with operator_confirmed = 1 — there is nothing to confirm (close-out 2b),
-// and 1 keeps a rolled-back build's bell from offering units this build
-// already counted — and the anomaly is stored as given, NULL for none.
+// TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord pins that every row is
+// written with operator_confirmed = 1 (counters.InsertSnapshot says why) and
+// the anomaly is stored as given, NULL for none.
 func TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -663,9 +628,7 @@ func TestHourlyCounts_Totals(t *testing.T) {
 	from, to, err := counters.DayBounds("2026-04-19", time.UTC)
 	testutil.MustNoErr(t, err, "day bounds")
 	totals, err := db.HourlyCountTotals(pid, from, to)
-	if err != nil {
-		t.Fatalf("totals: %v", err)
-	}
+	testutil.MustNoErr(t, err, "totals")
 	if totals[h8] != 15 {
 		t.Errorf("bucket 8 total = %d, want 15", totals[h8])
 	}
@@ -682,9 +645,7 @@ func TestReconciliationSummary_OkOnEmptyDB(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	s, err := db.GetReconciliationSummary()
-	if err != nil {
-		t.Fatalf("summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "summary")
 	if s.Status != "ok" {
 		t.Errorf("status = %q, want ok (empty DB)", s.Status)
 	}
@@ -703,9 +664,7 @@ func TestReconciliationSummary_DegradedOnPendingOutbox(t *testing.T) {
 	}
 
 	s, err := db.GetReconciliationSummary()
-	if err != nil {
-		t.Fatalf("summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "summary")
 	if s.OutboxPending != 1 {
 		t.Errorf("pending = %d, want 1", s.OutboxPending)
 	}
@@ -724,9 +683,7 @@ func TestReconciliationSummary_CriticalOnDeadLetter(t *testing.T) {
 	}
 
 	s, err := db.GetReconciliationSummary()
-	if err != nil {
-		t.Fatalf("summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "summary")
 	if s.DeadLetters != 1 {
 		t.Errorf("dead letters = %d, want 1", s.DeadLetters)
 	}
@@ -754,9 +711,7 @@ func TestReconciliationAnomalies_DetectsStuckAndDelivered(t *testing.T) {
 	}
 
 	anomalies, err := db.ListReconciliationAnomalies()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(anomalies) != 2 {
 		t.Fatalf("anomalies = %d, want 2", len(anomalies))
 	}
@@ -796,14 +751,10 @@ func TestOrders_CreateGetListByUUID(t *testing.T) {
 
 	id, err := db.CreateOrder("uuid-1", "retrieve", nil, false, 5,
 		"DELIVERY", "STAGING", "SOURCE", protocol.Height{}, true, "PL-A", "", "")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 
 	got, err := db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.UUID != "uuid-1" || got.DeliveryNode != "DELIVERY" || got.StagingNode != "STAGING" ||
 		got.SourceNode != "SOURCE" || !got.AutoConfirm ||
 		got.PayloadCode != "PL-A" || got.Quantity != 5 {
@@ -862,9 +813,7 @@ func TestOrders_ByProcessAndNodeFilters(t *testing.T) {
 	nid, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: pid, CoreNodeName: "N1", Code: "N1", Name: "N1", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 
 	oid, _ := db.CreateOrder("u-r", "retrieve", &nid, false, 1, "", "", "", protocol.Height{}, false, "", "", "")
 	oid2, _ := db.CreateOrder("u-m", "move", &nid, false, 1, "", "", "", protocol.Height{}, false, "", "", "")
@@ -922,15 +871,12 @@ func TestOrders_UpdateMutations(t *testing.T) {
 	// Steps JSON
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(id, `{"step":1}`), "steps")
 
-	// Staged expire
-	// Nothing writes it any more; an old row's value is still read.
+	// Staged expire: nothing writes it; an old row's value is still read.
 	_, err := db.Exec(`UPDATE orders SET staged_expire_at = '2026-04-19 12:10:00' WHERE id = ?`, id)
 	testutil.MustNoErr(t, err, "an old row's expire")
 
 	got, err := db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.ProcessNodeID == nil || *got.ProcessNodeID != nid {
 		t.Errorf("node = %v, want %d", got.ProcessNodeID, nid)
 	}
@@ -960,9 +906,7 @@ func TestOrders_HistoryInsertAndList(t *testing.T) {
 	testutil.MustNoErr(t, db.InsertOrderHistory(id, "submitted", "acknowledged", "core ack"), "insert history 2")
 
 	list, err := db.ListOrderHistory(id)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(list) != 2 {
 		t.Fatalf("history len = %d, want 2", len(list))
 	}
@@ -1007,13 +951,9 @@ func TestOperatorStations_CRUD(t *testing.T) {
 	id, err := db.CreateOperatorStation(stations.Input{
 		ProcessID: pid, Name: "Main Station", Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create (auto): %v", err)
-	}
+	testutil.MustNoErr(t, err, "create (auto)")
 	got, err := db.GetOperatorStation(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.Code == "" {
 		t.Error("expected auto-generated code")
 	}
@@ -1028,9 +968,7 @@ func TestOperatorStations_CRUD(t *testing.T) {
 	id2, err := db.CreateOperatorStation(stations.Input{
 		ProcessID: pid, Code: "S-CUSTOM", Name: "Second", Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create 2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create 2")
 	got2, _ := db.GetOperatorStation(id2)
 	if got2.Code != "S-CUSTOM" || got2.Sequence != 2 {
 		t.Errorf("got2 = %+v", got2)
@@ -1047,11 +985,9 @@ func TestOperatorStations_CRUD(t *testing.T) {
 	}
 
 	// Update — empty Code + Sequence triggers preservation paths.
-	if err := db.UpdateOperatorStation(id, stations.Input{
+	testutil.MustNoErr(t, db.UpdateOperatorStation(id, stations.Input{
 		ProcessID: pid, Name: "Main Renamed", AreaLabel: "A1",
-	}); err != nil {
-		t.Fatalf("update: %v", err)
-	}
+	}), "update")
 	gotU, _ := db.GetOperatorStation(id)
 	if gotU.Name != "Main Renamed" || gotU.AreaLabel != "A1" {
 		t.Errorf("after update: %+v", gotU)
@@ -1119,11 +1055,6 @@ func TestOperatorStations_MoveUpDown(t *testing.T) {
 	testutil.MustNoErr(t, db.MoveOperatorStation(b, "down"), "move down")
 }
 
-// TestOperatorStations_SetStationNodes* moved to
-// service/station_service_test.go in Phase 6.4a after the
-// (db *DB).SetStationNodes method was retired in favor of
-// StationService.SetNodes.
-
 // ============================================================================
 // process_nodes.go
 // ============================================================================
@@ -1141,13 +1072,9 @@ func TestProcessNodes_CRUDAndListing(t *testing.T) {
 		CoreNodeName:      "NODE-A",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	got, err := db.GetProcessNode(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if got.Code == "" || got.Name != "NODE-A" || got.Sequence != 1 {
 		t.Errorf("auto paths: %+v", got)
 	}
@@ -1179,11 +1106,9 @@ func TestProcessNodes_CRUDAndListing(t *testing.T) {
 	}
 
 	// Update with empty Code/Sequence preserves existing values.
-	if err := db.UpdateProcessNode(id, processes.NodeInput{
+	testutil.MustNoErr(t, db.UpdateProcessNode(id, processes.NodeInput{
 		ProcessID: pid, CoreNodeName: "NODE-A", Name: "Renamed", Enabled: true,
-	}); err != nil {
-		t.Fatalf("update: %v", err)
-	}
+	}), "update")
 	gotU, _ := db.GetProcessNode(id)
 	if gotU.Name != "Renamed" || gotU.Code != got.Code || gotU.Sequence != got.Sequence {
 		t.Errorf("preservation after update: %+v (was %+v)", gotU, got)
@@ -1209,9 +1134,7 @@ func TestProcessNodes_InvalidStationIDCoercedToNil(t *testing.T) {
 		CoreNodeName:      "N",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	got, _ := db.GetProcessNode(id)
 	if got.OperatorStationID != nil {
 		t.Errorf("station id = %v, want nil", got.OperatorStationID)
@@ -1232,13 +1155,9 @@ func TestProcessNodeRuntime_EnsureGetSet(t *testing.T) {
 
 	// First Ensure creates; second returns existing.
 	rt1, err := db.EnsureProcessNodeRuntime(nid)
-	if err != nil {
-		t.Fatalf("ensure first: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ensure first")
 	rt2, err := db.EnsureProcessNodeRuntime(nid)
-	if err != nil {
-		t.Fatalf("ensure second: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ensure second")
 	if rt1.ID != rt2.ID {
 		t.Errorf("ensure idempotency: id %d vs %d", rt1.ID, rt2.ID)
 	}
@@ -1280,9 +1199,10 @@ func TestProcessNodeRuntime_EnsureGetSet(t *testing.T) {
 	}
 }
 
-// A dead order must release only its own slot. The two-robot swap case is
-// the one that matters: when the supply leg is skipped and the evac leg is
-// still running, blanket-nulling both pointers would strand the live leg.
+// TestProcessNodeRuntime_ClearOrderRefs pins that a dead order clears only its
+// own slot. The fixture is a two-robot swap's two legs on one node: with one
+// leg dead and the other running, nulling both pointers would strand the live
+// leg.
 func TestProcessNodeRuntime_ClearOrderRefs(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1336,8 +1256,7 @@ func TestStyleNodeClaims_InsertUpdateGetList(t *testing.T) {
 	db := coverageDB(t)
 	_, sid := seedProcessStyle(t, db, "P", "S")
 
-	// swap_mode is required — a blank now fails loud (the retired "simple"
-	// default was dropped with the ingress lockdown).
+	// swap_mode is required: a blank is refused, not defaulted.
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N1", PayloadCode: "PL-1",
 	}); !errors.Is(err, protocol.ErrInvalidSwapMode) {
@@ -1348,9 +1267,7 @@ func TestStyleNodeClaims_InsertUpdateGetList(t *testing.T) {
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N1", SwapMode: "single_robot", PayloadCode: "PL-1", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
 	})
-	if err != nil {
-		t.Fatalf("upsert insert: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert insert")
 	got, _ := db.GetStyleNodeClaim(id)
 	if got.Role != "consume" || got.SwapMode != "single_robot" {
 		t.Errorf("defaults: role=%q swap_mode=%q", got.Role, got.SwapMode)
@@ -1373,9 +1290,7 @@ func TestStyleNodeClaims_InsertUpdateGetList(t *testing.T) {
 		StyleID: sid, CoreNodeName: "N1", Role: "produce", SwapMode: "single_robot", PayloadCode: "PL-1-v2", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
 		AllowedPayloadCodes: []string{"PL-1-v2", "PL-FALLBACK"},
 	})
-	if err != nil {
-		t.Fatalf("upsert existing: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert existing")
 	if id3 != id {
 		t.Errorf("upsert reinsert id %d != original %d", id3, id)
 	}
@@ -1400,10 +1315,9 @@ func TestStyleNodeClaims_InsertUpdateGetList(t *testing.T) {
 	}
 }
 
-// The press_position SwapMode is the in-memory marker used by the
-// per-position fan-out post-processor. Persisting it to style_node_claims
-// would surface synthesized fragments as if they were real configured
-// claims, so UpsertClaim rejects it (and any other unknown SwapMode).
+// TestUpsertClaim_RejectsPressPositionSwapMode pins that UpsertClaim refuses
+// press_position (domain.SwapModePressPosition), the in-memory marker of a
+// claim synthesized per position: stored, it would read as a configured claim.
 func TestUpsertClaim_RejectsPressPositionSwapMode(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1420,9 +1334,9 @@ func TestUpsertClaim_RejectsPressPositionSwapMode(t *testing.T) {
 	}
 }
 
-// Any unknown swap_mode value (typo, stale import, future-mode) should
-// be rejected at config time so the dispatcher doesn't see surprise
-// modes at plan time.
+// TestUpsertClaim_RejectsUnknownSwapMode pins that a swap_mode outside the
+// allowlist (a typo, a stale import) is refused at save, so the planner does
+// not meet it.
 func TestUpsertClaim_RejectsUnknownSwapMode(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1436,22 +1350,12 @@ func TestUpsertClaim_RejectsUnknownSwapMode(t *testing.T) {
 	}
 }
 
-// TestStyleNodeClaims_ManualSwapCannotBePersisted replaces
-// TestStyleNodeClaims_ManualSwapRequiresOutboundDestination, and the swap is the
-// point rather than a fixture detail.
-//
-// That test pinned the two standing rules for a STORED loader claim: it needs an
-// outbound_destination, and it auto-confirms whatever the caller says. Both are
-// still written down in UpsertClaim, but nothing can reach them any more — Core
-// owns loader configuration, SynthClaim serves it, and manual_swap has left
-// protocol.ConfigurableSwapModes(), so the allowlist refuses the mode several
-// lines before either rule is consulted. A test that kept the old assertions
-// alive would have to bypass the allowlist to get there, which is a test of a
-// path production cannot take.
-//
-// What is reachable is the refusal, and that is what this pins: BOTH shapes the
-// old test used — with an outbound destination and without — are rejected, with
-// ErrInvalidSwapMode so the HTTP layer still maps it to a 400 rather than a 500.
+// TestStyleNodeClaims_ManualSwapCannotBePersisted pins that UpsertClaim
+// refuses a manual_swap claim, with an outbound destination and without, with
+// ErrInvalidSwapMode (the HTTP layer's 400), and stores no row. Core owns
+// loader configuration (Loader.SynthClaim), so a stored loader claim would be
+// a second authority. The allowlist refuses both shapes before UpsertClaim's
+// loader arm, which no input reaches.
 func TestStyleNodeClaims_ManualSwapCannotBePersisted(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1480,9 +1384,7 @@ func TestStyleNodeClaims_ManualSwapCannotBePersisted(t *testing.T) {
 	}
 
 	var stored int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM style_node_claims WHERE swap_mode='manual_swap'`).Scan(&stored); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM style_node_claims WHERE swap_mode='manual_swap'`).Scan(&stored), "count")
 	if stored != 0 {
 		t.Errorf("a refused upsert left %d manual_swap row(s) behind", stored)
 	}
@@ -1508,10 +1410,9 @@ func TestStyleNodeClaims_AllowedPayloads(t *testing.T) {
 	}
 }
 
-// TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip verifies the
-// phase-6 column roundtrips cleanly through insert, update, get, and
-// get-by-node. Default is zero ("off"); explicit values must survive
-// both INSERT and UPDATE paths.
+// TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip pins that
+// lineside_soft_threshold round-trips through insert, update, get and
+// get-by-node: 0 ("off") by default, an explicit value kept on both writes.
 func TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1521,9 +1422,7 @@ func TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip(t *testing.T) {
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N1", SwapMode: "single_robot", PayloadCode: "PL", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
 	})
-	if err != nil {
-		t.Fatalf("insert default: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert default")
 	got, _ := db.GetStyleNodeClaim(id)
 	if got.LinesideSoftThreshold != 0 {
 		t.Errorf("default LinesideSoftThreshold = %d, want 0", got.LinesideSoftThreshold)
@@ -1552,9 +1451,7 @@ func TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip(t *testing.T) {
 		StyleID: sid, CoreNodeName: "N2", SwapMode: "single_robot", PayloadCode: "PL2", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
 		LinesideSoftThreshold: 5,
 	})
-	if err != nil {
-		t.Fatalf("insert with threshold: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert with threshold")
 	got2, _ := db.GetStyleNodeClaim(id2)
 	if got2.LinesideSoftThreshold != 5 {
 		t.Errorf("fresh insert: LinesideSoftThreshold = %d, want 5", got2.LinesideSoftThreshold)
@@ -1574,31 +1471,13 @@ func TestStyleNodeClaims_Delete(t *testing.T) {
 	}
 }
 
-// ============================================================================
-// process_changeovers.go
-// ============================================================================
-
-// The changeover tests moved to service/changeover_service_test.go in
-// Phase 6.4a after the (db *DB).CreateChangeover method was retired in
-// favor of ChangeoverService.Create: TestProcessChangeovers_CreateAtomic
-// was renamed TestChangeover_CreateAtomic, NodeAndStationTaskMutations is
-// TestChangeover_NodeAndStationTaskMutations, and StateTransitionsAndListing
-// gave way to TestChangeover_ListingExclusionByCompletedState and
-// TestChangeover_ListingExclusionByCancelledState.
-
-// TestUpsertClaim_EnforcesFlowspec — D4 resolved for single_robot. The store
-// used to have arms for manual_swap, two_robot and two_robot_press_index
-// only, so a non-API writer could store a single_robot claim with no staging,
-// or one carrying the index-robot flip the API refuses, and the store said
-// nothing. It now reads flowspec.Steady through domain.SteadyViolations,
-// exactly as ValidateNodeClaim does: every Required entry refused blank and
-// every Forbidden entry refused populated. The two_robot case is D2 at the
-// store: the API required the destination first, and a store that did not
-// would still let an import write the claim the planner refuses. The
-// sequential half of D4 is held — see TestStoreStillAcceptsWhatFlowspecRefuses.
-//
-// The cases that used to be "accepted today" pins are the same inputs; the
-// expectation flipped in the commit that gave the store the rule.
+// TestUpsertClaim_EnforcesFlowspec pins the store's per-mode arms
+// (modeArmViolation): a single_robot claim is held to its whole flowspec.Steady
+// row through domain.SteadyViolations, as the API's ValidateNodeClaim holds
+// it, and a two_robot claim needs its destination, so an import cannot store
+// a claim the planner refuses. Each refusal names its field; the accepted rows
+// are the positive controls. The store has no sequential arm
+// (TestStoreStillAcceptsWhatFlowspecRefuses).
 func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1610,8 +1489,23 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 		field flowspec.Field
 	}{
 		{
-			name:  "single_robot_blank_staging",
-			in:    processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-BLANK", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL"},
+			// Both stagings or neither: one set is refused on the blank one;
+			// neither (No staging) needs a source for its trip.
+			name: "single_robot_one_staging",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-ONE", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
+				OutboundStaging: "OUT", OutboundDestination: "OD", InboundSource: "SRC"},
+			field: flowspec.InboundStaging,
+		},
+		{
+			name: "single_robot_no_staging_no_source",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-BLANK", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
+				OutboundDestination: "OD"},
+			field: flowspec.InboundSource,
+		},
+		{
+			name: "single_robot_no_staging_kept_spot",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-KEPT", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
+				OutboundDestination: "OD", InboundSource: "SRC", KeepStagedNode: domain.Ptr("SPOT")},
 			field: flowspec.InboundStaging,
 		},
 		{
@@ -1631,6 +1525,13 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-PAIR", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
 				InboundStaging: "IN", OutboundStaging: "OUT", OutboundDestination: "OD", PairedCoreNode: "B"},
 			field: flowspec.PairedCoreNode,
+		},
+		{
+			// Equal stagings: the new bin and the parked old one on one node.
+			name: "single_robot_equal_stagings",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-EQ", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
+				InboundStaging: "STG", OutboundStaging: "STG", OutboundDestination: "OD"},
+			field: flowspec.OutboundStaging,
 		},
 		{
 			name: "two_robot_blank_outbound_destination",
@@ -1658,6 +1559,9 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 	accepted := []processes.NodeClaimInput{
 		{StyleID: sid, CoreNodeName: "SR-OK", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
 			InboundStaging: "IN", OutboundStaging: "OUT", OutboundDestination: "OD"},
+		// No staging: the direct trip, from its source.
+		{StyleID: sid, CoreNodeName: "SR-NOSTG", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
+			OutboundDestination: "OD", InboundSource: "SRC"},
 		{StyleID: sid, CoreNodeName: "TR-OK", SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL",
 			InboundStaging: "IN", OutboundDestination: "OD"},
 	}
@@ -1668,24 +1572,20 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 	}
 }
 
-// TestStoreStillAcceptsWhatFlowspecRefuses pins the half of D4 that is HELD: the
-// store has no sequential arm.
-//
-// NAMED APART FROM domain/flowspec's TestFlowspecPinsKnownDisagreements. The two
-// used to share a name across packages, which reads like one test duplicated and
-// is two halves: that one pins what the TABLE says, this one pins what the STORE
-// does about it. flowspec.Steady requires a paired position, a
-// destination and a source for a sequential claim; the API refuses
-// accordingly; the store accepts. (Inbound staging is Used on sequential since
-// a tool change holds the incoming carrier there.) The measurement behind the
-// hold is on domain.StrictSteadyModes. Each case MUST GO RED when the store
-// gains the arm — that commit flips it into TestUpsertClaim_EnforcesFlowspec.
+// TestStoreStillAcceptsWhatFlowspecRefuses pins that the store has no
+// sequential arm: flowspec.Steady requires a destination and a source for a
+// sequential claim and the API refuses a blank one, but the store saves it.
+// domain/flowspec's TestFlowspecPinsKnownDisagreements pins the table's half;
+// claimrules.StrictModes says why the arm is held. A case goes red when the
+// store gains the arm, and that change moves it into
+// TestUpsertClaim_EnforcesFlowspec.
 func TestStoreStillAcceptsWhatFlowspecRefuses(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	_, sid := seedProcessStyle(t, db, "D4SQ", "D4SQ")
-	if flowspec.Steady(protocol.ClaimRoleConsume, protocol.SwapModeSequential)[flowspec.PairedCoreNode] != flowspec.Required {
-		t.Fatal("table changed under the pin: sequential no longer requires a paired position")
+	row := flowspec.Steady(protocol.ClaimRoleConsume, protocol.SwapModeSequential)
+	if row[flowspec.OutboundDestination] != flowspec.Required || row[flowspec.InboundSource] != flowspec.Required {
+		t.Fatal("table changed under the pin: sequential no longer requires a destination and a source")
 	}
 	for _, in := range []processes.NodeClaimInput{
 		{StyleID: sid, CoreNodeName: "SQ-BLANK", SwapMode: protocol.SwapModeSequential, PayloadCode: "PL"},
@@ -1697,62 +1597,95 @@ func TestStoreStillAcceptsWhatFlowspecRefuses(t *testing.T) {
 }
 
 // TestUpsertClaim_StoresNoPairOnAModeThatNamesNone: the save stores a claim's
-// paired and second paired positions only on a mode whose flowspec row names
-// the paired position (two_robot_press_index: its index positions; sequential:
-// its partner). A two_robot claim sent both stores neither, on its insert and
-// on the next save of a row stored before the rule; the model of the write
-// (domain.MaterializeClaim) says the same. The two modes that pair keep what
-// they were sent. A single_robot claim sent one is refused before the rule is
-// asked (D4, TestUpsertClaim_EnforcesFlowspec).
+// paired position only on a mode whose flowspec row names it
+// (two_robot_press_index: its back position; sequential: its partner). A
+// two_robot claim sent one stores none, on its insert and on the next save of
+// a row stored before the rule; the model of the write (domain.MaterializeClaim)
+// says the same. The two modes that pair keep what they were sent. A
+// single_robot claim sent one is refused before the rule is asked
+// (TestUpsertClaim_EnforcesFlowspec).
 func TestUpsertClaim_StoresNoPairOnAModeThatNamesNone(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	_, sid := seedProcessStyle(t, db, "PAIRS", "PAIRS")
 	for _, tc := range []struct {
-		in             processes.NodeClaimInput
-		paired, second string
+		in     processes.NodeClaimInput
+		paired string
 	}{
 		{processes.NodeClaimInput{StyleID: sid, CoreNodeName: "TR", SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL",
-			InboundStaging: "IN", OutboundDestination: "OD", PairedCoreNode: "TR-B", SecondPairedCoreNode: "TR-C"}, "", ""},
+			InboundStaging: "IN", OutboundDestination: "OD", PairedCoreNode: "TR-B"}, ""},
 		{processes.NodeClaimInput{StyleID: sid, CoreNodeName: "PI", SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "PL",
-			OutboundDestination: "OD", PairedCoreNode: "PI-B", SecondPairedCoreNode: "PI-C"}, "PI-B", "PI-C"},
+			OutboundDestination: "OD", PairedCoreNode: "PI-B"}, "PI-B"},
 		{processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SQ", SwapMode: protocol.SwapModeSequential, PayloadCode: "PL",
-			OutboundDestination: "OD", InboundSource: "SRC", PairedCoreNode: "SQ-B"}, "SQ-B", ""},
+			OutboundDestination: "OD", InboundSource: "SRC", PairedCoreNode: "SQ-B"}, "SQ-B"},
 	} {
 		id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, tc.in)
 		testutil.MustNoErr(t, err, string(tc.in.SwapMode)+" save")
 		got, err := db.GetStyleNodeClaim(id)
 		testutil.MustNoErr(t, err, string(tc.in.SwapMode)+" read")
-		if got.PairedCoreNode != tc.paired || got.SecondPairedCoreNode != tc.second {
-			t.Errorf("%s sent %q/%q: stored %q/%q, want %q/%q", tc.in.SwapMode, tc.in.PairedCoreNode, tc.in.SecondPairedCoreNode,
-				got.PairedCoreNode, got.SecondPairedCoreNode, tc.paired, tc.second)
+		if got.PairedCoreNode != tc.paired {
+			t.Errorf("%s sent %q: stored %q, want %q", tc.in.SwapMode, tc.in.PairedCoreNode, got.PairedCoreNode, tc.paired)
 		}
-		if m := domain.MaterializeClaim(tc.in, nil); m.PairedCoreNode != tc.paired || m.SecondPairedCoreNode != tc.second {
-			t.Errorf("%s: the model of the write (MaterializeClaim) holds %q/%q, want %q/%q", tc.in.SwapMode,
-				m.PairedCoreNode, m.SecondPairedCoreNode, tc.paired, tc.second)
+		if m := domain.MaterializeClaim(tc.in, nil); m.PairedCoreNode != tc.paired {
+			t.Errorf("%s: the model of the write (MaterializeClaim) holds %q, want %q", tc.in.SwapMode,
+				m.PairedCoreNode, tc.paired)
 		}
 	}
 	// A row stored before the rule, re-saved whole (every column echoed).
-	_, err := db.Exec(`UPDATE style_node_claims SET paired_core_node = 'TR-B', second_paired_core_node = 'TR-C'
+	_, err := db.Exec(`UPDATE style_node_claims SET paired_core_node = 'TR-B'
 		WHERE style_id = ? AND core_node_name = 'TR'`, sid)
 	testutil.MustNoErr(t, err, "a stale row")
 	stale, err := db.GetStyleNodeClaimByNode(sid, "TR")
 	testutil.MustNoErr(t, err, "read the stale row")
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, domain.InputFromClaim(*stale))
 	testutil.MustNoErr(t, err, "re-save the stale row")
-	if again, err := db.GetStyleNodeClaimByNode(sid, "TR"); err != nil || again.PairedCoreNode != "" || again.SecondPairedCoreNode != "" {
+	if again, err := db.GetStyleNodeClaimByNode(sid, "TR"); err != nil || again.PairedCoreNode != "" {
 		t.Errorf("a stale two_robot row re-saved holds %+v (%v), want no paired position", again, err)
 	}
 }
 
+// TestUpsertClaim_AnUpdateCannotLeaveOutAndBackWithNowhereToGo: an update that
+// blanks a claim's outbound staging and says nothing about its carry-over
+// (absent means untouched, updateClaim) must not leave a stored Out and back
+// with no "Out and back to": the plan would fall back to Fresh bin and nobody
+// would be told. The store door reads the stored disposition beside the row's
+// other prior columns, in one statement, and refuses as it does a blank
+// written with Out and back named (the shared save golden's out_and_back_blank
+// rows). Naming another carry-over with it saves.
+func TestUpsertClaim_AnUpdateCannotLeaveOutAndBackWithNowhereToGo(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	_, sid := seedProcessStyle(t, db, "OAB", "OAB")
+	marks := []string{"OAB-L"}
+	outAndBack := domain.CarryoverOutboundStaging
+	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{StyleID: sid, CoreNodeName: "OAB-L",
+		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL", InboundStaging: "IN", OutboundStaging: "OUT",
+		OutboundDestination: "OD", ChangeoverEvacNodes: &marks, ChangeoverCarryoverDisposition: &outAndBack})
+	testutil.MustNoErr(t, err, "a 2-Robot Swap with Out and back to OUT")
+
+	blanked := processes.NodeClaimInput{StyleID: sid, CoreNodeName: "OAB-L", SwapMode: protocol.SwapModeTwoRobot,
+		PayloadCode: "PL", InboundStaging: "IN", OutboundDestination: "OD"}
+	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, blanked); err == nil ||
+		!strings.Contains(err.Error(), "changeover_carryover_disposition") {
+		t.Errorf("an update blanking the outbound staging under a stored Out and back = %v, want refused on changeover_carryover_disposition", err)
+	}
+	if got, err := db.GetStyleNodeClaimByNode(sid, "OAB-L"); err != nil || got.OutboundStaging != "OUT" {
+		t.Errorf("after the refused update the claim holds outbound staging %q (%v), want OUT", got.OutboundStaging, err)
+	}
+
+	replace := domain.CarryoverReplace
+	blanked.ChangeoverCarryoverDisposition = &replace
+	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, blanked)
+	testutil.MustNoErr(t, err, "the same update naming Fresh bin")
+}
+
 // TestFedShapeIsTheDependentPositions_ThroughTheSave: over the shared table
-// (shared/fedshape), each case's claims saved through the store under the mode
-// the Edge runs it in, the shape Core reads (domain.FedShape, the Go twin of
-// bins.FedClaimSQL, both pinned to the same table) and the Edge chain's
-// mode-gated positions (NodeClaim.DependentPositions) give the case's answer,
-// so FedClaimSQL and DependentPositions agree over every case. The table's
-// row is what the save stores: its stale case is a two_robot claim sent a
-// paired position, which the save drops (NodeClaimInput.SavedPairs).
+// (shared/fedshape), each case's claims saved through the store under the
+// mode the Edge runs it in, the shape Core reads (domain.FedShape, the Go twin
+// of bins.FedClaimSQL, both held to the same table) and the Edge chain's
+// mode-gated positions (NodeClaim.DependentPositions) give the case's answer.
+// The table's row is what the save stores: its stale case is a two_robot claim
+// sent a paired position, which the save drops (NodeClaimInput.SavedPair).
 //
 // ADDING A CASE to the table: name the mode the Edge saves it under in
 // edgeMode; a case with none fails here.
@@ -1761,7 +1694,6 @@ func TestFedShapeIsTheDependentPositions_ThroughTheSave(t *testing.T) {
 	db := coverageDB(t)
 	edgeMode := map[string]protocol.SwapMode{
 		"two-position":                        protocol.SwapModeTwoRobotPressIndex,
-		"three-position":                      protocol.SwapModeTwoRobotPressIndex,
 		"sequential":                          protocol.SwapModeSequential,
 		"consume":                             protocol.SwapModeTwoRobotPressIndex,
 		"blank paired":                        protocol.SwapModeTwoRobot,
@@ -1779,7 +1711,7 @@ func TestFedShapeIsTheDependentPositions_ThroughTheSave(t *testing.T) {
 		for _, cl := range c.Claims {
 			in := processes.NodeClaimInput{StyleID: sid, CoreNodeName: cl.Node, Role: protocol.ClaimRole(cl.Role),
 				SwapMode: mode, PayloadCode: "FSV-PART", InboundSource: "FSV-SRC", OutboundDestination: "FSV-OD",
-				PairedCoreNode: cl.Paired, SecondPairedCoreNode: cl.SecondPaired}
+				PairedCoreNode: cl.Paired}
 			if mode == protocol.SwapModeTwoRobot {
 				in.InboundStaging = "FSV-IN"
 			}
@@ -1796,9 +1728,8 @@ func TestFedShapeIsTheDependentPositions_ThroughTheSave(t *testing.T) {
 			byNode[s.CoreNodeName] = s
 		}
 		ask, row := byNode[c.Ask], c.AskClaim()
-		if ask.PairedCoreNode != row.Paired || ask.SecondPairedCoreNode != row.SecondPaired {
-			t.Errorf("%s: the save stored %q/%q, the table's row is %q/%q", c.Name,
-				ask.PairedCoreNode, ask.SecondPairedCoreNode, row.Paired, row.SecondPaired)
+		if ask.PairedCoreNode != row.Paired {
+			t.Errorf("%s: the save stored %q, the table's row is %q", c.Name, ask.PairedCoreNode, row.Paired)
 		}
 		fed := domain.FedShape(ask.PairedCoreNode, domain.PairedClaimed(&ask, byNode))
 		dependent := len(ask.DependentPositions()) > 0
@@ -1813,6 +1744,12 @@ func TestFedShapeIsTheDependentPositions_ThroughTheSave(t *testing.T) {
 // styles.go — CloneStyle
 // ============================================================================
 
+// TestCloneStyle_CopiesClaimsVerbatim pins that a clone copies each claim onto
+// the new style with its choreography (paired node, outbound destination), its
+// part and its carry-over answer.
+//
+// Scar: the clone's column list once left out the carry-over answer, so every
+// clone of a keep_lineside press came back as replace.
 func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1823,10 +1760,7 @@ func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed consume claim: %v", err)
 	}
-	// Press-index produce claim exercises the choreography fields that must
-	// survive the copy (paired node + outbound destination), and the cell's
-	// carry-over answer — the column the clone list silently dropped until
-	// U0, so every clone of a keep_lineside press came back as replace.
+	// A press-index produce claim, with the choreography and the carry-over.
 	keep := domain.CarryoverKeepLineside
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: baseID, CoreNodeName: "OUT_L", Role: "produce", SwapMode: "two_robot_press_index",
@@ -1837,9 +1771,7 @@ func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 	}
 
 	newID, err := db.CloneStyle(domain.CoreNodeKinds{}, baseID, "CLONE", "cloned", "tester")
-	if err != nil {
-		t.Fatalf("clone: %v", err)
-	}
+	testutil.MustNoErr(t, err, "clone")
 	if newID == baseID {
 		t.Fatal("clone returned the base style id")
 	}
@@ -1858,14 +1790,12 @@ func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 		}
 	}
 	out, err := db.GetStyleNodeClaimByNode(newID, "OUT_L")
-	if err != nil {
-		t.Fatalf("get cloned OUT_L: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get cloned OUT_L")
 	if out.SwapMode != "two_robot_press_index" || out.PairedCoreNode != "OUT_L_B" || out.OutboundDestination != "SMN" {
 		t.Errorf("press-index choreography not copied verbatim: %+v", out)
 	}
-	// Capacity is not among the copied columns any more: it is resolved from
-	// the payload catalog, so it follows the payload the clone did copy.
+	// Capacity is not a copied column: it is resolved from the payload
+	// catalog, so it follows the payload the clone copies.
 	if out.PayloadCode != "FIN-1L" {
 		t.Errorf("payload not copied: %+v", out)
 	}
@@ -1875,16 +1805,12 @@ func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 	}
 }
 
-// TestCloneStyle_LeavesWithheldConfigurationBehind: Clone and Generate copy claims
-// with a raw INSERT that never meets UpsertClaim, so a stored value the write
-// gate refuses has to be left behind at the copy: a manual_swap claim (retired as
-// a persisted mode: loaders are Core's, and the first loader sync quarantines the
-// row) must not reach a brand-new style.
-//
-// keep_staged_node is the other half, and it flipped: the option is configurable, so
-// a clone CARRIES the kept spare. The clone is in the same process, where a
-// second style may reuse a kept spot, so the dedicated-spot check at the end of
-// the clone's transaction accepts it.
+// TestCloneStyle_LeavesWithheldConfigurationBehind pins the copy's filter
+// (notLoaderClaim): the copy's INSERT never meets UpsertClaim, so a stored
+// manual_swap claim, which UpsertClaim refuses and the first loader sync
+// quarantines, is left behind rather than reach a new style. The kept spare
+// is copied: the clone is in the same process, and the dedicated-spot check
+// at the end of the clone's transaction allows a spot across its styles.
 func TestCloneStyle_LeavesWithheldConfigurationBehind(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1892,8 +1818,8 @@ func TestCloneStyle_LeavesWithheldConfigurationBehind(t *testing.T) {
 
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: baseID, CoreNodeName: "LINE", Role: "consume", SwapMode: "single_robot", PayloadCode: "RAW-1", UOPCapacity: 100,
-		// Required at save since flowspec D1/D2 — the seed satisfies the mode
-		// so the copy is the only thing under test.
+		// Required at save: the seed satisfies the mode, so the copy is the
+		// only thing under test.
 		InboundStaging: "LINE-IN", OutboundStaging: "LINE-OUT", OutboundDestination: "LINE-DEST",
 		KeepStagedNode: domain.Ptr("LINE-IN"),
 	}); err != nil {
@@ -1908,13 +1834,9 @@ func TestCloneStyle_LeavesWithheldConfigurationBehind(t *testing.T) {
 	}
 
 	newID, err := db.CloneStyle(domain.CoreNodeKinds{}, baseID, "CLONE", "cloned", "tester")
-	if err != nil {
-		t.Fatalf("clone: %v", err)
-	}
+	testutil.MustNoErr(t, err, "clone")
 	claims, err := db.ListStyleNodeClaims(newID)
-	if err != nil {
-		t.Fatalf("list cloned claims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list cloned claims")
 	foundLine := false
 	for _, c := range claims {
 		switch c.CoreNodeName {
@@ -1945,14 +1867,10 @@ func TestGetProcessNodeByCoreNodeName(t *testing.T) {
 		CoreNodeName:      "ALN_001",
 		Enabled:           true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 
 	got, err := db.GetProcessNodeByCoreNodeName("ALN_001")
-	if err != nil {
-		t.Fatalf("GetProcessNodeByCoreNodeName(ALN_001): %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcessNodeByCoreNodeName(ALN_001)")
 	if got.ID != id {
 		t.Errorf("ID = %d, want %d", got.ID, id)
 	}
@@ -1966,30 +1884,16 @@ func TestGetProcessNodeByCoreNodeName(t *testing.T) {
 	}
 }
 
-// TestReconciliationAnomalies_MaterialWaitGetsTheLongerBound pins the two-threshold
-// split: an order WAITING ON MATERIAL is given two hours before it counts as
-// stuck, every other runtime-stuck row keeps thirty minutes.
+// TestReconciliationAnomalies_MaterialWaitGetsTheLongerBound pins the anomaly
+// board's two bounds through the store door (docs/sweeps-and-monitors.md,
+// "Edge — the anomaly board's staleness bounds"): a material wait is stuck
+// after two hours, every other live row after thirty minutes, keyed on
+// queue_code; the pending order with the code and the queued one without are
+// the cases a bound keyed on the status rung gets wrong.
 //
-// Both halves matter and they fail in opposite directions. Give a material wait
-// the short bound and every loop waiting on a part lights up the board within
-// half an hour, which trains people to ignore it. Give EVERY row the long bound
-// and a dispatched leg that stopped moving goes unreported for two hours.
-//
-// IT USED TO KEY ON `queued`, and the rung was never what the two hours was
-// about: a wait may last a shift because nobody has the part, which is a fact
-// about the WAIT, not about which rung the order is standing on. Keyed on the
-// rung it was wrong both ways — `sourcing` took the 30-minute alarm on the
-// grounds that it is transient, which is false of complex orders (they rest
-// there while re-shopping, and are now born there), while a `queued` order
-// carrying no wait at all got two hours of silence.
-//
-// The Edge keys on queue_code because the fine-grained cause never crosses the
-// wire, so this board cannot separate a shortage from an outage the way Core's
-// can — see the query for that trade, stated rather than hidden.
-//
-// Springfield 2026-08-03 is why a waiting order is on the board at all: it was in
-// neither the sweep set nor the anomaly set, so 290 duplicate orders accumulated
-// at one window over three and a half hours and the system reported nothing.
+// Scar: at Springfield a waiting order was in neither the sweep set nor the
+// anomaly set, so duplicate orders piled up at one window for hours and the
+// system reported nothing; that is why a waiting order is on the board.
 func TestReconciliationAnomalies_MaterialWaitGetsTheLongerBound(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -2014,14 +1918,12 @@ func TestReconciliationAnomalies_MaterialWaitGetsTheLongerBound(t *testing.T) {
 	youngMaterial := mk("m-young", "queued", material, 1*time.Hour) // under 2h — must stay quiet
 	oldMaterial := mk("m-old", "queued", material, 3*time.Hour)     // over 2h  — must be flagged
 	submitted := mk("s-old", "submitted", "", 1*time.Hour)          // 30m bound still applies
-	// The two the rung-keyed bound got wrong, one in each direction.
+	// The two a rung-keyed bound gets wrong, one in each direction.
 	pendingMaterial := mk("p-mat", "pending", material, 1*time.Hour)
 	queuedNoCode := mk("q-bare", "queued", "", 1*time.Hour)
 
 	anomalies, err := db.ListReconciliationAnomalies()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	flagged := map[int64]bool{}
 	for _, a := range anomalies {
 		if a.Issue == "active_order_stuck" && a.OrderID != nil {
@@ -2050,15 +1952,12 @@ func TestReconciliationAnomalies_MaterialWaitGetsTheLongerBound(t *testing.T) {
 	}
 }
 
-// TestOrders_LatestHistoryTimesForStatus pins the board's wait clock at the
-// layer that answers it.
-//
-// The question is "how long has this order been waiting", and the tempting
-// answer — orders.updated_at — is the wrong one: it means TOUCHED, not
-// PROGRESSED, and every push about an order moves it. So the clock reads the
-// order's own history, and the row it wants is the LATEST entry into the status
-// the order is resting in, because an order that queued, went sourcing and
-// queued again is on its second wait, not still on its first.
+// TestOrders_LatestHistoryTimesForStatus pins the board's wait clock: an
+// instant for each order with a history row into the status, none for an
+// order that never reached it, and nil for no ids. The clock reads the
+// order's history, not orders.updated_at, which every push about an order
+// moves, and takes the latest entry (orders.LatestHistoryTimesForStatus): an
+// order that queued, went sourcing and queued again is on its second wait.
 func TestOrders_LatestHistoryTimesForStatus(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -2089,8 +1988,8 @@ func TestOrders_LatestHistoryTimesForStatus(t *testing.T) {
 	}
 
 	// The rows above land inside one clock second, so which of the two queued
-	// rows won cannot be asserted by value here. What CAN be asserted is the
-	// shape that makes the newest one win, which is the whole claim.
+	// rows won cannot be asserted by value here; this checks all three rows
+	// were written.
 	rows, err := db.ListOrderHistory(waiting)
 	testutil.MustNoErr(t, err, "list history")
 	if len(rows) != 3 {

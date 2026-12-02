@@ -238,15 +238,14 @@ func TestDrain_SendBackLeftoverCartReachesAWindow(t *testing.T) {
 
 // TestDrain_AndAFullAskNeverShareAWindow: the drain takes the one free window
 // first; its move is acquired before DrainLoader returns, under the loader's
-// lock, and holds its claim, so the full ask the next release makes at once
-// finds every window taken and orders nothing — it waits for the next window,
-// as it does when the windows are full. Once the drained cart has landed and
-// is cleared off, the full ask takes the window. (The full ask first is
-// dispatch's TestDrain_AFullAskFirstKeepsTheWindow.)
+// lock, and holds its claim, so the full ask the next release makes finds every
+// window taken and waits, as it does when the windows are full. Once the
+// drained cart has landed and is cleared off, the full ask takes the window
+// (the full ask first is dispatch's TestDrain_AFullAskFirstKeepsTheWindow).
 //
 // MUTATION: drop windowMove's acquire, and the full ask is born for the window
-// the drained cart is to go to. (Moving the acquire after the unlock is not
-// seen by a test that asks in sequence; it is the named residual's width.)
+// the drained cart is to go to. A test that asks in sequence cannot see the
+// acquire moved after the unlock.
 func TestDrain_AndAFullAskNeverShareAWindow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

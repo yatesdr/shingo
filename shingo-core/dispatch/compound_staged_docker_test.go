@@ -12,20 +12,13 @@ import (
 	"shingocore/store/orders"
 )
 
-// compound_staged_docker_test.go — the §R.104 shape at the moment its chapter
-// stops short.
-//
-// A staged parent OWNS ITS OWN DIGS, so its dig legs failing is a fact about the
-// demand's own excavation, not about the demand. The fork in
-// AdvanceCompoundOrder had two dispositions — Park and Cancel — and both are
-// wrong here: `{staged → queued}` is refused by the state machine (the old arm
-// ran, errored, and left the row stranded at the mark), and Cancel ends a demand
-// whose own work is not what failed (§R.91).
-//
-// These tests pin the third disposition — NO TRANSITION, a cause, the lane kept
-// while it is still owed one (§R.105 item 7) — and the recovery that follows:
-// the evaluator re-asks, and either raises a replacement chapter or appends the
-// tail where the robot stands.
+// compound_staged_docker_test.go — a staged parent owns its own digs, so a dig leg
+// failing is a fact about the demand's own excavation, not about the demand.
+// Neither Park (`{staged → queued}` is refused by the state machine) nor Cancel
+// (the demand's own work did not fail) fits; the disposition is no transition, a
+// cause, and the lane kept while it is still owed one. Then the evaluator re-asks
+// and either raises a replacement chapter or appends the tail where the robot
+// stands.
 
 // failADigLeg ends a leg the way the fleet would — terminal FAILED with a
 // non-config detail — and closes the chapter through the real failure entry, so
@@ -42,22 +35,16 @@ func failADigLeg(t *testing.T, db *store.DB, d *Dispatcher, parentID int64) {
 	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parentID), "the disposition fork")
 }
 
-// TestStagedParent_LosesADigLeg_ParksAtTheMark is the whole disposition in one
-// sequence: the dweller digs its own lane, a leg dies, and the parent must take
-// NO transition, wear the failed-dig cause, keep the lane it still owes a drop
-// to, and append nothing — then, when the lane is re-asked with the wall still
-// standing, raise a replacement chapter rather than a tail.
+// TestStagedParent_LosesADigLeg_ParksAtTheMark pins the disposition in one
+// sequence: the dweller digs its own lane, a leg dies, and the parent takes no
+// transition, wears the failed-dig cause, keeps the lane it still owes a drop to
+// and appends nothing; re-asked with the wall still standing, it raises a
+// replacement chapter rather than a tail.
 //
-// MUTATION (verified): delete the staged arm in the fork, restoring the old
-// Park-then-unlock. The cause assertion fires first (the row keeps the summon's
-// stale staged-own-dig — "my dig is running", which just stopped being true) —
-// and the lane assertion fires with it: unlockLaneForCompound drops the corridor
-// the robot is standing in.
-//
-// MUTATION (verified): keep the arm but drop its per-lane decider split (fall
-// through to unlockLaneForCompound). Only the lane assertion fires — the
-// disposition was right and the release was wrong, which is §R.105 item 7 as a
-// test.
+// MUTATION: delete the staged arm in the fork (Park-then-unlock): the cause
+// assertion fires (the row keeps the summon's stale staged-own-dig), and the lane
+// assertion with it. Keeping the arm but falling through to unlockLaneForCompound
+// fires only the lane assertion.
 func TestStagedParent_LosesADigLeg_ParksAtTheMark(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -124,16 +111,12 @@ func TestStagedParent_LosesADigLeg_ParksAtTheMark(t *testing.T) {
 	}
 }
 
-// TestStagedParent_StaleChapter_WatchdogSeesIt pins the widening: a staged
-// parent with an open leg is inside the stalled-chapter population, and a live
-// mission on the leg makes it WAIT VISIBLY — not dissolve.
+// TestStagedParent_StaleChapter_WatchdogSeesIt pins that a staged parent with an
+// open leg is inside the stalled-chapter population, and a live mission on the leg
+// makes it wait visibly rather than dissolve.
 //
-// Before the widening this row was invisible to the watchdog twice over: the SQL
-// selected `reshuffling` only, and the dissolver refused the parent as "being
-// torn down". A staged chapter gone quiet had no reader at all.
-//
-// MUTATION (verified): revert the SQL to `p.status = 'reshuffling'`. The sweep
-// returns all zeroes and the "one waiting" assertion fires.
+// MUTATION: narrow the SQL to `p.status = 'reshuffling'`: the sweep returns all
+// zeroes and the "one waiting" assertion fires.
 func TestStagedParent_StaleChapter_WatchdogSeesIt(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -172,16 +155,14 @@ func TestStagedParent_StaleChapter_WatchdogSeesIt(t *testing.T) {
 	}
 }
 
-// TestStagedParent_DissolverNotRefused pins the carve-out at the dissolver
-// itself. The old guard read "not `reshuffling`" as "being torn down", which was
-// true while every parent passed through that status — a staged parent never
-// did, so the ONE dissolver refused the one shape whose only way out of a stale
-// plan IS a dissolve: the evaluator will not touch a parent whose chapter is
-// open, and nothing else closes chapters.
+// TestStagedParent_DissolverNotRefused pins that the dissolver accepts a
+// gate-staged parent (the IsGateStaged carve-out): reading "not `reshuffling`" as
+// "being torn down" would refuse the one shape whose only way out of a stale plan
+// is a dissolve, since the evaluator will not touch a parent whose chapter is
+// open.
 //
-// MUTATION (verified): restore `parent.Status != StatusReshuffling` without the
-// IsGateStaged carve-out. The dissolve becomes a no-op, no leg carries the
-// marker, and the assertion fires.
+// MUTATION: restore `parent.Status != StatusReshuffling` without the carve-out: the
+// dissolve becomes a no-op and the assertion fires.
 func TestStagedParent_DissolverNotRefused(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -219,15 +200,12 @@ func TestStagedParent_DissolverNotRefused(t *testing.T) {
 	}
 }
 
-// TestStagedParent_OperatorStagedRow_StaysWithAPerson pins the widening's
-// other edge: `staged` is also the OPERATOR's word for a robot staged at a
-// station wait, and those rows are a person's: they wait on RELEASE. The
-// watchdog's Go-side filter reads IsGateStaged, the owner line, so it never
-// acts on a row a person owns.
+// TestStagedParent_OperatorStagedRow_StaysWithAPerson pins the other edge:
+// `staged` is also the operator's word for a robot staged at a station wait, a
+// person's row that waits on RELEASE. The watchdog's Go-side filter reads
+// IsGateStaged, the owner line, so it never acts on a row a person owns.
 //
-// MUTATION (verified): delete the filter's `continue`. The sweep counts this row
-// as a stalled chapter and dissolves a robot-holding wait a person owes a
-// RELEASE.
+// MUTATION: delete the filter's `continue`: the sweep dissolves a wait a person owes a RELEASE.
 func TestStagedParent_OperatorStagedRow_StaysWithAPerson(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

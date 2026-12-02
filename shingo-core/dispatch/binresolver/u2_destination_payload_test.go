@@ -6,17 +6,13 @@ import (
 	"shingocore/store/reservations"
 )
 
-// WHAT D2 STILL FIXES: THE DESTINATION.
-//
-// An empty-out (U2) that names the part it just cleared carries that part into
-// destination resolution: lifecycle_service.resolveSyntheticDestination
-// resolves a group destination with order.PayloadCode, and payloadAllowedAt
-// gates every child on it. So an empties destination whose slots declare what
-// they hold refuses the U2 on the stale part, while the payload-less U2 — the
-// carrier is empty, it holds no part — is accepted.
-//
-// The fixture is flatPayloadStore: one flat slot declaring CLIP. STUD stands
-// for the part the unloader just cleared.
+// TestU2Destination_StalePartIsGatedByTheDestinationRule: an empty-out (U2)
+// that names the part it just cleared carries it into destination resolution
+// (plan.StoreDestination with order.PayloadCode), where payloadAllowedAt gates
+// every child on it. So a destination whose slots declare what they hold
+// refuses the U2 on the stale part and accepts the payload-less U2. The
+// fixture is flatPayloadStore: one flat slot declaring CLIP; STUD stands for
+// the part the unloader just cleared.
 func TestU2Destination_StalePartIsGatedByTheDestinationRule(t *testing.T) {
 	t.Parallel()
 	f, grp := flatPayloadStore("")

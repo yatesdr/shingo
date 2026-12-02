@@ -7,11 +7,11 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestKanbanPin_ACartLeavesForTheOneOutboundWhateverItsType: at main 26a82fdf and
-// after the Kanban build, the Edge never routes. A cart off an unloader window goes
-// to the loader's one outbound_dest, whichever type the operator named and through
-// whichever door; choosing another group is Core's. Core resolves the destination
-// when the move reaches it.
+// TestKanbanPin_ACartLeavesForTheOneOutboundWhateverItsType: the Edge does not
+// route. A cart off an unloader window goes to the loader's one outbound_dest,
+// whichever type the operator named and through whichever door; choosing
+// another group is Core's. Core resolves the destination when the move reaches
+// it.
 func TestKanbanPin_ACartLeavesForTheOneOutboundWhateverItsType(t *testing.T) {
 	t.Parallel()
 	layers := 3

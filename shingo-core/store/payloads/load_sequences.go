@@ -8,17 +8,16 @@ import (
 )
 
 // LoadSequence is one row of the load_sequences registry: a sequence name and
-// the ordered list of RDS binTask names dispatch emits for a payload configured
-// to use it. TaskNames is stored as a JSON array in the task_names TEXT column
-// (editable data, NOT constants — a plant names its RDS-side binTask keys
-// however it likes, so the list lives in a table an engineer edits, not in Go).
+// the ordered RDS binTask names dispatch emits for a payload that uses it.
+// TaskNames is a JSON array in the task_names TEXT column, data rather than
+// constants, since a plant names its RDS binTask keys as it likes and an
+// engineer edits the table.
 type LoadSequence struct {
 	Name      string
 	TaskNames []string
 	// LiftAt is the index in TaskNames of the name that lifts the cart: the
 	// one block of the expansion the block subscriber records as the pickup.
-	// Kept inside TaskNames by a CHECK (load_sequences_lift_at_in_task_names; v179
-	// added the column and the CHECK and filled the seed's).
+	// A CHECK keeps it inside TaskNames (load_sequences_lift_at_in_task_names).
 	LiftAt    int
 	UpdatedAt time.Time
 }

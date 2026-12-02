@@ -14,11 +14,10 @@ import (
 	"shingoedge/store/processes"
 )
 
-// handlers_claim_lane_legs_test.go — lines name node groups, never lanes
-// (owner, 2026-10-03), and an empties group is not where a line's fulls come
-// from. Core refuses both for a loader at its own save; these pin the Edge's
-// routing-set save and composer saying the same, from the node list Core
-// already sends.
+// handlers_claim_lane_legs_test.go — lines name node groups, never lanes, and
+// an empties group is not where a line's fulls come from. Core refuses both
+// for a loader at its own save; these pin the Edge's routing-set save and
+// composer saying the same, from the node list Core already sends.
 
 // laneLegsCore is a group with one lane and a kanban, as
 // Core's node list carries them once the Edge has bare-named the children.
@@ -35,8 +34,8 @@ func laneLegsCore() map[string]protocol.NodeInfo {
 // TestRoutingNodes_RefusesALaneAsASourceOrDestination: the routing set is what
 // the composer offers on those legs, so a lane is refused there too, on both
 // the single-row POST and the whole-list PUT. A lane as a STAGING row is
-// refused too (owner, 2026-10-04): a staging node is the spot a robot waits
-// at, and a lane has no bin of its own to answer for it.
+// refused too: a staging node is the spot a robot waits at, and a lane has no
+// bin of its own to answer for it.
 func TestRoutingNodes_RefusesALaneAsASourceOrDestination(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)

@@ -12,21 +12,16 @@ import (
 // a reply to an ask or as a feed Core sent because a heartbeat's digest
 // differed. The two arrive on the same subjects and apply the same way.
 
-// ApplyNodeList applies one node-list message from Core.
-//
-// A DIGEST EQUAL TO THE ONE HELD APPLIES NONE OF THE VALUES IT COVERS.
-// Each of them costs something on every call — SetCoreNodes bumps the plant
+// ApplyNodeList applies one node-list message from Core. A digest equal to the
+// one held applies none of the values it covers: SetCoreNodes bumps the plant
 // generation and rebuilds every station view, SetCoreLoaders rewrites the
-// loader cache — and an identical list changes nothing they produce. A reply
-// with no digest (an older Core) applies as it always did.
-//
-// The scene is applied on every message: its names ride every reply, and the
-// geometry store already ignores a revision it holds.
-//
-// The digest is recorded only once the loader cache write succeeded, so a
-// failed apply leaves the old digest, the next heartbeat differs, and Core
-// sends again. An empty loader set from a successful read is a value like any
-// other: it applies and its digest is held.
+// loader cache, and an identical list changes nothing they produce. A reply
+// with no digest (an older Core) applies whole. The scene applies on every
+// message: its names ride every reply, and the geometry store ignores a
+// revision it holds. The digest is held once the loader cache write succeeded,
+// so a failed apply leaves the old one and Core sends again; an empty loader
+// set from a successful read is a value like any other.
+// PIN: TestFeedsPin_NodeListReplyApply, TestApplyNodeList_FailedLoaderWriteKeepsTheOldDigest
 func (e *Engine) ApplyNodeList(resp *protocol.NodeListResponse) {
 	if resp.Digest == "" || resp.Digest != e.heldDigest(protocol.FeedNodes) {
 		e.SetCoreNodes(resp.Nodes, resp.PlantWide)
@@ -53,18 +48,14 @@ func (e *Engine) ApplyNodeList(resp *protocol.NodeListResponse) {
 }
 
 // ApplyCatalog applies one catalog message from Core and, when it carries a
-// digest and the rows landed, holds that digest.
-//
-// A DIGEST EQUAL TO THE ONE HELD WRITES NOTHING, as ApplyNodeList's: the rows
-// it covers are the ones held, and the sync would still commit a transaction,
-// move the catalog generation (every reader of the rows reads again) and
-// redraw the boards. Only the received time moves (holdFeed), as for an
-// identical re-send of any feed. A reply with no digest (an older Core)
-// applies as it always did. The digest is held only after the rows landed, so
-// a held digest is rows this Edge has; the one writer of catalog rows beside
-// the feed, a new part's answer (applyNewPart), holds no digest. PIN:
-// TestApplyCatalog_TheHeldDigestWritesNothing,
-// TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts.
+// digest and the rows landed, holds that digest. A digest equal to the one held
+// writes nothing, as ApplyNodeList's: the sync would still commit a
+// transaction, move the catalog generation (every reader reads again) and
+// redraw the boards; only the received time moves (holdFeed). A reply with no
+// digest (an older Core) applies whole. A held digest is rows this Edge has:
+// the one writer of catalog rows beside the feed, a new part's answer
+// (applyNewPart), holds none.
+// PIN: TestApplyCatalog_TheHeldDigestWritesNothing, TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts
 func (e *Engine) ApplyCatalog(resp *protocol.CatalogPayloadsResponse) {
 	if resp.Digest != "" && resp.Digest == e.heldDigest(protocol.FeedCatalog) {
 		e.holdFeed(protocol.FeedCatalog, resp.Digest, "")

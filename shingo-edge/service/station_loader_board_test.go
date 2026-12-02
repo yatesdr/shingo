@@ -12,13 +12,9 @@ import (
 	"shingoedge/store/stations"
 )
 
-// Springfield 2026-08-26: the loader was correct on Core and no screen existed
-// for it, and neither end said so. Core cannot see edge stations, and the Edge
-// draws a board only where somebody put the loader's windows into a process by
-// hand.
-//
-// The threshold — ZERO bound windows, not "some unbound" — is the design
-// decision these pin. Partial binding is the normal state of a real loader.
+// The tests in this file hold LoaderBoardGaps' threshold, no bound window at
+// all rather than some unbound (partial binding is a real loader's normal
+// state), and CreateLoaderBoard.
 
 func boardFixture(t *testing.T) (*store.DB, *StationService) {
 	t.Helper()
@@ -37,9 +33,7 @@ func cacheLoader(t *testing.T, db *store.DB, key, name, layout string, windows .
 		LoaderKey: key, Name: name, Role: "consume", Layout: layout,
 		Replenishment: "operator", Positions: pos,
 	}})
-	if err != nil {
-		t.Fatalf("ReplaceCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplaceCoreLoaders")
 }
 
 // bindWindow models a window that is modelled as a process_node, optionally on a
@@ -54,15 +48,19 @@ func bindWindow(t *testing.T, db *store.DB, processID int64, stationID *int64, n
 	}
 }
 
+// TestLoaderBoardGaps_ReportsALoaderWithNoScreen: a Core loader none of whose
+// windows is on a station here is a gap.
+//
+// Scar: at Springfield a loader was correct on Core and no screen existed for
+// it, and neither end said so: Core cannot see the Edge's stations, and the
+// Edge drew a board only where someone had put the windows on one by hand.
 func TestLoaderBoardGaps_ReportsALoaderWithNoScreen(t *testing.T) {
 	t.Parallel()
 	db, svc := boardFixture(t)
 	cacheLoader(t, db, "loader:9", "Unloader", "shared_window", "ULN_002", "ULN_003")
 
 	gaps, err := svc.LoaderBoardGaps()
-	if err != nil {
-		t.Fatalf("LoaderBoardGaps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoaderBoardGaps")
 	if len(gaps) != 1 || gaps[0].LoaderKey != "loader:9" {
 		t.Fatalf("expected loader:9 reported, got %+v", gaps)
 	}
@@ -92,9 +90,7 @@ func TestLoaderBoardGaps_PartiallyBoundIsNotAGap(t *testing.T) {
 	// SMN_003 / SMN_004 are buffer slots: no process_node, no screen, correctly.
 
 	gaps, err := svc.LoaderBoardGaps()
-	if err != nil {
-		t.Fatalf("LoaderBoardGaps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoaderBoardGaps")
 	if len(gaps) != 0 {
 		t.Errorf("a partially bound loader is not a gap, got %+v", gaps)
 	}
@@ -112,9 +108,7 @@ func TestLoaderBoardGaps_InfersTheProcessHoldingTheWindows(t *testing.T) {
 	bindWindow(t, db, pid, nil, "ULN_003")
 
 	gaps, err := svc.LoaderBoardGaps()
-	if err != nil {
-		t.Fatalf("LoaderBoardGaps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoaderBoardGaps")
 	if len(gaps) != 1 {
 		t.Fatalf("expected the loader reported, got %+v", gaps)
 	}
@@ -131,9 +125,7 @@ func TestLoaderBoardGaps_SkipsALoaderWithNoWindows(t *testing.T) {
 	cacheLoader(t, db, "loader:9", "Unloader", "shared_window")
 
 	gaps, err := svc.LoaderBoardGaps()
-	if err != nil {
-		t.Fatalf("LoaderBoardGaps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoaderBoardGaps")
 	if len(gaps) != 0 {
 		t.Errorf("a windowless loader is Core's complaint, not this one: %+v", gaps)
 	}
@@ -146,17 +138,13 @@ func TestCreateLoaderBoard_MakesTheScreenAndBindsWindows(t *testing.T) {
 	pid, _ := db.CreateProcess("Press 4", "", "", "", false)
 
 	id, err := svc.CreateLoaderBoard("loader:9", pid)
-	if err != nil {
-		t.Fatalf("CreateLoaderBoard: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoaderBoard")
 	if got := nodeNames(t, svc, id); len(got) != 2 {
 		t.Errorf("windows not bound to the new screen: %v", got)
 	}
 	// And the gap closes.
 	gaps, err := svc.LoaderBoardGaps()
-	if err != nil {
-		t.Fatalf("LoaderBoardGaps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoaderBoardGaps")
 	if len(gaps) != 0 {
 		t.Errorf("gap still reported after making the screen: %+v", gaps)
 	}
@@ -176,9 +164,7 @@ func TestCreateLoaderBoard_RollsBackTheScreenWhenBindingFails(t *testing.T) {
 		t.Fatal("expected the bind to be refused")
 	}
 	list, err := db.ListOperatorStations()
-	if err != nil {
-		t.Fatalf("ListOperatorStations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListOperatorStations")
 	for _, st := range list {
 		if st.ProcessID == pid {
 			t.Fatalf("orphan screen left behind: %+v", st)
@@ -218,19 +204,16 @@ func cacheDedicated(t *testing.T, db *store.DB, key string, nodes, kinds []strin
 		}
 		pos = append(pos, p)
 	}
-	if err := db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
 		LoaderKey: key, Name: "Dedicated", Role: "produce", Layout: "dedicated_positions",
 		Replenishment: "threshold", Positions: pos,
-	}}); err != nil {
-		t.Fatalf("ReplaceCoreLoaders: %v", err)
-	}
+	}}), "ReplaceCoreLoaders")
 }
 
-// "MAKE A SCREEN" PUTS A LOADER'S WINDOWS ON IT, NOT ITS BUFFER SPOTS (round
-// 9; owner, 2026-11-16: "it shouldnt put its buffer spots on the screen"). The
-// board draws a dedicated loader's buffer spots from the loader (the buffer
-// strip); one on the screen as well is a second tile with no part. The homes
-// go on in Core's order; the gap the screen closes names the homes only.
+// TestCreateLoaderBoard_PutsTheHomesOnTheScreenNotTheBufferSpots: "Make a
+// screen" puts a loader's windows on it, not its buffer spots, which the board
+// draws from the loader (the buffer strip); the homes go on in Core's order,
+// and the gap the screen closes names the homes only.
 func TestCreateLoaderBoard_PutsTheHomesOnTheScreenNotTheBufferSpots(t *testing.T) {
 	t.Parallel()
 	db, svc := boardFixture(t)
@@ -240,16 +223,12 @@ func TestCreateLoaderBoard_PutsTheHomesOnTheScreenNotTheBufferSpots(t *testing.T
 	testutil.MustNoErr(t, err, "CreateProcess")
 
 	gaps, err := svc.LoaderBoardGaps()
-	if err != nil {
-		t.Fatalf("LoaderBoardGaps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoaderBoardGaps")
 	if len(gaps) != 1 || strings.Join(gaps[0].Windows, ",") != "SMN_014,SMN_015" {
 		t.Fatalf("gaps = %+v, want loader:7 naming SMN_014 and SMN_015 only", gaps)
 	}
 	id, err := svc.CreateLoaderBoard("loader:7", pid)
-	if err != nil {
-		t.Fatalf("CreateLoaderBoard: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoaderBoard")
 	if got := strings.Join(nodeNames(t, svc, id), ","); got != "SMN_014,SMN_015" {
 		t.Errorf("the new screen holds %s, want SMN_014,SMN_015: a buffer spot is drawn from the loader", got)
 	}
@@ -265,9 +244,7 @@ func TestCreateLoaderBoard_ALoaderOfBufferSpotsOnlyHasNothingToBind(t *testing.T
 	testutil.MustNoErr(t, err, "CreateProcess")
 
 	gaps, err := svc.LoaderBoardGaps()
-	if err != nil {
-		t.Fatalf("LoaderBoardGaps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoaderBoardGaps")
 	if len(gaps) != 0 {
 		t.Errorf("gaps = %+v, want none: a loader of buffer spots has no window to bind", gaps)
 	}

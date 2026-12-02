@@ -15,8 +15,6 @@ import (
 // orders.Manager (`shingoedge/orders`); this service intentionally
 // covers ONLY the read paths and the one operator-driven mutation
 // (final count confirmation) that handlers reach through the engine.
-//
-// Phase 6.2′ extracted this from named methods on *engine.Engine.
 type OrderService struct {
 	db *store.DB
 }
@@ -73,24 +71,14 @@ func (s *OrderService) ListPage(status string, processID int64, limit, offset in
 	return s.db.ListOrdersPage(orders.PageQuery{Status: status, ProcessID: processID, Limit: limit, Offset: offset})
 }
 
-// WaitSince answers "how long has this order been waiting" for every order in
-// the list that is WAITING (`queued`), as the RFC3339 instant its
-// current wait began. Keyed by order id; absent means no clock, which is the
-// honest rendering for an order that is not waiting and for one whose row could
-// not be read.
-//
-// The board already shows WHY a parked order is waiting — Core pushes a reason
-// while it waits and the Edge keeps one for the same set — and a
-// cause with no duration beside it reads the same at forty seconds and at four
-// hours. Those are different days on a line.
-//
-// The instant comes from this Edge's OWN order_history: it appends a row on
-// every transition it applies, so nothing has
-// to be added to the wire to answer this.
-//
-// ONE READ PER STATUS PRESENT, and the statuses come from the orders themselves
-// rather than from a list — the waiting set is spelled once, in
-// protocol.IsWaiting, and this is not going to be a second spelling.
+// WaitSince answers "how long has this order been waiting" for every waiting
+// order in the list (protocol.IsWaiting), as the RFC3339 instant its current
+// wait began, keyed by order id; absent means no clock (not waiting, or the
+// row could not be read). The board shows why an order waits; this says for
+// how long, since forty seconds and four hours read the same without it. The
+// instant comes from this Edge's own order_history, which gets a row on every
+// transition it applies, so the wire carries nothing more. One read per
+// waiting status present.
 func (s *OrderService) WaitSince(list []orders.Order) map[int64]string {
 	byStatus := map[protocol.Status][]int64{}
 	for _, o := range list {
@@ -121,9 +109,8 @@ const endReasonMax = 160
 
 // EndReasons answers "why did this order end" for every cancelled, failed or
 // skipped order in the list: its newest history row into that status — Core's
-// reason as mirrored, e.g. "fleet order stopped — RDS error 60009: …". Before
-// 2026-11-05 the Edge wrote these reasons and nothing read them back; the page
-// showed a bare "cancelled". One read per status; one short line per order.
+// reason as mirrored, e.g. "fleet order stopped — RDS error 60009: …". One
+// read per status; one short line per order.
 func (s *OrderService) EndReasons(list []orders.Order) map[int64]string {
 	byStatus := map[protocol.Status][]int64{}
 	for _, o := range list {

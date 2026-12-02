@@ -1,14 +1,6 @@
 // What one Edge boot costs on the node list and the catalog against a Core
 // that answers feeds: the asks the Edge sends, the values Core sends back, and
-// the identical catalogs the Edge rewrites. The real Core handlers answer over
-// the harness bus, a real Edge engine applies what comes back, and the Edge's
-// own StartupReconcile runs after the burst as main.go runs it (orders only:
-// TestCoreSyncService_StartupReconcileAsksOnlyForOrders); the boot burst is
-// sent as messaging.Heartbeater.SendBootBurst sends it (register, node list,
-// catalog, bins watch, heartbeat: TestHeartbeater_TheBootBurstEndsWithAHeartbeat), and
-// the registered reply asks nothing inside an Edge's first 30 s
-// (TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds), so it is not
-// routed here.
+// the identical catalogs the Edge rewrites.
 //
 //go:build docker
 
@@ -22,8 +14,6 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/router"
 
-	coremessaging "shingocore/messaging"
-	"shingocore/service"
 	coreharness "shingocore/testharness"
 
 	"shingoedge/config"
@@ -41,24 +31,21 @@ type bootCount struct {
 	catalogRewrites int
 }
 
-// Two boots of one Edge: the first ever (an empty database) and a restart on
-// the same database, which reloads the catalog digest it persisted. Each is
-// followed by one heartbeat quoting what the Edge then holds, which must move
-// nothing: the boot is over.
-//
-// StartupReconcile asks for no node list or catalog, so the boot burst's are
-// the only asks, and a catalog that carries the digest already held writes
-// nothing (engine ApplyCatalog), so no identical catalog is rewritten.
-//
-// Not parallel: catalog.Generation is process-wide, and another scenario's
-// Edge writing its catalog meanwhile would read as a rewrite here.
+// TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts boots one
+// Edge twice, first on an empty database and then on the same database, which
+// reloads its persisted catalog digest; a heartbeat after each moves nothing.
+// Core's real handlers answer over the bus and a real Edge engine applies the
+// replies. The boot sends what messaging.Heartbeater.SendBootBurst sends, then
+// runs StartupReconcile, which asks for no node list or catalog
+// (TestCoreSyncService_StartupReconcileAsksOnlyForOrders); the registered reply
+// asks nothing in an Edge's first 30 s and is not routed
+// (TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds).
+// serial: catalog.Generation is process-wide: another scenario's Edge writing its catalog would read as a rewrite here.
 func TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts(t *testing.T) {
 	const station = "edge.boot"
 
 	coreDB := coreharness.OpenDB(t)
 	coreharness.SetupStandardData(t, coreDB) // nodes and one payload: a node list and a catalog to send
-	coreHandler := coremessaging.NewCoreHandler(coreDB, nil, "core", "shingo.dispatch", nil)
-	svc := coremessaging.NewCoreDataService(coreDB, coreHandler, service.EpochAnnounce{})
 
 	var mu sync.Mutex
 	var n bootCount
@@ -68,25 +55,20 @@ func TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts(t *testi
 		mu.Unlock()
 	}
 
-	// Core: the subjects one boot sends, as cmd/shingocore buildSubjectRouter
-	// registers them, the two asks counted on the way in.
-	coreSubjects := router.NewSubject()
-	router.RegisterSubject(coreSubjects, protocol.SubjectEdgeRegister, svc.HandleEdgeRegister)
-	router.RegisterSubject(coreSubjects, protocol.SubjectEdgeHeartbeat, svc.HandleEdgeHeartbeat)
-	router.RegisterSubject(coreSubjects, protocol.SubjectNodeListRequest, func(env *protocol.Envelope, req *protocol.NodeListRequest) {
-		count(func(c *bootCount) { c.nodeAsks++ })
-		svc.HandleNodeListRequest(env, req)
-	})
-	router.RegisterSubjectBare(coreSubjects, protocol.SubjectCatalogPayloadsRequest, func(env *protocol.Envelope) {
-		count(func(c *bootCount) { c.catalogAsks++ })
-		svc.HandleCatalogPayloadsRequest(env)
-	})
-	router.RegisterSubject(coreSubjects, protocol.SubjectOrderStatusRequest, svc.HandleOrderStatusRequest)
-	router.RegisterSubject(coreSubjects, protocol.SubjectBinsWatch, svc.HandleBinWatch)
-	coreRouter := router.New[string]()
-	router.Register(coreRouter, protocol.TypeData, func(env *protocol.Envelope, p *protocol.Data) { coreSubjects.Dispatch(env, p) })
-	coreIngestor := protocol.NewIngestor(nil)
-	coreIngestor.Dispatch = func(env *protocol.Envelope) { coreRouter.Dispatch(env, env.Type) }
+	// Core: main's tables with no engine, routing the subjects one boot sends,
+	// the two asks counted on the way in.
+	core := coreharness.NewTables(t, coreDB, nil,
+		coreharness.RoutesOnly(protocol.SubjectEdgeRegister, protocol.SubjectEdgeHeartbeat, protocol.SubjectNodeListRequest,
+			protocol.SubjectCatalogPayloadsRequest, protocol.SubjectOrderStatusRequest, protocol.SubjectBinsWatch),
+		coreharness.Tap(func(_ *protocol.Envelope, subject string) {
+			count(func(c *bootCount) {
+				if subject == protocol.SubjectNodeListRequest {
+					c.nodeAsks++
+				} else {
+					c.catalogAsks++
+				}
+			})
+		}, protocol.SubjectNodeListRequest, protocol.SubjectCatalogPayloadsRequest))
 
 	edgeDB := edgeharness.OpenDB(t)
 
@@ -132,7 +114,7 @@ func TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts(t *testi
 		edgeIngestor.Dispatch = func(env *protocol.Envelope) { edgeRouter.Dispatch(env, env.Type) }
 		bus := harness.NewBus(t,
 			harness.EdgeSide{EdgeStore: edgeDB, EdgeIngestor: edgeIngestor},
-			harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreIngestor},
+			harness.CoreSide{CoreStore: coreDB, CoreIngestor: core.Ingestor},
 		)
 
 		// The Edge's sends, through its outbox to the bus: the heartbeater's
@@ -155,10 +137,14 @@ func TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts(t *testi
 		eng.SetSendFunc(enqueue)
 		// As cmd/shingoedge main.go wires them: the engine's two resyncs are
 		// the heartbeater's requests.
-		eng.SetNodeSyncFunc(func() {
+		eng.SetNodeSyncFunc(func() error {
 			send(protocol.SubjectNodeListRequest, &protocol.NodeListRequest{SceneRevision: eng.SceneRevision()})
+			return nil
 		})
-		eng.SetCatalogSyncFunc(func() { send(protocol.SubjectCatalogPayloadsRequest, &protocol.CatalogPayloadsRequest{}) })
+		eng.SetCatalogSyncFunc(func() error {
+			send(protocol.SubjectCatalogPayloadsRequest, &protocol.CatalogPayloadsRequest{})
+			return nil
+		})
 
 		mu.Lock()
 		n = bootCount{}

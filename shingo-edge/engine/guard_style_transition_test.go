@@ -1,5 +1,5 @@
 // guard_style_transition_test.go — regression tests for the hop A2 guard that
-// refuses outgoing-style relief while a changeover is armed (2026-07-23).
+// refuses outgoing-style relief while a changeover is armed.
 package engine
 
 import (
@@ -91,8 +91,7 @@ func TestRequestProduceSwap_BlockedForOutgoingStyleDuringChangeover(t *testing.T
 // TestChangeoverAbandonThenRequest_Succeeds proves a material-request refusal is
 // never a dead end: an armed changeover refuses the outgoing-style produce swap
 // with a *ChangeoverArmedError, and after the operator takes the exit — abandon
-// the changeover — the very same request proceeds with no refresh or restart
-// (2026-07-24).
+// the changeover — the very same request proceeds with no refresh or restart.
 func TestChangeoverAbandonThenRequest_Succeeds(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

@@ -12,21 +12,12 @@ import (
 	"shingoedge/store/processes"
 )
 
-// flow_presets_test.go — named flows an engineer saves for a process, with
-// the parts left blank.
-//
-// Store and validation only (no UI, no endpoints yet). Two refusals matter
-// enough to pin: a preset carrying a payload — a preset is a SHAPE, the part
-// is chosen when it is applied — and a preset naming a node the process may
-// not route through, which is anything outside its positions and the enabled
-// members of its routing set.
-
+// seedPresetProcess is a process with two positions and three routing rows,
+// one of them a backfill row switched off (STG_UNREVIEWED).
 func seedPresetProcess(t *testing.T, db *DB) int64 {
 	t.Helper()
 	pid, err := db.CreateProcess("P400", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	for _, n := range []string{"PLN_01", "PLN_04"} {
 		if _, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: n, Name: n, Enabled: true}); err != nil {
 			t.Fatalf("CreateProcessNode %s: %v", n, err)
@@ -48,26 +39,20 @@ const pressIndexFlow = `{"cells":[{"core_node_name":"PLN_01","swap_mode":"two_ro
 	"inbound_source":"Supermarket Empty Totes","outbound_destination":"Supermarket Area","changeover_evac_nodes":["PLN_01","PLN_04"]}]}`
 
 // TestFlowPreset_CreateListGetArchive: a preset is versioned by (process,
-// name) — saving the same name again is a new version, never an edit in
-// place — and archiving hides it from the list without breaking the id a
-// claim's provenance points at.
+// name), so saving the same name again is a new version, not an edit in place,
+// and archiving hides it from the list without breaking the id a claim's
+// provenance points at.
 func TestFlowPreset_CreateListGetArchive(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	pid := seedPresetProcess(t, db)
 
 	v1, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "Press index, two positions", FlowJSON: pressIndexFlow, CreatedBy: "alice"})
-	if err != nil {
-		t.Fatalf("create v1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create v1")
 	v2, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "Press index, two positions", FlowJSON: pressIndexFlow, CreatedBy: "bob"})
-	if err != nil {
-		t.Fatalf("create v2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create v2")
 	p1, err := db.GetFlowPreset(v1)
-	if err != nil {
-		t.Fatalf("get v1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get v1")
 	p2, err := db.GetFlowPreset(v2)
 	testutil.MustNoErr(t, err, "db.GetFlowPreset")
 	if p1.Version != 1 || p2.Version != 2 || p1.Name != p2.Name || p2.CreatedBy != "bob" {
@@ -85,16 +70,12 @@ func TestFlowPreset_CreateListGetArchive(t *testing.T) {
 	}
 
 	list, err := db.ListFlowPresets(pid, false)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(list) != 2 || list[0].Version != 2 || list[1].Version != 1 {
 		t.Fatalf("list = %+v, want v2 then v1 (newest version first)", list)
 	}
 
-	if err := db.ArchiveFlowPreset(v1); err != nil {
-		t.Fatalf("archive v1: %v", err)
-	}
+	testutil.MustNoErr(t, db.ArchiveFlowPreset(v1), "archive v1")
 	list, err = db.ListFlowPresets(pid, false)
 	testutil.MustNoErr(t, err, "db.ListFlowPresets")
 	if len(list) != 1 || list[0].ID != v2 {
@@ -152,15 +133,16 @@ func TestFlowPreset_RefusesAPayload(t *testing.T) {
 }
 
 // TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet: every node a
-// preset names must be a position of the process or a member of its routing
-// set. A name Core may well have but this process does not route through is
-// refused.
+// preset names is a position of the process or a member of its routing set,
+// adopted or not; a name this process does not route through is refused.
+// `enabled` filters what operators are offered on the HMI, not what a flow may
+// name, and `flow/save` does not check it, so a stricter preset would refuse
+// to name a flow the press runs.
 //
-// ADOPTED OR NOT (owner ruling R4, 2026-09-12). `enabled` is the engineer
-// filtering what OPERATORS are offered on the HMI, not a statement about what
-// a flow may name — and `flow/save` never checked it, so a press whose routing
-// set was backfilled and not yet adopted could RUN a flow it could not NAME.
-// STG_UNREVIEWED moved from this list to the pin below it.
+// Scar: with the enabled filter on the preset universe, a press whose routing
+// set was backfilled but not adopted ran a flow it could not name: "Save as
+// preset" refused the flow's outbound destination as no position or
+// routing-set member.
 func TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -168,7 +150,6 @@ func TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet(t *testing.T) {
 	for _, tc := range []struct{ field, name string }{
 		{"core_node_name", "PLN_99"},
 		{"paired_core_node", "PLN_99"},
-		{"second_paired_core_node", "PLN_99"},
 		{"inbound_source", "SMN_BUF_100"},
 		{"outbound_destination", "Somewhere Else"},
 	} {
@@ -191,10 +172,9 @@ func TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet(t *testing.T) {
 	if _, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "good", FlowJSON: pressIndexFlow}); err != nil {
 		t.Fatalf("a preset over positions and routing members was refused: %v", err)
 	}
-	// R4: A ROUTING ROW NOBODY HAS ADOPTED IS STILL NAMEABLE, before and
-	// after adoption, and this is the pin for it. STG_UNREVIEWED is derived
-	// and switched OFF here, which is the state a backfilled press arrives in
-	// and the state in which `flow/save` has always accepted it.
+	// A routing row nobody has adopted is nameable, before and after
+	// adoption. STG_UNREVIEWED is a backfill row switched off, a state
+	// `flow/save` accepts.
 	unadopted := `{"cells":[{"core_node_name":"PLN_01","inbound_staging":"STG_UNREVIEWED"}]}`
 	if _, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "not adopted yet",
 		FlowJSON: unadopted}); err != nil {
@@ -207,9 +187,7 @@ func TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet(t *testing.T) {
 			if r.Enabled {
 				t.Fatal("STG_UNREVIEWED is already adopted; this pin needs it switched off to mean anything")
 			}
-			if err := db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, r.ID, true, "eng"); err != nil {
-				t.Fatalf("adopt: %v", err)
-			}
+			testutil.MustNoErr(t, db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, r.ID, true, "eng"), "adopt")
 		}
 	}
 	if _, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "now adopted",
@@ -218,35 +196,24 @@ func TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet(t *testing.T) {
 	}
 }
 
-// TestFlowPreset_RenameMovesEveryVersionAndNothingElse pins owner ruling R6:
-// a rename is one column on every version of a name, the shape and the
-// versions are untouched, and a name another lineage already holds is refused
-// by name.
+// TestFlowPreset_RenameMovesEveryVersionAndNothingElse: a rename is one column
+// on every version of a name, the shape and the versions are untouched, and a
+// name another lineage already holds is refused by name.
 func TestFlowPreset_RenameMovesEveryVersionAndNothingElse(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	pid := seedPresetProcess(t, db)
 	v1, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "index", FlowJSON: pressIndexFlow})
-	if err != nil {
-		t.Fatalf("v1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "v1")
 	v2, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "index", FlowJSON: pressIndexFlow})
-	if err != nil {
-		t.Fatalf("v2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "v2")
 	other, err := db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: pid, Name: "swap", FlowJSON: pressIndexFlow})
-	if err != nil {
-		t.Fatalf("other: %v", err)
-	}
-	if err := db.ArchiveFlowPreset(v2); err != nil {
-		t.Fatalf("archive v2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "other")
+	testutil.MustNoErr(t, db.ArchiveFlowPreset(v2), "archive v2")
 	before2, err := db.GetFlowPreset(v2)
 	testutil.MustNoErr(t, err, "db.GetFlowPreset")
 
-	if err := db.RenameFlowPreset(v1, "2-robot index"); err != nil {
-		t.Fatalf("rename: %v", err)
-	}
+	testutil.MustNoErr(t, db.RenameFlowPreset(v1, "2-robot index"), "rename")
 	// EVERY VERSION, the archived one included: a lineage split across two
 	// names is two presets that mean one shape, and the archived row is the
 	// one a member's provenance is most likely to point at.

@@ -8,10 +8,9 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// core_loaders_options_test.go — the per-loader options the core_loaders cache
-// mirrors survive a write, a read, and a re-open (a start writes nothing over
-// a table that already has the columns).
-
+// TestCoreLoadersCache_OptionsSurviveReopen: the per-loader options the
+// core_loaders cache mirrors survive a write, a read, and a re-open (a start
+// writes nothing over a table that already has the columns).
 func TestCoreLoadersCache_OptionsSurviveReopen(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "opts.db")

@@ -15,8 +15,8 @@ import (
 	"shingocore/store/orders"
 )
 
-// origin_queries_test.go — the one store query the origin-indexed forensics
-// surface needed (5.12).
+// origin_queries_test.go — ListByOrigin, the read behind the origin forensics
+// page.
 
 func seedOriginRow(t *testing.T, db *store.DB, originID string) {
 	t.Helper()
@@ -53,21 +53,19 @@ func seedOrderWithOrigin(t *testing.T, db *store.DB, uuid, originID string) *ord
 	return o
 }
 
-// setCreatedAt rewrites created_at directly. orders.Create stamps every row in
-// a test from the same clock reading, so the ordering this query promises has to
-// be set up explicitly rather than hoped for.
+// setCreatedAt rewrites created_at directly. orders.Create stamps each row from
+// clock.Now(), microseconds apart in a test, so the ordering this query promises
+// is set up explicitly rather than hoped for.
 func setCreatedAt(t *testing.T, db *store.DB, id int64, at time.Time) {
 	t.Helper()
 	_, err := db.Exec(`UPDATE orders SET created_at = $1 WHERE id = $2`, at, id)
 	testutil.MustNoErr(t, err, "set created_at")
 }
 
-// TestListByOrigin_ReadsForwardFromTheDemand pins the ascending order.
-//
-// Every other order listing in this package is newest-first, which is right for
-// "what is happening now". This one answers "what did this demand cause" — a
-// story with a beginning. Newest-first would put the FIRST order, the one whose
-// lateness explains every order after it, at the bottom of the page.
+// TestListByOrigin_ReadsForwardFromTheDemand pins the ascending order. The
+// admin listings are newest first, for "what is happening now"; this one
+// answers "what did this demand cause", and newest first would put the first
+// order, whose lateness explains every order after it, at the bottom.
 func TestListByOrigin_ReadsForwardFromTheDemand(t *testing.T) {
 	db := testdb.Open(t)
 	const originID = "1a1a1a1a-0000-4000-8000-000000000001"
@@ -100,28 +98,15 @@ func TestListByOrigin_ReadsForwardFromTheDemand(t *testing.T) {
 }
 
 // TestListByOrigin_TiesBreakOnID characterises the case a bare ORDER BY
-// created_at leaves undefined.
+// created_at leaves undefined: orders minted in one sim tick share a
+// timestamp, and without the id tiebreak their order is the plan's.
 //
-// created_at is written from clock.Now() rather than the DDL default (see
-// orders.Create), so under the simulator's fast-forward clock several orders
-// genuinely share a timestamp — and a burst minted together is exactly the stack
-// someone reads this page for. Without the id tiebreak their order is whatever
-// the plan returns, which SQL does not constrain at all.
-//
-// THIS IS A CHARACTERIZATION TEST, NOT A GUARD, AND THE DISTINCTION IS RECORDED
-// BECAUSE VERIFY-RED FOUND IT. Deleting `, id ASC` from the query leaves this
-// test GREEN on Postgres 16. Two attempts to force a divergence failed and the
-// second one explains the first: HOT updates do not write new index entries, so
-// rewriting the tuples in reverse id order moves them in the HEAP but leaves
-// idx_orders_origin_id pointing at line pointers in insertion order, and the
-// index scan hands the sort an already-ascending input that its presorted path
-// returns unchanged. Postgres agrees with the tiebreak by accident here.
-//
-// The tiebreak stays: an ordering that holds only because of the plan the
-// planner happens to pick is not an ordering, and a forensic page that reorders
-// itself between two reads of the same episode is worse than one that is wrong
-// in a fixed way. But nothing below proves it, and a test believed to be a guard
-// when it is a description is how a rule quietly stops being enforced.
+// It describes and does not guard: deleting `, id ASC` from the query leaves it
+// green on Postgres 16. HOT updates write no new index entries, so rewriting
+// the tuples in reverse id order leaves idx_orders_origin_id in insertion
+// order, and the index scan hands the sort an already ascending input. The
+// tiebreak stays, since an order that holds only by the planner's choice of
+// plan is not an order.
 func TestListByOrigin_TiesBreakOnID(t *testing.T) {
 	db := testdb.Open(t)
 	const originID = "1a1a1a1a-0000-4000-8000-000000000002"
@@ -166,8 +151,8 @@ func TestListByOrigin_IsScopedToOneEpisode(t *testing.T) {
 	ours := seedOrderWithOrigin(t, db, "scope-mine", mine)
 	seedOrderWithOrigin(t, db, "scope-theirs", theirs)
 
-	// And an order with no origin at all — the consume-side / admin-action case,
-	// which is the majority of rows on a real plant. It must not be swept in.
+	// And an order with no origin at all, the consume-side and admin-action case.
+	// It must not be swept in.
 	noOrigin := &orders.Order{
 		EdgeUUID: "scope-none", StationUID: "edge1.line1", OrderType: "move",
 		Status: protocol.StatusPending, Quantity: 1,

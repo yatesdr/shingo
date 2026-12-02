@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // Golden digests, one per feed. A fixed value must give a fixed string, so a
@@ -23,9 +25,7 @@ import (
 func digester(t *testing.T) func(string, error) string {
 	return func(d string, err error) string {
 		t.Helper()
-		if err != nil {
-			t.Fatalf("digest: %v", err)
-		}
+		testutil.MustNoErr(t, err, "digest")
 		return d
 	}
 }
@@ -104,10 +104,10 @@ func TestCatalogDigest_Golden(t *testing.T) {
 }
 
 // TestCatalogDigest_ManifestLines: the catalog row carries its payload's
-// manifest template lines. A row with none encodes as it did before the lines
-// rode it (no key), so its digest is unchanged and a plant with no templates
-// is not resent its catalog; a row with lines has its own golden, and a line's
-// part, ratio, description and order each move it.
+// manifest template lines. A row with none carries no key, the bytes of a row
+// from a Core that sends no lines, so a plant with no templates is not resent
+// its catalog; a row with lines has its own golden, and a line's part, ratio,
+// description and order each move it.
 func TestCatalogDigest_ManifestLines(t *testing.T) {
 	t.Parallel()
 	d := digester(t)
@@ -156,7 +156,7 @@ func TestContainmentDigest_Golden(t *testing.T) {
 	flag := PayloadContainmentRow{PayloadCode: "P1", Active: true, Reason: "r", ActivatedBy: "qa", ActivatedAt: &at}
 	snap := ContainmentSnapshot{Flags: []PayloadContainmentRow{flag}}
 	// {"flags":[{"payload_code":"P1","active":true,"reason":"r","activated_by":"qa",
-	//   "activated_at":"2026-10-01T12:00:00Z","deactivated_by":"","deactivated_at":null}],
+	//   "activated_at":<at, RFC 3339>,"deactivated_by":"","deactivated_at":null}],
 	//  "held_bins":[],"destinations":[]}
 	base := d(ContainmentDigest(snap))
 	if base != "495ee5733d2adacc" {
@@ -352,7 +352,7 @@ func TestCellCatalogDigest_Golden(t *testing.T) {
 }
 
 // TestAllFeeds_NamesEveryFeedConst: AllFeeds lists every Feed* constant in
-// feeds.go once, so a seventh feed declared without joining it fails here, and
+// feeds.go once, so a new feed declared without joining it fails here, and
 // through AllFeeds each side's coverage test fails where its row is missing.
 func TestAllFeeds_NamesEveryFeedConst(t *testing.T) {
 	t.Parallel()
@@ -371,9 +371,7 @@ func TestAllOwned_NamesEveryOwnedConst(t *testing.T) {
 func constsListedOnce(t *testing.T, prefix, listName string, list []string) {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), "feeds.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	listed := map[string]int{}
 	for _, k := range list {
 		listed[k]++
@@ -408,7 +406,7 @@ func constsListedOnce(t *testing.T, prefix, listName string, list []string) {
 func TestOwnedDigest_Golden(t *testing.T) {
 	t.Parallel()
 	d := digester(t)
-	// {"PR1":"f407896ad88a27dd"}
+	// {"PR1":<its member digest>}
 	base := d(OwnedDigest(map[string]string{"PR1": "f407896ad88a27dd"}))
 	if base != "996a2883ccafde52" {
 		t.Errorf("OwnedDigest = %s, want 996a2883ccafde52", base)
@@ -530,9 +528,7 @@ func TestSourcingDigest_WhatADeltaWouldChange(t *testing.T) {
 	digest := func(states []SourcingState) string {
 		t.Helper()
 		d, err := SourcingDigest(states)
-		if err != nil {
-			t.Fatalf("digest: %v", err)
-		}
+		testutil.MustNoErr(t, err, "digest")
 		return d
 	}
 	want := digest(base)

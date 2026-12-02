@@ -31,11 +31,11 @@ func (nopEmitter) EmitWarLinkConnected()                              {}
 func (nopEmitter) EmitWarLinkDisconnected(error)                      {}
 func (nopEmitter) EmitCurtainChanged()                                {}
 
-// Gate 3 handshake: the fake satisfies the discovery handshake against the REAL
-// plc.Manager — poll loop → ListPLCs/ListTags → cache → IsConnected. This is the
-// blocker (S1/S3) check that the WarlinkPLC/WarlinkTag shapes match what the
-// manager consumes. The manager polls on real time (it isn't clock-injected),
-// so we use a short poll rate and wait briefly for the first tick.
+// TestFakeHandshakeWithRealManager: the fake satisfies the discovery handshake
+// against the real plc.Manager (poll loop → ListPLCs/ListTags → cache →
+// IsConnected), so the WarlinkPLC/WarlinkTag shapes match what the manager
+// consumes. The WarLink poll runs on the process clock (clock.Default, real
+// time here), so the test uses a short poll rate and waits for the first tick.
 func TestFakeHandshakeWithRealManager(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.WarLink.Mode = "poll"

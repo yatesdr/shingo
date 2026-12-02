@@ -7,13 +7,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
-// startTime / terminateTime have been on the /orderDetails wire the whole
-// time — verified against live Springfield RDS on 2026-07-25 — and
-// BlockDetail simply had no fields to hold them, which is why leg
-// decomposition was recorded as blocked on a vendor limitation for two years.
-// These pin the parse and the hand-off.
+// These pin the parse of a block's startTime / terminateTime off the
+// /orderDetails wire, and their hand-off to the emitter.
 
 func TestBlockDetail_ParsesVendorTimes(t *testing.T) {
 	t.Parallel()
@@ -22,9 +21,7 @@ func TestBlockDetail_ParsesVendorTimes(t *testing.T) {
 	         "startTime":1784956669,"terminateTime":1784956774}`
 
 	var b BlockDetail
-	if err := json.Unmarshal([]byte(raw), &b); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(raw), &b), "unmarshal")
 	if b.StartTime != 1784956669 || b.TerminateTime != 1784956774 {
 		t.Fatalf("times = %d/%d, want 1784956669/1784956774", b.StartTime, b.TerminateTime)
 	}
@@ -40,9 +37,7 @@ func TestBlockDetail_ParsesVendorTimes(t *testing.T) {
 func TestBlockDetail_MissingTimesAreZero(t *testing.T) {
 	t.Parallel()
 	var b BlockDetail
-	if err := json.Unmarshal([]byte(`{"blockId":"b1","state":"FINISHED"}`), &b); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"blockId":"b1","state":"FINISHED"}`), &b), "unmarshal")
 	if b.StartTime != 0 || b.TerminateTime != 0 {
 		t.Fatalf("absent times should be 0, got %d/%d", b.StartTime, b.TerminateTime)
 	}

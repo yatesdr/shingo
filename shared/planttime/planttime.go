@@ -1,31 +1,10 @@
-// Package planttime renders timestamps for plant-floor display in the
-// plant's wall-clock timezone.
-//
-// It lives in shared/ because both sides need the same answer and they
-// computed it in separate modules before this package existed. Core's
-// formatTime rendered UTC and relied on client JS to re-render; Edge's
-// did the same with its own copy. The two copies drifted on nil-handling
-// ("-" vs ""), and under the plant-local convention a disagreement is not
-// a cosmetic difference: a Core board and an Edge station showing the
-// same event on different clocks is a defect that reaches the floor and
-// gets acted on — an operator reconciling "when did this bin stage"
-// against a supervisor reading the other surface reads two different
-// histories. One implementation, imported by both, is the only way the
-// two cannot disagree.
-//
-// THE CONVENTION (the reason this package exists): storage is UTC
-// everywhere (Core Postgres TIMESTAMPTZ with sessions pinned to UTC;
-// Edge SQLite datetime('now')), the wire stays RFC3339-UTC, and display
-// is plant-local for every viewer. The server knows the plant zone, so
-// the first paint is correct and final — there is no post-paint rewrite,
-// which under the old UTC-then-convert scheme was a visible flicker on
-// every page load and every htmx swap.
-//
-// WHAT DOES NOT BELONG HERE: date/hour bucketing for reports (Edge's
-// HourlyTracker owns that, and its retention pass must keep rendering
-// cutoffs in the same zone it derives count_date from), and anything on
-// the wire. This package is display, and its input is a resolved
-// time.Location.
+// Package planttime renders timestamps for plant-floor display in the plant's
+// wall-clock zone, for Core and the Edge alike: a Core board and an Edge
+// station showing one event on two clocks is a defect that reaches the floor.
+// Storage is UTC everywhere and the wire is RFC3339 UTC; display is
+// plant-local for every viewer, rendered by the server so the first paint is
+// final. Date and hour bucketing for reports (the Edge's HourlyTracker) and
+// anything on the wire are not here; the input is a resolved time.Location.
 package planttime
 
 import (
@@ -33,16 +12,15 @@ import (
 	"time"
 )
 
-// displayLayout is the single wall-clock format for fixed-instant
-// timestamps on both surfaces. Zone abbreviation included so even the
-// pre-JS HTML is labeled truthfully — a misconfigured zone is then
-// diagnosable at a glance rather than silently wrong.
+// displayLayout is the one wall-clock format for fixed-instant timestamps on
+// both surfaces. It carries the zone's abbreviation, so a misconfigured zone
+// shows at a glance.
 const displayLayout = "Jan 2, 2006 15:04 MST"
 
-// Format renders one fixed instant for display, plant-local and labeled.
-// Zero times render "-" — the one agreed nil/zero spelling; Edge's old
-// empty string and changeover.html's hand-written "--" were the drift
-// this replaces.
+// Format renders one fixed instant for display, plant-local and labeled, in a
+// <time> element carrying the instant as RFC3339 UTC. A zero time renders "-",
+// the one nil spelling on both surfaces; a nil loc is UTC.
+// PIN: TestFormatPlantLocalOutput, TestFormatZeroAndNil
 func Format(t time.Time, loc *time.Location) template.HTML {
 	if t.IsZero() {
 		return template.HTML("-")
@@ -54,8 +32,8 @@ func Format(t time.Time, loc *time.Location) template.HTML {
 		t.In(loc).Format(displayLayout) + `</time>`)
 }
 
-// FormatPtr is Format for nullable timestamps. Nil renders "-", matching
-// Format's zero-time spelling rather than Edge's historical "".
+// FormatPtr is Format for nullable timestamps. Nil renders "-", Format's
+// zero-time spelling.
 func FormatPtr(t *time.Time, loc *time.Location) template.HTML {
 	if t == nil {
 		return template.HTML("-")
@@ -63,10 +41,9 @@ func FormatPtr(t *time.Time, loc *time.Location) template.HTML {
 	return Format(*t, loc)
 }
 
-// Clock renders a time-of-day-only string plant-local (e.g. "15:04") for
-// wall-clock displays and log-style columns whose shape is deliberately
-// not a full datetime. The JS twin is shared/clock.js formatClock — the
-// two must agree, the same rule formatDuration follows.
+// Clock renders the time of day plant-local ("15:04"), for wall-clock displays
+// and log-style columns. Its JS twin is shared/clock.js formatClock, and the
+// two should agree (TestClockVariants).
 func Clock(t time.Time, loc *time.Location) string {
 	if loc == nil {
 		loc = time.UTC

@@ -1,6 +1,6 @@
 # UI Guide
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 ShinGo Core provides a web-based management interface at `http://<host>:8083`. All pages support light and dark mode via the theme toggle in the navigation bar.
 
@@ -105,7 +105,7 @@ refresh. Logged in, **Manual Order** submits a transport, staged or move-robot
 order.
 
 The modal's **Controls** (logged in) are offered only where the server says the
-action applies: **Terminate Order** (cancels with the fleet and releases its
+action applies: **Cancel Order** (cancels with the fleet and releases its
 bins), **Hard Release** (a wait Core owns), **Re-send Terminate** (the fleet
 still runs an order Core ended), **Force Confirm** (a delivered order), and
 **Set Priority**.
@@ -330,8 +330,23 @@ attached.
 Testing interface for submitting orders through different pathways:
 
 - **Kafka Orders** — simple and complex orders through the full Kafka messaging pipeline, as an edge station would send them
-- **Direct Orders** — simple and complex move orders straight to the RDS fleet backend, bypassing ShinGo's dispatch layer
+  (station `core-test`)
+- **Direct Orders** — simple and complex orders handed to Core's dispatcher in-process, without the Kafka round trip
+  (station `core-direct`)
 - **Robot Commands** — raw commands to the fleet backend for testing
+
+Both complex forms send a swap as the Edge builds it: the steady legs of `shared/parkvectors` for the chosen mode
+(Sequential A/B, 2‑Robot Swap, 1‑Robot Swap, Index Swap) and role (consume or produce), with the vectors' nodes put
+onto the form's fields (`buildPageSwap`, `handlers_test_orders_helpers.go`). Index Swap takes a Back Position.
+Sequential A/B sends Order A or Order B: the Edge makes Order B at Order A's release, so send it after releasing A.
+The source may be left to Core; every other field the swap names is required, the outbound destination included.
+Fields name different nodes, except that the source may be the destination (a loader's home that feeds the line and
+takes the old bin back). A swap the vectors do not hold is refused by name. Every leg opens on a station wait: a
+staged order's **Release** releases it through its own tab's route.
+
+What the forms cannot send: a staging that is the source (the Edge's swap from a home with no staging, which sends
+no fetch), a 2‑Robot Swap with No staging, a keep-staged spot, an A/B partner, an Index Swap's Robot 3 follow-on,
+a changeover's legs, and a release with a count (UOP disposition).
 
 ### Fleet Explorer
 

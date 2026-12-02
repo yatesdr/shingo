@@ -38,8 +38,6 @@ func TestDispatchDirect_CarriesTheOrdersKeyRoute(t *testing.T) {
 		KeyTask:      "load",
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, string(StatusPending), "fixture"), "pending")
-	order.Status = StatusPending
 
 	// Read the order BACK before dispatching. The in-memory struct would carry
 	// the route whether or not the column exists, so a test that dispatched
@@ -70,9 +68,9 @@ func TestDispatchDirect_CarriesTheOrdersKeyRoute(t *testing.T) {
 	}
 }
 
-// AN ORDER THAT ARRIVES WITH NO ROUTE STILL GOES OUT WITH NONE, and the column
-// reads back as nil rather than an empty-but-present slice. Empty is what makes
-// SEER auto-pick, and it is what every order in the plant does today.
+// TestDispatchDirect_NoRouteStaysEmpty pins that an order arriving with no route
+// goes out with none, and the column reads back nil rather than an empty-but-present
+// slice: empty is what makes SEER auto-pick.
 func TestDispatchDirect_NoRouteStaysEmpty(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -91,7 +89,6 @@ func TestDispatchDirect_NoRouteStaysEmpty(t *testing.T) {
 		DeliveryNode: lineNode.Name,
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, string(StatusPending), "fixture"), "pending")
 
 	stored, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "get order")

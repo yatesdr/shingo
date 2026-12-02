@@ -1,23 +1,13 @@
-// scene-path.js — a list of point names drawn as the world polyline a robot
-// drives along them, hop by hop along the scene's stored rows.
-//
-// A DRIVING ROBOT's ROUTE IS RDS's PATH (lead decisions D6, D10). Core reads
-// the path RDS has planned for each robot off its fleet poll and names its
-// points from the stored scene (engine robot_path.go, D5); the robot-update
-// frame and /api/robots carry it as `path`, the robot's current point first.
-// pathWorld draws that and nothing else: no extension to the order's node, no
-// straight line, no route of shingo's own. A path that cannot be drawn is no
-// route.
-//
-// Every hop a->b is the stored a->b row's own geometry, its handles in its own
-// direction (scene-net.js hop). A hop with no stored row in that direction
-// makes the whole path undrawable: half a route, or a hop drawn the wrong way
-// along a one-way lane, would be a route nobody planned. A curved row is
-// sampled at scene-geom's CUBIC_SAMPLES, so the line rides the aisle the map
-// draws under it.
-//
-// The scene is the D11 shape scene-net.js reads, and its network is read once
-// per scene object there.
+// scene-path.js draws a list of point names as the world polyline a robot
+// drives along them, hop by hop along the scene's stored rows (scene-net.js
+// hop). A driving robot's route is RDS's path: Core names its points from the
+// stored scene (shingo-core/engine/robot_path.go) and sends it as `path`, the
+// robot's current point first, and pathWorld draws that and no route of
+// shingo's own. A hop with no stored row in its direction makes the whole path
+// undrawable: half a route, or a one-way lane drawn backwards, is a route
+// nobody planned. A curved row is sampled at CUBIC_SAMPLES, so the line rides
+// the aisle drawn under it.
+// PIN: TestScenePathDrawsRDSPath
 
 import { cubicPoint, CUBIC_SAMPLES, isCoord } from '/static/shared/scene-geom.js';
 import { sceneNet } from '/static/shared/scene-net.js';

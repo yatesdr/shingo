@@ -1,26 +1,25 @@
 // Unit tests for the Nodes page's stations: the create card, the box (the
 // slots it asks for, what it says when one is empty, tap-to-assign) and the
-// Settings behind its one link. Run under plain Node via the Go wrapper
-// loaders_flow_gating_test.go. Exit 0 on pass, 1 on any assertion failure.
+// Settings behind its one link. Run under plain Node by TestJSUnits
+// (jsunits_test.go). Exit 0 on pass, 1 on any assertion failure. Visibility is
+// derived from state by formShape (docs/ui-style-guide.md form-state
+// convention), so the rules are asserted directly as well as through the DOM.
+// What these pin:
+//   - the create card asks three things and nothing else;
+//   - every place a station uses is a slot on its box, in plant words; an empty
+//     required slot is red and says what it needs, and the header counts them;
+//   - everything with a default sits in Settings, which saves one row at a time
+//     and writes every other stored field back unchanged;
+//   - a station's source shows: a red "Needs a place" under "Empties come
+//     from", unless the station is fed directly;
+//   - the Edge SKIPS a loader it cannot project and says so in journald alone:
+//     the missing-member refusals are the red slots, the malformed-member ones
+//     a red tag in the header (configGapHtml).
 //
-// The shape these pin: the create card asks three things and nothing else;
-// every place a station uses is a slot on its box, labelled in plant words;
-// an empty required slot is red and says what it needs, and the box header
-// counts them; everything with a default sits in Settings, which saves one
-// row at a time and writes every other stored field back unchanged.
-//
-// Two older guards carry over, re-expressed on the box:
-//   - A station's source is always visible. Springfield ran a dedicated loader
-//     with a blank inbound_source and the replenishment chain was mute with
-//     nothing on any screen to say so. On the box that is a red "Needs a
-//     place" under "Empties come from", unless the station is fed directly.
-//   - The Edge SKIPS a loader it cannot project and says so only in journald.
-//     The missing-member refusals are the red slots now; the malformed-member
-//     ones stay a red tag in the header (configGapHtml).
-//
-// Visibility is derived from state by formShape (docs/ui-style-guide.md
-// form-state convention), so the rules are asserted directly as well as
-// through the DOM.
+// Scar: Springfield ran a dedicated loader with a blank inbound_source and the
+// replenishment chain was mute with nothing on any screen to say so; it lost
+// 70 minutes to a shared_window unloader with windows and no payload, which
+// the Edge skipped.
 
 'use strict';
 
@@ -241,6 +240,9 @@ console.log('create card — three questions and nothing else');
         'One station', 'The operator removes the bin and adds a bin.',
         'Two stations', 'The first takes the full bin off the cart. The second puts an empty bin on.', 'Create',
     ].forEach(function (w) { check('card words: "' + w + '"', m.indexOf(w) >= 0); });
+    // A general name: one that is no press's.
+    check('card: the name box suggests a line, not a press',
+        m.indexOf('placeholder="e.g. LINE6-UNLOAD"') >= 0 && !/placeholder="[^"]*press/i.test(m));
     check('card: gone — layout, supply, carrier, destinations, bare type, checkboxes',
         ['loader-kind', 'loader-replenishment', 'loader-carrier-type', 'loader-stage1-sends',
             'loader-stage2-sends', 'loader-inbound', 'loader-outbound', 'loader-bare-type',
@@ -759,8 +761,8 @@ await (async function settingsSaveThroughTheApi() {
         ph.indexOf('>Stage 1<') >= 0 && ph.indexOf('One spot per part') < 0 && ph.indexOf('Accept partly used bins') >= 0);
 })();
 
-// The board's two settings. They used to follow "Order empties", so an
-// operator-ordered dedicated loader could never hide a loaded home.
+// The board's two settings, apart from "Order empties", so an operator-ordered
+// dedicated loader can hide an idle spot.
 (function boardSettings() {
     const h = load({ auth: true });
     h.set("binTypeCatalog = []");
@@ -934,8 +936,8 @@ await (async function edgePick() {
     check('signed in: the card carries no Edge line', card(ha, loader({ station_uid: 'stn-a' }), 'EDGE A').indexOf('Edge: ') < 0);
 })();
 
-// The four drain boxes (W14). Beside Accept partials on a single unloader where
-// the list says a box holds (drain_allowed), with the owner's labels and two
+// The four drain boxes, beside Accept partials on a single unloader where the
+// list says a box holds (drain_allowed), with their labels and two
 // help lines; each box saves as ticked; the set round-trips, and saving any
 // other setting sends it back unchanged (the update is a full-row write, so a
 // flattened set would untick every box on the next rename).
@@ -949,7 +951,7 @@ await (async function edgePick() {
     ['Drain empty bins', 'Drain tops &amp; bottoms', 'Drain leftover totes (not a whole layer)',
         'Drain tote bins with an unverified count',
         'Tote bins nobody counted are drained by the unverified box.',
-        'Drains carts that land in this unloader&#39;s inbound source. Point it at a press&#39;s outbound, not a stock group.',
+        'Drains carts that land in this unloader&#39;s inbound source. Point it at a line&#39;s outbound, not a stock group.',
     ].forEach(function (w) { check('drain words: "' + w + '"', html.indexOf(w) >= 0); });
     const at = function (w) { return html.indexOf(w); };
     check('the four boxes sit beside Accept partials: after it, before the next full row',

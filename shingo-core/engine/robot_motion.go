@@ -10,25 +10,16 @@ import (
 	"shingocore/store/scene"
 )
 
-// ── Whether a robot is moving ────────────────────────────────────────
-//
-// A robot is moving while its position moved within the last robotMoveLinger,
-// by more than the fleet's jitter between two polls: 2% of the scene's median
-// row, never less than 5 cm. The linger bridges the brief stops of a drive
-// (turns, traffic points, an order-cancel pause), so a robot does not flicker
-// between parked and driving. The fleet's Busy flag is not read: it stays
-// false for a direct or manual move, so a driving robot would read as idle.
-//
-// DECIDED ON THE POLL BECAUSE ONLY THE POLL SEES EVERY SAMPLE. A page that
-// judged motion from the frames it received could not call a robot moving
-// before its second frame: a robot panel just opened, a tab shown again or a
-// kiosk reloaded drew every robot parked for one poll. Core polls every robot
-// every protocol.RobotPollInterval whether anyone looks or not, so the first
-// frame any reader gets already says (fleet.RobotStatus.Moving, and
-// protocol.RobotPosition.Moving for an Edge's robot panel).
-//
-// At Hopkinsville, 2026-11-17: median row 2.26 m (so the 5 cm floor rules),
-// twelve parked robots moved 0.000 m between polls, a driving one 0.36-0.76 m.
+// Whether a robot is moving: its position moved within the last
+// robotMoveLinger by more than the fleet's jitter between two polls (2% of the
+// scene's median row, at least 5 cm). The linger bridges a drive's short stops
+// (turns, traffic points), so a robot does not flicker between parked and
+// driving. The fleet's Busy flag is not read: it stays false for a direct or
+// manual move. Decided on the poll, which sees every sample, so the first frame
+// any reader gets already says it (fleet.RobotStatus.Moving, and
+// protocol.RobotPosition.Moving for an Edge's robot panel); a page judging from
+// its own frames could not call a robot moving before its second.
+// PIN: TestRobotMotion_AMovePastTheJitterWithinTheLinger
 
 const (
 	// robotMoveLinger is how long a robot stays moving after its last move.
@@ -85,16 +76,14 @@ func (m *robotMotion) mark(robots []fleet.RobotStatus, now time.Time, scale floa
 }
 
 // medianRowLength is the median length of the scene's rows, metres, 0 with
-// none: the scale shared/scene-net.js gives Core's robot map from the same
-// rows (components/scene-rows.js over /api/map/edges), counted the same way,
-// so the jitter is judged against the map the robots are drawn on. Pinned
-// against the JS by TestMedianRowLength_IsTheMapsScale.
-//
-// A row end is a point named case-blind, placed where the first row naming it
-// puts it; an end with no name is a point by its place. A row from a point to
-// itself and a row of no length are not counted; every other row is, both
-// directions of a lane included. A curved row's length is its cubic's, along
-// sceneCubicSamples chords as shared/scene-geom.js cubicLength measures it.
+// none: the scale shared/scene-net.js gives Core's robot map from the same rows
+// (components/scene-rows.js over /api/map/edges), counted the same way. A row
+// end is a point named case-blind, placed where the first row naming it puts
+// it; an unnamed end is a point by its place. A row from a point to itself or
+// of no length is not counted; both directions of a lane are. A curved row's
+// length is its cubic's, along sceneCubicSamples chords as
+// shared/scene-geom.js cubicLength measures it.
+// PIN: TestMedianRowLength_IsTheMapsScale
 func medianRowLength(edges []*scene.Edge) float64 {
 	type key struct {
 		name string

@@ -15,21 +15,15 @@ export function getLastViewJSON() { return _lastViewJSON; }
 export function setLastViewJSON(s) { _lastViewJSON = s; }
 
 // ── the cell picture ─────────────────────────────────────────────────────────
-//
-// IT IS NOT ON THE VIEW ANY MORE (owner ruling 4, 2026-09-17). The picture rode
-// every poll — two queries and the plant's whole group map, rebuilt at 500 ms a
-// board on a Pi with one SQLite connection — for a drawing that changes when an
-// engineer edits a cell. The view carries a VERSION and this holds the picture
-// the page fetched for it.
-//
-// KEPT HERE, beside the view, because that is where it is read from: every
-// renderer takes `view.cell` and ensureCellPicture re-attaches this to each
-// freshly parsed view. One store, one attachment point.
-//
-// THE VERSION HELD IS THE PICTURE'S OWN, not the one the poll asked with. A
-// fetch can return a picture built from rows NEWER than the version that sent
-// the page for it; storing what came back means the next poll matches and
-// nothing asks again. See domain.CellPicture.Version.
+// The view carries the picture's version (cell_version), not the picture: it
+// changes only when an engineer edits a cell, and building it on every poll
+// would load the Edge's one SQLite connection. This holds the picture the page
+// fetched, beside the view, because every renderer reads view.cell and
+// operator.js ensureCellPicture re-attaches it to each freshly parsed view.
+// The version held is the picture's own (domain.CellPicture's Version), not the
+// one the poll asked with: a fetch can return a picture built from rows newer
+// than the version that sent for it, and storing what came back means the next
+// poll matches and nothing asks again.
 let _cellPicture = null;
 let _cellPictureVersion = '';
 
@@ -61,11 +55,9 @@ export function isReplenishing(entry) {
 }
 
 // ── which events concern this station ────────────────────────────────────────
-//
 // eventConcerns reports whether an event from /events names something this
 // station's view draws, so the station rebuilds only for its own events (every
 // event reaches every screen on the Edge). It draws:
-//
 //   - its process (view.process.id, and by name for a sourcing report) and the
 //     processes of the cells its loaders serve (a served row's process_id and
 //     cell);
@@ -74,13 +66,12 @@ export function isReplenishing(entry) {
 //   - the Core nodes its tiles stand at and a loader's buffer spots;
 //   - a refusal at its loader window, or for a part an order on its tiles is
 //     for.
-//
 // An event that names none of these kinds concerns every station: an
 // order-update with no process node, material-refresh, containment, Core's
-// refusal snapshot, a sourcing snapshot naming no process. A board
-// that draws view.empties takes every bins event: the group's members are not
-// on the view; and so does a board that does not know its bins yet. Pinned by
-// operator-refresh.test.js.
+// refusal snapshot, a sourcing snapshot naming no process. So does every bins
+// event on a board that draws view.empties (the group's members are not on the
+// view) or that does not know its bins yet.
+// PIN: TestJSUnits/operator-refresh.test.js
 export function eventConcerns(view, type, data) {
     if (!view) return true;
     data = data || {};

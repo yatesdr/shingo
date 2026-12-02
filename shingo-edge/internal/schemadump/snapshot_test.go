@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/internal/schemadump"
 	"shingoedge/store"
 	"shingoedge/store/schema"
@@ -20,37 +21,8 @@ import (
 func moduleRoot(t *testing.T) string {
 	t.Helper()
 	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getwd")
 	return filepath.Clean(filepath.Join(wd, "..", ".."))
-}
-
-// TestSchemaSnapshotIsCurrent builds the schema from scratch and compares it
-// to the committed snapshot.
-//
-// The snapshot is the only file in this module that IS the schema. It is worth
-// nothing if it drifts, and nobody will remember to regenerate it — so this
-// test remembers, and it fails with the exact command that fixes it.
-//
-// Unlike Core's, this needs no Docker: SQLite is a file, so it runs in the
-// default test suite where it will actually be seen.
-func TestSchemaSnapshotIsCurrent(t *testing.T) {
-	root := moduleRoot(t)
-	path := filepath.Join(root, filepath.FromSlash(schemadump.SnapshotPath))
-
-	committed, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v\n\nrun `%s` and commit the result", schemadump.SnapshotPath, err, schemadump.RegenCommand)
-	}
-
-	built := buildFresh(t)
-	want := strings.ReplaceAll(string(committed), "\r\n", "\n")
-	if built == want {
-		return
-	}
-	t.Fatalf("schema snapshot is stale — run `%s` and commit the result\n\nfirst difference:\n%s",
-		schemadump.RegenCommand, firstDiff(want, built, "committed", "built"))
 }
 
 // releaseWork holds the release build this binary makes; TestMain removes it.
@@ -102,21 +74,17 @@ func refusedWhole(t *testing.T, path string) string {
 }
 
 // TestSchemaConvergesAcrossVintages builds databases the ways the plants' were
-// built and asserts each, brought up by this build, has the shape of a
-// database born on the baseline:
+// built and asserts each, brought up by this build, has the shape of one born
+// on the baseline:
 //
 //	fresh   — an empty file, born on the baseline (store.Open)
 //	vintage — an old baseline DDL from git
 //
-// This build refuses a vintage below the retired chain, by design: the test
-// asserts that refusal, and that it wrote nothing, then walks the vintage up
-// with store.RetiredChainRelease, the release that carries the chain, and
-// opens it with this build. That is the upgrade a plant on an older release
-// makes. The two plants' own shapes are store's TestPlantShapes_WhatAStartLeaves.
-//
-// A vintage that fails for a reason you cannot explain is a FINDING, not an
-// obstacle: it means an edge at that vintage genuinely gets a different
-// database from a new one.
+// This build refuses a vintage below the retired chain, naming the release and
+// writing nothing; the test then walks it up with store.RetiredChainRelease
+// and opens it with this build, the upgrade a plant on an older release makes.
+// A vintage that fails for a reason nobody can explain is a finding: an Edge
+// at that vintage gets a different database from a new one.
 func TestSchemaConvergesAcrossVintages(t *testing.T) {
 	root := filepath.Dir(moduleRoot(t)) // repo root — git needs the work tree
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -144,13 +112,9 @@ func TestSchemaConvergesAcrossVintages(t *testing.T) {
 			if err != nil {
 				t.Fatalf("this build on a %s database %s brought up: %v", v.Rev, rel.Rev, err)
 			}
-			if err := db.Close(); err != nil {
-				t.Fatalf("close: %v", err)
-			}
+			testutil.MustNoErr(t, db.Close(), "close")
 			aged, err := schemadump.Dump(path)
-			if err != nil {
-				t.Fatalf("dump aged database: %v", err)
-			}
+			testutil.MustNoErr(t, err, "dump aged database")
 			missing, differs := schema.Compare(fresh, schema.ParseShape(aged))
 			unexplained := append(missing, differs...)
 			if len(unexplained) > 0 {
@@ -161,18 +125,38 @@ func TestSchemaConvergesAcrossVintages(t *testing.T) {
 	}
 }
 
+// TestBaselineFromGit_AMissingRevisionSaysTheCloneIsShallow: a vintage whose
+// revision the clone does not hold fails saying what to do (fetch the whole
+// history) and that the schema did not diverge, not with git's bare exit
+// status. The revision is one no clone holds.
+//
+// Scar: a CI run of the vintage test failed on "exit status 128", naming the
+// file it could not read, and it took a full local reproduction to learn the
+// checkout was shallow and the schema had not diverged. A failure that needs
+// an investigation to read is half a test.
+func TestBaselineFromGit_AMissingRevisionSaysTheCloneIsShallow(t *testing.T) {
+	t.Parallel()
+	root := filepath.Dir(moduleRoot(t)) // repo root: git needs the work tree
+	const absent = "0123456789abcdef0123456789abcdef01234567"
+	_, err := schemadump.BaselineFromGit(root, absent)
+	if err == nil {
+		t.Fatalf("a baseline was read at %s, a revision no clone holds", absent)
+	}
+	for _, want := range []string{"not present in this clone", "fetch-depth: 0", "NOT a convergence failure"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error does not say %q:\n%v", want, err)
+		}
+	}
+}
+
 func buildFresh(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	path, err := schemadump.BuildFresh(dir)
-	if err != nil {
-		t.Fatalf("build fresh database: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build fresh database")
 	dump, err := schemadump.Dump(path)
 	schemadump.RemoveDB(path)
-	if err != nil {
-		t.Fatalf("dump fresh database: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dump fresh database")
 	return dump
 }
 

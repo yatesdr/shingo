@@ -7,13 +7,12 @@ import (
 	"testing"
 )
 
-// Stage-1 wall experiment (harness only): does a shallower store WALL a deeper one
-// under the CURRENT production arms as landed — the mode-based mouth gate plus the
-// RDS priority HINT — with NO deepest-first admission hold? The hold is exactly
-// what tiered entry would add; SetPriorityOnly leaves it out so we test priority
-// alone. Priority is modeled realistically as a START-order advantage (the deeper
-// store is submitted first), never as control over an already-moving robot; travel
-// distance (SetRobotApproach) decides who actually reaches the mouth first.
+// The wall experiment: does a shallower store wall a deeper one at the mouth
+// as production has it (SetPriorityOnly: the mode-based gate plus the RDS
+// priority hint, no deepest-first hold) with no lane gate at Core? Priority is
+// a start-order advantage (the deeper store submitted first), never control
+// over a moving robot; travel distance (SetRobotApproach) decides who reaches
+// the mouth first.
 //
 // Two independent wall signals: the reachability checker firing (a bin sits in a
 // shallower slot, ahead of an in-flight robot's deeper target — unreachable in a
@@ -31,11 +30,11 @@ type storeSpec struct {
 	submitAt int
 }
 
-// runWall drives specs on a fresh `slots`-deep lane (preFill slots already holding
-// bins) under the mouth gate; priorityOnly selects production-as-landed vs the
-// deepest-first fix. Robots are added up front and each store is submitted at its
-// submitAt tick. Returns the number of walled (stuck) stores, whether the world
-// settled, and the violations seen.
+// runWall drives specs on a fresh `slots`-deep lane (preFill slots already
+// holding bins) under the mouth gate; priorityOnly selects production's mouth
+// or the deepest-first mouth hold. Robots are added up front and each store is
+// submitted at its submitAt tick. Returns the number of walled (stuck) stores,
+// whether the world settled, and the violations seen.
 func runWall(t *testing.T, slots int, preFill []string, priorityOnly bool, specs []storeSpec, maxTicks int) (walledStores int, settled bool, vios []Violation) {
 	t.Helper()
 	sc := wideLaneScene(t, slots)
@@ -70,12 +69,10 @@ func runWall(t *testing.T, slots int, preFill []string, priorityOnly bool, specs
 	return sim.BusyCount(), false, vios
 }
 
-// TestWall_OwnerScenario_PriorityOnly is the owner's exact case: 4-deep lane, the
-// two deepest slots full; store A → slot 2 (S1), dispatched FAR and FIRST (its
-// priority head start); store B → slot 1 (S0), spawned moments later with a robot
-// CLOSER to the lane. Under priority-only, B reaches the mouth first and drops in
-// front of A — B walls A. This proves the wall is a real failure under the arms as
-// landed.
+// TestWall_OwnerScenario_PriorityOnly: a 4-deep lane with the two deepest slots
+// full; store A → S1, dispatched far and first (its priority head start); store
+// B → S0, spawned moments later with a robot closer to the lane. Under
+// priority-only B reaches the mouth first and drops in front of A: B walls A.
 func TestWall_OwnerScenario_PriorityOnly(t *testing.T) {
 	specs := []storeSpec{
 		{id: "A-deep", slot: "S1", approach: 6, submitAt: 0},              // deep target, far, head start
@@ -90,10 +87,9 @@ func TestWall_OwnerScenario_PriorityOnly(t *testing.T) {
 		walled, hasChecker(vios, "reachability"), settled)
 }
 
-// TestWall_OwnerScenario_DeepestFirstPrevents runs the SAME scenario with the
-// deepest-first admission hold on (what tiered entry would add): B is held at the
-// mouth until the deeper A has entered, so no wall forms and the world settles.
-// This is the green target the fix must hit.
+// TestWall_OwnerScenario_DeepestFirstPrevents runs the same scenario with the
+// deepest-first mouth hold on: B is held at the mouth until the deeper A has
+// entered, so no wall forms and the world settles.
 func TestWall_OwnerScenario_DeepestFirstPrevents(t *testing.T) {
 	specs := []storeSpec{
 		{id: "A-deep", slot: "S1", approach: 6, submitAt: 0},
@@ -106,11 +102,11 @@ func TestWall_OwnerScenario_DeepestFirstPrevents(t *testing.T) {
 	t.Logf("owner scenario, DEEPEST-FIRST (the fix): walledStores=%d settled=%v (B held for A → no wall)", walled, settled)
 }
 
-// TestWall_SoakRate measures FREQUENCY, not just possibility: over 200 seeds with
-// randomized lane pre-fill, per-robot travel distance, and priority head-start
-// staggers, it counts how many stores get walled under priority-only versus under
-// the deepest-first fix (which must be zero). It reports walls per 1,000 stores and
-// how often the priority hint alone got the whole seed right.
+// TestWall_SoakRate measures frequency, not just possibility: over 200 seeds
+// with random lane pre-fill, per-robot travel distance and priority head-start
+// staggers, it counts the stores walled under priority-only and under the
+// deepest-first hold (which must be zero), reporting walls per 1,000 stores
+// and how often the priority hint alone got the whole seed right.
 func TestWall_SoakRate(t *testing.T) {
 	const seeds = 200
 	const slots = 4
@@ -163,11 +159,11 @@ func TestWall_SoakRate(t *testing.T) {
 	}
 }
 
-// TestWall_PressPairBaseline records the baseline the build must not regress: two
-// same-kind stores dispatched TOGETHER co-occupy and complete with no dispatch
-// hold. It also measures what a NAIVE deepest-first hold would cost them (the
-// shallow store waits at the mouth) — the latency Tier 1 (same-origin exemption)
-// must avoid. Stage 3 asserts Tier 1 keeps the priority-only figure.
+// TestWall_PressPairBaseline records the baseline the build must not regress:
+// two same-kind stores dispatched together co-occupy and complete with no
+// dispatch hold. It also measures what a naive deepest-first hold costs them
+// (the shallow store waits at the mouth), the latency Tier 1's same-origin
+// exemption avoids (TestTieredEntry_PressPairZeroLatency).
 func TestWall_PressPairBaseline(t *testing.T) {
 	specs := []storeSpec{
 		{id: "PRESS-L", slot: "S1", approach: 1, submitAt: 0},
@@ -193,7 +189,7 @@ func TestWall_PressPairBaseline(t *testing.T) {
 		return ticks
 	}
 
-	base := settleTicks(true)  // production-as-landed baseline: co-dispatch, no hold
+	base := settleTicks(true)  // production's mouth: co-dispatch, no hold
 	held := settleTicks(false) // naive deepest-first: shallow store waits at the mouth
 	t.Logf("press-pair baseline (co-dispatch, priority-only): settle=%d ticks", base)
 	t.Logf("press-pair under NAIVE deepest-first (no same-origin exemption): settle=%d ticks (+%d) — the latency Tier 1 must avoid",

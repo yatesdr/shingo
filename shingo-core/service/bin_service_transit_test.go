@@ -32,20 +32,16 @@ func TestMoveToTransit_PreservesClaim(t *testing.T) {
 
 	bin := &bins.Bin{BinTypeID: bt.ID, Label: "TR-BIN-1", NodeID: &source.ID, Status: "available"}
 	testutil.MustNoErr(t, db.CreateBin(bin), "create bin")
-	orderID := dispatchedHolder(t, db).ID // (C1.5: in transit means dispatched)
+	orderID := dispatchedHolder(t, db).ID // in transit means dispatched
 	testdb.ClaimBinForTest(t, db, bin.ID, orderID)
 
 	testutil.MustNoErr(t, svc.MoveToTransit(bin.ID), "MoveToTransit")
 
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin")
 
 	transit, err := db.GetNodeByName(domain.TransitNodeName)
-	if err != nil {
-		t.Fatalf("lookup transit node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lookup transit node")
 	if got.NodeID == nil || *got.NodeID != transit.ID {
 		t.Errorf("after MoveToTransit, bin.NodeID = %v, want %d (_TRANSIT)", got.NodeID, transit.ID)
 	}
@@ -70,11 +66,25 @@ func TestMoveToTransit_Idempotent(t *testing.T) {
 
 	bin := &bins.Bin{BinTypeID: bt.ID, Label: "TR-BIN-IDEM", NodeID: &source.ID, Status: "available"}
 	db.CreateBin(bin)
-	idemOrder := dispatchedHolder(t, db) // (C1.5: in transit means dispatched)
+	idemOrder := dispatchedHolder(t, db) // in transit means dispatched
 	testdb.ClaimBinForTest(t, db, bin.ID, idemOrder.ID)
 
+	// The whole row as stored: a no-op writes none of its columns.
+	row := func() (s string) {
+		testutil.MustNoErr(t, db.QueryRow(`SELECT to_jsonb(b)::text FROM bins b WHERE id = $1`, bin.ID).Scan(&s), "read the bin row")
+		return s
+	}
+
+	atSource := row()
 	testutil.MustNoErr(t, svc.MoveToTransit(bin.ID), "first MoveToTransit")
+	inTransit := row()
+	if inTransit == atSource {
+		t.Fatal("the first MoveToTransit wrote nothing, so the second has nothing to repeat")
+	}
 	testutil.MustNoErr(t, svc.MoveToTransit(bin.ID), "second MoveToTransit (should be no-op)")
+	if again := row(); again != inTransit {
+		t.Errorf("the second MoveToTransit wrote to the bin:\n before %s\n after  %s", inTransit, again)
+	}
 }
 
 // TestMarkAnomaly_Sets sets the anomaly_at timestamp.
@@ -126,7 +136,7 @@ func TestClearAnomaly_Clears(t *testing.T) {
 // the whole design: a synthetic _TRANSIT node, with `is_synthetic=true`,
 // is automatically excluded from FindSourceFIFO / FindEmptyCompatible /
 // lane finders by the existing `is_synthetic = false` filters in those
-// queries. If migration v15 ever creates _TRANSIT with is_synthetic=false,
+// queries. If the schema baseline ever creates _TRANSIT with is_synthetic=false,
 // in-flight bins would be re-claimable by other orders — a silent
 // correctness break. This test guards that.
 func TestTransitNode_IsSyntheticGate(t *testing.T) {
@@ -135,7 +145,7 @@ func TestTransitNode_IsSyntheticGate(t *testing.T) {
 
 	transit, err := db.GetNodeByName(domain.TransitNodeName)
 	if err != nil {
-		t.Fatalf("migration v15 should have created %q: %v", domain.TransitNodeName, err)
+		t.Fatalf("the schema baseline (store/schema/baseline.sql) should have created %q: %v", domain.TransitNodeName, err)
 	}
 	if !transit.IsSynthetic {
 		t.Fatalf("_TRANSIT node MUST have is_synthetic=true — claim queries depend on that filter to exclude in-flight bins. Got is_synthetic=false.")

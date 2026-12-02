@@ -1,10 +1,7 @@
-// Package releasefake is a stand-in for Core's releasePoints, for an Edge
-// running with no Core: the engine's tests and the integration harness.
-//
-// Core computes a release point from its own plan (dispatch/release_points.go,
-// pinned in Core's release_points_docker_test.go). The harness has no Core, so
-// it answers from the Edge's own copy of each leg's steps, the way Core's rule
-// reads them (SHAPE §3.4):
+// Package releasefake stands in for Core's release points
+// (dispatch.Dispatcher.ReleasePoints) for an Edge running with no Core: the
+// engine's tests and the integration harness. It answers from the Edge's own
+// copy of each leg's steps, the way Core's rule reads them:
 //
 //   - Enters: the pickups and drops of the leg's pending segment — the steps
 //     after the station wait it is at or heading to, up to its next wait;

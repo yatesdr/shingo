@@ -24,18 +24,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// bin_load_legal_paths_docker_test.go — the loads the held-carrier check must
-// leave alone, and the boundary it draws (owner, 2026-10-18): a carrier is not
-// loadable while its order is active before delivery (dispatched, in transit,
-// held); from delivered onward it is loadable, and that load confirms a loader
-// order exactly as before the check.
-//
-// The check keys on the carrier's hold (refuseHeldCarrierTx). These pins are
-// what makes that the same boundary as the order's status: the hold is given up
-// at the delivery itself (handleOrderDelivered → applyBinArrivalForOrder →
-// ApplyArrival, a handoff: helpers.PlaceBinTx clears claimed_by and releases the
-// reservation in the arrival's transaction), so a delivered pull's carrier has
-// no hold left to refuse.
+// bin_load_legal_paths_docker_test.go pins the loads the held-carrier check
+// (refuseHeldCarrierTx) must leave alone, and the boundary it draws: a carrier
+// is not loadable while its order is active before delivery (dispatched, in
+// transit, held); from delivered onward it is, and that load confirms a loader
+// order. The check keys on the carrier's hold, and the hold goes at the
+// delivery itself (handleOrderDelivered → settleCarts → ApplyMultiBinArrival,
+// whose helpers.PlaceBinTx clears claimed_by and releases the reservation in
+// the arrival's transaction), so a delivered pull's carrier has no hold left.
 
 // loadEffect renders what a LOAD left on a bin: its contents and the ledger ops
 // it wrote, with nothing that differs between two bins (ids, labels, times).

@@ -11,8 +11,8 @@ import (
 )
 
 // A node list that marks a node as claimed by another station refuses no save:
-// the node becomes a position here as any other does (owner ruling 2026-11-22:
-// greyed in the picker, no save refusal).
+// the node becomes a position here as any other does (the picker greys it;
+// the save takes it).
 func TestSetNodes_ANodeAnotherStationClaimsIsSaved(t *testing.T) {
 	t.Parallel()
 	e := testEngine(t, testEngineDB(t))
@@ -146,9 +146,7 @@ func TestApplyCatalog_StaleDigestTakesTheManifestLines(t *testing.T) {
 		Payloads: []protocol.CatalogPayloadInfo{{ID: 1, Name: "PART-A", Code: "PART-A", UOPCapacity: 24, Manifest: lines}}})
 
 	row, err := db.GetPayloadCatalogByCode("PART-A")
-	if err != nil {
-		t.Fatalf("read PART-A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read PART-A")
 	if !reflect.DeepEqual(row.Manifest, lines) {
 		t.Errorf("PART-A lines = %+v, want %+v", row.Manifest, lines)
 	}

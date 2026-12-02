@@ -1,34 +1,14 @@
-// scene-net.js — one scene's drivable network, read once: the stored rows by
-// the direction a robot may drive them, the physical lanes a map draws, and the
-// route model over the rows.
-//
-// THE SCENE IS ComposerMap's SHAPE (shingo-edge/domain/composer_view.go):
-//   points  name -> {x, y, class}
-//   edges   [{from, to, h?: [c1x, c1y, c2x, c2y]}]
-// one edge per stored row, in the direction a robot may drive it, with its
-// handles (all four or none) in that direction. The Edge's composer read
-// carries it; Core adapts its /api/map/edges rows to it once per load
-// (dashboard-map.js sceneOfRows). `len` is not read here: a length is measured
-// from the points and the handles.
-//
-// READ ONCE PER SCENE. sceneNet(scene) builds the network the first time it is
-// handed a scene object and hands back that same network after, from a WeakMap
-// keyed by the object: a page holding two scenes holds two networks, and a
-// scene let go is a network let go. So a scene handed here is not changed
-// afterwards; a new load is a new object.
-//
-// WHAT COUNTS AS A ROW. An edge whose ends are both placed points (finite x
-// and y), two different points at two different places: a row whose ends
-// coincide is no hop and no lane, as Core's map has always dropped it. Of two
-// rows stored the same way between the same two points the FIRST is the row,
-// the one weighed, routed and drawn; Core's wire to the Edge keeps the first
-// too (messaging/scene_slices.go projectSceneEdges). Handles count only as four
-// finite numbers.
-//
-// THE ROUTE MODEL IS FOR INTENT LINES AND THE KEY-ROUTE PICKER ONLY (lead
-// decision D9). A robot that is driving draws the path RDS planned for it
-// (scene-path.js pathWorld), never this: the two agreed on the three drives
-// compared on 2026-11-14, which is three samples, not RDS's cost function.
+// scene-net.js is one scene's drivable network, read once: the stored rows by
+// the direction a robot may drive them, the physical lanes a map draws, and
+// the route model over the rows. A scene is ComposerMap's shape
+// (shingo-edge/domain/composer_view.go): points name -> {x, y, class}, and
+// edges [{from, to, h?}], one per stored row, in the direction a robot may
+// drive it, its handles (all four or none) that way. Core adapts its
+// /api/map/edges rows to it (components/scene-rows.js sceneOfRows). A row is
+// an edge between two different placed points; of two stored the same way
+// between the same points the first is the row, as Core's wire to the Edge
+// keeps it (messaging/scene_slices.go projectSceneEdges).
+// PIN: TestSceneNetRoutesAsTheDesktopDoes
 
 import { dist2, isCoord, cubicLength, laneKey } from '/static/shared/scene-geom.js';
 
@@ -44,20 +24,23 @@ function handlesOf(h) {
 
 function has(map, k) { return Object.prototype.hasOwnProperty.call(map, k); }
 
-// sceneNet is the network of `scene`. Its fields:
+// sceneNet is the network of `scene`, built the first time it is handed that
+// object and the same network after (a WeakMap keyed by the object), so a
+// scene handed here should not change afterwards: a new load is a new object.
+// Its fields:
 //   names     the vertices: every point an edge names at both of its placed
 //             ends, in the order the edges first name them (from, then to);
-//             a row later dropped still names its ends, as Core's graph did
+//             a row later dropped still names its ends
 //   at        name -> {x, y}, a vertex's place (the scene's point)
 //   hop(a, b) the row a robot drives from a to b, {from, to, h, len}, or null
 //   rows      the kept rows, in stored order
-//   lanes     each physical lane once, as Core's aisles have always drawn it:
+//   lanes     each physical lane once, as Core's aisles are drawn:
 //             [{from, to, a: {x, y}, b: {x, y}, h}] (see laneList)
 //   scale     the median row length, every kept row counted (Core's
 //             graphScale, which sizes the map's markers)
 //   resolve(name)  the scene's own spelling of a point name, matched exactly
 //             and then without case (RDS names keep their case, Core's map
-//             always matched without it), or ''
+//             matches without it), or ''
 export function sceneNet(scene) {
     if (!scene || typeof scene !== 'object') return buildNet({ points: {}, edges: [] });
     var net = nets.get(scene);
@@ -130,8 +113,8 @@ function buildNet(scene) {
     };
 }
 
-// laneList is every physical lane once, in the order Core's drawAisles has
-// always drawn them: by vertex, in `names` order, then by the order that
+// laneList is every physical lane once, in the order Core's robot map draws
+// its aisles: by vertex, in `names` order, then by the order that
 // vertex's rows were stored, each lane first met at its earlier vertex and
 // drawn from it, with the handles of the first row stored between the two in
 // either direction, turned to run from that vertex when that row runs the other
@@ -163,34 +146,16 @@ export function nearestVertex(scene, x, y) {
     return best;
 }
 
-// sceneRoute is the route model (lead decision D9): the shortest way from
-// `from` to `to` over the stored rows, in their stored direction only, each row
-// weighed by the distance driven along it (the cubic's arc on a curved row, the
-// chord on a straight one). It answers the vertex names in driving order, both
-// ends included, or null: no way there, an end that is no place, or the same
-// vertex at both ends.
-//
-// AN END is a point name or a place {x, y}. A name that is a vertex with a row
-// leaving it is itself as the start, and one with a row arriving is itself as
-// the destination; any other name is its point's place. A place snaps to the
-// nearest vertex with a row leaving it (the start) or arriving at it (the
-// destination). Of two at the same distance the one whose first such row is
-// stored first wins.
-//
-// THE DESKTOP's ROUTER, WITH ONE FLAT BUG FIXED. The Edge desktop process
-// map's travelGraph/graphNodeFor/route was this model, pinned on the route
-// scene by TestProcessesDesktopRouteJS until that map's drawing was removed
-// (2026-11-14), and these answers are those pins' answers. Except: the desktop
-// snapped both ends over the vertices with a row LEAVING them, so a
-// destination only rows arrive at (a dead end) snapped away from itself to its
-// nearest neighbour with a way out. Here a destination snaps over the vertices
-// rows arrive at. The desktop's vectors live on in
-// shared/testdata/js/scene-net.test.js.
-//
-// Dijkstra over a binary heap ordered by distance and then by the order a
-// vertex was reached, which is the order the desktop's stable-sorted queue
-// pops in, so a tie between two equal routes is broken as the desktop broke
-// it. A route is worked out once per network and remembered.
+// sceneRoute is the route model: the shortest way from `from` to `to` over the
+// stored rows, in their stored direction only, each row weighed by the
+// distance driven along it. It answers the vertex names in driving order, both
+// ends included, or null (no way there, an end that is no place, one vertex at
+// both ends). It draws intent lines and walks the Edge desktop's key route; a
+// driving robot draws RDS's path (scene-path.js pathWorld), not this. An end
+// is a point name or a place {x, y}; one that is not a vertex a row leaves
+// (the start) or reaches (the destination) snaps to the nearest that is, the
+// first-stored on a tie. Equal routes tie-break as the desktop's router did.
+// PIN: TestSceneNetRoutesAsTheDesktopDoes
 export function sceneRoute(scene, from, to) {
     var net = sceneNet(scene);
     var a = endOf(net, from, true), b = endOf(net, to, false);

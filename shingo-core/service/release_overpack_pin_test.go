@@ -15,16 +15,12 @@ import (
 	"shingocore/store/audit"
 )
 
-// Decision 55, the record half: a cart the line drew below 0 is released at
-// the count it reads. Core writes 0 (a count at or below 0 is an empty cart),
-// and the release's ledger row says what it was: op released_overpack, before
-// the bin's count, after 0, the declared count in its detail. The bins page's
-// timeline reads "released at 0 (overpack N)". The fence is the release's as
-// for any other count. A cart released empty while Core reads it below 0 is the
-// same note: the op and the overpack in the row, nothing else differs. RED
-// before: Core refused a negative count ("remainingUOP must be nil, 0, or
-// positive"), the error the Edge sees as manifest_sync_failed, and recorded an
-// empty release of a bin below 0 as released_empty or released_underpack.
+// A cart the line drew below 0 is released at the count it reads. Core writes
+// 0 (a count at or below 0 is an empty cart), and the release's ledger row says
+// what it was: op released_overpack, before the bin's count, after 0, the
+// declared count in its detail; the bins page's timeline reads "released at 0
+// (overpack N)". The fence is the release's as for any other count. A cart
+// released empty while Core reads it below 0 is the same note.
 
 // overpackRow is the release's bin_uop_ledger row: before, after, op and the
 // declared count from its detail.
@@ -72,6 +68,13 @@ func timelineLine(t *testing.T, db *store.DB, binID int64) string {
 	return ""
 }
 
+// TestPinOverpack_ANegativeReleaseIsWrittenAsZeroAndRecorded pins that a
+// release declared below 0 is written as 0 with a released_overpack row that
+// carries the declared count.
+//
+// Scar: Core refused a negative release count, which the Edge saw as
+// manifest_sync_failed, and recorded an empty release of a bin below 0 as
+// released_empty or released_underpack.
 func TestPinOverpack_ANegativeReleaseIsWrittenAsZeroAndRecorded(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -109,9 +112,7 @@ func TestPinOverpack_ANegativeReleaseIsWrittenAsZeroAndRecorded(t *testing.T) {
 	fb := createTestBin(t, db, sd.LineNode.ID, "BIN-OVERPACK-FB", "PART-A", 1)
 	fbOrder := createTestOrder(t, db, sd.StorageNode.ID)
 	minus := -1
-	if err := manifest.SyncOrClearForReleasedNoOwner(fb.ID, fbOrder.ID, &minus, "operator"); err != nil {
-		t.Fatalf("the fallback's release declaring -1: %v", err)
-	}
+	testutil.MustNoErr(t, manifest.SyncOrClearForReleasedNoOwner(fb.ID, fbOrder.ID, &minus, "operator"), "the fallback's release declaring -1")
 	if r := releaseRow(t, db, fb.ID); r.op != audit.OpReleasedOverpack || r.after != 0 || r.declared == nil || *r.declared != -1 {
 		t.Errorf("the fallback's row = op %q after %d declared %v, want %q -> 0 declared -1", r.op, r.after, r.declared, audit.OpReleasedOverpack)
 	}

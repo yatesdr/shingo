@@ -5,12 +5,8 @@ import (
 	"shingocore/store/cms"
 )
 
-// CMSTransactionService exposes read-only CMS transaction listings.
-// Handlers call CMSTransactionService instead of reaching through
-// engine passthroughs to *store.DB.
-//
-// Absorbed from engine_db_methods.go as part of the Phase 3a closeout
-// (PR 3a.6). Methods are thin delegates today.
+// CMSTransactionService exposes read-only CMS transaction listings, so
+// handlers do not reach *store.DB.
 type CMSTransactionService struct {
 	db *store.DB
 }

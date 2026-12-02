@@ -1,25 +1,13 @@
-// processes-desktop.popover-acts.test.js — a popover act's click survives paint.
-//
-// onClick is bound to #pd-root and boot() puts a listener on the DOCUMENT that
-// closes #pd-pop on any click outside it. An act that opens the popover must
-// therefore stop the event on its way through #pd-root, or the menu it just
-// opened is hidden again one listener later — the "clickable, nothing happens"
-// report. The page keeps the set of acts that stop in POPOVER_ACTS; this pin
-// walks a REAL bubbling click through the page's own listeners and asserts the
-// menu is still open after the bubble ends.
-//
-// WHAT IS REAL: the page module, booted for real (page-data, the composer read
-// over a stubbed fetch, selectStyle, drawFlows), its own onClick on #pd-root,
-// and its own document-level closer. The click is dispatched by walking the
-// ancestor chain the way a browser bubble does, honouring stopPropagation.
-//
-// WHAT IS STUBBED: the HTML parser. The page builds its markup by string
-// concatenation, and standing up a parser to re-derive one <button> the page
-// already spells would be a second renderer. The element under test carries the
-// exact attributes drawFlows writes for it and sits at the same depth in the
-// tree, which is everything the dispatch path can see.
-//
-// Run by www/processes_desktop_popover_acts_test.go, like apply-loop.test.js.
+// processes-desktop.popover-acts.test.js, a case of TestJSUnits: the Processes
+// page module booted for real under node (page-data, the composer read over a
+// stubbed fetch, its own onClick on #pd-root and its document listeners), each
+// pin a click walked through the page's own listeners as a browser bubble
+// does, honouring stopPropagation. The first pin is the file's name: an act
+// that opens #pd-pop stops the event on its way through #pd-root
+// (POPOVER_ACTS), or boot()'s document closer hides the menu one listener
+// later. Stubbed: the HTML parser; an element under test carries the exact
+// attributes the page writes for it, at the same depth in the tree.
+// TestDesktopRecipeGroups_TheDeployNoteWalks runs its `--walk` and `--floor`.
 
 'use strict';
 
@@ -33,9 +21,8 @@ const assert = require('assert');
 // (TestStaticTree_HoldsNoTestJS); the code it reads stays in www/static.
 const SRC_DIR = path.join(__dirname, '..', '..', '..', '..', 'static', 'js', 'pages');
 
-// The page under test declares `function process()` at module scope (its row
-// lookup). Stripping the imports makes that a global, and node's own `process`
-// object goes with it — so the real one is captured before any load.
+// nodeProcess is node's own `process`, captured before any load: the page
+// declares a `function process()` of its own (its row lookup).
 const nodeProcess = process;
 
 let failures = 0;
@@ -351,11 +338,10 @@ const sp = {
     },
 };
 
-// flatSetPick holds a set pick to one list (round 2's, restored 2026-11-15:
-// "the old way was better just keep the group sorting thing"): no prefix line
-// to open, no tick grid, no Expand all; beside the name filter the views, All
-// on, then the page's prefix filters; Groups only lists exactly the groups,
-// drawn without a press; All puts every row back.
+// flatSetPick holds a set pick to one list: no prefix line to open, no tick
+// grid, no Expand all; beside the name filter the views, All on, then the
+// page's prefix filters; Groups only lists exactly the groups, drawn without
+// a press; All puts every row back.
 function flatSetPick(host, groups, prefixes) {
     const folds = findIn(host, '.picker-shelf, .picker-shelf-grid, [data-shelf], [data-expand]');
     if (folds.length) throw new Error('the set pick still folds its list: ' + folds.length + ' prefix lines or Expand all');
@@ -375,7 +361,7 @@ function flatSetPick(host, groups, prefixes) {
 // popRows is the shared picker a popover holds, as rows: { el, value, label,
 // note, on, off }. THE LAST ONE DRAWN: this harness's popover keeps the
 // children an innerHTML write would drop in a browser, so an earlier picker
-// can still be in it (slice 5: every chooser on the page is the shared picker).
+// can still be in it (every chooser on the page is the shared picker).
 function popRows(pop) {
     const pickers = findIn(pop, '.picker');
     const p = pickers[pickers.length - 1];
@@ -396,11 +382,12 @@ function popPick(pop, label) {
 // popWords is the rows as "label · note", the on one marked *.
 const popWords = pop => popRows(pop).map(r => (r.on ? '*' : '') + r.label + (r.note ? ' · ' + r.note : '')).join(' | ');
 
-// sheetParts is the open sheet, for a pin: its element (the layer's shell on
+// sheetParts is the open sheet as a pin reads it: its element (the layer's shell on
 // the body, else #pd-scrim, where Advanced and the apply modal draw), whether
 // one is open, its status line, and its OK pressed as an engineer presses it
 // (a disabled OK takes no click). A control a pin puts in the sheet goes in
-// el, so its click bubbles through the sheet's own listener (onAdvClick).
+// el, so its click bubbles through the sheet's own listener (onScrimClick on
+// #pd-scrim).
 function sheetParts(doc, scrim) {
     const made = openSheetEl(doc);
     const el = made || scrim;
@@ -420,11 +407,10 @@ function sheetParts(doc, scrim) {
 
 // ── the shared modules the page imports ──────────────────────────────────────
 //
-// loadShared runs the shared modules the page imports as it imports them
-// (dom.js, layer.js, http.js, the pickers, exceptions.js and the esc.js it
-// imports), each one's imports bound to the ones loaded
-// before it; notice.js's toast is what the caller passes (here a recorder).
-// It returns every export.
+// loadShared runs the shared modules the page imports (its list) as the page
+// imports them, each one's imports bound to the ones loaded before it;
+// notice.js's toast is what the caller passes (here a recorder). It returns
+// every export.
 const SHARED_DIR = path.join(SRC_DIR, '..', '..', '..', '..', '..', 'shared');
 function loadShared(deps) {
     const mods = { 'notice.js': { toast: deps.toast } };
@@ -525,11 +511,11 @@ function loadPage(loadOpts) {
         innerWidth: 1280,
         innerHeight: 800,
         // #tab=flows by default: these pins drive the Styles tab, and a fixture
-        // process that cannot run yet would otherwise open on Setup (U2).
+        // process that cannot run yet would otherwise open on Setup.
         location: { search: loadOpts.search || '?process=1', hash: loadOpts.hash || '#tab=flows' },
         ComposerModel,
         addEventListener: () => {},
-        // THE ADDRESS BAR IS UNDER TEST in the navigation pin: boot records
+        // THE ADDRESS BAR IS UNDER TEST in the navigation pin, so boot records
         // every replaceState the page mints, and the pins read the list back.
         history: { replaceState: (st, title, url) => { win.replaceStates.push(String(url)); } },
         replaceStates: [],
@@ -563,13 +549,11 @@ function loadPage(loadOpts) {
 
     global.window = win;
     global.document = doc;
-    // THE ONE OVERLAY STACK, real (shared/layer.js), and the HTTP door: what
-    // the door would put on the notice is recorded on the window
-    // (win.notices), not drawn. A sheet opens on the layer: #pd-scrim for
-    // Advanced and the apply modal (.active, as every markup modal), the
-    // layer's own shell on the body for every other sheet (openSheetEl).
-    // Pins that never open a sheet keep a thrower and fail loudly if one
-    // opens.
+    // THE ONE OVERLAY STACK, real (shared/layer.js), and the HTTP door, whose
+    // notices are recorded (win.notices), not drawn. A sheet opens on the
+    // layer: #pd-scrim for Advanced and the apply modal, the layer's shell on
+    // the body for every other (openSheetEl). A pin that opens no sheet keeps
+    // a thrower, so one that opens fails loudly.
     win.notices = [];
     const shared = loadShared({ toast: (message, level, o) => { win.notices.push({ message, level, opts: o }); } });
     const noopModal = () => { throw new Error('the scrim must not open in this pin'); };
@@ -771,7 +755,7 @@ loadPage = function (...args) {
 };
 
 async function mainAsync() {
-    // ── the pin: a real click on Use a preset leaves the menu open ──────────
+    // ── a real click on Use a preset leaves the menu open ───────────────────
     {
         const { root, pop, main } = loadPage();
         await drain();
@@ -788,7 +772,7 @@ async function mainAsync() {
             throw new Error('the popover is hidden after the click — the document-level closer ' +
                 'hid it before paint, because the act does not stop the event');
         }
-        // The recipes are the shared picker's rows (slice 5), one per recipe.
+        // The recipes are the shared picker's rows, one per recipe.
         if (!/class="picker-row"/.test(pop.innerHTML) || !/Two up/.test(pop.innerHTML)) {
             throw new Error('the popover does not name the cell\'s presets: ' + pop.innerHTML);
         }
@@ -812,7 +796,7 @@ async function mainAsync() {
         console.log('ok: a click outside the popover still closes it');
     }
 
-    // ── the navigation pin: one replaceState per navigation ─────────────────
+    // ── navigation: one replaceState per navigation ─────────────────────────
     {
         const { main, doc, win } = loadPage();
         await drain();
@@ -849,7 +833,7 @@ async function mainAsync() {
         console.log('ok: one replaceState per navigation, in the page\'s own vocabulary');
     }
 
-    // ── the one-shot pin: boot-only hash options are consumed, not re-minted ──
+    // ── one-shots: boot-only hash options are consumed, not re-minted ───────
     {
         const { win } = loadPage({ hash: '#style=1;part=PLN_01', allowSheet: true });
         await drain();
@@ -868,13 +852,10 @@ async function mainAsync() {
     }
 
     // ── the Escape rule: the layer's, innermost first ───────────────────────
-    //
-    // Escape is shared/layer.js's while anything is open on it, innermost
-    // first; the page's own Escape acts only when nothing is (layerDepth() 0).
-    // What the question over typed work does is the layer's and the richer
-    // page harness's (testdata/process-setup-page/sheet-stack.txt); this pin
-    // holds the page's half: its popover and its sheet are entries on the
-    // stack, the popover first.
+    // Escape is shared/layer.js's while anything is open on it; the page's own
+    // acts only when nothing is (layerDepth() 0). The question over typed work
+    // is sheet-stack.txt's; this pin holds the page's half: its popover and
+    // its sheet are entries on the stack, the popover first.
     {
         const { pop, main, doc, sheet } = loadPage({ allowSheet: true });
         await drain();
@@ -1083,15 +1064,11 @@ async function mainAsync() {
 
     // ── Settings' Positions box names a position another process holds ──────
     {
-        // One position belongs to one process; the save refuses a second.
-        // Settings' Positions and routing (the set pick, one editor of the
-        // process's positions, ruling 2026-11-15) says so before the engineer
-        // tries: a name that is a live position of ANOTHER process is greyed
-        // "on <that process>", from Settings' one read of /api/process-nodes,
-        // and waits behind "In use by other processes" so a list of free nodes
-        // is not scrolled past it. Every position of this process, on either
-        // screen or on none, is in the box, and the screen lines under it say
-        // which screen holds what and which are on none.
+        // One position belongs to one process. Settings' set pick greys a live
+        // position of ANOTHER process "on <that process>" (its one read of
+        // /api/process-nodes), behind "In use by other processes"; every
+        // position of this process is in the box, and the screen lines under
+        // it say which screen holds what and which are on none.
         const host = pickerHost('sp-st');
         const scrLines = pickerHost('pd-scrlines');
         const fetched = [];
@@ -1159,8 +1136,7 @@ async function mainAsync() {
         const lines = plain(scrLines.innerHTML);
         if (lines.indexOf('1 position on no screen: PLN_04') < 0) throw new Error('the screen lines do not say what is on no screen: ' + lines);
         // Two screens: each is its row (screenField) and holds its own
-        // position as a chip, and the positions on none are offered to either
-        // (round 4).
+        // position as a chip, and the positions on none are offered to either.
         const rowOf = name => scrLines.innerHTML.split('<div class="pd-sfld pd-scrrow pd-screen">').find(r => r.indexOf('<b>' + name + '</b>') >= 0) || '';
         for (const [name, pos] of [['Screen A', 'PLN_01'], ['Screen B', 'PLN_02']]) {
             const r = rowOf(name);
@@ -1198,12 +1174,10 @@ async function mainAsync() {
     }
 
     // ── Settings says which removed position the server had to keep ─────────
-    //
-    // Saving a screen's positions is a set-to, and a removed position with an
-    // active order cannot be retired: the server disables it, keeps it on the
-    // screen, and names it in `kept`. The save says so on Settings' notice;
-    // a Save that only said "Saved" would leave the engineer believing the
-    // position was gone.
+    // A screen's positions save as a set-to; a removed position with an active
+    // order is disabled and kept on the screen, named in `kept`, and the save
+    // says so on Settings' notice: a bare "Saved" would leave the engineer
+    // believing the position was gone.
     async function saveScreenWithReply(reply) {
         const box = pickerHost('sp-st');
         const puts = [];
@@ -1280,11 +1254,10 @@ async function mainAsync() {
     }
 
     // ── taking a position off a screen names what it orphans first ──────────
-    //
-    // Before anything is written, a save that takes positions off the screen
-    // asks the server what still names them (POST …/claimed-nodes/impact). A
-    // warning is shown and the save waits for a second Save; it is a warning,
-    // not a refusal. Nothing to warn about and the save goes straight through.
+    // Before anything is written, the save asks what still names the positions
+    // (POST …/claimed-nodes/impact); a warning is shown and the save waits for
+    // a second Save, a warning and not a refusal. Nothing to warn about and
+    // the save goes straight through.
     async function removeFromScreen(preview, saves) {
         const box = pickerHost('sp-st');
         const puts = [];
@@ -1356,13 +1329,10 @@ async function mainAsync() {
     }
 
     // ── selection: a card finds its row, a second click or Escape lets go ───
-    //
-    // The desktop picture never edits. A card click selects the position and
-    // scrolls its table row into view, through the same path as the bar's
-    // problem line; clicking the selected card again, or Escape with nothing
-    // else open, clears the selection. A real DOM drops and re-parses the
-    // tree on every drawFlows; the stub keeps appended elements, so the pin
-    // reads the selection back from the markup drawFlows wrote.
+    // A card click selects the position and scrolls its table row into view,
+    // as the bar's problem line does; the selected card clicked again, or
+    // Escape with nothing else open, clears it. The stub keeps appended
+    // elements, so the pin reads the selection off the markup drawFlows wrote.
     function selectionRig() {
         // The headings' sticky strip, 43 px tall — the height it renders at
         // 1280 with its two-line headings — and the bar, 57. The main column
@@ -1564,9 +1534,8 @@ async function mainAsync() {
     }
 
     // ── the headings scroll sideways with the rows ───────────────────────────
-    //
     // The headings are their own strip so they can stick to the main column,
-    // which leaves the table's box scrolling sideways under them alone. A
+    // which leaves the table's box scrolling sideways under them alone: a
     // scroll of the box carries the strip with it, or the headings sit over
     // the wrong columns.
     {
@@ -1706,9 +1675,8 @@ async function mainAsync() {
         };
         return made;
     }
-    // The owner's press on 2026-10-26: no recipes, a style with no flow, and a
-    // routing set with no source and no destination, so the generator offers
-    // nothing either.
+    // A press with no recipes, a style with no flow, and a routing set with no
+    // source and no destination, so the generator offers nothing either.
     const firstRowComposer = () => ({
         styles: [{ id: 1, name: 'Style A', claims: [], parts: [], advanced: {} }],
         routing: [],
@@ -1724,8 +1692,8 @@ async function mainAsync() {
     });
 
     // A style with no rows has no choreography to borrow, so "+ Add a
-    // position" asks for the position, then how it swaps (U2, F6): the first row comes from
-    // the desktop, not from a notice sending the engineer elsewhere. Nothing
+    // position" asks for the position, then how it swaps: the first row comes
+    // from the desktop, not from a notice sending the engineer elsewhere. Nothing
     // here reads the routing set or the generator; the missing source and
     // destination are the row's to fill.
     {
@@ -1741,7 +1709,7 @@ async function mainAsync() {
         add.dataset.act = 'add-position';
         main.appendChild(add);
         bubble(add, 'click', doc);
-        // The free positions are the shared picker's rows (slice 5).
+        // The free positions are the shared picker's rows.
         if (pop.hidden !== false || !popRows(pop).some(r => r.label === 'PLN_02')) {
             throw new Error('a style with no rows: "+ Add a position" offered no position to start from; pop ' +
                 JSON.stringify(pop.innerHTML.slice(0, 160)));
@@ -1775,15 +1743,10 @@ async function mainAsync() {
     }
 
     // ── + New recipe: an empty draft at once, the mode picked at its first row ─
-    //
-    // Owner, 2026-10-26: start with a fresh recipe and let them build from
-    // there. No popover and no generated shapes — an empty draft, on a press
-    // whose routing set has no source and no destination. The mode is picked
-    // where an empty style picks it, at the first "+ Add a position"; after
-    // that the draft's rows have one mode and the button offers only it. The
-    // row takes the routing set's defaults as any added row does, and where
-    // the set has none the server's sentence (the composer's routing_gaps)
-    // stands beside the row's empty destination.
+    // No popover and no generated shapes, on a press whose routing set has no
+    // source and no destination. The mode is picked at the first "+ Add a
+    // position", then offered alone; the row takes the routing set's defaults,
+    // and the server's routing_gaps sentence where it has none.
     const gapWhy = "Press 1's routing set names no outbound destination — add one under Routing set";
     const recipeComposer = () => {
         const c = firstRowComposer();
@@ -1931,10 +1894,9 @@ async function mainAsync() {
         console.log('ok: a recipe draft emptied by its rows\' × offers the modes again');
     }
 
-    // The copy path and the generator are gone (owner, 2026-10-26): a recipe
-    // starts empty here and is built by hand, so the Recipes tab neither copies
-    // one from another cell nor suggests one — not even from a read that still
-    // carried generated shapes — and the page names neither path.
+    // A recipe starts empty here and is built by hand: the Recipes tab neither
+    // copies one from another cell nor suggests one, not even from a read that
+    // carries generated shapes, and the page names neither path.
     {
         const shape = [{ core_node_name: 'PLN_01', role: 'consume', swap_mode: 'single_robot' }];
         const { root, pop, main, doc } = loadPage({
@@ -1952,7 +1914,7 @@ async function mainAsync() {
         bubble(tab, 'click', doc);
         for (let i = 0; i < 4; i++) await drain();
         const page = root.innerHTML + pop.innerHTML;
-        // The Recipes tab's click lands on HMI setup's recipes, on Settings (F36).
+        // The Recipes tab's click lands on HMI setup's recipes, on Settings.
         if (!/id="pd-hmirecipes"/.test(page)) throw new Error('setup: the recipes beside HMI setup did not draw');
         for (const gone of ['import-from', 'Import from', 'From another cell', 'Suggested', 'shape-draft',
             'start from a suggestion']) {
@@ -2073,16 +2035,27 @@ async function mainAsync() {
             throw new Error('a set staging chip does not read its value alone ("SLN_010"): ' + staging(root));
         }
         // Under the STAGING heading the empty chip says the direction alone
-        // (S4 F18: the whole word was the part that showed, "Inbound stagi…");
-        // its title keeps the field's name.
-        const dir = word.replace(/ staging$/i, '');
-        const empty = 'data-node="PLN_02" data-kind="col:staging:staging" title="' + word + ' not set">' +
-            '<span class="t"><span class="k">' + dir + '</span> —</span>';
+        // (the whole word is cut to "Inbound stagi…"). A 1-Robot Swap's two
+        // stagings are both or neither: PLN_01's outbound staging, blank beside
+        // a set inbound one, is required, drawn red, and its title is the
+        // save's refusal.
+        const out = label(win, 'outbound_staging');
+        const dir = out.replace(/ staging$/i, '');
+        const refusal = '1‑Robot Swap requires outbound staging, or neither staging (No staging)';
+        const empty = 'class="pd-sel bad" data-act="pick" data-node="PLN_01" data-kind="col:staging:parkOld" title="' +
+            refusal + '"><span class="t"><span class="k">' + dir + '</span> —</span>';
         if (root.innerHTML.indexOf(empty) < 0) {
-            throw new Error('an empty required staging chip does not read "' + dir + ' —": ' + staging(root));
+            throw new Error('an empty required staging chip does not read "' + dir + ' —" in red, the save\'s refusal its title: ' +
+                staging(root));
+        }
+        // PLN_02 sets neither: No staging, a way to run, its direct trip the title.
+        const none = 'data-node="PLN_02" data-kind="col:staging:staging" title="No staging: one robot takes the old bin out ' +
+            'first, then brings the new one from SMN_010, so the line stands empty longer."><span class="pd-dim">No staging</span>';
+        if (root.innerHTML.indexOf(none) < 0) {
+            throw new Error('a 1-Robot Swap with neither staging does not read "No staging" with its trip as the title: ' + staging(root));
         }
         checks++;
-        console.log('ok: a set chip reads its value; an empty one reads its direction and a dash');
+        console.log('ok: a set chip reads its value; a required empty one reads its direction and a dash; neither reads No staging');
     }
 
     {
@@ -2095,13 +2068,15 @@ async function mainAsync() {
         await drain();
         bubble(chip(main, 'PLN_01', 'col:staging:staging'), 'click', doc);
         if (pop.hidden !== false) throw new Error('a click on the staging chip did not open its menu');
-        // The shared picker (slice 5): the "required" line is its heading, a
-        // node another position uses says so on its row.
-        const head = (pop.innerHTML.match(/^<div class="pd-lbl">([^<]*)<\/div>/) || [])[1];
-        const want = 'SLN_010 · used by PLN_02 | SLN_011';
-        if (head !== 'required for 1‑Robot Swap' || popWords(pop) !== want) {
-            throw new Error('the staging menu does not say "required" and mark the shared node:\n      got  ' +
-                JSON.stringify(head) + ' ' + popWords(pop) + '\n      want ' + want);
+        // The shared picker: the line saying what the pick does is its heading
+        // (PLN_01 sets neither staging: No staging), No staging is offered
+        // first and on, and a node another position uses says so on its row.
+        const head = (pop.innerHTML.match(/^<div class="pd-lbl">(.*?)<\/div>/) || ['', ''])[1].replace(/<[^>]*>/g, '');
+        const said = 'No staging: one robot takes the old bin out first, then brings the new one from SMN_010, so the line stands empty longer.';
+        const want = '*No staging | SLN_010 · used by PLN_02 | SLN_011';
+        if (head !== said || popWords(pop) !== want) {
+            throw new Error('the staging menu does not say what No staging does and mark the shared node:\n      got  ' +
+                JSON.stringify(head) + ' ' + popWords(pop) + '\n      want ' + JSON.stringify(said) + ' ' + want);
         }
         // Shared staging is a warning, never a refusal: the marked node is
         // still a choice, and choosing it sets it.
@@ -2110,15 +2085,39 @@ async function mainAsync() {
             throw new Error('picking the shared staging node did not set it');
         }
         checks++;
-        console.log('ok: the staging menu says "required for 1‑Robot Swap" and marks a node another position uses');
+        console.log('ok: the staging menu says what No staging does, offers it first, and marks a node another position uses');
     }
 
-    // A STAGING FIELD THE MODE FORBIDS DOES NOT USE THE NODE. A two-robot swap
-    // can still carry an outbound staging value, but flowspec forbids that
-    // field for the mode: Robot 2 takes the old bin to the dock. The picture
-    // lists such a node as not used by this flow, so the menu must not call it
-    // "used by" that position. The inbound staging the same claim requires
-    // still counts.
+    // NO STAGING IS ONE PICK FOR BOTH: from either chip of
+    // a 1-Robot Swap that sets both, No staging blanks the two, so no pick
+    // leaves one set beside one blank, which the save refuses.
+    {
+        const { root, pop, main, doc } = loadPage({
+            flowspec: true,
+            composer: tableComposer([claim('PLN_01', { inbound_staging: 'SLN_010', outbound_staging: 'SLN_011' })],
+                ['SLN_010', 'SLN_011']),
+        });
+        await drain();
+        await drain();
+        bubble(chip(main, 'PLN_01', 'col:staging:parkOld'), 'click', doc);
+        const want = 'No staging | SLN_010 | *SLN_011';
+        if (popWords(pop) !== want) {
+            throw new Error('a set outbound staging does not offer No staging first:\n      got  ' + popWords(pop) + '\n      want ' + want);
+        }
+        popPick(pop, 'No staging');
+        if (root.innerHTML.indexOf('data-node="PLN_01" data-kind="col:staging:staging" title="No staging: one robot') < 0 ||
+            staging(root).indexOf('SLN_01') >= 0) {
+            throw new Error('No staging from the outbound chip did not blank both: ' + staging(root));
+        }
+        checks++;
+        console.log('ok: No staging from either chip of a 1-Robot Swap blanks both stagings');
+    }
+
+    // A STAGING FIELD THE MODE FORBIDS DOES NOT USE THE NODE. A two-robot
+    // swap can carry an outbound staging value flowspec forbids for the mode
+    // (Robot 2 takes the old bin to the dock), so the menu does not call that
+    // node "used by" the position, as the picture does not; the inbound
+    // staging the same claim requires still counts.
     {
         const { pop, main, doc } = loadPage({
             flowspec: true,
@@ -2130,7 +2129,8 @@ async function mainAsync() {
         await drain();
         bubble(chip(main, 'PLN_01', 'col:staging:staging'), 'click', doc);
         if (pop.hidden !== false) throw new Error('a click on the staging chip did not open its menu');
-        const want = 'SLN_010 · used by PLN_02 | SLN_011';
+        // PLN_01, a 1-Robot Swap setting neither staging, is at No staging.
+        const want = '*No staging | SLN_010 · used by PLN_02 | SLN_011';
         if (popWords(pop) !== want) {
             throw new Error('the staging menu counts a field the mode forbids as a use:\n      got  ' +
                 popWords(pop) + '\n      want ' + want);
@@ -2140,9 +2140,9 @@ async function mainAsync() {
     }
 
     // THE FOOT SAYS WHAT EACH ROWLESS POSITION IS FOR. A position another row
-    // draws has no row of its own, and the foot named them all "paired above"
-    // — but a position set as another module's inbound staging is not paired
-    // with anything. Each is named by its role and the row that sets it.
+    // draws has no row of its own; the foot names each by its role and the
+    // row that sets it, as one set as another module's inbound staging is not
+    // paired with anything.
     {
         const c = tableComposer([
             claim('PLN_01', { swap_mode: 'two_robot_press_index', paired_core_node: 'PLN_02' }),
@@ -2157,8 +2157,8 @@ async function mainAsync() {
         const { root } = loadPage({ flowspec: true, composer: c });
         await drain();
         await drain();
-        // TEN COLUMNS: the set chip's column is drawn only where a row sets something for
-        // the style, and these rows set nothing (the gear's column was always drawn).
+        // TEN COLUMNS: the set chip's column is drawn only where a row sets
+        // something for the style, and these rows set nothing.
         const want = '<tr class="paired"><td colspan="11">PLN_02 is paired core node for PLN_01 · ' +
             'PLN_04 is inbound staging for PLN_03 — no row of their own</td></tr>';
         if (root.innerHTML.indexOf(want) < 0) {
@@ -2170,11 +2170,10 @@ async function mainAsync() {
     }
 
     // ── a save says it saved, and the subtitle reads the draft ──────────────
-    //
-    // Each of the five writes ends in a sentence that starts "Saved", in the
-    // place the engineer is looking: the flow's own bar, the settings notice,
-    // or a notice on the tab the write was made from. The flow's subtitle is
-    // the draft's, so a mode changed in the table is the mode the head names.
+    // Each of the five writes ends in a sentence that starts "Saved", where the
+    // engineer is looking: the flow's own bar, the settings notice, or a notice
+    // on the tab the write was made from. The flow's subtitle is the draft's,
+    // so a mode changed in the table is the mode the head names.
     async function pin(name, fn) {
         try { await fn(); checks++; console.log('ok: ' + name); } catch (e) {
             failures++;
@@ -2249,16 +2248,15 @@ async function mainAsync() {
     });
 
     await pin('the running style with no changeover on record: no "never run here" beside running', async () => {
-        // SPR Press 6's copy: its running style was set without a changeover,
-        // so last_run is empty and the head read "never run here" beside the
-        // running pill.
+        // A running style set without a changeover has no last_run.
+        //
+        // Scar: the head read "never run here" beside the running pill.
         const composer = savedComposer();
         delete composer.styles[0].last_run;
         const { root } = loadPage({ flowspec: true, composer });
         await settle();
         const got = (root.innerHTML.match(/<div class="sub">[^<]*/) || [''])[0];
         const want = '<div class="sub">1‑Robot Swap · 1 position';
-        // Changed: it read "1‑Robot Swap · 1 position · never run here".
         if (got !== want) {
             throw new Error('the running style\'s sub line: got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want));
         }
@@ -2421,13 +2419,10 @@ async function mainAsync() {
     });
 
     // ── a part taken off a saved flow is named to the preview and the save ──
-    //
-    // The saved flow runs PART-A on PLN_01. The engineer puts PART-B there from
-    // the position's part picker, which moves PART-A off it: PART-A is on no
-    // position, the bar says so and offers "Take PART-A off this flow". The
-    // server compares the draft with the STORED flow, so until the request says
-    // the part was taken off on purpose it reads the part as lost and the bar
-    // stays shut. The stubbed server here answers exactly that rule.
+    // PART-B put on PLN_01 moves PART-A off: the bar offers "Take PART-A off
+    // this flow". The server compares the draft with the STORED flow, so until
+    // the request says the part was taken off on purpose it reads it as lost
+    // and the bar stays shut; the stubbed server answers exactly that rule.
     async function takeOffSavedPart() {
         const timers = [];
         const previews = [];
@@ -2528,7 +2523,7 @@ async function mainAsync() {
         return c;
     };
 
-    // The reorder point lives on the row's Auto reorder cell (S4 U3). ratio is
+    // The reorder point lives on the row's Auto reorder cell. ratio is
     // PART-A's parts a cycle as the composer read sends it (uop_ratios, above
     // 1 only); none, the read as it was.
     const reorderPop = async (ratio) => {
@@ -2555,10 +2550,9 @@ async function mainAsync() {
         return ratio ? Object.assign(ctx, { field: field, note: note }) : ctx.pop.innerHTML;
     };
 
-    // THE POINT IS TYPED IN PARTS and says the UoP it makes above a ratio of 1
-    // (owner, 2026-11-19): PART-A at 8 a cycle, a point of 5 reads "= 0 UoP +
-    // 5 parts", 404 typed reads "= 50 UoP + 4 parts". At 1 the note line is
-    // the one it was: hidden and empty.
+    // THE POINT IS TYPED IN PARTS and says the UoP it makes above a ratio of
+    // 1: PART-A at 8 a cycle, a point of 5 reads "= 0 UoP + 5 parts", 404 typed
+    // reads "= 50 UoP + 4 parts". At 1 the note line is hidden and empty.
     await pin('a reorder point says the UoP it makes above a ratio of 1, and nothing at 1', async () => {
         const ctx = await reorderPop(8);
         const note = ctx.note;
@@ -2637,14 +2631,10 @@ async function mainAsync() {
     });
 
     // ── the plant map: the key route walks it, and nothing draws it ──────────
-    //
-    // The key route is walked over the plant map, so with no map its picker
-    // has nothing to offer for a reason the engineer cannot fix from here, and
-    // it says that reason. Neither the Settings routing panel nor the
-    // Add-process sheet draws the map, with one or without (the routing-set map
-    // was removed, 2026-11-14, the shared-map brief's tier A1). The routing
-    // panel's heading line is the page's own description of the set: the
-    // server's summary sentence counts backfill rows only.
+    // With no map the key route's picker has nothing to offer, and says why.
+    // Neither Settings' routing panel nor the Add-process sheet draws the map,
+    // with one or without; the panel's heading is the page's own (the
+    // server's summary counts backfill rows only).
     const plantMap = () => ({
         revision: 4,
         points: {
@@ -2658,7 +2648,7 @@ async function mainAsync() {
         if (map) c.map = map;
         return c;
     };
-    // What the removed map drew, and the controls that drew it.
+    // What a drawn map would show, and the controls that would draw it.
     const MAP_MARKS = ['Show on map', 'Hide map', 'pd-maptoggle', 'pd-map', 'pd-rsmap', 'rs-zoom', 'pd-sheetmap',
         'pd-nomap', 'class="mp-', 'data-mapname', 'No plant map on this Edge yet'];
     const viaPop = async map => {
@@ -2681,7 +2671,7 @@ async function mainAsync() {
     });
 
     await pin('the key-route picker on an Edge with a plant map offers its waypoints', async () => {
-        // The shared picker (slice 5), the route on marked.
+        // The shared picker, the route on marked.
         const got = popWords(await viaPop(plantMap()));
         const want = '*shortest way | LM1';
         if (got !== want) throw new Error('the key-route menu reads\n      got  ' + got + '\n      want ' + want);
@@ -2704,8 +2694,8 @@ async function mainAsync() {
         return Object.assign(ctx, { host: host });
     };
     // Its heading line is the page's own; the routing set is the set pick's
-    // three role boxes, each with what it is in where-the-bin-is words
-    // (ruling 2026-11-15). No map, with a plant map or without (A1).
+    // three role boxes, each with what it is in where-the-bin-is words. No
+    // map, with a plant map or without.
     const routingHead = '<div class="pd-sect"><h2>Positions and routing</h2><span class="pd-dim">the same pick as Add process</span></div>';
     const boxSubs = host => ['positions', 'source', 'staging', 'destination'].map(k => {
         const b = sp.box(host, k);
@@ -2736,8 +2726,8 @@ async function mainAsync() {
         });
     }
 
-    // THE ROUTING PICKERS' WRITE IS ONE PUT WITH REMOVALS, now from the set
-    // pick's role boxes on the page's one Save.
+    // THE ROUTING PICKERS' WRITE IS ONE PUT WITH REMOVALS, from the set pick's
+    // role boxes on the page's one Save.
     await pin('taking a routing name out of its box goes through on Save, in one write, and shows what it orphans', async () => {
         const warning = 'Removed DN_001. Recipes left without their destination (2): "A" and "B".';
         const sent = [];
@@ -2793,7 +2783,7 @@ async function mainAsync() {
         });
     }
 
-    // ONE SHEET MAKES A LINE (owner, 2026-11-15): its name, its operator
+    // ONE SHEET MAKES A LINE: its name, its operator
     // screen (blank: named after the process), its group, its positions and
     // routing set on the set pick, and its parts. Only the name is needed.
     await pin('Add process asks a name, its operator screen, a group, the set pick and its parts', async () => {
@@ -2827,11 +2817,11 @@ async function mainAsync() {
         flatSetPick(hosts['sp-proc'], ['Supermarket'], ['PLN', 'SMN']);
     });
 
-    // CREATE IS MAIN'S CHAIN (ruling 2026-11-15, item 2): the process, its
-    // screen named as typed or after the process, the positions claimed on
-    // that screen, the routing set in one write with its roles in the order
-    // picked, the part set. It stops at the first refusal, saying what already
-    // landed, and the next press resumes there: nothing made is made twice.
+    // CREATE IS ONE CHAIN: the process, its screen named as typed or after
+    // the process, the positions claimed on that screen, the routing set in
+    // one write with its roles in the order picked, the part set. It stops at
+    // the first refusal, saying what landed, and the next press resumes there:
+    // nothing made is made twice.
     const createPage = (refuse) => {
         const hosts = procHosts();
         const writes = [];
@@ -2938,12 +2928,10 @@ async function mainAsync() {
     });
 
     // ── the list, Add process and the rail say what they mean ────────────────
-    //
-    // The list's search box finds a process by any of its styles, not only the
-    // one running. A picker's search field names what it searches. The Group
-    // field says what a group does. The Add-process routing note is one
-    // sentence. A refused name stops being reported once the engineer types.
-    // The rail names a position the way the rest of the page does.
+    // The list's search finds a process by any of its styles. A picker's search
+    // field names what it searches; the Group field says what a group does; a
+    // refused name stops being reported once the engineer types; the rail
+    // names a position the way the rest of the page does.
     const listPage = () => {
         const q = makeElement('pd-q');
         const ctx = loadPage({
@@ -3003,8 +2991,8 @@ async function mainAsync() {
         if (/pure taxonomy/.test(add + root.innerHTML)) throw new Error('"pure taxonomy" is still drawn');
     });
 
-    // SPR SNF3's copy: one back position read "SLN_003 are back positions and
-    // always available". The line is the Staging box's note on the set pick.
+    // The back positions line is the Staging box's note on the set pick, its
+    // verb agreeing with the count.
     await pin('the routing set names one back position in the singular', async () => {
         const said = async backs => {
             const composer = savedComposer();
@@ -3021,13 +3009,12 @@ async function mainAsync() {
         const got = [await said(['SLN_003']), await said(['SLN_003', 'SLN_004'])];
         const want = ['<small class="setpick-note">SLN_003 is a back position and always available</small>',
             '<small class="setpick-note">SLN_003, SLN_004 are back positions and always available</small>'];
-        // Changed: one read "SLN_003 are back positions and always available".
         if (JSON.stringify(got) !== JSON.stringify(want)) {
             throw new Error('the back positions line: got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want));
         }
     });
 
-    // TO FIT ONE SCREEN AT 900 PX (U2, F16) the sheet carries no notes: the
+    // TO FIT ONE SCREEN AT 900 PX the sheet carries no notes: the
     // routing set's and the part set's sentences are Settings'.
     await pin('the Add process sheet repeats no note Settings carries', async () => {
         const h = await addProcessSheet(null);
@@ -3128,12 +3115,10 @@ async function mainAsync() {
     });
 
     // A PROCESS WITH A RECIPE IS DRAWN BY RELATION, AND A RECIPE IS ONE
-    // STATION'S (SYNTH round 2 rows 17 and 23). The composer read's cell is
-    // process-wide: here a press station's spots, the stationless on-deck slot
-    // it shares, and an unloader station's window across the plant. The style picture
-    // draws all of them, by relation, because the process has a recipe; the
-    // recipe draft draws the recipe's own station and the stationless slot,
-    // and never the unloader's window, which would stand two far columns off.
+    // STATION'S. The process-wide cell holds a press station's spots, the
+    // on-deck slot it shares, and an unloader's window; the style picture
+    // draws all of them, the recipe draft its own station and the shared
+    // slot, not the unloader's window, two far columns off.
     await pin('the recipe draft draws its own station, by relation', async () => {
         const io = { inbound_source: 'SMN_010', outbound_destination: 'DN_001' };
         const head = Object.assign({ core_node_name: 'PLN_02', role: 'produce', swap_mode: 'two_robot_press_index',
@@ -3166,15 +3151,15 @@ async function mainAsync() {
         const last = () => win.pictureCalls[win.pictureCalls.length - 1] || {};
         if (!win.pictureCalls.length) throw new Error('setup: the page never drew the picture');
         if (last().relation !== true) throw new Error('the style picture of a process with a recipe asked for relation: ' + last().relation);
-        // FREE POSITIONS FOLD (owner, 2026-11-14): the style uses PLN_02 and
+        // FREE POSITIONS FOLD: the style uses PLN_02 and
         // its pair PLN_01, and "show them" draws the whole process cell.
         if (names() !== 'PLN_01 PLN_02') throw new Error('the style picture draws more than it uses; it drew ' + names());
         if (root.innerHTML.indexOf('<div class="pd-freeline">2 more positions on this process are free · ' +
             '<button class="pd-dimlink" data-act="free-toggle">show them</button></div>') < 0) {
             throw new Error('no fold line: ' + (root.innerHTML.match(/<div class="pd-freeline">.*?<\/div>/) || ['(none)'])[0]);
         }
-        // The POSITIONS line names no free positions (round 4: one "+ Add a
-        // position", the dashed row; the fold line is the count).
+        // The POSITIONS line names no free positions (one "+ Add a position",
+        // the dashed row; the fold line is the count).
         if (/<span>2 free<\/span>| are free<\/span>/.test(root.innerHTML)) throw new Error('the POSITIONS line still lists the free names');
         click(main, doc, { act: 'free-toggle' });
         await settle();
@@ -3247,23 +3232,14 @@ async function mainAsync() {
 }
 
 // ── recipe groups: the engineer's editor in the recipe draft ─────────────────
-//
-// SYNTH-round2 rows 9, 10, 18 and 24 (recipe groups, 2026-10-24). Under the
-// positions table, Set up groups lays out one card per part, pre-filled from
-// the cells; In from / Out to are the ★ cell's own fields; a group's Advanced
-// is the existing sheet in group scope and rides the save as
-// groups[i].advanced; the per-row gear is gone from a recipe draft, whose save
-// would drop it; the picture fades and tags by focus with its layout held by
-// the groups' pairs; "On the floor" is the SAVED card's; the New style sheet
-// has a Spots step whose mint carries the moves as the station's bytes.
-//
-// A SYNTHETIC PRESS-6 SHAPE: press spots in three columns (0.6, 0.95, 3.5) and
-// three rows (0, 0.4, 0.8 north), an on-deck spot at each end between the
-// middle and north rows, an unloader station far off. Node names only.
-//
-// THE DEPLOY NOTE RUNS ON THE SERVER'S OWN READS too:
-// processes_desktop_groups_test.go hands this script the Press 6 fixture's
-// desktop composer read (`--walk <read> <out>`), and the saved version's
+// Set up groups lays out one card per part from the cells; In from / Out to
+// are the ★ cell's fields; a group's Advanced is the sheet in group scope
+// (groups[i].advanced); the picture fades and tags by focus, its layout held
+// by the groups' pairs; "On the floor" is the SAVED card's; New style's Spots
+// step mints the moves. P6XY is a synthetic press: spots in three columns and
+// three rows, an on-deck spot at each end, an unloader far off; names only.
+// TestDesktopRecipeGroups_TheDeployNoteWalks hands this script the Press 6
+// fixture's read (`--walk <read> <out>`) and the saved version's
 // (`--floor <read> <out>`), and posts what the page posted to the real router.
 const P6XY = {
     PLN_005: [0, 0.55], PLN_006: [0.6, 0], PLN_007: [3.5, 0], PLN_008: [4.5, 0.6], PLN_009: [0.95, 0],
@@ -3273,7 +3249,7 @@ const P6XY = {
 const p6cell = (head, deck, dest) => ({ core_node_name: head, role: 'produce', swap_mode: 'two_robot_press_index',
     payload_code: '', paired_core_node: deck, inbound_source: 'SMN_BUF', outbound_destination: dest });
 const p6claim = (head, deck, part, dest) => Object.assign(p6cell(head, deck, dest), { payload_code: part });
-// SYNTH-round2 §2's groups, as the server stores and the desktop reads them.
+// The recipe's groups, as the server stores and the desktop reads them.
 const P6_GROUPS = () => [
     { of: 'PLN_006', name: 'Left Hand', spots: [
         { core_node_name: 'PLN_006', paired_core_node: ['PLN_005'] },
@@ -3463,7 +3439,8 @@ async function recipeGroupPins(h) {
         if (/data-act="gspot-rm"[^>]*data-node="PLN_006"/.test(left)) throw new Error('the ★ row can be removed');
         if (!/data-act="glist-add"[^>]*>\+ on deck</.test(left)) throw new Error('no + on deck on the ★ row');
         if (/>\+ third<|>\+ lane</.test(left)) throw new Error('a list the ★ cell leaves blank is offered: ' + plain(left));
-        if (!/data-act="gspot-add"[^>]*>\+ Add a press spot</.test(left)) throw new Error('no + Add a press spot');
+        if (!/data-act="gspot-add"[^>]*>\+ Add a line spot</.test(left)) throw new Error('no + Add a line spot');
+        if (left.indexOf('<th>Line spot</th>') < 0) throw new Error('Left Hand\'s spot column is not headed Line spot: ' + plain(left).slice(0, 200));
         if (left.indexOf('Set for this group') < 0 || !/data-act="set-add" data-g="0"/.test(left)) throw new Error('no Set for this group on Left Hand');
     });
 
@@ -3474,6 +3451,7 @@ async function recipeGroupPins(h) {
         click(ctx.main, ctx.doc, { act: 'groups-setup' });
         await settle();
         click(ctx.main, ctx.doc, { act: 'gspot-add', g: '0' });
+        if (ctx.pop.innerHTML.indexOf('Add a line spot') < 0) throw new Error('the picker is not headed Add a line spot: ' + ctx.pop.innerHTML.slice(0, 160));
         const offered = popRows(ctx.pop).map(r => r.label).join(' ');
         if (offered !== 'PLN_009 PLN_010 PLN_011 PLN_012 PLN_013 PLN_014 PLN_015') {
             throw new Error('Left Hand offers ' + JSON.stringify(offered) + ' — want this station\'s positions no group holds');
@@ -3511,13 +3489,11 @@ async function recipeGroupPins(h) {
         }
     });
 
-    // ── a position's Advanced sheet (round 5), and a recipe group's list ────
-    //
-    // What a position sets for a style is in its row's own sheet: every row
-    // ends with "Advanced" (or "Advanced · N set"), opening the shared sheet
-    // with every setting flowspec offers it, each with its value control. A
-    // group's is still a list on its card (shared/exceptions.js). Pickers are
-    // the shared picker, drawn into #pd-pop (a built host here).
+    // ── a position's Advanced sheet, and a recipe group's list ──────────────
+    // Every row ends with "Advanced" (or "Advanced · N set"), opening the
+    // shared sheet with every setting flowspec offers the position, each with
+    // its value control; a group's is a list on its card (shared/exceptions.js).
+    // Pickers are the shared picker, drawn into #pd-pop (a built host here).
     const lbl = (win, f) => {
         const w = win.FLOWSPEC && win.FLOWSPEC.labels && win.FLOWSPEC.labels[f];
         if (!w) throw new Error('setup: the flowspec table has no label for ' + f);
@@ -3619,9 +3595,8 @@ async function recipeGroupPins(h) {
     });
 
     // A COUNT SETTING IS TYPED IN PARTS and says the UoP it makes above a
-    // ratio of 1 (owner, 2026-11-19): SYN-P6-A at 8 a cycle, a hold limit of
-    // 20 reads "= 2 UoP + 4 parts" beside its box; at 1 the box is the one it
-    // was, with no line.
+    // ratio of 1: SYN-P6-A at 8 a cycle, a hold limit of 20 reads "= 2 UoP + 4
+    // parts" beside its box; at 1 the box has no line.
     await pin('a hold limit says the UoP it makes above a ratio of 1, and nothing at 1', async () => {
         for (const [ratio, want] of [[8, '= 2 UoP + 4 parts'], [1, null]]) {
             const composer = withAdvanced({ PLN_010: { strict_pack: true, hold_limit: 20 } });
@@ -3636,10 +3611,10 @@ async function recipeGroupPins(h) {
         }
     });
 
-    // AUTO REQUEST PART IS GONE (Edge v55: nothing had read it since
-    // decffaa0). A read that still carries the key, from an Edge before v55,
-    // draws nothing of it: the row does not count it, the sheet does not name
-    // it, and a save made after an edit in the sheet does not send it.
+    // AUTO REQUEST PART IS NO SETTING: a read that still carries
+    // auto_request_payload, from an older Edge, draws nothing of it. The row
+    // does not count it, the sheet does not name it, and a save made after an
+    // edit in the sheet does not send it.
     await pin('Auto request part is gone: a read that still carries it draws, counts and saves nothing of it', async () => {
         const ctx = setPage(withAdvanced({ PLN_010: { auto_request_payload: 'PART-AR' } }));
         await settle();
@@ -3696,16 +3671,134 @@ async function recipeGroupPins(h) {
             throw new Error('the carry-over is not the mark\'s second value: ' + html);
         }
         if (!/class="on" data-act="set-seg" data-key="changeover_carryover_disposition" data-node="PLN_010" data-v="keep_lineside"/.test(html)) throw new Error('Keep it is not on: ' + html);
-        if (!/data-v="outbound_staging" disabled title="this position has no outbound staging"/.test(html)) throw new Error('Out and back is offered with no outbound staging: ' + html);
-        if (html.indexOf('If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.') < 0) {
-            throw new Error('the carry-over help is not written from the code: ' + plain(html));
-        }
+        // AN INDEX SWAP PICKS ITS OUTBOUND STAGING BESIDE OUT AND BACK: Out
+        // and back is offered with none yet, and its pick is drawn once it is
+        // chosen (carryOverOut).
+        if (/data-v="outbound_staging" disabled/.test(html)) throw new Error('an Index Swap’s Out and back is refused with no outbound staging; it picks one beside it: ' + plain(html));
+        // WHERE EACH MARKED POSITION'S NEW BIN WAITS, picked here (rule 2):
+        // PLN_010's own node, its inbound staging, or its source.
+        if (!/data-act="set-pick" data-key="tc_hold" data-node="PLN_010" data-m="PLN_010"/.test(html)) throw new Error('Tool change does not say where PLN_010’s new bin waits: ' + plain(html));
+        if (html.indexOf('the new bin waits here until Tooling done; none: at its source') < 0) throw new Error('the hold pick does not say what it does: ' + plain(html));
+        // NO EXPLANATORY PARAGRAPH: each pick says what it does in its own
+        // short phrase.
+        if (/If the part stays: Fresh bin clears it/.test(html)) throw new Error('the carry-over paragraph is still drawn: ' + plain(html));
         if (/part-full bin/.test(html)) throw new Error('the carry-over still talks of a part-full bin');
         sheet.click({ act: 'set-unchip', key: 'evac_nodes', node: 'PLN_010', v: 'PLN_010' });
         await settle();
         const c = cellOf(await savedBody(ctx), 'PLN_010');
         if ((c.changeover_evac_nodes || []).length || (c.advanced || {}).changeover_carryover_disposition !== 'replace') {
             throw new Error('PLN_010 saved marks ' + JSON.stringify(c.changeover_evac_nodes) + ' and carry-over ' + JSON.stringify((c.advanced || {}).changeover_carryover_disposition));
+        }
+    });
+
+    // THE MARKING ROW: under the picks, each other style whose own pick moves
+    // where a marked position's new bin waits, by name, and how many wait as
+    // picked above (the model's markedHolds); no phrase of its own.
+    await pin('a marking style’s Tool change row names each style whose pick moves a wait, and the rest as picked above', async () => {
+        const c = withAdvanced({}, { PLN_010: { changeover_evac_nodes: ['PLN_010'] } });
+        const other = (id, name, staging) => ({ id: id, name: name, parts: ['SYN-P6-C'], advanced: {},
+            claims: [Object.assign(p6claim('PLN_010', 'PLN_005', 'SYN-P6-C', 'ULN_002'), { inbound_staging: staging })] });
+        c.styles.push(other(2, 'SYN-ALT', 'STG_1'), other(3, 'SYN-SAME', ''));
+        const ctx = setPage(c);
+        await settle();
+        const html = plain((await advSheet(ctx, 'PLN_010')).html());
+        const want = 'SYN-ALT: PLN_010 waits at STG_1 · 1 other style: as picked above';
+        if (html.indexOf(want) < 0) throw new Error('the Tool change row does not read "' + want + '": ' + html);
+        if (/comes first/.test(html)) throw new Error('the row still carries its phrase: ' + html);
+    });
+
+    // EACH PICK A LINE, THE HOLD-PICK PHRASE ONCE: each of a marking Index
+    // Swap's hold picks is a line of its own, labelled by its position's name,
+    // and the phrase that says what a hold pick does is printed once in the
+    // block; Out and back to, one pick, carries its own phrase.
+    await pin('the hold-pick phrase is printed once in the Tool change block, each pick a line of its own', async () => {
+        const back = press6Composer().styles[0].claims.find(x => x.core_node_name === 'PLN_010').paired_core_node;
+        const ctx = setPage(withAdvanced({ PLN_010: { changeover_carryover_disposition: 'outbound_staging' } },
+            { PLN_010: { changeover_evac_nodes: ['PLN_010', back], outbound_staging: 'STG_1' } }));
+        await settle();
+        const html = (await advSheet(ctx, 'PLN_010')).html();
+        const lines = (html.match(/<span class="pd-tcholds">[\s\S]*?<\/span><\/span>/g) || []).map(plain);
+        const hold = 'the new bin waits here until Tooling done; none: at its source';
+        const out = 'a bin whose part stays steps out here, back after Tooling done';
+        const said = p => plain(html).split(p).length - 1;
+        if (said(hold) !== 1) throw new Error('the hold-pick phrase is not printed once for the two picks: ' + JSON.stringify(lines));
+        if (!lines.some(l => l.indexOf('PLN_010') === 0) || !lines.some(l => l.indexOf(back) === 0)) {
+            throw new Error('each hold pick is not a line of its own, labelled by its position: ' + JSON.stringify(lines));
+        }
+        if (said(out) !== 1) throw new Error('Out and back to does not carry its phrase once: ' + JSON.stringify(lines));
+    });
+
+    // HIDDEN, NOT CLEARED: an Index Swap's stored outbound staging, which only
+    // the carry-over Out and back reads, is no Staging column chip; Save style
+    // sends it as stored; and with Out and back chosen, its pick beside that
+    // setting reads the stored value.
+    await pin('an Index Swap’s outbound staging is hidden on the Styles table, kept by Save, and read beside Out and back', async () => {
+        const c = withAdvanced({}, { PLN_010: { outbound_staging: 'STG_1' } });
+        const ctx = setPage(c);
+        await settle();
+        const row = between(ctx.root.innerHTML, 'data-row="PLN_010"', '</tr>');
+        if (/data-kind="col:staging:parkOld"/.test(row)) throw new Error('the Staging column draws the outbound staging nothing reads: ' + plain(row));
+        // Nor its hold picks: its swap reads no staging; they are the Tool
+        // change block's.
+        if (/data-kind="col:staging:/.test(row)) throw new Error('an Index Swap\'s row draws a staging pick: ' + plain(row));
+        if (cellOf(await savedBody(ctx), 'PLN_010').outbound_staging !== 'STG_1') throw new Error('Save style dropped the stored outbound staging');
+        const ctx2 = setPage(withAdvanced({ PLN_010: { changeover_carryover_disposition: 'outbound_staging' } },
+            { PLN_010: { outbound_staging: 'STG_1', changeover_evac_nodes: ['PLN_010'] } }));
+        await settle();
+        const html = plain((await advSheet(ctx2, 'PLN_010')).html());
+        if (html.indexOf('Out and back to STG_1') < 0) throw new Error('Out and back does not read the stored outbound staging: ' + html);
+    });
+
+    // OUT AND BACK ON EVERY SWAP TYPE: a 2‑Robot Swap and a Sequential A/B
+    // offer it under Tool change as an Index Swap does, none picked yet; once
+    // chosen, its "Out and back to" pick reads the stored outbound staging,
+    // the one place it shows (no Staging column chip).
+    await pin('a 2‑Robot Swap and a Sequential A/B offer Out and back, its pick beside it', async () => {
+        for (const mode of ['two_robot', 'sequential']) {
+            const ctx = setPage(withAdvanced({}, { PLN_010: { swap_mode: mode, paired_core_node: '', inbound_source: 'SMN_001',
+                outbound_staging: 'STG_1', changeover_evac_nodes: ['PLN_010'] } }));
+            await settle();
+            const row = between(ctx.root.innerHTML, 'data-row="PLN_010"', '</tr>');
+            if (/data-kind="col:staging:parkOld"/.test(row)) throw new Error(mode + ': the Staging column draws the outbound staging the carry-over alone reads: ' + plain(row));
+            const sheet = (await advSheet(ctx, 'PLN_010')).html();
+            if (segWords(sheet, 'if the part stays</span> ') !== 'Fresh bin / Keep it / Out and back') throw new Error(mode + ': the carry-over reads ' + plain(sheet));
+            if (/data-v="outbound_staging" disabled/.test(sheet)) throw new Error(mode + ': Out and back is refused: ' + plain(sheet));
+            const ctx2 = setPage(withAdvanced({ PLN_010: { changeover_carryover_disposition: 'outbound_staging' } },
+                { PLN_010: { swap_mode: mode, paired_core_node: '', inbound_source: 'SMN_001', outbound_staging: 'STG_1',
+                    changeover_evac_nodes: ['PLN_010'] } }));
+            await settle();
+            const html = plain((await advSheet(ctx2, 'PLN_010')).html());
+            if (html.indexOf('Out and back to STG_1') < 0) throw new Error(mode + ': Out and back does not read the stored outbound staging: ' + html);
+            if (cellOf(await savedBody(ctx2), 'PLN_010').outbound_staging !== 'STG_1') throw new Error(mode + ': Save style dropped the outbound staging');
+        }
+    });
+
+    // THE HOLD PICKS ARE THE TOOL CHANGE BLOCK'S, WHERE A TOOL CHANGE IS ON:
+    // an unmarked Index Swap's sheet shows
+    // its inbound staging and its paired position's pick once another style
+    // of the process marks a position, and none while no style marks one.
+    await pin('an unmarked Index Swap shows its hold picks in its Tool change block only where a style on the process marks a position', async () => {
+        const c = withAdvanced({}, { PLN_010: { inbound_staging: 'STG_1' } });
+        const ctx = setPage(c);
+        await settle();
+        const off = (await advSheet(ctx, 'PLN_010')).html();
+        if (/data-key="tc_hold"/.test(off)) throw new Error('hold picks drawn with no tool change on the process: ' + plain(off));
+        const c2 = withAdvanced({}, { PLN_010: { inbound_staging: 'STG_1' } });
+        c2.styles.push({ id: 2, name: 'SYN-MARKS', parts: ['SYN-P6-C'], advanced: {},
+            claims: [Object.assign(p6claim('PLN_010', 'PLN_005', 'SYN-P6-C', 'ULN_002'), { changeover_evac_nodes: ['PLN_010'] })] });
+        const ctx2 = setPage(c2);
+        await settle();
+        const on = (await advSheet(ctx2, 'PLN_010')).html();
+        if (!/data-act="set-pick" data-key="tc_hold" data-node="PLN_010" data-m="PLN_010"><span class="t">STG_1</.test(on)) {
+            throw new Error('the own node\'s hold pick is not drawn at STG_1: ' + plain(on));
+        }
+        const back = c2.styles[0].claims.find(x => x.core_node_name === 'PLN_010').paired_core_node;
+        if (!new RegExp('data-act="set-pick" data-key="tc_hold" data-node="PLN_010" data-m="' + back + '"><span class="t">waits at source<').test(on)) {
+            throw new Error('the back\'s hold pick is not drawn at its source: ' + plain(on));
+        }
+        const phrase = 'when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source';
+        if (plain(on).split(phrase).length - 1 !== 1) {
+            throw new Error('the two hold picks do not say what they do once: ' + plain(on));
         }
     });
 
@@ -3751,7 +3844,7 @@ async function recipeGroupPins(h) {
         for (const key of ['allowed_payload_codes', 'sequence', 'evac_nodes', 'partial_dest', 'changeover_carryover_disposition']) {
             if (offered.indexOf(key) >= 0) throw new Error('a group is offered ' + key + ', which a recipe may not say');
         }
-        // AUTO REORDER IS ONE ROW (owner, 2026-11-14), "on at <point>" as a
+        // AUTO REORDER IS ONE ROW, "on at <point>" as a
         // style's row reads: one setting, not Reorder point and Auto reorder.
         for (const key of ['reorder', 'keep_staged_node', 'refill_by', 'strict_pack', 'curtain_required']) {
             if (offered.indexOf(key) < 0) throw new Error('a group is not offered ' + key + ': ' + offered.join(', '));
@@ -3773,9 +3866,11 @@ async function recipeGroupPins(h) {
         if ((body.cells || []).some(c => c.advanced)) throw new Error('a cell carries settings the save would drop');
     });
 
-    // SPR Press 6, 2026-11-05: the floor's styles minted Robot 1 because the
-    // recipe had nowhere to say Robot 2. The engineer picks it once, on the
-    // group, and the save carries it.
+    // A recipe group says its Next carrier: the engineer picks it once, on
+    // the group, and the save carries it.
+    //
+    // Scar: at SPR Press 6 the floor's styles minted Robot 1 because the
+    // recipe had nowhere to say Robot 2.
     await pin('a group\'s Next carrier is a choice of three robots, and the save sends it', async () => {
         const ctx = await groupPage();
         groupAdd(ctx, 1, 'refill_by');
@@ -3803,8 +3898,8 @@ async function recipeGroupPins(h) {
         if (JSON.stringify(body.groups[1].advanced) !== '{"strict_pack":true,"pack_tolerance_pct":5}') throw new Error('Right Hand sent ' + JSON.stringify(body.groups[1].advanced));
     });
 
-    // THE DEPLOY NOTE, CLICK BY CLICK: the body is SYNTH-round2 §2's recipe,
-    // through the cells form, and the page stays on the saved recipe.
+    // THE DEPLOY NOTE, CLICK BY CLICK: the body is the grouped recipe
+    // (P6_GROUPS), through the cells form, and the page stays on the saved recipe.
     await pin('the deploy note\'s clicks save SYNTH §2\'s recipe through the cells form', async () => {
         const ctx = Object.assign(p6Page(press6Composer()), { composer: press6Composer() });
         await settle();
@@ -3833,9 +3928,9 @@ async function recipeGroupPins(h) {
         if (!ctx.sheet().open) throw new Error('the naming sheet closed over a refusal');
     });
 
-    // THE PICTURE BY FOCUS (SYNTH row 18), its grid held by the groups' pairs
-    // (the lead's D11): PLN_005 feeds PLN_006 and PLN_010, which stand in two
-    // rows, so it takes the middle row in every state.
+    // THE PICTURE BY FOCUS, its grid held by the groups' pairs: PLN_005 feeds
+    // PLN_006 and PLN_010, which stand in two rows, so it takes the middle row
+    // in every state.
     await pin('the draft picture fades, tags and draws chevrons by focus', async () => {
         const { pic, svg } = pictureFrame(1084);
         const ctx = p6Page(press6Composer(), { extraIds: { 'pd-svg': svg }, realPicture: true });
@@ -3900,8 +3995,8 @@ async function recipeGroupPins(h) {
         state('the row let go', { full: ['PLN_005', 'PLN_006', 'PLN_007', 'PLN_008', 'PLN_010', 'PLN_012'], cvs: { PLN_010: '' } });
     });
 
-    // "ON THE FLOOR" IS THE SAVED CARD'S (SYNTH row 10): generated from the
-    // spots, at and carry Go computed, never from the draft.
+    // "ON THE FLOOR" IS THE SAVED CARD'S: generated from the spots, at and
+    // carry Go computed, not from the draft.
     await pin('On the floor reads the saved card, and says when it is not saved yet', async () => {
         const saved = p6Page(press6Composer({ grouped: true, dest7: 'ULN_005' }));
         await settle();
@@ -3964,8 +4059,7 @@ async function recipeGroupPins(h) {
         }
     });
 
-    // ── New style's Spots step (F6) ──
-    //
+    // ── New style's Spots step ──
     // After a part per slot: the same relation picture and the same
     // spotsTap / spotsLit the station runs, over the recipe's card, opened on
     // its last_moves. The mint sends the moves as overrides, and its body is
@@ -4059,12 +4153,10 @@ async function recipeGroupPins(h) {
 // read on, never switched, and read back off once anything is posted to it.
 async function settingsSectionsPins(h) {
     const { pin, okJSON, click, settle } = h;
-    // The brief's order (ruling 2026-11-15): Health only while it has items,
-    // then the rest. Positions and routing replaced Screens and positions and
-    // Routing set on every process but a Core loader's.
-    // The cards in their groups' order (2026-11-15, round 2): the line, counting
-    // and part identity, at the station, Danger. Danger's card is headed by
-    // what it does, "Delete this process", under the group's heading.
+    // Health only while it has items, then the rest; Positions and routing on
+    // every process but a Core loader's. The cards in their groups' order:
+    // the line, counting and part identity, at the station, Danger, whose card
+    // is headed by what it does, "Delete this process".
     const ORDER = ['Line', 'Parts', 'Positions and routing', 'Production counter', 'Part identity (CATID)', 'Counted somewhere else',
         'Operator setup', 'Auto-reorder', 'Quality hold', 'Light curtain', 'Danger'];
     const GROUPS = ['The line', 'Counting and part identity', 'At the station', 'Danger'];
@@ -4095,10 +4187,10 @@ async function settingsSectionsPins(h) {
     const switched = (ctx, key) => (ctx.root.innerHTML.match(new RegExp('data-st="' + key + '" role="switch" aria-checked="(true|false)"')) || [])[1];
     const lineRow = html => (html.match(/<button class="pd-chk[^"]*" data-act="ar-toggle".*?<\/span>/) || [''])[0];
 
-    // THE SECTION LIST AND THE CARDS ARE ONE ORDER (ruling 2026-11-15, item
-    // 3): the list down the left is each card's button, in the order the
-    // cards are drawn. GROUPED BY WHAT THEY ARE ABOUT (round 2): a heading per
-    // group on the page, and in the list over a group of more than one card.
+    // THE SECTION LIST AND THE CARDS ARE ONE ORDER: the list down the left is
+    // each card's button, in the order the cards are drawn. GROUPED BY WHAT
+    // THEY ARE ABOUT: a heading per group on the page, and in the list over a
+    // group of more than one card.
     await pin('Settings draws its section cards in their groups, and a section list of the same down the left', async () => {
         const ctx = page();
         await settle();
@@ -4141,7 +4233,7 @@ async function settingsSectionsPins(h) {
         if (ctx.root.innerHTML.indexOf('<section class="pd-card warn" data-sect="Production counter">') < 0) throw new Error('a counter not wired is not outlined');
     });
 
-    // A SECTION LINK SCROLLS ITS CARD INTO VIEW (item 6): settingsHeading
+    // A SECTION LINK SCROLLS ITS CARD INTO VIEW: settingsHeading
     // answers the card, not the h2 inside it.
     await pin('a section link scrolls its card into view', async () => {
         const ctx = page();
@@ -4157,7 +4249,7 @@ async function settingsSectionsPins(h) {
         if (!card.lastScroll) throw new Error('the card was not scrolled to' + (h2.lastScroll ? ' (its heading was)' : ''));
     });
 
-    // ONE LINE EACH (owner, 2026-11-14): the note under Changeover's choice,
+    // ONE LINE EACH: the note under Changeover's choice,
     // and the one under Counting on a process with an Index Swap position.
     await pin('the notes under Changeover and Counting are one line each', async () => {
         const c = { styles: [{ id: 1, name: 'Style A', claims: [{ core_node_name: 'PLN_01', role: 'produce',
@@ -4175,7 +4267,7 @@ async function settingsSectionsPins(h) {
         }
     });
 
-    // THREE, THEN THE REST ON ASK (owner, 2026-11-14), as the recipes fold
+    // THREE, THEN THE REST ON ASK, as the recipes fold
     // their older versions.
     await pin('Found in your flows draws three, then "N more · show"', async () => {
         const cands = [1, 2, 3, 4, 5].map(i => ({ shape_key: 'k' + i, mode: 'single_robot', where: 'PLN_0' + i,
@@ -4190,10 +4282,9 @@ async function settingsSectionsPins(h) {
         if (rows() !== 5 || tail() !== 'all 5 · first 3 only') throw new Error('shown: ' + rows() + ' rows, ' + JSON.stringify(tail()));
     });
 
-    // THE LINE'S SWITCH SAVES WITH THE PAGE (owner, 2026-11-15: "just do it
-    // on settings when saved"), replacing 2026-11-14's "written as it is
-    // pressed": a press is a draft, its meaning said beside it; Save sends it
-    // on its own door, and the read-back says who switched it.
+    // THE LINE'S SWITCH SAVES WITH THE PAGE: a press is a draft, its meaning
+    // said beside it; Save sends it on its own door, and the read-back says
+    // who switched it.
     await pin('the line\'s auto-reorder switch is a draft: only Save sends it, and the read-back says who switched it', async () => {
         const ctx = page();
         await settle();
@@ -4330,9 +4421,8 @@ async function settingsPositionsPins(h) {
         o = o || {};
         const writes = [];
         const reads = [];
-        // Settings' set pick and the screen lines under it (ruling
-        // 2026-11-15): the one editor of the process's positions now, except
-        // on a Core loader's process.
+        // Settings' set pick and the screen lines under it: the one editor of
+        // the process's positions, except on a Core loader's process.
         const spHost = pickerHost('sp-st');
         const linesHost = pickerHost('pd-scrlines');
         const stations = o.stations || [{ id: 18, process_id: 1, name: 'Press 6 Operator Screen' }, { id: 25, process_id: 1, name: 'Unloader' }];
@@ -4382,7 +4472,7 @@ async function settingsPositionsPins(h) {
     };
     const prov = ctx => (findIn(ctx.root, '.prov')[0] || {}).textContent || '';
 
-    // EACH SHORT LIST SITS WITH ITS SUBJECT (round 2): Light curtain at the
+    // EACH SHORT LIST SITS WITH ITS SUBJECT: Light curtain at the
     // station, Counted somewhere else with the production counter, each a card
     // whose heading names the setting, so the list draws no name column.
     await pin('Settings says each position setting as its rule and the positions that differ, not one row per position', async () => {
@@ -4403,18 +4493,17 @@ async function settingsPositionsPins(h) {
         if (sum('counted') !== 'all 4 at the production counter') throw new Error('Counted somewhere else says ' + JSON.stringify(sum('counted')));
         if (html.indexOf('<table class="exc-rows">') >= 0) throw new Error('a list draws a row for a position that does not differ');
         if (html.indexOf('data-act="cu-add"') < 0 || html.indexOf('data-act="ca-add"') < 0) throw new Error('a list has no + Add');
-        // What the wall also said: a position on no screen, a line of its own
-        // under the set pick now (Positions and routing).
+        // A position on no screen is a line of its own under the set pick
+        // (Positions and routing).
         const lines = plain(ctx.linesHost.innerHTML);
         if (lines.indexOf('1 position on no screen: PLN_009') < 0) throw new Error('PLN_009 on no screen is not said: ' + lines);
     });
 
-    // THE PROCESS'S POSITIONS ARE THE SET PICK'S POSITIONS BOX (ruling
-    // 2026-11-15). The same rules as the per-screen pickers had: another
+    // THE PROCESS'S POSITIONS ARE THE SET PICK'S POSITIONS BOX: another
     // process's position is greyed with its name (behind "In use by other
     // processes"), every position of this process is ticked whichever screen
     // holds it, a shared loader window is offered with its note, and a group
-    // is never one tick: its nodes are positions one at a time.
+    // is not one tick: its nodes are positions one at a time.
     await pin('the Positions box greys another process\'s position, ticks its own, offers a loader window, never ticks a group', async () => {
         const ctx = page('#tab=settings');
         await settle();
@@ -4442,8 +4531,8 @@ async function settingsPositionsPins(h) {
             throw new Error('the loader window is not offered with its note: ' + JSON.stringify(pk.side(h, 'SMN_001')));
         }
         if (!pk.row(h, 'PLN_005PAL') || pk.off(h, 'PLN_005PAL')) throw new Error('PLN_005PAL is not tickable');
-        // THE GROUP RULE IS SAID ONCE, above the list (round 2: it repeated on
-        // every group row); the row is greyed and says what it holds.
+        // THE GROUP RULE IS SAID ONCE, above the list, not on every group row;
+        // the row is greyed and says what it holds.
         const group = pk.rows(h).find(r => r.getAttribute('data-value') === 'Press Unloader');
         if (group && !pk.off(h, 'Press Unloader')) throw new Error('a group is offered as one tick');
         if (group && pk.side(h, 'Press Unloader') !== 'group · 1 node') {
@@ -4458,10 +4547,9 @@ async function settingsPositionsPins(h) {
         if (findIn(h, 'button').some(b => !b.hasAttribute('data-view') && /^(all|none)$/i.test(b.textContent))) throw new Error('the picker offers a tick-all');
     });
 
-    // ONE LIST, ONE HEIGHT A ROW (owner, 2026-11-15, after the fold by prefix:
-    // "the old way was better just keep the group sorting thing"). A node
-    // picked in another box reads as round 2 drew it: its row, greyed with the
-    // box's reason, and that box's name as a tag in its colour.
+    // ONE LIST, ONE HEIGHT A ROW. A node picked in another box is its row,
+    // greyed with the box's reason, and that box's name as a tag in its
+    // colour.
     await pin('Settings\' set pick is one list: the views, then the prefixes; Groups only lists the groups; a position is tagged in the roles', async () => {
         const ctx = page('#tab=settings');
         await settle();
@@ -4477,10 +4565,11 @@ async function settingsPositionsPins(h) {
     });
 
     // A BOX CLICK OPENS THE BOX, AND NOTHING ELSE. Settings' set pick sits in
-    // #pd-root, so its clicks bubble through the page's own onClick on the
-    // way up, as a browser's do (here: the host hung in #pd-root). That
-    // onClick opens a process from any [data-open]; the box's title carried
-    // one once, and the click opened process NaN.
+    // #pd-root (here: the host hung in it), so its clicks bubble through the
+    // page's onClick, which opens a process from any [data-open].
+    //
+    // Scar: the box's title carried a [data-open], and the click opened
+    // process NaN.
     await pin('a click on a box of Settings\' set pick opens that box and navigates nowhere', async () => {
         const ctx = page('#tab=settings');
         await settle();
@@ -4505,7 +4594,7 @@ async function settingsPositionsPins(h) {
         }
     });
 
-    // ONE READ PER CHANGED SCREEN (owner, 2026-11-14): the read before its
+    // ONE READ PER CHANGED SCREEN: the read before its
     // write, so a position another screen or engineer put there since is kept;
     // what the write leaves comes back in its answer, not in a second read. A
     // position picked in the Positions box goes on the line's first screen.
@@ -4539,7 +4628,7 @@ async function settingsPositionsPins(h) {
         if (bar.indexOf('positions could not be read, so nothing was changed') < 0) throw new Error('the bar does not say why: ' + JSON.stringify(bar));
     });
 
-    // POSITIONS COME BEFORE THE SCREEN (owner's setup order): one on no screen
+    // POSITIONS COME BEFORE THE SCREEN: one on no screen
     // stays on none, and its list is the process's own set-to (PUT
     // …/positions); a position picked new goes on the line's screen, and no
     // screen is written for one taken off none.
@@ -4630,8 +4719,8 @@ async function settingsPositionsPins(h) {
         if (/Inbound|Outbound/.test(dot)) throw new Error('the section dot asks for names in a routing set that could not be read: ' + JSON.stringify(dot));
     });
 
-    // "+ ADD A SCREEN" IS A LINE WITH NO SCREEN'S, AND IT TAKES THE POSITIONS
-    // (ruling 2026-11-15, item 4): the sheet says which, the screen is made
+    // "+ ADD A SCREEN" IS A LINE WITH NO SCREEN'S, AND IT TAKES THE
+    // POSITIONS: the sheet says which, the screen is made
     // and claims them, and the Positions box starts from what it now holds,
     // so the bar does not call the screen's own positions unsaved.
     await pin('"+ Add a screen" on a line with no screen takes its positions, and the bar is clean after', async () => {
@@ -4672,7 +4761,7 @@ async function settingsPositionsPins(h) {
         if (rows.indexOf('<b>Press 6</b>') < 0 || rows.indexOf('<small>4 positions · ') < 0) throw new Error('the row does not say the screen holds them: ' + plain(rows));
     });
 
-    // A LOADER'S OR UNLOADER'S PAGE (owner, 2026-11-14): Core runs its board,
+    // A LOADER'S OR UNLOADER'S PAGE: Core runs its board,
     // so it is Line, its screens and a pointer to Core: no Setup, no Styles,
     // no flow picture. Its screens keep their own rows (no set pick).
     await pin('a process whose boards Core runs opens on Settings: Line, its screens, a pointer to Core', async () => {
@@ -4688,12 +4777,12 @@ async function settingsPositionsPins(h) {
         if (html.indexOf('data-act="setup-show"') >= 0 || html.indexOf('data-act="setup-skip"') >= 0) throw new Error('a loader\'s process offers Setup');
     });
 
-    // ONE SCREEN, ONE ROW (owner, 2026-11-24: "why does it look different
-    // from the bin loader or unloader one"). A line drew its screen as a
-    // sentence under the pick and a loader drew it as a row, each with Edit
-    // and Open as dim text nobody found. Both draw screenField now: the same
-    // markup for the same screen, its name with Rename and Open the screen as
-    // buttons beside it.
+    // ONE SCREEN, ONE ROW: a line and a loader both draw a screen with
+    // screenField, its name with Rename and Open the screen as buttons beside
+    // it.
+    //
+    // Scar: a line drew its screen as a sentence under the pick and a loader
+    // as a row, each with Edit and Open as dim text nobody found.
     await pin('a screen is drawn the same on a line and on a loader: its name, Rename and Open the screen', async () => {
         const head = html => {
             const at = html.indexOf('data-act="screen-edit" data-station="18"');
@@ -4718,9 +4807,8 @@ async function settingsPositionsPins(h) {
         if (/pd-dimlink/.test(onLine)) throw new Error('the screen\'s actions are dim text again: ' + onLine);
     });
 
-    // THE SCREEN IS ABOVE THE PICK (owner, 2026-11-24: "where do you change
-    // the name ... I dont see it"). The pick lists every node in the plant,
-    // so a row drawn under it was off the page on any real line.
+    // THE SCREEN IS ABOVE THE PICK: the pick lists every node in the plant,
+    // so a row drawn under it is off the page on any real line.
     await pin('a line\'s screen is drawn above the pick', async () => {
         const ctx = page('#tab=settings');
         await settle();
@@ -4731,7 +4819,7 @@ async function settingsPositionsPins(h) {
         if (rows > pick) throw new Error('the screen rows are under the pick again');
     });
 
-    // ON A CORE LOADER'S PAGE, "ON NO SCREEN" IS TEXT (round 7). A position
+    // ON A CORE LOADER'S PAGE, "ON NO SCREEN" IS TEXT. A position
     // picked there that no loader holds would turn the process back into a
     // line and its page into the full one, so there is no pick. What is on no
     // screen can still go on one: "Put them on <screen>" moves it in the
@@ -4764,12 +4852,11 @@ async function settingsPositionsPins(h) {
         if (ctx.writes[1].body.nodes.length) throw new Error('PLN_009 stayed on no screen: ' + JSON.stringify(ctx.writes[1].body));
     });
 
-    // WHAT CORE CHANGED ON THE LOADER, ONE LINE EACH (round 8). The board
-    // draws its screen's positions, so a window Core added has no tile until
-    // a screen takes it, and one Core removed is still a position. "Put it on
-    // <screen>" and "Take it off <screen>" are drafts, like "Put them on", and
-    // the one Save writes the screen: the server's list, less what comes off,
-    // plus what goes on. Then the process rows are read again. No pick.
+    // WHAT CORE CHANGED ON THE LOADER, ONE LINE EACH: a window Core added has
+    // no tile until a screen takes it, and one Core removed is still a
+    // position. "Put it on <screen>" and "Take it off <screen>" are drafts; the
+    // one Save writes the server's list, less what comes off, plus what goes
+    // on, then reads the process rows again. No pick.
     await pin('a Core loader\'s page says Core added and Core removed, one line each, and one Save puts it on or takes it off the screen', async () => {
         const ctx = page('#tab=settings', { process: { core_boards: true, core_added: ['ULN_007'], core_removed: ['PLN_006BCD'] } });
         await settle();
@@ -4805,7 +4892,7 @@ async function settingsPositionsPins(h) {
         if (ctx.reads.slice(before).indexOf('/api/processes') < 0) throw new Error('the process rows were not read again: ' + JSON.stringify(ctx.reads.slice(before)));
     });
 
-    // WHICH EDGE CORE NAMES, ONE LINE PER LOADER (round 10). The Edge takes
+    // WHICH EDGE CORE NAMES, ONE LINE PER LOADER. The Edge takes
     // Core's windows itself, so the lines left are the case each loader is in
     // and what could not be taken: a window a running order keeps has no
     // button, and says it comes off by itself when the order ends.

@@ -9,22 +9,15 @@ import (
 )
 
 // IntakeRefusal is Core's record that it refused one leg of a pair at intake.
+// A refused request leaves no order row, so a partner whose sibling pointer
+// names it could not tell "refused" (a failure with a reason) from "not
+// received yet" (a wait the sibling's intake ends); read as the second, the
+// surviving leg would wait for ever.
 //
-// ── WHY A REFUSAL NEEDS A ROW OF ITS OWN ──────────────────────────────────
-//
-// A refused request leaves no order row. The refusal is a reply to the Edge and
-// nothing else, on purpose: a refusal must leave nothing behind for dispatch to
-// act on. For a solo order that is the whole story. For one leg of a pair it is
-// not, because the other leg names it — its sibling pointer points at a row that
-// will never exist — and without a record Core cannot tell "refused" from "not
-// received yet". The first is a failure with a reason; the second is a wait the
-// partner's own intake ends. Read as the second, the surviving leg waited for
-// ever.
-//
-// Written only for a refused request that names a sibling, which is the one
-// population anything asks about. Read only by the pair rule, and only when the
-// partner's row is absent: a row under the same uuid, if a later retry was
-// accepted, outranks any refusal on record.
+// dispatch's refuseComplexIntake writes one for a refused request that names a
+// sibling and has no row of its own; the pair rule (coordinatedPairLegs) reads
+// it when the partner's row is absent, so a retry accepted later under the same
+// uuid outranks it.
 type IntakeRefusal struct {
 	EdgeUUID  string
 	ErrorCode string

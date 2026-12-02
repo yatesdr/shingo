@@ -6,54 +6,42 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/plantclaims"
 )
 
-// demand_origin_process_join_docker_test.go — the join migration v63 exists for.
+// TestDemandOriginJoinsProcessStyles pins that demand_origins.process_id joins
+// process_styles and style_claims: an episode written by the demand path finds
+// the active style the plant-claims path mirrored, with no cast. All three hold
+// the Edge process name as TEXT, as PlantClaimsReport.ProcessID does on the
+// wire; a schema test would say the column is text and nothing about whether
+// the values mean the same thing.
 //
-// ── WHAT WAS WRONG, AND WHY A TYPE TEST WOULD NOT CATCH IT ───────────────────
-//
-// demand_origins.process_id was BIGINT holding an Edge SQLite row id.
-// process_styles.process_id and style_claims.process_id are TEXT holding the
-// Edge process NAME ("SNF2"), and so is PlantClaimsReport.ProcessID on the wire.
-// Two descriptions of the same processes, and no query able to put them side by
-// side: Postgres will not compare bigint to text at all, and there was no
-// mapping table to route through because the absence of that mapping IS the
-// problem. Round 3 killed two Phase 6 designs on it.
-//
-// So the assertion is not "the column is text" — a schema test says that and
-// says nothing about whether the values MEAN the same thing. It is that the join
-// RETURNS THE ROW: an episode written by the demand path finds the active style
-// mirrored by the plant-claims path, with no cast and no translation. That is
-// the capability, and it is the thing that silently stops working if either side
-// drifts back to ids.
+// Scar: demand_origins.process_id was once a BIGINT Edge row id, which Postgres
+// would not compare with the TEXT names, and no mapping table existed.
 func TestDemandOriginJoinsProcessStyles(t *testing.T) {
 	db := testdb.Open(t)
 
 	// The plant-claims mirror, written the way the real feed writes it: the
 	// process's NAME as the key.
 	const proc = "SNF2"
-	if err := plantclaims.ReplaceProcess(db.DB, proc,
+	testutil.MustNoErr(t, plantclaims.ReplaceProcess(db.DB, proc,
 		[]plantclaims.StyleRow{
 			{ProcessID: proc, StyleID: "STYLE-RUNNING", ConfigGen: 7, IsActive: true},
 			{ProcessID: proc, StyleID: "STYLE-IDLE", ConfigGen: 7, IsActive: false},
-		}, nil, 0); err != nil {
-		t.Fatalf("mirror plant claims: %v", err)
-	}
+		}, nil, 0), "mirror plant claims")
 
 	// The demand path, writing an episode for the same process.
 	opened := time.Now().UTC().Add(-30 * time.Minute)
-	if err := db.UpsertDemandOrigin(store.DemandOrigin{
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(store.DemandOrigin{
 		OriginID: "11111111-1111-1111-1111-111111111111", Revision: 1,
 		EpisodeKey: "cell|PLANT.LINE1|" + proc + "|PANEL-B|supply",
 		Kind:       "cell", Direction: "supply",
 		StationUID: "PLANT.LINE1", ProcessID: proc,
 		PayloadCode: "PANEL-B", OpenedAt: opened,
-	}); err != nil {
-		t.Fatalf("upsert demand origin: %v", err)
-	}
+	}), "upsert demand origin")
 
 	// THE JOIN. No ::text, no ::bigint, no lookup table.
 	var style string
@@ -87,20 +75,16 @@ func TestDemandOriginProcessIDRoundTripsAName(t *testing.T) {
 
 	const proc = "PLN-01/L"
 	const id = "22222222-2222-2222-2222-222222222222"
-	if err := db.UpsertDemandOrigin(store.DemandOrigin{
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(store.DemandOrigin{
 		OriginID: id, Revision: 1,
 		EpisodeKey: "cell|PLANT.LINE1|" + proc + "|PANEL-B|supply",
 		Kind:       "cell", Direction: "supply",
 		StationUID: "PLANT.LINE1", ProcessID: proc,
 		PayloadCode: "PANEL-B", OpenedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("upsert demand origin: %v", err)
-	}
+	}), "upsert demand origin")
 
 	got, err := db.GetDemandOrigin(id)
-	if err != nil {
-		t.Fatalf("get demand origin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get demand origin")
 	if got == nil {
 		t.Fatal("GetDemandOrigin returned no row for an episode just written")
 	}

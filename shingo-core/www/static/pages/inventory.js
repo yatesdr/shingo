@@ -2,16 +2,13 @@
 // InventoryService.Loop). Supermarket positions: a row per (loader position,
 // part) the threshold monitor watches. Lines: a row per claim of a running
 // style at a line (an Edge process), consume and produce. Each table opens on
-// the rows that need a look (the row's look, decided on Core), worst first, the
-// healthy rest folded behind one control at its foot. Cells hold values; each
-// column's meaning is in its header and its ⓘ. The count ledger is on
-// /inventory/count-history.
-//
-// The UoP threshold is edited in the row and saved on Enter through the loader
-// config's own doors (set-home / set-payload), which re-derive demand and
-// write the one audit row the hover reads. The threshold calculator is
-// uncalibrated: it is reached only from the UoP threshold column's ⓘ, and a
-// value it suggests saves only on Confirm there.
+// the rows that need a look (Core decides the look), worst first, the healthy
+// rest folded behind one control at its foot; each column's meaning is in its
+// header and its ⓘ. The UoP threshold is edited in the row and saved on Enter
+// through the loader config's doors (set-home / set-payload), which re-derive
+// demand and write the audit row the hover reads; the uncalibrated calculator
+// is reached from that column's ⓘ alone, and saves on Confirm there.
+// PIN: TestInventoryLoopJS
 
 import { debounce, delegateActions, escapeHtml } from '/static/shared/dom.js';
 import { hideModal, layerDepth, showModal } from '/static/shared/layer.js';
@@ -33,13 +30,13 @@ const authenticated = (document.querySelector('.inv-page') || { dataset: {} }).d
 
 // The fold, per table: open shows the healthy rows too. Remembered for the
 // tab's session only. try/catch because sessionStorage throws outright in
-// some privacy modes, and a remembered fold must never stop the page loading.
+// some privacy modes, and a remembered fold should not stop the page loading.
 const open = { positions: readOpen('positions'), lines: readOpen('lines') };
 function readOpen(table) {
   try { return sessionStorage.getItem('inventory:open:' + table) === '1'; } catch (e) { return false; }
 }
 
-// Column help: one line per column, on its ⓘ — never in a cell.
+// Column help: one line per column, on its ⓘ, not in a cell.
 const HELP = {
   inloop: 'Every counted unit of the part in the loop: its bins wherever they stand, plus active lineside piles. The bar is that against the UoP threshold, the tick: red past it, amber near it, green clear. Hover a value for bins away from this spot.',
   empty: 'In loop at the line\'s 14-day median running rate. Red at or under the UoP threshold (a one-bin home at a pack or more: when it is empty); — when no running line uses the part, ? when it has no measured rate.',
@@ -85,8 +82,7 @@ function ratioOf(code) {
 }
 
 // counted is a count as the page shows it: above its part's ratio of 1 the
-// UoP, the parts small beside it (count-words.js countReading); at 1, num(n),
-// as it always was.
+// UoP, the parts small beside it (count-words.js countReading); at 1, num(n).
 function counted(code, n) {
   if (n == null || isNaN(n)) return num(n);
   const r = countReading(n, ratioOf(code));
@@ -176,7 +172,7 @@ function doubtHtml(doubt) {
   if (!doubt || !doubt.length) return '';
   const items = doubt.map((d) => {
     const r = countReading(d.uop, ratioOf(d.payload_code));
-    // OWNER-WORDS: above a ratio of 1 the reading says its UoP and parts.
+    // Above a ratio of 1 the reading says its UoP and parts.
     const what = d.reason === 'below_zero' ? 'reads ' + (r.split ? num(r.big) + ' ' + UOP_WORD + ', ' + r.small : num(d.uop)) : 'not confirmed';
     return '<a href="/bins?open=' + encodeURIComponent(d.bin_id) + '">' + escapeHtml(d.label || ('bin ' + d.bin_id))
       + (d.node ? ' at ' + escapeHtml(d.node) : '') + '</a> ' + escapeHtml(what);
@@ -301,7 +297,7 @@ function lineHeadHtml() {
 }
 
 // inBinPack is a line row's "In bin / pack": above its part's ratio of 1 both
-// in UoP, the parts small beside them; at 1, "N / M" as it always was.
+// in UoP, the parts small beside them; at 1, "N / M".
 function inBinPack(r) {
   const ratio = ratioOf(r.payload_code);
   const b = countReading(r.in_bin, ratio), p = countReading(r.pack, ratio);
@@ -383,7 +379,7 @@ function thrInput(el) {
 }
 
 // thrNoteHtml is the line under a threshold box: the UoP the typed parts make,
-// above the part's ratio of 1; '' at 1, where the box is as it was.
+// above the part's ratio of 1; '' at 1.
 function thrNoteHtml(code, n) {
   if (ratioOf(code) <= 1) return '';
   const said = typedNote(n, ratioOf(code), 0);
@@ -441,9 +437,9 @@ function calcRows() {
 }
 
 // openCalcPicker opens the calculator on the worst position; its picker
-// moves it to another. A value it suggests saves only on Confirm (the near
-// miss of 2026-10-29: a stop's tail made suggestions of 1, one click from the
-// live threshold).
+// moves it to another. A value it suggests saves on Confirm alone, so a
+// suggestion (a stop's tail can make one of 1) is not one click from the live
+// threshold. PIN: TestInventoryLoopJS (inventory.loop.test.js, the calculator)
 function openCalcPicker() {
   const rows = calcRows();
   if (!rows.length) { toast('No position has measured refill times yet', 'info'); return; }
@@ -479,7 +475,7 @@ function openCalc(key) {
   const field = (label, val) => '<tr><th>' + escapeHtml(label) + '</th><td class="loop-r tnum">' + val + '</td></tr>';
   const body = document.getElementById('loop-calc-body');
   body.innerHTML = pick + '<table class="loop-calc-table"><tbody>'
-    // OWNER-WORDS: above a ratio of 1 the box says which cycle it is.
+    // Above a ratio of 1 the box says which cycle it is.
     + '<tr><th>' + (ratio > 1 ? 'Assembly cycle (s)' : 'Cycle (s)') + '</th><td class="loop-r"><input type="number" min="0" step="0.1" id="calc-cycle" class="tnum" value="' + cyc + '"></td></tr>'
     + field('L1 queue', secs(i.l1_queue_seconds))
     + field('L1 transit', secs(i.l1_transit_seconds))

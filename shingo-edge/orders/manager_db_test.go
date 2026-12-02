@@ -2,9 +2,12 @@ package orders
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -15,42 +18,24 @@ import (
 	"shingoedge/store/processes"
 )
 
-// ═══════════════════════════════════════════════════════════════════════
-// Coverage additions for orders.Manager.
-//
-// PR 3.1 — order creation family (CreateRetrieveOrder, CreateMoveOrder,
-//   CreateMoveOrderWithUOP, CreateComplexOrder). Every
-//   happy path is asserted
-//   against both DB state AND the outbox envelope that was queued, since
-//   the whole reason enqueueAndAutoSubmit is non-trivial is that the two
-//   must stay consistent.
-//
-// PR 3.2 — HandleDispatchReply's 8-way switch (ack/waybill/queued/update/
-//   delivered/error/staged/cancelled) plus the unknown-type and missing-
-//   order error paths. Delivered has two sub-cases (auto-confirm on/off)
-//   because the auto-confirm branch is the only thing exercising
-//   ConfirmDelivery's happy path.
-//
-// PR 3.3 — lifecycle helpers: ApplyCoreStatusSnapshot across all forced-
-//   transition branches, lookupPayloadMeta via CreateMoveOrder (nil node,
-//   active-style-only, target-style overrides active during changeover),
-//   ReleaseOrder and AbortOrder happy paths plus their
-//   terminal-rejection guards, TransitionOrder delegation, and
-//   HandleDeliveredNotice on an order it cannot find.
-// ═══════════════════════════════════════════════════════════════════════
+// The tests in this file drive orders.Manager against a real Edge database:
+// the create family (each asserted on the row and on the queued envelope,
+// which createAndQueue keeps together), HandleDispatchReply's arms, and the
+// lifecycle helpers (the snapshot's arms, lookupPayloadMeta, release, cancel,
+// confirm).
 
 // ───────────────────────────────────────────────────────────────────────
 // Shared helpers.
 // ───────────────────────────────────────────────────────────────────────
 
-// capturingEmitter records every event so tests can assert on emitter
-// calls without printing or losing arg detail. Pointer receivers so
-// appends are visible to the caller.
+// capturedFallback is one fallback delivery the emitter saw.
 type capturedFallback struct {
 	binID int64
 	node  string
 }
 
+// capturingEmitter records every event so tests can assert on the emitter's
+// calls; pointer receivers make the appends visible to the caller.
 type capturingEmitter struct {
 	created   []string
 	status    []string // "oldStatus→newStatus"
@@ -61,6 +46,8 @@ type capturingEmitter struct {
 	cancelledByCore []string
 	// fallbacks records what the no-Edge-row delivery path named.
 	fallbacks []capturedFallback
+	// delivered records "uuid:bin" for each delivered event (the follow-ons).
+	delivered []string
 }
 
 func (e *capturingEmitter) EmitOrderCreated(orderID int64, orderUUID string, orderType protocol.OrderType, payloadID, processNodeID *int64) {
@@ -71,11 +58,16 @@ func (e *capturingEmitter) EmitOrderStatusChanged(orderID int64, orderUUID strin
 	e.status = append(e.status, oldStatus+"→"+newStatus)
 }
 
-func (e *capturingEmitter) EmitOrderCompleted(orderID int64, orderUUID string, orderType protocol.OrderType, payloadID, processNodeID *int64) {
+func (e *capturingEmitter) EmitOrderCompleted(orderID int64, orderUUID string, orderType protocol.OrderType, payloadID, processNodeID *int64, cancelBy string) {
 	e.completed = append(e.completed, string(orderType)+":"+orderUUID)
 }
 
 func (e *capturingEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, binDestNode, deliveryNode string, fromNotice bool) {
+	bin := "none"
+	if binID != nil {
+		bin = fmt.Sprint(*binID)
+	}
+	e.delivered = append(e.delivered, orderUUID+":"+bin)
 }
 
 func (e *capturingEmitter) EmitOrderDeliveredFallback(binID int64, deliveryNode string) {
@@ -97,22 +89,16 @@ func (e *capturingEmitter) EmitOrderTouched(int64, string, *int64) {}
 func seedProcessStyleNode(t *testing.T, db *store.DB, procName, styleName, coreNode string) (processID, styleID, nodeID int64) {
 	t.Helper()
 	pid, err := db.CreateProcess(procName, "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	sid, err := db.CreateStyle(styleName, "", pid)
-	if err != nil {
-		t.Fatalf("CreateStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle")
 	nid, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    pid,
 		CoreNodeName: coreNode,
 		Name:         coreNode,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("CreateProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcessNode")
 	return pid, sid, nid
 }
 
@@ -129,9 +115,7 @@ func seedClaim(t *testing.T, db *store.DB, styleID int64, coreNode, payloadCode 
 		OutboundDestination: "STG-DEST",
 		PayloadCode:         payloadCode,
 	})
-	if err != nil {
-		t.Fatalf("UpsertStyleNodeClaim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "UpsertStyleNodeClaim")
 	return id
 }
 
@@ -142,9 +126,7 @@ func seedClaim(t *testing.T, db *store.DB, styleID int64, coreNode, payloadCode 
 func decodeOnlyOutboxPayload(t *testing.T, db *store.DB, msgType string, target any) protocol.Envelope {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(100)
-	if err != nil {
-		t.Fatalf("ListPendingOutbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListPendingOutbox")
 	var matches []messaging.Message
 	for _, m := range msgs {
 		if m.MsgType == msgType {
@@ -168,13 +150,12 @@ func decodeOnlyOutboxPayload(t *testing.T, db *store.DB, msgType string, target 
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// PR 3.1 — Order creation family.
+// The create family.
 // ═══════════════════════════════════════════════════════════════════════
 
 // TestCreateComplexOrderSibling_CarriesSiblingUUID verifies the removal leg
 // of a two-robot swap ships its supply sibling's UUID on the
-// ComplexOrderRequest, so Core can pair the legs at intake — the wire half
-// of the ALN_003 swap-starvation fix (task 0).
+// ComplexOrderRequest, so Core can pair the legs at intake.
 func TestCreateComplexOrderSibling_CarriesSiblingUUID(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -204,9 +185,7 @@ func TestCreateRetrieveOrder_HappyPath(t *testing.T) {
 
 	order, err := mgr.CreateRetrieveOrder(RetrieveSpec{Quantity: 7, Delivery: "LINE-1", Source: "SRC-A",
 		Staging: "STAGE-1", Payload: "PL-42", AutoConfirm: true, SkipAutoConfirm: true, Origin: NoDemand()})
-	if err != nil {
-		t.Fatalf("CreateRetrieveOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateRetrieveOrder")
 	if order.OrderType != TypeRetrieve {
 		t.Errorf("OrderType: got %q, want %q", order.OrderType, TypeRetrieve)
 	}
@@ -298,9 +277,7 @@ func TestCreateRetrieveOrder_PayloadMetaFromStyleClaim(t *testing.T) {
 
 	order, err := mgr.CreateRetrieveOrder(RetrieveSpec{Process: &nid, Quantity: 1, Delivery: "LINE-1",
 		Origin: NoDemand()})
-	if err != nil {
-		t.Fatalf("CreateRetrieveOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateRetrieveOrder")
 	if order.PayloadCode != "PL-AUTO" {
 		t.Errorf("PayloadCode should be derived from style claim: got %q, want PL-AUTO", order.PayloadCode)
 	}
@@ -321,9 +298,7 @@ func TestCreateMoveOrder_HappyPath(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge")
 
 	order, err := mgr.CreateMoveOrder(nil, 3, "SRC-M", "DST-M", false, NoDemand())
-	if err != nil {
-		t.Fatalf("CreateMoveOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateMoveOrder")
 	if order.OrderType != TypeMove || order.Status != StatusSubmitted {
 		t.Errorf("order: type=%q status=%q", order.OrderType, order.Status)
 	}
@@ -366,9 +341,7 @@ func TestCreateComplexOrder_PersistsStepsAndQueuesEnvelope(t *testing.T) {
 		{Action: "dropoff", Node: "B"},
 	}
 	order, err := mgr.CreateComplexOrder(nil, 2, "DEL-C", "", steps, NoDemand())
-	if err != nil {
-		t.Fatalf("CreateComplexOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateComplexOrder")
 	if order.OrderType != TypeComplex || order.Status != StatusSubmitted {
 		t.Errorf("order: type=%q status=%q", order.OrderType, order.Status)
 	}
@@ -383,8 +356,56 @@ func TestCreateComplexOrder_PersistsStepsAndQueuesEnvelope(t *testing.T) {
 	}
 }
 
+// TestCreate_ARefusedMessageLeavesNoOrderCoreNeverHearsOf: an order's row and
+// its message to Core are written together or not at all. With the outbox
+// refusing the create's message (a trigger raises on its insert), each create
+// body answers an error and leaves no order row.
+//
+// Scar: the row, the outbox and the status were once written one after
+// another, so a refused message left a pending row with nothing sent while the
+// create answered as if it had worked.
+func TestCreate_ARefusedMessageLeavesNoOrderCoreNeverHearsOf(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		create func(*Manager) error
+	}{
+		{"retrieve", func(m *Manager) error {
+			_, err := m.CreateRetrieveOrder(RetrieveSpec{Quantity: 1, Delivery: "LINE-1", Origin: NoDemand()})
+			return err
+		}},
+		{"move", func(m *Manager) error {
+			_, err := m.CreateMoveOrder(nil, 1, "SRC-1", "LINE-1", false, NoDemand())
+			return err
+		}},
+		{"complex", func(m *Manager) error {
+			_, err := m.CreateComplexOrder(nil, 1, "LINE-1", "", []protocol.ComplexOrderStep{
+				{Action: "pickup", Node: "SRC-1"}, {Action: "dropoff", Node: "LINE-1"}}, NoDemand())
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testManagerDB(t)
+			mgr := NewManager(db, testEmitter{}, "edge.station")
+			_, err := db.DB.Exec(`CREATE TRIGGER outbox_refuses BEFORE INSERT ON outbox
+				BEGIN SELECT RAISE(ABORT, 'the outbox refuses'); END`)
+			testutil.MustNoErr(t, err, "the outbox's refusal")
+			err = c.create(mgr)
+			var rows int
+			testutil.MustNoErr(t, db.DB.QueryRow(`SELECT COUNT(*) FROM orders`).Scan(&rows), "count the orders")
+			if rows != 0 {
+				t.Errorf("%d order row(s) stand with no message to Core: the row and its message commit together", rows)
+			}
+			if err == nil {
+				t.Error("the create answered no error with its message refused")
+			}
+		})
+	}
+}
+
 // ═══════════════════════════════════════════════════════════════════════
-// PR 3.2 — HandleDispatchReply 8-way switch + unknown + missing-order.
+// HandleDispatchReply's arms, an unknown type and a missing order.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestHandleDispatchReply_Ack(t *testing.T) {
@@ -393,9 +414,7 @@ func TestHandleDispatchReply_Ack(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge")
 
 	oid, err := db.CreateOrder("uuid-ack", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(oid, string(StatusSubmitted)), "set submitted")
 
 	testutil.MustNoErr(t, mgr.HandleDispatchReply("uuid-ack", ReplyAck, "", "", "core ack"), "HandleDispatchReply")
@@ -621,7 +640,7 @@ func TestHandleDispatchReply_OneToastPerDeadSwap(t *testing.T) {
 
 // TestHandleDispatchReply_CancelledEchoOfOwnAbort pins the other half: a cancel
 // this station sent is already terminal here when Core echoes it, so the
-// operator who pressed it is not toasted back. AbortOrder is the real door.
+// operator who pressed it is not toasted back. CancelOrder is the real door.
 func TestHandleDispatchReply_CancelledEchoOfOwnAbort(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -631,9 +650,9 @@ func TestHandleDispatchReply_CancelledEchoOfOwnAbort(t *testing.T) {
 	oid, err := db.CreateOrder("uuid-own", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 	oid = testutil.Must(t, oid, err, "CreateOrder")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(oid, string(StatusSubmitted)), "UpdateOrderStatus")
-	testutil.MustNoErr(t, mgr.AbortOrder(oid), "AbortOrder")
+	testutil.MustNoErr(t, mgr.CancelOrder(oid), "CancelOrder")
 
-	_ = mgr.HandleDispatchReply("uuid-own", ReplyCancelled, "", "", "aborted by operator")
+	_ = mgr.HandleDispatchReply("uuid-own", ReplyCancelled, "", "", "cancelled by operator")
 	if len(emitter.cancelledByCore) != 0 {
 		t.Errorf("cancelled-by-Core emits = %q, want none for the echo of this station's own abort",
 			emitter.cancelledByCore)
@@ -673,8 +692,7 @@ func TestHandleDispatchReply_MissingOrder(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// PR 3.3 — ApplyCoreStatusSnapshot, lookupPayloadMeta, Release/Abort/
-// Redirect, TransitionOrder, HandleDeliveredNotice.
+// ApplyCoreStatusSnapshot.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestApplyCoreStatusSnapshot_NotFoundIsNoop(t *testing.T) {
@@ -684,11 +702,9 @@ func TestApplyCoreStatusSnapshot_NotFoundIsNoop(t *testing.T) {
 
 	oid, _ := db.CreateOrder("uuid-nf", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-nf", Found: false,
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusPending {
 		t.Errorf("Status should be unchanged: got %q", o.Status)
@@ -703,11 +719,9 @@ func TestApplyCoreStatusSnapshot_SameStatusIsNoop(t *testing.T) {
 	oid, _ := db.CreateOrder("uuid-same", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 	_ = db.UpdateOrderStatus(oid, string(StatusSubmitted))
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-same", Found: true, Status: string(StatusSubmitted),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 }
 
 func TestApplyCoreStatusSnapshot_DeliveredToConfirmed_UsesNormalTransition(t *testing.T) {
@@ -720,11 +734,9 @@ func TestApplyCoreStatusSnapshot_DeliveredToConfirmed_UsesNormalTransition(t *te
 	_ = db.UpdateOrderStatus(oid, string(StatusInTransit))
 	_ = db.UpdateOrderStatus(oid, string(StatusDelivered))
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-d2c", Found: true, Status: string(StatusConfirmed),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusConfirmed {
 		t.Errorf("Status: got %q, want confirmed", o.Status)
@@ -740,11 +752,9 @@ func TestApplyCoreStatusSnapshot_ForceConfirmedFromNonDelivered(t *testing.T) {
 	_ = db.UpdateOrderStatus(oid, string(StatusSubmitted))
 	// submitted → confirmed is normally invalid; ForceTransition allows it.
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-fcc", Found: true, Status: string(StatusConfirmed),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusConfirmed {
 		t.Errorf("Status: got %q, want confirmed (forced)", o.Status)
@@ -771,14 +781,10 @@ func TestApplyCoreStatusSnapshot_AllForcedStatusPaths(t *testing.T) {
 			mgr := NewManager(db, testEmitter{}, "edge")
 			orderUUID := fmt.Sprintf("uuid-forced-%d", i)
 			oid, err := db.CreateOrder(orderUUID, TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
-			if err != nil {
-				t.Fatalf("create: %v", err)
-			}
-			if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+			testutil.MustNoErr(t, err, "create")
+			testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 				OrderUUID: orderUUID, Found: true, Status: tc.target,
-			}); err != nil {
-				t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-			}
+			}), "ApplyCoreStatusSnapshot")
 			o, _ := db.GetOrder(oid)
 			if string(o.Status) != tc.target {
 				t.Errorf("Status: got %q, want %q", o.Status, tc.target)
@@ -788,10 +794,12 @@ func TestApplyCoreStatusSnapshot_AllForcedStatusPaths(t *testing.T) {
 }
 
 // TestApplyCoreStatusSnapshot_AnEndingCarriesCoresReason pins that a boot
-// reconcile's ending records the reason Core sent (ErrorDetail) — the failed
-// toast and the history row both — rather than "startup reconciliation with
-// core", which said nothing about why in exactly the case the live message was
-// missed (2026-11-05).
+// reconcile's ending records the reason Core sent (ErrorDetail), in the failed
+// toast and the history row both.
+//
+// Scar: the reconcile once wrote "startup reconciliation with core" over the
+// reason, so the one case where the live failure was missed (the Edge was
+// down) was the one whose toast said nothing about why.
 func TestApplyCoreStatusSnapshot_AnEndingCarriesCoresReason(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -822,23 +830,18 @@ func TestApplyCoreStatusSnapshot_UnknownStatusIsNoop(t *testing.T) {
 
 	oid, _ := db.CreateOrder("uuid-weird", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-weird", Found: true, Status: "something_weird",
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusPending {
 		t.Errorf("Status should be unchanged: got %q", o.Status)
 	}
 }
 
-// TestApplyCoreStatusSnapshot_Reshuffling exercises the explicit
-// Reshuffling arm added alongside the complex-order buried-reshuffle
-// fix. Pre-fix, the snapshot switch's `default: return nil` silently
-// dropped a Reshuffling status on edge reconciliation (e.g., after an
-// edge restart while a compound was in flight), leaving the edge
-// mirror stuck on a stale status.
+// TestApplyCoreStatusSnapshot_Reshuffling pins the snapshot's reshuffling
+// arm: a restart while a compound runs lands Core's reshuffling, where the
+// default arm would leave the row stale.
 func TestApplyCoreStatusSnapshot_Reshuffling(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -846,22 +849,18 @@ func TestApplyCoreStatusSnapshot_Reshuffling(t *testing.T) {
 
 	oid, _ := db.CreateOrder("uuid-resh", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-resh", Found: true, Status: string(StatusReshuffling),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusReshuffling {
 		t.Errorf("Status: got %q, want reshuffling", o.Status)
 	}
 }
 
-// TestApplyCoreStatusSnapshot_SimpleRetrieveReshuffleSurfaces is the
-// pre-existing-bug regression test that lands alongside the new
-// feature: a simple-retrieve order driven into Reshuffling on the
-// core side must surface on the edge mirror after snapshot
-// reconciliation.
+// TestApplyCoreStatusSnapshot_SimpleRetrieveReshuffleSurfaces: a simple
+// retrieve Core drove into reshuffling surfaces on the Edge's row after the
+// snapshot.
 func TestApplyCoreStatusSnapshot_SimpleRetrieveReshuffleSurfaces(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -870,11 +869,9 @@ func TestApplyCoreStatusSnapshot_SimpleRetrieveReshuffleSurfaces(t *testing.T) {
 	oid, _ := db.CreateOrder("uuid-simple-resh", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 	_ = db.UpdateOrderStatus(oid, string(StatusSubmitted))
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-simple-resh", Found: true, Status: string(StatusReshuffling),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusReshuffling {
 		t.Errorf("Status: got %q, want reshuffling", o.Status)
@@ -895,18 +892,12 @@ func TestApplyCoreStatusSnapshot_MissingOrder(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// The Core→Edge status mapping (orders.ApplyCoreStatus).
-//
-// ApplyCoreStatus is the live-push path's mapping (HandleOrderUpdate); the
-// reconcile snapshot is a second function, ApplyCoreStatusSnapshot, that shares
-// its terminal guard. It maps Core's pushed status vocabulary fully onto Edge —
-// closing the gap where Edge previously discarded sourcing/dispatched/faulted
-// and only branched on queued. These tests pin each arm.
+// The version-0 live status mapping (LifecycleService.ApplyCoreStatus), arm
+// by arm.
 // ═══════════════════════════════════════════════════════════════════════
 
 // TestApplyCoreStatus_Faulted_TransitionsRow asserts that a faulted push sets
-// StatusFaulted on Edge. Previously Edge had no writer for faulted and discarded
-// it, leaving the amber UI affordances unreachable.
+// StatusFaulted on Edge, which the board's fault affordances read.
 func TestApplyCoreStatus_Faulted_TransitionsRow(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -946,9 +937,7 @@ func TestApplyCoreStatus_Dispatched_TransitionsRow(t *testing.T) {
 	}
 }
 
-// TestApplyCoreStatus_Queued_TransitionsRow pins that the queued arm keeps
-// its existing behavior under the new mapping (the one status Edge branched on
-// before this mapping existed).
+// TestApplyCoreStatus_Queued_TransitionsRow pins the queued arm.
 func TestApplyCoreStatus_Queued_TransitionsRow(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -966,24 +955,12 @@ func TestApplyCoreStatus_Queued_TransitionsRow(t *testing.T) {
 	}
 }
 
-// TestApplyCoreStatus_StagedDeliveredTerminal_Noop pins that statuses OWNED BY A
-// DEDICATED ENVELOPE are NO-OPs in this mapping — order.staged, order.delivered,
-// order.error, order.cancelled and order.skipped each carry fields this generic
-// update does not have (bin snapshots, expiry, reason), and the mapping must NOT
-// double-handle them. A staged push via the generic update path leaves the row
-// alone; the dedicated OrderStaged envelope does the real write.
-//
-// `confirmed` USED TO BE IN THIS LIST AND DOES NOT BELONG. The invariant is
-// "there is a dedicated envelope for this", and confirmation is the one terminal
-// state with none — the fleet never reports it, because it is paperwork rather
-// than movement, so nothing ever needed to carry it until Core started deciding
-// it alone (the stuck-delivered sweep, the compound-child auto-confirm, the
-// force-confirm button). Listing it here generalised from five statuses that do
-// have an envelope to a sixth that never did, and pinned the silence: Core
-// completed 115 of 331 Springfield swap legs over 14 days and the Edge rows sat
-// at `delivered` until the next restart. Adoption is now asserted in
-// core_confirm_adoption_test.go. Do not re-add it here without adding the
-// envelope this list is about.
+// TestApplyCoreStatus_StagedDeliveredTerminal_Noop pins that a status a
+// dedicated envelope owns writes nothing in the generic mapping: order.staged,
+// .delivered, .error, .cancelled and .skipped carry fields the update does not
+// (bin, expiry, reason). Confirmed is not in the list: it has no envelope, and
+// TestApplyCoreStatus_AdoptsCoreConfirm asserts its adoption; it joins this
+// list only with an envelope of its own.
 func TestApplyCoreStatus_StagedDeliveredTerminal_Noop(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -1018,22 +995,15 @@ func TestApplyCoreStatus_StagedDeliveredTerminal_Noop(t *testing.T) {
 }
 
 // TestApplyCoreStatus_BackwardPushMirrorsCore pins that a Core-pushed status
-// the shared table calls unreachable is still MIRRORED onto the Edge row.
+// the transition table calls unreachable (in_transit -> queued, acknowledged ->
+// queued: a swap hold, a re-queue for material) is still mirrored onto the
+// Edge's row. The table is unchanged; the mirror does not consult it, as the
+// boot snapshot does not.
 //
-// This REVERSES what this test previously asserted. The old behavior — return
-// the error, leave the row untouched, "matching the old discard behavior" —
-// meant every BACKWARD move Core makes was silently dropped: `in_transit ->
-// queued` and `acknowledged -> queued` are not table edges, so a swap-hold or a
-// waiting_for_material re-queue never reached the board. Springfield 2026-07-31
-// measured 10 refusals in one day; one ALN_003 pair read "acknowledged" on the
-// operator screen for 38 minutes while Core held it queued with no bin in the
-// pool, and the refusal surfaced only as a swallowed journald line.
-//
-// The table itself is UNCHANGED — no edges added. What changed is that the
-// Core->Edge mirror no longer consults it: Core owns order status and the Edge
-// reflects it, which is what ApplyCoreStatusSnapshot has always done on the
-// boot path ("Core is authoritative at boot"). The live path disagreeing with
-// the boot path is why an edge restart appeared to fix this.
+// Scar: the live mirror once validated these and dropped every backward move.
+// At Springfield, ten refusals in one day; one pair read "acknowledged" for 38
+// minutes while Core held it queued with no bin in the pool, the refusal only a
+// swallowed log line, and an Edge restart "fixed" it.
 func TestApplyCoreStatus_BackwardPushMirrorsCore(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -1086,9 +1056,8 @@ func TestApplyCoreStatus_TerminalIsNeverResurrected(t *testing.T) {
 	}
 }
 
-// TestApplyCoreStatusSnapshot_Faulted exercises the snapshot path: after an
-// Edge restart, a snapshot carrying faulted reconciles the row (previously the
-// default arm returned nil and the row was untouched).
+// TestApplyCoreStatusSnapshot_Faulted: after an Edge restart, a snapshot
+// carrying faulted reconciles the row.
 func TestApplyCoreStatusSnapshot_Faulted(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -1099,36 +1068,34 @@ func TestApplyCoreStatusSnapshot_Faulted(t *testing.T) {
 	_ = db.UpdateOrderStatus(oid, string(StatusAcknowledged))
 	_ = db.UpdateOrderStatus(oid, string(StatusInTransit))
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-snap-faulted", Found: true, Status: string(StatusFaulted),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot faulted: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot faulted")
 	got, _ := db.GetOrder(oid)
 	if got.Status != StatusFaulted {
 		t.Errorf("snapshot faulted: got %q, want %q", got.Status, StatusFaulted)
 	}
 }
 
-// TestApplyCoreStatus_ForcesFleetStatusOverSkippedIntermediate pins the SPR 2399
-// fix: a live fleet-status push force-adopts even when Core coalesced the burst
-// and dropped the intermediate steps. The edge, still at `pending`, must adopt
-// in_transit — pending→in_transit is not a legal validated edge, and the old
-// validated path rejected it and silently froze the mirror behind a stale status
-// (which then hid the two-robot RELEASE, since swap_ready reads the stale status).
+// TestApplyCoreStatus_ForcesFleetStatusOverSkippedIntermediate pins that a
+// live fleet-status push is adopted even when Core coalesced a burst and
+// dropped the steps between: a row still at pending adopts in_transit, which
+// is no legal validated step.
+//
+// Scar: the validated path once rejected such a jump at Springfield and froze
+// the mirror on a stale status, refusing every later push while the robot was
+// already staged, and the stale status hid the two-robot RELEASE.
 func TestApplyCoreStatus_ForcesFleetStatusOverSkippedIntermediate(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, testEmitter{}, "edge")
 
-	// Born pending. (C1: queued→in_transit is a legal edge, so a row at queued
-	// would pass through the validated path too and prove nothing.)
+	// Born pending: queued -> in_transit is a legal step, so a row at queued
+	// would pass the validated path too and prove nothing.
 	oid, _ := db.CreateOrder("uuid-2399", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 
 	// Core dropped `dispatched` and pushes in_transit straight from pending.
-	if err := mgr.HandleCoreStatusPush("uuid-2399", StatusInTransit, "fleet state: RUNNING"); err != nil {
-		t.Fatalf("HandleCoreStatusPush in_transit: %v", err)
-	}
+	testutil.MustNoErr(t, mgr.HandleCoreStatusPush("uuid-2399", StatusInTransit, "fleet state: RUNNING"), "HandleCoreStatusPush in_transit")
 	got, err := db.GetOrder(oid)
 	testutil.MustNoErr(t, err, "get order")
 	if got.Status != StatusInTransit {
@@ -1145,13 +1112,9 @@ func TestApplyCoreStatus_TerminalNotResurrected(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge")
 
 	oid, _ := db.CreateOrder("uuid-term", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
-	if err := db.UpdateOrderStatus(oid, string(StatusCancelled)); err != nil {
-		t.Fatalf("seed terminal: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderStatus(oid, string(StatusCancelled)), "seed terminal")
 
-	if err := mgr.HandleCoreStatusPush("uuid-term", StatusInTransit, "stale fleet push"); err != nil {
-		t.Fatalf("HandleCoreStatusPush: %v", err)
-	}
+	testutil.MustNoErr(t, mgr.HandleCoreStatusPush("uuid-term", StatusInTransit, "stale fleet push"), "HandleCoreStatusPush")
 	got, err := db.GetOrder(oid)
 	testutil.MustNoErr(t, err, "get order")
 	if got.Status != StatusCancelled {
@@ -1209,9 +1172,7 @@ func TestLookupPayloadMeta_TargetStyleOverridesActiveDuringChangeover(t *testing
 	_ = seedClaim(t, db, activeSid, "CN-TS", "PL-OLD")
 
 	targetSid, err := db.CreateStyle("S-target", "", pid)
-	if err != nil {
-		t.Fatalf("CreateStyle target: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle target")
 	_ = seedClaim(t, db, targetSid, "CN-TS", "PL-NEW")
 
 	active := activeSid
@@ -1301,10 +1262,9 @@ func TestReleaseOrder_ThreadsCalledBy(t *testing.T) {
 	}
 }
 
-// TestReleaseOrder_ThreadsRemainingUOP verifies that a non-nil remainingUOP
-// passed to ReleaseOrder lands on the OrderRelease envelope. Asserted at three
-// values to cover Core's nil/zero/positive routing semantics in
-// BinManifestService.SyncOrClearForReleased.
+// TestReleaseOrder_ThreadsRemainingUOP verifies that remainingUOP lands on the
+// OrderRelease envelope, at the three values Core's
+// BinManifestService.SyncOrClearForReleased routes apart (nil, zero, positive).
 func TestReleaseOrder_ThreadsRemainingUOP(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -1360,7 +1320,7 @@ func TestAbortOrder_HappyPath_QueuesCancelAndTransitions(t *testing.T) {
 	oid, _ := db.CreateOrder("uuid-abrt", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 	_ = db.UpdateOrderStatus(oid, string(StatusSubmitted))
 
-	testutil.MustNoErr(t, mgr.AbortOrder(oid), "AbortOrder")
+	testutil.MustNoErr(t, mgr.CancelOrder(oid), "CancelOrder")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusCancelled {
 		t.Errorf("Status: got %q, want cancelled", o.Status)
@@ -1384,7 +1344,7 @@ func TestAbortOrder_RejectsTerminal(t *testing.T) {
 	oid, _ := db.CreateOrder("uuid-abrt-t", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 	_ = db.UpdateOrderStatus(oid, string(StatusCancelled))
 
-	err := mgr.AbortOrder(oid)
+	err := mgr.CancelOrder(oid)
 	if err == nil {
 		t.Fatal("expected error aborting terminal order")
 	}
@@ -1393,12 +1353,62 @@ func TestAbortOrder_RejectsTerminal(t *testing.T) {
 	}
 }
 
+// TestAbortOrder_RefusesADeliveredOrder: no cancel goes out on a delivered
+// order or one past it, since its cart is set down. Every abort door refuses
+// it, in the words the Orders page's toast shows (it is delivered: confirm it),
+// and nothing changes: the row stays delivered and no order.cancel is queued.
+// The refusal is ErrDelivered, which the changeover CANCEL reads.
+func TestAbortOrder_RefusesADeliveredOrder(t *testing.T) {
+	t.Parallel()
+	for _, door := range []struct {
+		name  string
+		abort func(m *Manager, id int64) error
+	}{
+		{"CancelOrder", func(m *Manager, id int64) error { return m.CancelOrder(id) }},
+		{"CancelOrderWithReason", func(m *Manager, id int64) error { return m.CancelOrderWithReason(id, "changeover cancelled") }},
+		{"CancelOrderAsEdge", func(m *Manager, id int64) error { return m.CancelOrderAsEdge(id, protocol.CancelReasonLineIdle) }},
+		{"CancelOrderByPerson", func(m *Manager, id int64) error { return m.CancelOrderByPerson(id) }},
+	} {
+		t.Run(door.name, func(t *testing.T) {
+			t.Parallel()
+			db := testManagerDB(t)
+			mgr := NewManager(db, testEmitter{}, "edge")
+			oid, err := db.CreateOrder("uuid-abrt-d", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
+			oid = testutil.Must(t, oid, err, "CreateOrder")
+			testutil.MustNoErr(t, db.UpdateOrderStatus(oid, string(StatusDelivered)), "delivered")
+
+			err = door.abort(mgr, oid)
+			if err == nil {
+				t.Fatal("the abort of a delivered order was taken, want it refused")
+			}
+			if !errors.Is(err, ErrDelivered) {
+				t.Errorf("the refusal %v is not ErrDelivered, which its callers read", err)
+			}
+			if words := err.Error(); !strings.Contains(words, "delivered") || !strings.Contains(words, "Confirm it") {
+				t.Errorf("the refusal says %q, want that the order is delivered and to confirm it", words)
+			}
+			o, err := db.GetOrder(oid)
+			o = testutil.Must(t, o, err, "GetOrder")
+			if o.Status != StatusDelivered {
+				t.Errorf("after the refusal the row reads %q, want delivered", o.Status)
+			}
+			msgs, err := db.ListPendingOutbox(100)
+			msgs = testutil.Must(t, msgs, err, "ListPendingOutbox")
+			for _, m := range msgs {
+				if m.MsgType == protocol.TypeOrderCancel {
+					t.Errorf("an order.cancel was queued for the refused abort")
+				}
+			}
+		})
+	}
+}
+
 func TestAbortOrder_MissingOrder(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, testEmitter{}, "edge")
 
-	err := mgr.AbortOrder(99999)
+	err := mgr.CancelOrder(99999)
 	if err == nil {
 		t.Fatal("expected error for missing order")
 	}
@@ -1425,6 +1435,73 @@ func TestHandleDeliveredNotice_MissingOrder(t *testing.T) {
 	err := mgr.HandleDeliveredNotice(&protocol.OrderDelivered{OrderUUID: "missing-uuid"})
 	if err == nil {
 		t.Fatal("expected error for missing order")
+	}
+}
+
+// TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept: a versioned
+// order's order.delivered writes its facts on the row and holds them for Core's
+// delivered word (deliveredFactsIn, coreDelivered). A dug refill never gets
+// that word: Core confirms it when its dig's last leg confirms, so facts held
+// then run the follow-ons once, with Core's confirm as the confirm (no receipt
+// of the Edge's own), and facts landing after the end run nothing and are not
+// held. The bin id is on the row either way.
+//
+// Scar: such facts were once held in memory until the Edge restarted, one per
+// dug refill.
+func TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		confirmFirst  bool
+		wantDelivered []string
+	}{
+		{name: "the delivered, then Core's confirm", wantDelivered: []string{"uuid-dug:7"}},
+		{name: "Core's confirm, then the delivered", confirmFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testManagerDB(t)
+			em := &capturingEmitter{}
+			mgr := NewManager(db, em, "edge")
+			oid, err := db.CreateOrder("uuid-dug", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, true, "", "", "")
+			testutil.MustNoErr(t, err, "create order")
+			word := func(s protocol.Status, v int64) {
+				testutil.MustNoErr(t, mgr.ApplyCoreUpdate(&protocol.OrderUpdate{OrderUUID: "uuid-dug", Status: string(s), Version: v}),
+					"Core's word "+string(s))
+			}
+			bin := int64(7)
+			delivered := func() {
+				testutil.MustNoErr(t, mgr.HandleDeliveredNotice(&protocol.OrderDelivered{OrderUUID: "uuid-dug", BinID: &bin,
+					DeliveredAt: time.Now()}), "order.delivered")
+			}
+			word(StatusReshuffling, 2)
+			if tc.confirmFirst {
+				word(StatusConfirmed, 3)
+				delivered()
+			} else {
+				delivered()
+				word(StatusConfirmed, 3)
+			}
+			if _, kept := mgr.deliveredFacts.Load(oid); kept {
+				t.Errorf("order %d ended and its delivered facts are still held for a word Core will not send", oid)
+			}
+			row, err := db.GetOrder(oid)
+			testutil.MustNoErr(t, err, "read the order")
+			if row.Status != StatusConfirmed || row.BinID == nil || *row.BinID != bin {
+				t.Errorf("order is %s with bin %v, want confirmed with bin %d", row.Status, row.BinID, bin)
+			}
+			word(StatusConfirmed, 3) // a repeat of Core's word runs nothing again
+			if !slices.Equal(em.delivered, tc.wantDelivered) {
+				t.Errorf("delivered follow-ons ran for %v, want %v", em.delivered, tc.wantDelivered)
+			}
+			msgs, err := db.ListPendingOutbox(100)
+			testutil.MustNoErr(t, err, "read the outbox")
+			for _, m := range msgs {
+				if m.MsgType == protocol.TypeOrderReceipt {
+					t.Errorf("the auto-confirmed dug order sent a receipt: Core's confirm is the confirm")
+				}
+			}
+		})
 	}
 }
 
@@ -1494,19 +1571,15 @@ func TestSubmitOrder_MissingOrder(t *testing.T) {
 	}
 }
 
-// TestCreateComplexOrder_AutoConfirmSplit covers the Bug 2a fix
-// (plant-test 2026-04-27 SMN_001 / SMN_002 teleport): Order B (evac) on
-// a two-robot swap ends at the supermarket / outbound staging where no
-// operator is present to press CONFIRM. Pre-fix, both legs were created
-// with AutoConfirm=false, so Order B sat in `delivered` until something
-// (admin page, global flag) advanced it — leaving a window during which
-// the fulfillment scanner could re-claim the bin and have the late
-// CONFIRMED clobber state.
+// TestCreateComplexOrder_AutoConfirmSplit: CreateComplexOrderWithAutoConfirm
+// sets the flag, so handleDelivered confirms the order at its delivery
+// (Manager.ConfirmDelivery); CreateComplexOrder keeps the manual confirm of a
+// delivery to the line.
 //
-// CreateComplexOrderWithAutoConfirm sets the flag to true so handleDelivered
-// instantly transitions delivered → confirmed via Manager.ConfirmDelivery,
-// closing the race window. CreateComplexOrder retains the manual-confirm
-// default for lineside deliveries.
+// Scar: a two-robot swap's evac, which ends at the supermarket with no one to
+// press CONFIRM, was once made without the flag and sat delivered; in that
+// window the scanner re-claimed the bin and the late confirm moved it, at a
+// plant test (the supermarket "teleport").
 func TestCreateComplexOrder_AutoConfirmSplit(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -1518,17 +1591,13 @@ func TestCreateComplexOrder_AutoConfirmSplit(t *testing.T) {
 	}
 
 	manual, err := mgr.CreateComplexOrder(nil, 1, "LINE1", "LINE1", steps, NoDemand())
-	if err != nil {
-		t.Fatalf("CreateComplexOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateComplexOrder")
 	if manual.AutoConfirm {
 		t.Errorf("CreateComplexOrder: AutoConfirm=true, want false (lineside delivery requires operator press)")
 	}
 
 	auto, err := mgr.CreateComplexOrderWithAutoConfirm(nil, 1, "", "LINE1", steps, NoDemand())
-	if err != nil {
-		t.Fatalf("CreateComplexOrderWithAutoConfirm: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateComplexOrderWithAutoConfirm")
 	if !auto.AutoConfirm {
 		t.Errorf("CreateComplexOrderWithAutoConfirm: AutoConfirm=false, want true. " +
 			"Bug 2a regression: evac legs to the supermarket would sit in delivered until " +
@@ -1537,26 +1606,24 @@ func TestCreateComplexOrder_AutoConfirmSplit(t *testing.T) {
 	}
 }
 
-// TestMirrorFollowsCore_ForwardJumpLandsAndAlarms is W2, and it reproduces the
-// three-robot wedge by doing what the wire did: skipping a notification.
+// TestMirrorFollowsCore_ForwardJumpLandsAndAlarms reproduces the wedge by
+// doing what the wire did: skipping a notification. Core walks reshuffling ->
+// queued -> ... -> staged and the Edge hears only the last; reshuffling ->
+// staged is no legal step but a legal destination, so the mirror catches up in
+// one move and records the jump.
 //
-// Core walked reshuffling → queued → … → staged. The Edge was told only about
-// the last step. reshuffling → staged is not a legal STEP, so the validated path
-// refused it and the mirror stayed at `reshuffling` forever — rejecting every
-// later push, showing a board that could not offer Release, and holding a robot
-// for the length of the soak (§12.49).
-//
-// It is a legal DESTINATION, though: every state between exists and Core has
-// already passed through them. So the mirror catches up in one move and says so.
+// Scar: the mirror once refused every jump that was not a single legal step. In
+// a soak, Core walked orders reshuffling → queued → sourcing → dispatched →
+// staged while the Edge heard only the last; the Edge refused reshuffling →
+// staged, stayed at a status Core had left minutes before, and three robots
+// stayed unreleasable for the whole soak.
 func TestMirrorFollowsCore_ForwardJumpLandsAndAlarms(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, testEmitter{}, "edge")
 
 	oid, err := db.CreateOrder("uuid-jump", TypeComplex, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	// The dig: Core put the parent in `reshuffling` and told the Edge that much.
 	testutil.MustNoErr(t, db.UpdateOrderStatus(oid, string(StatusReshuffling)), "set reshuffling")
 
@@ -1647,5 +1714,134 @@ func TestHandleDelivered_FallbackNamesTheCarrierAndNode(t *testing.T) {
 	}
 	if len(emitter.fallbacks) != 1 || emitter.fallbacks[0] != (capturedFallback{binID, "ALN_007"}) {
 		t.Fatalf("fallbacks = %+v, want one naming bin %d at ALN_007", emitter.fallbacks, binID)
+	}
+}
+
+// askedRow is an order at status that Core has told at version 2: a row the
+// one cancel door asks for.
+func askedRow(t *testing.T, db *store.DB, uuid string, status protocol.Status) int64 {
+	t.Helper()
+	oid, err := db.CreateOrder(uuid, TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
+	oid = testutil.Must(t, oid, err, "CreateOrder")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(oid, string(status)), "put at "+string(status))
+	_, err = db.DB.Exec(`UPDATE orders SET core_version = 2 WHERE id = ?`, oid)
+	testutil.MustNoErr(t, err, "Core's version")
+	return oid
+}
+
+// TestAskCancel_TheOneDoor: the one cancel door. On a row
+// whose status is Core's versioned word it asks: one order.cancel with the
+// flag and the cancel on the row, in one transaction, no status and no
+// history row; a second ask sends nothing. A delivered row and an ended one
+// are refused, sending nothing. A row with no versioned word is ended at the
+// tap, the cancel without the flag.
+func TestAskCancel_TheOneDoor(t *testing.T) {
+	t.Parallel()
+	db := testManagerDB(t)
+	mgr := NewManager(db, testEmitter{}, "edge")
+
+	asked := askedRow(t, db, "uuid-ask", StatusInTransit)
+	testutil.MustNoErr(t, mgr.AskCancel(asked, CancelAsk{By: domain.CancelByPerson}), "ask")
+	testutil.MustNoErr(t, mgr.AskCancel(asked, CancelAsk{By: domain.CancelByPerson}), "ask again")
+	var cancel protocol.OrderCancel
+	env := decodeOnlyOutboxPayload(t, db, protocol.TypeOrderCancel, &cancel)
+	if cancel.OrderUUID != "uuid-ask" || cancel.Reason != operatorCancelReason || !cancel.Intent || cancel.Actor != "" {
+		t.Errorf("the ask sent %+v, want the person's reason, asking", cancel)
+	}
+	o, err := db.GetOrder(asked)
+	o = testutil.Must(t, o, err, "GetOrder")
+	if o.Status != StatusInTransit || !o.CancelSent {
+		t.Errorf("after the ask the row reads %s sent=%v, want in_transit and the cancel sent", o.Status, o.CancelSent)
+	}
+	in, err := domain.DecodeCancelIntent(o.CancelIntent)
+	in = testutil.Must(t, in, err, "decode the cancel")
+	if in.Env != env.ID || in.By != domain.CancelByPerson || in.Reason != operatorCancelReason {
+		t.Errorf("the row's cancel is %+v, want envelope %s, by a person", in, env.ID)
+	}
+	hist, err := db.ListOrderHistory(asked)
+	hist = testutil.Must(t, hist, err, "ListOrderHistory")
+	if len(hist) != 0 {
+		t.Errorf("the ask wrote history %+v, want none", hist)
+	}
+
+	for _, s := range []protocol.Status{StatusDelivered, StatusConfirmed} {
+		id := askedRow(t, db, "uuid-ask-"+string(s), s)
+		if err := mgr.AskCancel(id, CancelAsk{}); err == nil {
+			t.Errorf("the ask of a %s row was taken, want it refused", s)
+		}
+	}
+	if s := mgr.AskCancel(askedRow(t, db, "uuid-ask-dl", StatusDelivered), CancelAsk{}); !errors.Is(s, ErrDelivered) {
+		t.Errorf("the ask of a delivered row answered %v, want ErrDelivered", s)
+	}
+
+	plain, err := db.CreateOrder("uuid-plain", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
+	plain = testutil.Must(t, plain, err, "CreateOrder")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(plain, string(StatusInTransit)), "in transit")
+	testutil.MustNoErr(t, mgr.AskCancel(plain, CancelAsk{Reason: "changeover cancelled"}), "ask a row with no version")
+	po, err := db.GetOrder(plain)
+	po = testutil.Must(t, po, err, "GetOrder")
+	if po.Status != StatusCancelled || po.CancelIntent != "" {
+		t.Errorf("a row with no versioned word reads %s %q after the door, want cancelled at the tap", po.Status, po.CancelIntent)
+	}
+	msgs, err := db.ListPendingOutbox(100)
+	msgs = testutil.Must(t, msgs, err, "ListPendingOutbox")
+	if n := len(msgs); n != 2 {
+		t.Errorf("the outbox holds %d messages, want the ask's and today's cancel", n)
+	}
+}
+
+// TestAwaitCancel_AnswersAsTheAsksDo: the tap's wait answers
+// cancelled when Core's word ends the order inside it, Core's sentence when
+// Core refuses, and "sent; Core has not answered yet" when the wait runs out;
+// a row ended at the tap answers at once.
+func TestAwaitCancel_AnswersAsTheAsksDo(t *testing.T) {
+	t.Parallel()
+	db := testManagerDB(t)
+	mgr := NewManager(db, testEmitter{}, "edge")
+
+	plain, err := db.CreateOrder("uuid-wait-plain", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
+	plain = testutil.Must(t, plain, err, "CreateOrder")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(plain, string(StatusInTransit)), "in transit")
+	testutil.MustNoErr(t, mgr.AskCancel(plain, CancelAsk{}), "the tap")
+	if a, err := mgr.AwaitCancel(plain, time.Hour); err != nil || !a.Cancelled {
+		t.Errorf("a row ended at the tap answered %+v %v, want cancelled at once", a, err)
+	}
+
+	quiet := askedRow(t, db, "uuid-wait-quiet", StatusInTransit)
+	testutil.MustNoErr(t, mgr.AskCancel(quiet, CancelAsk{}), "the tap")
+	if a, err := mgr.AwaitCancel(quiet, 20*time.Millisecond); err != nil || !a.Pending || a.Sentence(quiet) != CancelPendingNotice {
+		t.Errorf("a cancel Core did not answer answered %+v %v, want pending %q", a, err, CancelPendingNotice)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		answer func(id int64, uuid, env string)
+		want   CancelAnswer
+	}{
+		{"Core's word", func(id int64, uuid, env string) {
+			testutil.MustNoErr(t, mgr.ApplyCoreWord(uuid, CoreWord{Status: StatusCancelled, Version: 3}), "Core's cancelled")
+		}, CancelAnswer{Cancelled: true}},
+		{"Core's refusal", func(id int64, uuid, env string) {
+			mgr.RefuseCancel(env, uuid, "The cart was set down.")
+		}, CancelAnswer{Refused: "The cart was set down."}},
+	} {
+		id := askedRow(t, db, "uuid-wait-"+tc.name, StatusInTransit)
+		testutil.MustNoErr(t, mgr.AskCancel(id, CancelAsk{}), "the tap")
+		o, err := db.GetOrder(id)
+		o = testutil.Must(t, o, err, "GetOrder")
+		in, err := domain.DecodeCancelIntent(o.CancelIntent)
+		in = testutil.Must(t, in, err, "decode")
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			tc.answer(id, o.UUID, in.Env)
+		}()
+		start := time.Now()
+		a, err := mgr.AwaitCancel(id, 10*time.Second)
+		if err != nil || a != tc.want {
+			t.Errorf("%s: the tap answered %+v %v, want %+v", tc.name, a, err, tc.want)
+		}
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("%s: the tap waited %s, want it woken by the answer", tc.name, d)
+		}
 	}
 }

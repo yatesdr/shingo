@@ -1,7 +1,8 @@
-// handlers_operator_bins.go — operator-driven bin operations (load,
-// request empty/full, clear) plus the read-only Core lookups the bin
-// modal needs (node children, payload manifest) and the runtime-order
-// clear that handles stranded-bin recovery.
+// handlers_operator_bins.go — operator-driven bin operations: load, request
+// empty/full, clear (a bin, a loader's home, a node's order pointers), the
+// market's bins and pull, push an empty out, record a count, the loader's
+// supply refusal and the cell's answer, and the payload-manifest read from the
+// Edge's catalog copy.
 
 package www
 
@@ -205,8 +206,7 @@ func (h *Handlers) apiClearBin(w http.ResponseWriter, r *http.Request) {
 //
 // The station card's COUNT on a held partial calls it: a person declaring what
 // a carrier waiting in its partial home holds, which Core records and from
-// which the carrier is held. Pinned by TestApiBinCount_* (Core), TestLineCount_*
-// and TestFence_*.
+// which the carrier is held.
 func (h *Handlers) apiRecordCount(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -248,14 +248,14 @@ func (h *Handlers) apiPushEmptyOut(w http.ResponseWriter, r *http.Request) {
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
 }
 
-// apiPayloadManifest answers the Production page's manifest read, and the
-// load modal's for a part its station view carries no load template for, from
-// the Edge's copy of Core's catalog feed, with no call to Core: the row's
-// template lines (CatalogEntry.TemplateLines: a row with no lines answers as a
-// one-line template of itself) and UOP capacity. Only a payload the copy has
-// no row for answers no lines, the one case the screens call "No manifest
-// template". How current the copy is, the feed's own "as of" says. Pinned by
-// TestAPIPayloadManifest_ServesTheCatalogCopy.
+// apiPayloadManifest answers the Production and Orders pages' manifest reads,
+// and the load modal's for a part its station view carries no load template
+// for, from the Edge's copy of Core's catalog feed, with no call to Core: the
+// row's template lines (CatalogEntry.TemplateLines: a row with no lines
+// answers as a one-line template of itself) and UOP capacity. Only a payload
+// the copy has no row for answers no lines, the one case the screens call "No
+// manifest template". How current the copy is, the feed's own "as of" says.
+// PIN: TestAPIPayloadManifest_ServesTheCatalogCopy
 func (h *Handlers) apiPayloadManifest(w http.ResponseWriter, r *http.Request) {
 	code := chi.URLParam(r, "code")
 	if code == "" {
@@ -274,18 +274,12 @@ func (h *Handlers) apiPayloadManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"uop_capacity": entry.UOPCapacity, "items": entry.TemplateLines()})
 }
 
-// apiClearNodeOrders drops both runtime order pointers on a node.
-//
-// IT IS THE ONE BUTTON ON THIS PAGE THAT DESTROYS STATE WITHOUT ASKING, and
-// until this log line it did so invisibly. There is no request logger anywhere
-// under www/ — router.go wires Recoverer and Compress and nothing else — so
-// nothing recorded that the route had been called, let alone what it discarded.
-// A node that lost a live staged leg this way looked exactly like a node that
-// never had one, and no journal search could tell the two apart afterwards.
-//
-// The read is deliberately before the write and its failure is deliberately not
-// fatal: not being able to say what is about to be destroyed is a reason to say
-// so, not a reason to refuse the operator's clear.
+// apiClearNodeOrders drops both runtime order pointers on a node: the one
+// button on its page that destroys state without asking, so it logs what it
+// discarded. No request logger runs under www/, and without the line a node
+// that lost a live staged leg this way reads like one that never had one. The
+// read comes before the write, and its failure is not fatal: being unable to
+// say what is destroyed is a reason to say so, not to refuse the clear.
 func (h *Handlers) apiClearNodeOrders(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -323,9 +317,9 @@ func orderRef(id *int64) string {
 // apiRefuseSupply records the loader operator's "I cannot fill this call" for
 // one card, and apiUndoSupplyRefusal takes it back.
 //
-// Both take (process node, payload) — the card — never a bare payload. That is
-// what makes owner decision 2 structural: the control cannot be aimed at
-// something nobody asked for, because the endpoint has no way to name one.
+// Both take (process node, payload) — the card — never a bare payload, so the
+// control cannot be aimed at something nobody asked for: the endpoint has no
+// way to name it.
 func (h *Handlers) apiRefuseSupply(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {

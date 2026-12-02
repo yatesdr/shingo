@@ -40,7 +40,7 @@ test('lifetimes are one table (the owner, 2026-11-21): a success, an info and a 
     eq(out, { info: 10000, success: 10000, warning: 10000, error: 300000, undefined: 10000, bogus: 10000 });
 });
 
-test('cannot happen: an error toast with {sticky:false} lives a plain toast\'s 10 s, not 5 min (shared/utils.js:753)', async () => {
+test('cannot happen: an error toast with {sticky:false} lives a plain toast\'s 10 s, not 5 min (utils.js toast)', async () => {
     const f = notice();
     eq(await gone(f.r, f.N.toast('Msg', 'error', { sticky: false }), 301000), 300000);
 });
@@ -74,8 +74,9 @@ test('the same words at the same level are one toast, its lifetime restarted', a
 
 // A lapsed session on a Core page: the door puts its sticky "Signed out" with
 // the Sign-in link on the notice, and the page then toasts the same words for
-// the hub api's rejection. The plain toast used to replace the sticky one, and
-// the link went with it (lead ruling: the sticky one stays).
+// the hub api's rejection.
+//
+// Scar: the plain toast replaced the sticky one, and the link went with it.
 test('a toast with the words and level of a sticky one already up is not added; the sticky one stays, link and all', async () => {
     const f = notice();
     const s = f.N.toast('Signed out', 'error', { sticky: true, action: { label: 'Sign in', href: '/login?next=%2Fnodes' } });
@@ -103,8 +104,10 @@ test('{fold:false}: the same words at the same level again are a toast of their 
     eq(await gone(f.r, a, 10000), 6000, 'the first keeps its own lifetime');
 });
 
-// The station's cap (operator-util.js STATION_TOASTS); a bug fixed there: about
-// 9 s of failed polls cleared an order-failed alert.
+// The station's cap (operator-util.js STATION_TOASTS).
+//
+// Scar: with no cap that spared a sticky toast, about 9 s of failed polls
+// cleared the station's order-failed alert.
 test('{max: 3}: the oldest plain toast goes to make room, a sticky one never; with three sticky up a new one still shows', async () => {
     const f = notice();
     const cap = { max: 3 };
@@ -208,7 +211,7 @@ test('an action whose onClick returns a promise: run once, its button dead until
     eq(c.isConnected, false, 'failed: the toast goes too');
 });
 
-// ── the banner: what S5 puts on it ──────────────────────────────────────────
+// ── the banner ──────────────────────────────────────────────────────────────
 
 test('the banner shows both of S5\'s lines at once, each under its own key', async () => {
     const f = notice();
@@ -243,7 +246,7 @@ test('a banner\'s × takes it down and tells the page; the next banner call puts
     eq(f.banners().children.length, 1);
 });
 
-// ── S5's two banners, worded once for Core, Edge admin and the station ──────
+// ── the two banners, worded once for Core, Edge admin and the station ───────
 
 // at is 14:02:30 UTC on a fixed day; the page's clock starts there.
 const AT = Date.UTC(2026, 10, 11, 14, 2, 30);

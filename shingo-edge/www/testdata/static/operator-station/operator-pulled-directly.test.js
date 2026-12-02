@@ -3,8 +3,7 @@
 // process. Its finished cart is not sent anywhere; it waits on the window for
 // the line, and the card says so, so a cart standing there reads as done.
 //
-// Runs under plain Node (no npm): the shipping modules in a vm.
-// Exit 0 = pass, 1 = any failure. Run via operator_pulled_directly_test.go.
+// A case of TestJSUnits: the shipping modules in a vm.
 
 'use strict';
 

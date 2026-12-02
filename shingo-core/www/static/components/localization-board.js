@@ -1,23 +1,13 @@
-// localization-board.js — the floor plan the robots page is built around.
-//
-// One map, one statistic: p50 across EVERY tick, with a no-estimate counted as
-// the zero it is. That statistic is unconditioned, which is the only reason it
-// can be banded honestly — a mean over the ticks that succeeded is selected by
-// the very thing being measured, so a lane returning 0.98 half the time and
-// nothing the rest would render green.
-//
-// Geometry comes from /api/map/edges, the same endpoint the kiosk map reads,
-// and state from /api/robots/localization keyed by lane. THE LANES ARE THE
-// ROBOT MAP's (lead decision D15): the rows become the shared scene as the map
-// reads them (components/scene-rows.js sceneOfRows), each physical lane is
-// drawn once as scene-net.js lists it (sceneNet(scene).lanes: Core's aisle
-// order, from the lane's earlier vertex, one-way lanes included), and drawn in
-// the shape scene-geom.js gives a lane (laneSpec: a cubic <path> through all
-// four handles, or a <line>). What is the board's own: the confidence colours
-// and weights, the click targets, the halos and the selection rim, and the
-// strokes held at screen size (rescaleStrokes). A lane is joined to state with
-// serverLaneKey(), which mirrors Segment.Lane(), over the lane's two endpoint
-// names, so the client never parses the server's lane string back apart.
+// localization-board.js — the floor plan the robots page is built around. One
+// map, one statistic: p50 across every tick, a no-estimate counted as the zero
+// it is. That statistic is unconditioned, so it can be banded honestly: a mean
+// over the ticks that succeeded is selected by the thing measured, and a lane
+// returning 0.98 half the time and nothing the rest would render green.
+// Geometry comes from /api/map/edges, as the kiosk map reads it, and state from
+// /api/robots/localization keyed by lane; the lanes and their shapes are the
+// robot map's (laneRows). The board's own are the confidence colours and
+// weights, the click targets, the halos and selection rim, and strokes held at
+// screen size (rescaleStrokes). PIN: TestJSUnits/localization-board.test.js
 
 import { makeProjector, rotate90For, laneKey, laneSpec } from '/static/shared/scene-geom.js';
 import { sceneNet } from '/static/shared/scene-net.js';
@@ -32,25 +22,17 @@ import { plantDate, addDays } from '/static/components/plantclock.js';
 // the scale become one colour for roughly one man in twelve. So hue may not
 // carry the ordering alone. Weight steps do, and the map stays legible
 // desaturated to pure greyscale.
+// PIN: TestJSUnits/localization-board.test.js (the redundant channel)
 export const BAND_STROKE = { good: 1.3, fair: 2.5, watch: 3.0, poor: 3.6, blind: 4.2, nodata: 1.3 };
 
-// LANE_HIT_STROKE is the invisible click target laid under every lane, in the
-// same screen-pixel units BAND_STROKE uses.
-//
-// A stroked path is only clickable across its stroke, so the visible weight WAS
-// the hit target — and a `good` lane is 1.3px of it. Selecting one meant landing
-// a click inside a hairline, on a map you can also pan by dragging, which in
-// practice meant missing and re-aiming. The weights above cannot simply grow:
-// they carry the band ordering a second time for the deuteranomaly case, so
-// making them thick enough to hit would flatten the very signal they exist to
-// encode.
-//
-// So the target is separated from the mark. 14 rather than the ~24 a touch
-// guideline would ask for: lanes in a dense aisle sit close together, and a
-// target wide enough to be comfortable in isolation starts swallowing its
-// neighbour. This is the widest value that still resolves adjacent lanes at fit
-// zoom, and zooming in widens the gap without widening the target — which is
-// what the constant screen-size rescale already buys.
+// LANE_HIT_STROKE is the invisible click target laid under every lane, in
+// BAND_STROKE's screen-pixel units. A stroked path is clickable across its
+// stroke alone, and a good lane's 1.3 px is too thin to hit on a map that also
+// pans by drag; the band weights cannot grow, since they carry the band order
+// a second time. So the target is apart from the mark: 14, not the ~24 a touch
+// guideline asks for, because lanes in a dense aisle sit close and a wider
+// target swallows its neighbour. It is the widest that still resolves adjacent
+// lanes at fit zoom; zooming in widens the gap, not the target.
 export const LANE_HIT_STROKE = 14;
 export const BAND_TOKEN = {
     good: 'var(--viz-green)',
@@ -74,18 +56,16 @@ function svg(name, attrs) {
     return n;
 }
 
-// bandOf is the client's read of a lane's band.
-//
-// The SERVER already banded it and sends `band`; this only falls back when a
-// payload predates the field. Re-deriving it here by default would be a second
-// implementation of the thresholds that could disagree with the one that
-// counted them for the legend.
+// bandOf is the lane's band as the server sent it, or nodata when the row
+// carries none. The thresholds live on the server alone: a second copy here
+// could disagree with the one that counted the legend.
 function bandOf(lane) { return lane.band || 'nodata'; }
 
-// serverLaneKey mirrors Segment.Lane() on the server: the endpoint pair,
-// sorted, joined with a hyphen. Same rule as scene-geom's laneKey with a
-// different separator, and it exists so the client never parses the server's
-// lane string back into endpoints — see laneRows.
+// serverLaneKey mirrors robotconfidence.Segment.Lane on the server: the
+// endpoint pair, sorted, joined with a hyphen (scene-geom's laneKey with a
+// different separator). laneRows joins state to geometry with it, from the
+// lane's own names, rather than parse the server's lane string back apart.
+// PIN: TestJSUnits/localization-board.test.js (the join key)
 export function serverLaneKey(from, to) {
     if (!from || !to) return '';
     return from < to ? from + '-' + to : to + '-' + from;
@@ -93,14 +73,11 @@ export function serverLaneKey(from, to) {
 
 // ── Window control seeds and guards ─────────────────────────────────────────
 //
-// Pure date math, at module scope so the node harness can pin it: these are
-// the values that would be WRONG SILENTLY — a seed that moves with the hour
-// the page is opened, or a span cap that stopped mirroring the server's.
-//
-// Every seed takes the PLANT's date as a bare "YYYY-MM-DD" (plantToday) and
-// does calendar arithmetic with plantclock's addDays. It used to take the
-// browser's instant and do UTC date math, so an evening at a plant west of UTC
-// was already "tomorrow" and the opening range shifted by a day.
+// Pure date math at module scope, so the node harness pins what would be
+// wrong silently: a seed that moves with the hour the page is opened, or a
+// span cap that stops mirroring the server's. Every seed takes the plant's
+// date as a bare "YYYY-MM-DD" (plantToday) and does calendar arithmetic with
+// plantclock's addDays. PIN: TestJSUnits/localization-board.test.js
 
 function plantToday() { return plantDate(serverNow()); }
 
@@ -112,10 +89,9 @@ export function seedMainRange(today) {
     return { from: addDays(today, -6), to: today };
 }
 
-// seedCompareDays is what compare mode opens with: B yesterday, A seven days
-// before it — the same weekday, the day-grain version of the old "equal
-// stretch immediately before it" seed. B stays yesterday: compare asks one day
-// against one day, and today has no rolled-up rows to compare.
+// seedCompareDays is what compare mode opens with: B yesterday, A the same
+// weekday a week before it. B stays yesterday: compare asks one day against
+// one day, and today has no rolled-up rows to compare.
 export function seedCompareDays(today) {
     const b = addDays(today, -1);
     return { a: addDays(b, -7), b: b };
@@ -165,8 +141,8 @@ function jsonOK(r) {
 // change — the annotation's own ±0.02 (see guard 5 in the panel), named here
 // so the two callers cannot drift apart.
 export const DELTA_SIGNIFICANT = 0.02;
-// MISS_RATE_MOVED_MATERIALLY mirrors the server's noEstimateMovedMaterially
-// (localization_board.go): above ten points the two sides' conditioned
+// MISS_RATE_MOVED_MATERIALLY mirrors the server's
+// service.noEstimateMovedMaterially: above ten points the two sides' conditioned
 // figures measure different populations and the p50 delta is an artifact of
 // what survived. Both constants want changing together.
 export const MISS_RATE_MOVED_MATERIALLY = 0.10;
@@ -203,11 +179,11 @@ export function deltaVerdict(a, b, plantA, plantB, minSamples) {
 }
 
 // annotationVerdict grades an annotation payload (the /lane-change answer)
-// for the change block's banner. It is the annotation's own arithmetic —
-// attributable = lane delta − plant delta, ±0.02, withheld when the miss
-// rate moved — lifted out of the table cell it used to hide in. Returned as
-// data, not HTML, so the threshold and the plant-null and suppressed cases
-// are assertable without a DOM.
+// for the change block's banner, with the annotation's own arithmetic
+// (attributable = lane delta − plant delta, ±DELTA_SIGNIFICANT, withheld when
+// the miss rate moved). It returns data, not HTML, so the threshold and the
+// plant-null and suppressed cases are assertable without a DOM.
+// PIN: TestJSUnits/localization-board.test.js (the compare verdict)
 export function annotationVerdict(c) {
     if (!c) return null;
     if (c.suppress_p50) {
@@ -230,15 +206,12 @@ export function annotationVerdict(c) {
         plant: hasPlant ? c.plant_delta : null };
 }
 
-// VERDICT_STROKE / VERDICT_TOKEN / VERDICT_DASH are the compare-mode marks.
-//
-// HUE ALONE DOES NOT CARRY DIRECTION. Green and coral collapse under
-// deuteranomaly at dE 6.0 — the measured reason the band ramp carries weight
-// as its second channel — so direction gets its own non-hue channel: dashed
-// means worse, solid means better. The map stays legible desaturated to
-// greyscale, and the dash is also the reason worse is not merely "red, but
-// thicker" — a reader comparing two boards side by side sees stroke pattern,
-// not weight differences.
+// VERDICT_STROKE, VERDICT_TOKEN and VERDICT_DASH are the compare-mode marks.
+// Hue alone does not carry direction (green and coral collapse under
+// deuteranomaly, as BAND_STROKE says), so direction gets a non-hue channel:
+// dashed is worse (and not comparable), solid is better. The map stays legible
+// in greyscale, and a reader comparing two boards sees a stroke pattern.
+// PIN: TestJSUnits/localization-board.test.js (verdict marks)
 export const VERDICT_STROKE = {
     better: 3.4, worse: 3.4, neutral: 1.6, suppressed: 2.6,
     thin: 1.3, nodata: 1.3
@@ -259,9 +232,9 @@ const VERDICT_LABEL = {
 
 // histPath renders a distribution as an SVG polyline over a unit box.
 //
-// THE SHAPE IS THE FINDING, and it is the only mark on this page that can
-// separate "consistently mediocre at 0.5" from "excellent half the time, blind
-// the rest" — two lanes with the same p50 and opposite remedies. Bin 0 is the
+// THE SHAPE IS THE FINDING: it is the mark on this page that separates
+// "consistently mediocre at 0.5" from "excellent half the time, blind the
+// rest", two lanes with the same p50 and opposite remedies. Bin 0 is the
 // no-estimate sentinel and is drawn detached from the curve, because it is a
 // point and not part of the continuum.
 export function histPath(hist, w, h) {
@@ -340,15 +313,10 @@ export function createBoard(root, opts) {
     const note = root.querySelector('#lb-note');
 
     // ── the range picker ─────────────────────────────────────────────────
-    //
-    // An explicit from→to REPLACED the 7d/30d presets. A preset is a trailing
-    // label, not a question: "30d" cannot ask about the week before the map
-    // edit, and its only virtue — being one click — is what the two date
-    // fields lose nothing of, since they open on the last seven days. The
-    // roll-up closes whole days, so the picker's ends are DAYS, and the range
-    // opens ending on the plant's today: the day the reader is standing in is
-    // in the range, and until tonight's roll-up writes it the window note
-    // says "6 of 7 days hold data" rather than the range leaving it out.
+    // An explicit from→to of whole days (the roll-up closes whole days), so a
+    // range can ask about the week before a map edit. It opens on the last
+    // seven days ending on the plant's today; until tonight's roll-up writes
+    // today, the window note says "6 of 7 days hold data".
     const fromIn = root.querySelector('#lb-from');
     const toIn = root.querySelector('#lb-to');
     {
@@ -370,20 +338,10 @@ export function createBoard(root, opts) {
     });
 
     // ── compare mode ─────────────────────────────────────────────────────
-    //
-    // ONE DAY AGAINST ONE DAY, A (earlier) vs B (later), and the map
-    // recolours by VERDICT rather than by band. The old mode let two
-    // arbitrary RANGES fight — a 3-day A against a 12-day B is not a
-    // comparison, and nothing about the verdict arithmetic survives unequal
-    // windows intact. A day is the smallest window the roll-up can answer
-    // honestly (both sides close, no mixing of geometry versions inside a
-    // side), which makes the two sides cleanly comparable populations. It
-    // opens with B yesterday, A seven days before it — the same weekday, the
-    // day-grain version of the old equal-stretch seed.
-    //
-    // Both days ride the SAME board endpoint via its from/to params (from =
-    // to = the day); no second server surface exists to drift out of sync
-    // with the annotation's guards.
+    // One day against one day, A (earlier) vs B (later), recoloured by verdict:
+    // the verdict needs equal windows, and a day is the smallest the roll-up
+    // answers whole. Both days ride the board endpoint (from = to = the day),
+    // so no second server surface drifts from its guards.
     const cmpWrap = root.querySelector('#lb-cmp');
     const cmpToggle = root.querySelector('#lb-compare');
     const dayAIn = root.querySelector('#lb-day-a');
@@ -418,10 +376,8 @@ export function createBoard(root, opts) {
     cmpToggle.addEventListener('change', function () {
         state.compare = cmpToggle.checked;
         cmpWrap.hidden = !state.compare;
-        // The main picker is inert in compare mode — its change handler would
-        // otherwise fire a compare-shaped load, and a control that does
-        // something other than what it shows is the failure this page keeps
-        // refusing.
+        // The main picker is inert in compare mode: its change handler would
+        // fire a compare-shaped load, a control doing other than it shows.
         fromIn.disabled = state.compare;
         toIn.disabled = state.compare;
         if (state.compare) seedCompareDaysInputs();
@@ -429,13 +385,10 @@ export function createBoard(root, opts) {
     });
 
     // ── robot selector ───────────────────────────────────────────────────
-    //
-    // Picking an AMR switches the whole board into that robot's world: every
-    // lane recolours to its performance, and the "plant" baseline becomes the
-    // robot's aggregate. Fleet is the default and the way back. The list comes
-    // from /api/robots rather than the SSE position feed, because a
-    // parked or disconnected AMR — exactly the one a reader wants to inspect —
-    // may carry no current position and still have a confidence record.
+    // A robot pick recolours every lane to that robot's readings and makes the
+    // "plant" baseline its aggregate; Fleet is the default and the way back.
+    // The list comes from /api/robots, not the SSE position feed: a parked or
+    // disconnected robot may have no position and a confidence record.
     const robotSel = root.querySelector('#lb-robot');
     robotSel.addEventListener('change', function () {
         state.robot = robotSel.value;
@@ -488,27 +441,11 @@ export function createBoard(root, opts) {
         state.scale = s2;
         applyTransform();
     }
-    // ── pan / zoom, taken from the kiosk map's shape ─────────────────────
-    //
-    // NO setPointerCapture, AND THAT IS THE WHOLE FIX. Capturing the pointer
-    // on the SVG redirects every subsequent pointer event to the SVG itself,
-    // so `pointerup`'s target was ALWAYS #lb-map and never the lane under the
-    // cursor -- closest('[data-lane]') found nothing and clicking a lane did
-    // nothing at all. dashboard-map.js has never had this bug because it never
-    // captures: mousedown on the host, mousemove/mouseup on WINDOW.
-    //
-    // Listening on window rather than the element is also what makes the drag
-    // feel right: the pan keeps tracking when the cursor leaves the map, and
-    // releasing outside still ends it, instead of the map sticking to the
-    // pointer until you come back.
-    //
-    // THE WHEEL ZOOMS ONLY WITH CTRL (or ⌘) HELD. A bare wheel is the page's:
-    // the map fills the top of the page, so a reader scrolling down to the
-    // fleet tiles with the cursor over it was zooming an empty map instead.
-    // A modifier rather than "click the map to arm the wheel": a click on the
-    // map already selects or clears a lane, and an armed state is one more
-    // thing to be stuck in. A trackpad pinch arrives as a ctrl+wheel in Chrome,
-    // Edge and Firefox, so pinching still zooms there.
+    // ── pan / zoom, in the kiosk map's shape ─────────────────────────────
+    // Mousedown on the map, mousemove and mouseup on window, no setPointerCapture
+    // (it retargets later events to the SVG, so a click finds no lane). The wheel
+    // zooms with Ctrl or ⌘ held (a pinch arrives so); a bare wheel scrolls the page.
+    // Scar: www-board-pointer-capture
     map.addEventListener('wheel', function (e) {
         if (!e.ctrlKey && !e.metaKey) return;
         e.preventDefault();
@@ -557,10 +494,6 @@ export function createBoard(root, opts) {
         state.scale = state.fitScale; state.tx = state.fitTx; state.ty = state.fitTy;
         applyTransform();
     }
-
-    // boardWindows (the 7d/30d presets) is gone: the picker asks every window
-    // as an explicit from→to, which is the only spelling of the question the
-    // endpoint answers without a label losing contact with its days.
 
     // ── data ─────────────────────────────────────────────────────────────
     async function load() {
@@ -632,26 +565,19 @@ export function createBoard(root, opts) {
     }
 
     // laneRows is every physical lane once, as the robot map draws its aisles
-    // (scene-net.js sceneNet(scene).lanes, D15), joined to state. A lane
-    // stored both ways is two rows and one piece of floor; drawing both would
-    // double-stroke the aisle. key is laneKey over the lane's two names: the
-    // lane's identity here (data-lane, the selection).
+    // (scene-net.js sceneNet(scene).lanes: Core's aisle order, one-way lanes
+    // included, each in scene-geom.js laneSpec's shape), joined to state; a
+    // lane stored both ways is two rows and one piece of floor. key is laneKey
+    // over the lane's two names, its identity here (data-lane, the selection).
     function laneRows() {
-        // The JOIN key is derived from the lane's OWN endpoint names, never by
-        // splitting the server's lane string. Endpoint names may contain a
-        // hyphen, so parsing "LM10-LM48" back apart is a guess that works on
-        // this plant's naming and breaks on the next one. Both keys come from
-        // the same two names, so they cannot disagree.
+        // State joins by serverLaneKey over the lane's own endpoint names, not
+        // by splitting the server's lane string: a name may hold a hyphen.
         const stateByLane = new Map();
         if (state.board) state.board.lanes.forEach(function (l) { stateByLane.set(l.lane, l); });
-        // EACH LANE RUNS AS ITS FIRST STORED ROW DOES, as the board has always
-        // drawn it. The shared lanes run from their earlier vertex, and a
-        // DASHED mark (blind; worse and not comparable in compare mode) drawn
-        // from the other end lays its dashes in other places along the lane —
-        // visible in before/after shots (U6, 2026-11-14), where nothing else
-        // moved. So a lane whose first stored row runs the other way is turned
-        // round: the same curve, its handles reversed (the shared lane's
-        // handles ARE that first row's, turned).
+        // Each lane runs as its first stored row does. The shared lanes run
+        // from their earlier vertex, and a dashed mark drawn from the other
+        // end lays its dashes elsewhere along the lane, so such a lane is
+        // turned round: the same curve, its handles reversed.
         const firstFrom = {};
         ((state.scene && state.scene.edges) || []).forEach(function (e) {
             const k = laneKey(e.from, e.to);
@@ -717,9 +643,8 @@ export function createBoard(root, opts) {
                 'stroke-width': 1, 'data-w': solid ? 1.1 : 0.8,
                 'data-dash': solid ? null : '4 3', opacity: solid ? 0.7 : 0.45
             }));
-            // Wayfinding, not signal. EVERY zone is labelled, in substrate
-            // grey — never keyed to the reflector count, which predicts
-            // nothing and would make the map emphasise it.
+            // Wayfinding, not signal: every zone is labelled, in substrate
+            // grey, not keyed to the reflector count, which predicts nothing.
             let cx = 0, cy = 0;
             a.polygon.forEach(function (p) { const q = P(p.x, p.y); cx += q[0]; cy += q[1]; });
             const t = svg('text', {
@@ -735,8 +660,8 @@ export function createBoard(root, opts) {
         // lanes
         const lg = svg('g', { 'class': 'lb-lanes' });
         laneRows().forEach(function (row) {
-            // THE LANE's SHAPE IS THE ROBOT MAP's (scene-geom.js laneSpec, D15):
-            // a cubic <path> through its four handles, a <line> when it has
+            // The lane's shape is the robot map's (scene-geom.js laneSpec): a
+            // cubic <path> through its four handles, a <line> when it has
             // none. Each of the board's elements for the lane is that shape with
             // the board's own stroke on it.
             const shape = laneSpec(row.lane, P);
@@ -744,8 +669,8 @@ export function createBoard(root, opts) {
             const band = row.st ? bandOf(row.st) : 'nodata';
             // COMPARE MODE replaces the band with the verdict: the question
             // the reader brought is "what changed between A and B", and a
-            // band answers "how good is B". The two colourings never share a
-            // legend — drawLegend swaps wholesale with the mode.
+            // band answers "how good is B". drawLegend keys the bands in either
+            // mode; the verdicts' key is the panel's (verdictCountsBlock).
             const verdict = verdicts ? (verdicts.get(row.st ? row.st.lane : '') || 'nodata') : null;
             const mark = verdict
                 ? {
@@ -760,24 +685,17 @@ export function createBoard(root, opts) {
 
             if (state.showChanges && row.st && row.st.changed && !dim) {
                 // Sky halo — DATA. A different category from selection, so a
-                // different hue; two marks sharing a hue was unreadable.
+                // different hue.
                 lg.appendChild(laneEl({
                     stroke: 'var(--viz-sky)', opacity: 0.28,
                     'stroke-width': 10, 'data-w': 10, 'stroke-linecap': 'round'
                 }));
             }
-            // The click target, under the mark it belongs to. Transparent and
-            // wide; carries the same data-lane, so the existing walk-up in the
-            // click handler resolves it without knowing it exists.
-            //
-            // pointer-events:stroke is explicit rather than relying on the
-            // default: `visiblePainted` does hit-test a transparent stroke, but
-            // that reads like an accident to anyone changing the fill later, and
-            // the whole element only exists to be hit.
-            //
-            // Appended BEFORE the visible mark so the mark still paints on top
-            // and stays the thing that receives a click where it is actually
-            // drawn; the target only picks up the misses either side of it.
+            // The click target: transparent, LANE_HIT_STROKE wide, with the
+            // lane's data-lane so the click handler's walk-up finds it, and
+            // pointer-events:stroke said outright. Appended before the visible
+            // mark, so the mark paints on top and takes a click where it is
+            // drawn; the target picks up the misses beside it.
             lg.appendChild(laneEl({
                 stroke: 'transparent',
                 'stroke-width': LANE_HIT_STROKE, 'data-w': LANE_HIT_STROKE,
@@ -898,9 +816,8 @@ export function createBoard(root, opts) {
     }
 
     // annotationBlock renders the four guards, or says plainly why it cannot.
-    // The verdict leads as a banner — the number that answers "did the edit
-    // help" is the block's whole point, and it used to sit 11px and grey in a
-    // table cell third from the top.
+    // The verdict leads as a banner: the number that answers "did the edit
+    // help" is the block's point.
     function annotationBlock() {
         const c = state.change;
         if (!c) return '';
@@ -941,11 +858,11 @@ export function createBoard(root, opts) {
                 ? (c.p50_after - c.p50_before) : null;
             // GUARD 5: ink follows what is ATTRIBUTABLE. A lane that rose with
             // the plant shows neutral, not the success colour. The class comes
-            // from annotationVerdict so banner and cell can never disagree.
+            // from annotationVerdict, so banner and cell cannot disagree.
             rows += '<tr><td>p50</td><td>' + fmtP(c.p50_before) + ' → ' + fmtP(c.p50_after) +
                 '</td><td class="' + v.cls + '">' +
                 (d === null ? '—' : (d >= 0 ? '+' : '') + d.toFixed(2)) +
-                // GUARD 2: the plant baseline, always, never a toggle.
+                // GUARD 2: the plant baseline, with no toggle to hide it.
                 (c.plant_delta === null || c.plant_delta === undefined ? ''
                     : ' <span class="lb-plant">plant ' + (c.plant_delta >= 0 ? '+' : '') +
                       Number(c.plant_delta).toFixed(2) + '</span>') +
@@ -958,7 +875,7 @@ export function createBoard(root, opts) {
         return '<div class="lb-hist-title">Change</div>' + banner +
             '<div class="lb-change-hd">changed ' + formatTime(c.changed_at) +
             ' · ' + moved + '</div>' +
-            // GUARD 4: grey below the minimum, never absent. Absence reads as fine.
+            // GUARD 4: grey below the minimum, not absent: absence reads as fine.
             '<table class="lb-change' + (c.below_min_n ? ' lb-thin' : '') + '"><tbody>' +
             rows + '</tbody></table>' +
             (c.below_min_n ? '<p class="lb-warn">Below the minimum n on one side of the ' +
@@ -1026,14 +943,6 @@ export function createBoard(root, opts) {
             annotationBlock();
     }
 
-    // ZONES ARE LISTED FROM THEIR NUMBERS, NOT FROM THEIR SHAPE.
-    //
-    // A zone's statistics come from the roll-up and its outline from the .smap,
-    // on different transports with different gates. Rendering the list only for
-    // zones we can draw would leave the numbers written and unread on every
-    // plant between the collection starting and the first map fetch — which is
-    // the exact defect this project keeps finding, so the list is keyed on the
-    // zone id and says plainly which ones cannot be drawn yet.
     // drawComparePanel is the compare mode's panel: the plant-level A→B
     // summary when nothing is selected, both windows side by side for the
     // selected lane. The verdict leads in both — it is the answer to the
@@ -1115,6 +1024,10 @@ export function createBoard(root, opts) {
         return l && l.samples ? ((l.sentinel_samples / l.samples) * 100).toFixed(1) + '%' : '—';
     }
 
+    // zoneBlock lists the zones from their numbers, not their shapes: a zone's
+    // statistics come from the roll-up and its outline from the .smap, on
+    // different transports, so a zone with readings and no outline yet is
+    // listed, marked "no shape", rather than left unread.
     function zoneBlock() {
         var areas = (state.board && state.board.areas) || [];
         var withStats = areas.filter(function (a) { return a.has_stats; });
@@ -1159,10 +1072,9 @@ export function createBoard(root, opts) {
         const total = (hist || []).reduce(function (a, b) { return a + b; }, 0);
         const share = total ? (h.sentinel / total) : 0;
         // The curve is translated +14 to clear the sentinel bar, so its
-        // screen span is [14, 14+w]. The 1.0 tick sits at the CURVE's right
-        // edge, not the viewBox's — the original drew it at 220 while the
-        // curve ran to 234, and the top bin rendered to the right of the
-        // "1.0" label, reading as values above 1.
+        // screen span is [14, 14+w], and the 1.0 tick sits at the curve's
+        // right edge, not the viewBox's: anywhere else the top bin reads as
+        // values above 1.
         const x0 = 14, x1 = 14 + w;
         return '<div class="lb-hist-title">' + title + '</div>' +
             '<svg class="lb-hist" viewBox="0 0 240 70" role="img" aria-label="' + title + '">' +
@@ -1189,22 +1101,16 @@ export function createBoard(root, opts) {
     };
 }
 
-// populateRobotFilter fills the AMR dropdown once, preserving any current
-// selection. Sorted by vehicle id so the list is stable across the 2s SSE
-// refreshes that could otherwise retrigger it.
-//
-// /api/robots returns fleet.RobotStatus, which tags only its route fields
-// ("path"), so Go marshals every other field name verbatim — VehicleID in
-// PascalCase, not vehicle_id. The SSE
-// position feed is a different code path that snake-cases; do not assume the
-// two agree.
+// populateRobotFilter fills the robot dropdown, sorted by vehicle id and kept
+// on the current pick; it rebuilds only when the set differs, so a call that
+// finds the same fleet leaves an open dropdown alone. /api/robots answers
+// fleet.RobotStatus, whose VehicleID carries no json tag and so arrives
+// PascalCase; the SSE position feed snake-cases, so the read takes either.
 function populateRobotFilter(sel, state) {
     fetch('/api/robots').then(function (r) { return r.json(); }).then(function (robots) {
         const ids = (robots || []).map(function (r) { return r.VehicleID || r.vehicle_id; })
             .filter(Boolean).sort();
         const prev = sel.value;
-        // Rebuild only when the set changed, so a refresh that finds the same
-        // fleet does not blow away the open dropdown mid-selection.
         const same = sel.options.length === ids.length + 1 &&
             ids.every(function (id, i) { return sel.options[i + 1].value === id; });
         if (same) return;

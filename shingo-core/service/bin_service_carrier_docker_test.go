@@ -32,6 +32,13 @@ func seedCarriedBin(t *testing.T, db *store.DB, vehicle string) *bins.Bin {
 	return bin
 }
 
+// TestAnomalies_ExcludeBinsRidingARobot pins that the anomaly list leaves out a
+// bin on a carrier node: it rides a robot, located exactly.
+//
+// Scar: a carrier node is synthetic and its bins are unclaimed, so the list
+// once showed every bin riding a robot as needing physical recovery, with the
+// recovery action live on it: "found it, it's at X" would have moved a bin off
+// a robot still carrying it.
 func TestAnomalies_ExcludeBinsRidingARobot(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

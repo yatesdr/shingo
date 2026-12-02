@@ -22,8 +22,8 @@ import (
 var simClock clock.Clock
 
 // simGuard enforces the SHINGO_ALLOW_SIM env gate and prints the loud
-// not-for-production banner (brief D6). Called from main right after config
-// load when cfg.Sim.Enabled. Compiled only into -tags sim builds.
+// not-for-production banner. main calls it right after config load when
+// cfg.Sim.Enabled; it is compiled only into -tags sim builds.
 func simGuard() {
 	if os.Getenv("SHINGO_ALLOW_SIM") != "1" {
 		log.Fatal("[sim] sim.enabled=true but SHINGO_ALLOW_SIM=1 is not set; refusing to start")
@@ -32,28 +32,20 @@ func simGuard() {
 }
 
 // simWarlinkClient builds the fake WarLink client injected into the PLC manager
-// in sim mode (brief T3.1, resolving the J7-deferred injection). Returns nil
-// when sim is disabled so engine.Config.Warlink stays nil and NewManager builds
-// the real HTTP client. The fake's counter tickers run on context.Background()
-// — they live for the process, like the core sim driver (J13). The clock is
-// constructed here; T3.2's sim operator will share it when it lands.
+// in sim mode, or nil when sim is disabled, so engine.Config.Warlink stays nil
+// and NewManager builds the real HTTP client. The fake's counter tickers run on
+// context.Background(): they live for the process, like Core's sim driver.
+// It builds the sim clock, which simClock shares with startSimSubsystems.
 func simWarlinkClient(cfg *config.Config) plc.WarlinkClient {
 	if !cfg.Sim.Enabled {
 		return nil
 	}
 	log.Printf("[sim] injecting fake WarLink client (%d sim process(es))", len(cfg.Sim.Processes))
-	// Build the sim clock via the shared builder so Core and Edge construct it
-	// IDENTICALLY — divergence in epoch/anchor/cap is silent clock drift across the
-	// Kafka seam (clock.BuildSimClock owns the logic + the default cap,
-	// clock.DefaultSimMaxSpeed, which MUST match core). SetDefault wires
-	// clock.Now() to sim time; simClock is shared with the
-	// operator.
-	// The anchor belongs to the RUN, not to the config file — a hardcoded
-	// epoch drifts (speed-1)x further from wall time every day it sits in the
-	// tree. clock.ResolveAnchor prefers the run's shared env anchor and is the
-	// same function on both binaries, so they cannot read it differently. See
-	// its doc comment for the arithmetic and for why re-anchoring is tied to
-	// fresh volumes.
+	// The sim clock comes from the shared builder (clock.BuildSimClock, with
+	// the default cap Core uses), so Core and Edge build it identically; any
+	// divergence is silent drift across the Kafka seam. The anchor is the
+	// run's, not the file's (clock.ResolveAnchor, the same function on both
+	// binaries, says why). SetDefault wires clock.Now() to sim time.
 	simEpoch, simAnchor, anchorSrc, err := clock.ResolveAnchor(cfg.Sim.Epoch, cfg.Sim.AnchorWall)
 	if err != nil {
 		log.Fatalf("[sim] %v", err)
@@ -96,27 +88,23 @@ func simWarlinkClient(cfg *config.Config) plc.WarlinkClient {
 	return simwarlink.NewFakeClient(context.Background(), cfg.Sim, clk)
 }
 
-// startSimSubsystems runs the sim-only edge startup sequence after eng.Start()
-// (brief T1.3). It exists behind this indirection so main.go never references
-// the //go:build sim simoperator package directly.
+// startSimSubsystems runs the sim-only edge startup after eng.Start(), behind
+// this indirection so main.go names no sim-tagged code:
 //
-//   - Explicitly start the WarLink poller. engine.Start() skips it because the
-//     dev config sets warlink.enabled=false, but the poll loop is what populates
-//     m.plcs / drives the production counter pipeline. Without this the
-//     production sim is silently inert (blocker S1).
-//   - Wire the readiness gate (G3) into the fake PLC so starved machines stop
-//     ticking (symmetric with the produce-side no_bin_bound hold).
-//   - Start the sim operator (auto LOAD/CLEAR via the EventBus) when enabled
-//     (T3.2). It runs on context.Background() — process-lived, like the core
-//     driver (J13) — on its own real clock (J16: a shared clock for a
-//     manual-clock integration harness is deferred).
+//   - start the WarLink poller: engine.Start() skips it (the dev config sets
+//     warlink.enabled=false), and without the poll loop the production sim is
+//     silently inert;
+//   - wire the readiness gate into the fake PLC, so a starved machine stops
+//     ticking (as the produce side's no_bin_bound hold does);
+//   - start the sim operator (auto LOAD/CLEAR via the EventBus) when enabled,
+//     on context.Background() and the sim clock (simClock).
 //
-// The WarLink fake is injected at engine.New() (T3.1), so the poller dials it.
+// The WarLink fake is injected at engine.New(), so the poller dials it.
 func startSimSubsystems(eng *engine.Engine, cfg *config.Config, wlClient plc.WarlinkClient) {
 	log.Printf("[sim] starting WarLink poller explicitly (warlink.enabled=false in dev config)")
 	eng.PLCManager().StartWarLinkPoller()
 
-	// Wire the readiness gate (G3) into the fake PLC client.
+	// Wire the readiness gate into the fake PLC client.
 	// Compose: calendar gate AND machine-readiness gate.
 	if fake, ok := wlClient.(*simwarlink.FakeClient); ok && eng.DB() != nil {
 		machineGate := makeReadinessGate(eng.DB().DB, fake.Overrun)
@@ -155,24 +143,21 @@ func startSimSubsystems(eng *engine.Engine, cfg *config.Config, wlClient plc.War
 }
 
 // makeReadinessGate builds a function that checks whether a process's machine
-// is ready to tick. A real PLC only increments its counter when the machine
-// cycles; if the machine is starved (consume node empty) or has no output bin
-// (produce node), it stops. The fake PLC uses this to suppress ticks that would
-// otherwise produce the -237 starved-line artifact (deep-dive Issue 2).
-//
+// is ready to tick. A real PLC counts only when the machine cycles: starved
+// (a consume node empty) or with no output bin (a produce node), it stops, so
+// the fake PLC uses this to suppress the ticks a starved line could not make.
 // The per-node conditions are engine.SimMachineReady's. overrun reports the
-// PLC's overrun switch (simwarlink.FakeClient.Overrun, set by
-// POST /api/sim/overrun); with it on, the PLC keeps counting past a full or
-// absent produce carrier, and every other stop still holds.
-//
-// Returns true on any error (fail-open — a DB glitch shouldn't stop the sim).
+// PLC's overrun switch (simwarlink.FakeClient.Overrun, POST /api/sim/overrun):
+// on, the PLC keeps counting past a full or absent produce carrier, and every
+// other stop holds. It returns true on any error: a DB glitch should not stop
+// the sim.
 func makeReadinessGate(db *sql.DB, overrun func(plcName string) bool) simwarlink.ReadinessFunc {
 	// The process and active style are resolved per-call from reporting_points
 	// (keyed by the PLC name the fake WarLink passes) — no startup cache, so a
 	// changeover that re-points rp.style_id is picked up on the very next tick.
 	return func(plcName string) bool {
 		// Resolve the process and active style for this PLC name from the
-		// reporting_points table (seeded by seeddev).
+		// reporting_points table.
 		var processID, styleID int64
 		err := db.QueryRow(`
 			SELECT p.id, s.id

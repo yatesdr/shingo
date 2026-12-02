@@ -1,36 +1,3 @@
-// accumulator.go — bin-as-truth signed-delta accumulator, and the lineside
-// pile levels.
-//
-// Internal implementation of UOP delta accumulation. The public surface
-// is in mutator.go; this file owns the per-scope sync.Map state, the
-// periodic flush goroutine, and the outbox enqueue path.
-//
-// Bins accumulate signed deltas. Lineside piles do not: a pile write marks its
-// (core node, payload, state) dirty, and the flush reads that row's level from
-// the database and sends it (flushBuckets). Reading at flush, rather than
-// carrying a qty from the write, is what keeps the level right when a capture
-// on the HTTP goroutine races a drain on the poll goroutine, and when two local
-// nodes share one core name.
-//
-// Concurrency: sync.Map for the per-scope accumulator with a
-// per-entry sync.Mutex protecting the composite metadata. Hot path
-// is recordBin / markBucket; flush goroutine ranges across the map
-// using send-then-sweep: snapshot the entry's state, do the DB work
-// without the lock, commit a subtract on success. The mutex is
-// contended only briefly during snapshot and commit.
-//
-// Send-then-sweep correctness: the entry is never mutated until
-// enqueue succeeds. On any failure (allocate-seq, encode, enqueue)
-// or panic, the entry is unchanged and the next flush picks up the
-// same delta — plus any concurrent additions during the failed
-// attempt — as one batch. No restore logic, no needsRestore sentinel
-// discipline, no risk of dropping windowStart on concurrent writes.
-//
-// Flush triggers: periodic timer (5s default, YAML-configurable),
-// plus OrderRelease envelope sent (consume side), bin-loader confirms
-// a load (produce/manual_swap side), A/B active-pull state flip
-// (paired-node runtime flip), and BinPickedUp arrival (SEND PARTIAL
-// BACK pickup window).
 package uop
 
 import (
@@ -51,51 +18,42 @@ import (
 )
 
 const (
-	// invDeltaScopeBin / invDeltaScopeBucketLevel — scope_kind values used
-	// when allocating sequence-ids and when Core guards order. Renames must
-	// come with a coordinated migration on both sides, which is why the
-	// strings are single-sourced in protocol/ rather than spelled here
-	// and again in shingo-core/uop.
+	// The scope_kind values a seq is allocated under and Core guards order
+	// on. They live in protocol so the two sides spell them once: a rename is
+	// a migration on both.
 	invDeltaScopeBin         = protocol.InvDeltaScopeBin
 	invDeltaScopeBucketLevel = protocol.InvDeltaScopeBucketLevel
 
-	// defaultInventoryDeltaInterval is the periodic flush cadence used
-	// when the caller leaves interval unset: the protocol's flush window,
-	// which Core reads an Edge's clock offset against.
+	// defaultInventoryDeltaInterval is the periodic flush cadence: the
+	// protocol's flush window, which Core reads an Edge's clock offset against.
 	defaultInventoryDeltaInterval = protocol.InventoryDeltaFlushWindow
 )
 
-// binDeltaEntry is the per-bin accumulator. Exported fields are written
-// only under mu; the running delta is read-and-zeroed atomically by
-// the flush goroutine and incremented in place by the record path.
+// binDeltaEntry is one bin's unflushed delta and its window. Every field is
+// read and written under mu.
 type binDeltaEntry struct {
 	mu          lockcheck.Mutex[lockorder.UOPBin]
 	binID       int64
 	delta       int
 	payloadCode string
 	reason      protocol.BinUOPDeltaReason
-	// epoch is the bin's load-lifecycle epoch (Core-authoritative).
-	// Edge stamps it on every outgoing BinUOPDelta so Core's dedup
-	// PK (station, scope_kind, scope_key, epoch) scopes replay-
-	// protection per load instead of per bin identity. The value
-	// flows in via recordBin's epoch arg — caller is responsible for
-	// passing the bin-state cache's current epoch for the bin.
+	// epoch is the bin's load-lifecycle epoch, Core's, stamped on each
+	// outgoing BinUOPDelta: Core's dedup is per (station, scope_kind,
+	// scope_key, epoch), so replay protection is per load, not per bin.
 	epoch       int64
 	windowStart time.Time
 	windowEnd   time.Time
 
-	// lastTouched is the wall-clock time of the most recent record or
-	// successful flush commit. Read by evictIdle — entries with
-	// delta==0 and lastTouched > 1h ago are removed from the
-	// sync.Map so a long-tail of touched-once bin IDs doesn't grow
-	// forever. A deleted entry rematerializes on the next recordBin call.
+	// lastTouched is the wall-clock time of the last record or flush commit,
+	// which evictIdle reads; an evicted entry is made again by the next
+	// recordBin.
 	lastTouched time.Time
 
-	// evicted is set true (under mu) by evictIdle just before it removes
-	// this entry from the map, and checked by recordBin under the same
-	// lock so a record that raced the eviction retries against a fresh
-	// entry instead of writing a delta into an orphaned object that the
-	// map no longer references (the lost-update window — R68-1).
+	// evicted is set under mu by evictIdle just before it deletes the entry.
+	// recordBin checks it under the same lock and retries against a fresh
+	// entry, so a record that raced the eviction is not written into an entry
+	// the map no longer holds.
+	// PIN: TestAccumulator_EvictDoesNotLoseRacingDelta
 	evicted bool
 
 	// netted is the part of delta the scope's durable net ALREADY holds: a
@@ -107,15 +65,12 @@ type binDeltaEntry struct {
 	netted      int
 	nettedEpoch int64
 
-	// flushed is this entry's windows as enqueued, (window_start, epoch,
-	// delta), appended at each successful flush commit (Lane H R4, DECISIONS
-	// D11 (ii)). When the pickup reaches the Edge late, the windows of the
-	// lifted generation that started at or after the lift are exactly the ones
-	// Core refuses as after_lift; takeAfterLift sums them here, in memory, at
-	// +0 statements, and clears the list (the carrier has left). A window of
-	// another generation resets the list: only the current generation's windows
-	// can be after a lift that has not happened yet. Capped at maxFlushedWindows,
-	// dropping the OLDEST, which are the ones a lift after them cannot claim.
+	// flushed is this entry's windows as enqueued, appended at each flush
+	// commit. When a pickup reaches the Edge late, the windows of the lifted
+	// generation that started at or after the lift are the ones Core refuses
+	// as after_lift; takeAfterLift sums them from here with no statement and
+	// clears the list. A window of another generation resets the list. Capped
+	// at maxFlushedWindows, dropping the oldest.
 	flushed []flushedWindow
 }
 
@@ -163,14 +118,19 @@ type bucketLevelEntry struct {
 	sent    bool
 	sentQty int
 
-	// evicted: see binDeltaEntry.evicted — same lost-update guard
-	// (R68-1) for the bucket eviction path.
+	// evicted is binDeltaEntry.evicted for a pile key.
 	evicted bool
 }
 
-// accumulator accumulates BinUOPDelta count changes and dirty lineside pile
-// levels, and flushes them to the outbox on a periodic cadence.
-// Package-private — exposed through Mutator (see mutator.go).
+// accumulator holds the bin deltas and dirty pile levels the Edge owes Core
+// and flushes them to the outbox each interval and whenever a caller flushes
+// (Mutator.Flush and the verbs that flush). A bin sums a signed delta; a pile
+// write only marks its key, and the flush reads the level then (flushBuckets),
+// so the level is right when a capture races a drain and when two local nodes
+// share one core name. A flush snapshots each entry under its lock, does the
+// database work without it, and subtracts the snapshot only after the enqueue
+// succeeded (send-then-sweep): a failure or a panic leaves the entry whole for
+// the next flush, with nothing to restore. Mutator is its only surface.
 type accumulator struct {
 	db        *store.DB
 	stationID string
@@ -192,20 +152,16 @@ type accumulator struct {
 	stopOnce sync.Once
 	stopCh   chan struct{}
 
-	// flushSignal is published-to once after every flush attempt completes.
-	// Tests use the channel to drive a synchronous flush; production
-	// code does not read this channel.
+	// flushSignal gets one value, without blocking, after each flush pass.
+	// Nothing reads it.
 	flushSignal chan struct{}
 
-	// now is overridable for tests. Production callers leave it nil
-	// and the accumulator uses time.Now().UTC().
+	// now, when set (by a test), is the window clock; nil reads clock.Now.
 	now func() time.Time
 
-	// recordHook, if non-nil, is invoked inside recordBin after
-	// LoadOrStore returns the entry but before the entry lock is taken —
-	// precisely the window a concurrent evictIdle can delete the entry.
-	// Test-only seam (nil in production) used to drive the R68-1
-	// lost-update race deterministically.
+	// recordHook, when set (by a test), runs in recordBin after LoadOrStore
+	// and before the entry lock: the window in which an eviction can delete
+	// the entry (TestAccumulator_EvictDoesNotLoseRacingDelta).
 	recordHook func()
 
 	debugLog DebugLogFunc
@@ -230,25 +186,22 @@ func newAccumulator(db *store.DB, stationID string) *accumulator {
 	}
 }
 
-// setInterval overrides the periodic flush cadence. Intended for the
-// composition root reading the YAML config; unsafe to call after
-// start (the running goroutine will not pick up the change).
+// setInterval overrides the periodic flush cadence; d <= 0 is ignored. The
+// running loop does not pick up a change, so it is called before start.
 func (r *accumulator) setInterval(d time.Duration) {
 	if d > 0 {
 		r.interval = d
 	}
 }
 
-// start begins the periodic flush loop. Idempotent: a second start
-// after stop is a no-op (the stopOnce / stopCh contract assumes a
-// single lifecycle per accumulator instance).
+// start begins the periodic flush loop. A start after stop runs a loop that
+// returns at once (stopCh is closed); two starts run two loops.
 func (r *accumulator) start() {
 	go r.loop()
 }
 
-// stop halts the periodic loop and runs one final flush so any
-// accumulated deltas in flight at shutdown still reach the outbox.
-// Idempotent.
+// stop halts the periodic loop and runs one final flush, so what was
+// accumulated at shutdown still reaches the outbox. A second stop does nothing.
 func (r *accumulator) stop() {
 	r.stopOnce.Do(func() {
 		close(r.stopCh)
@@ -256,33 +209,17 @@ func (r *accumulator) stop() {
 	})
 }
 
-// recordBin accumulates a signed delta against a specific bin under
-// the given reason. payloadCode is required (Core validates it
-// against the bin row); window timestamps are taken from the
-// accumulator's clock.
-//
-// Multiple deltas in the same window for the same bin sum into a
-// single envelope on the next flush. Its reason is the most recent one
-// recorded, EXCEPT that a capture_reduction holds for the rest of its
-// window: Core clears a bin's manifest when a capture takes it to 0, and
-// keys that clear on the reason (shingo-core uop/applier.go). A PULL
-// PARTS LINESIDE release sends no count, so the capture's delta is the
-// only writer of that clear; a tick landing on the bin in the same window
-// used to relabel it consume_tick and leave the carrier labelled at 0.
-// The ticks in such a window are counted as the capture (one window of
-// rate data); splitting per reason would cost an envelope on every
-// mixed window, which the floor's pull makes most capture releases.
-// recordBin accumulates a signed delta against a specific bin. epoch is
-// the bin's current load-lifecycle epoch — caller threads it through
-// from the bin-state cache (populated by Core's LoadBin response, by the
-// announcement Core sends whenever a generation changes, and by Core's reply
-// when a count is discarded for carrying an old one). A fresh entry stores the
-// epoch on
-// first touch; subsequent calls overwrite epoch when the caller
-// presents a higher value (a lifecycle bump between two ticks rolls
-// the entry's epoch forward so the next flush stamps the new value).
-// Caller may pass 0 for pre-epoch wire compatibility — Core treats
-// that as the pre-migration cohort.
+// recordBin adds a signed delta to the bin's window; a zero delta or a bin id
+// <= 0 records nothing. payloadCode is what Core validates against the bin row.
+// The deltas of one window sum into one envelope at the next flush, under the
+// reason last recorded, except that a capture_reduction holds for the rest of
+// its window: Core clears the manifest when a capture takes the bin to 0
+// (shingo-core uop/applier.go), and a PULL PARTS LINESIDE release sends no
+// count, so the capture's delta is the only writer of that clear. epoch is the
+// bin's load-lifecycle epoch: the window's first record sets it and a later,
+// higher one rolls it forward; 0 when unknown, which Core applies with no
+// stale-generation check.
+// PIN: TestPin_CaptureThenTickInOneWindowKeepsTheCapture
 func (r *accumulator) recordBin(binID int64, payloadCode string, delta int, reason protocol.BinUOPDeltaReason, epoch int64) {
 	if delta == 0 {
 		return
@@ -308,10 +245,9 @@ func (r *accumulator) recordBin(binID int64, payloadCode string, delta int, reas
 
 		e.mu.Lock()
 		if e.evicted {
-			// This entry raced evictIdle and is being removed from the
-			// map; writing our delta into it would lose it. Clear the
-			// stale pointer (no-op if eviction already deleted it) and
-			// retry so LoadOrStore stores a fresh entry. R68-1.
+			// The entry raced evictIdle and is leaving the map; a delta
+			// written into it would be lost. Drop the stale pointer and
+			// retry, so LoadOrStore stores a fresh entry.
 			e.mu.Unlock()
 			r.bins.CompareAndDelete(key, e)
 			continue
@@ -322,12 +258,10 @@ func (r *accumulator) recordBin(binID int64, payloadCode string, delta int, reas
 			e.payloadCode = payloadCode
 			e.epoch = epoch
 		} else if epoch > e.epoch {
-			// Mid-window lifecycle bump. The older epoch's residual is
-			// coalesced into the next flush under the newer epoch, so Core
-			// applies it to the new generation, not the old: ticks that
-			// belonged to the carrier's previous life are charged to this
-			// one. Known (lineside SYNTH §4.6); left as is until the leaving
-			// rule decides what a tick after a generation change belongs to.
+			// A mid-window generation change: the older epoch's residual
+			// flushes under the newer one, so ticks of the carrier's previous
+			// life are charged to this one. Nothing yet says which generation
+			// a tick after the change belongs to.
 			e.epoch = epoch
 		}
 		e.delta += delta
@@ -372,7 +306,7 @@ func (r *accumulator) markBucket(nodeID int64, coreNodeName, payloadCode string,
 
 		e.mu.Lock()
 		if e.evicted {
-			// Raced evictIdle — retry against a fresh entry. R68-1.
+			// Raced evictIdle: retry against a fresh entry.
 			e.mu.Unlock()
 			r.buckets.CompareAndDelete(key, e)
 			continue
@@ -388,31 +322,19 @@ func (r *accumulator) markBucket(nodeID int64, coreNodeName, payloadCode string,
 		nodeID, coreNodeName, payloadCode, state, drained)
 }
 
-// flush performs one synchronous flush pass. Boundary triggers call
-// this in addition to the periodic loop:
-//
-//   - OrderRelease envelope sent (consume-side)
-//   - Bin-loader confirms a load (produce / manual_swap)
-//   - A/B cycling active-pull state flip on a paired node
-//   - BinPickedUp arrival (SEND PARTIAL BACK pickup window)
-//
-// Safe to call from any goroutine; serialized via flushMu.
+// flush runs one synchronous flush pass: the bins, the pile levels, then the
+// eviction of idle entries. The periodic loop calls it, and so does each
+// boundary that ships what was counted before it: an order release, a
+// loader's load, the A/B active-pull flip, a bin pickup, a pile write outside
+// the capture and the tick. Safe from any goroutine; serialised by flushMu.
 func (r *accumulator) flush() {
 	r.flushMu.Lock()
 	defer r.flushMu.Unlock()
 	r.flushBins()
 	r.flushBuckets()
-	// Evict entries idle for over an hour. Cheap (one extra Range,
-	// per-entry mu acquire and a comparison) and runs at the flush
-	// cadence, not the record cadence, so no impact on the hot
-	// path. Bounded by flush interval — if eviction would be
-	// expensive on a particular tick the next tick picks up where
-	// this one left off (Delete-during-Range is incremental).
+	// At the flush cadence, not the record cadence: one more Range.
 	r.evictIdle(time.Hour)
 
-	// Non-blocking publish to flushSignal so tests blocking on
-	// "wait for flush" wake up exactly once. Production code doesn't
-	// read this channel.
 	select {
 	case r.flushSignal <- struct{}{}:
 	default:
@@ -432,17 +354,10 @@ func (r *accumulator) loop() {
 	}
 }
 
-// flushBins ranges across the bin accumulator and ships each entry's
-// running delta using send-then-sweep: snapshot the entry's state
-// under e.mu (no mutation), do the DB work without the lock held,
-// commit the subtraction only on enqueue success. On any failure
-// or panic the entry is unchanged and the next flush picks up the
-// same delta plus any concurrent additions as one batch.
-//
-// Per-entry panic boundary: a defer recover() inside the Range
-// callback logs and continues to the next entry without mutating
-// anything. The loop survives; nothing is lost (we never zeroed
-// anything in the first place).
+// flushBins ships each bin entry's delta send-then-sweep (see accumulator):
+// a failure or a panic leaves the entry, and the next flush sends the same
+// delta plus what was recorded meanwhile as one window. A panic is recovered
+// per entry, logged, and the range goes on.
 func (r *accumulator) flushBins() {
 	r.bins.Range(func(key, value any) bool {
 		k := key.(string)
@@ -452,10 +367,7 @@ func (r *accumulator) flushBins() {
 			if rec := recover(); rec != nil {
 				log.Printf("PANIC uop-accumulator-loop flushBins-callback bin=%s: %v\n%s",
 					k, rec, debug.Stack())
-				// Nothing to restore — send-then-sweep never mutates e
-				// until the commit step, and commit only runs on
-				// successful enqueue. A panic anywhere before commit
-				// leaves the entry intact.
+				// Nothing to restore: e changes only at the commit.
 			}
 		}()
 
@@ -478,12 +390,9 @@ func (r *accumulator) flushBins() {
 		}
 		e.mu.Unlock()
 
-		// SEND with no lock held. Concurrent recordBin keeps adding
-		// to e.delta; that's fine — those additions become part of
-		// the next batch. Seq is keyed per-(scope_kind, scope_key,
-		// epoch) so a new bin life starts the seq counter fresh
-		// even though scope_key is unchanged. The same statement adds
-		// the window to the scope's running net and returns it.
+		// SEND with no lock held; a record meanwhile joins the next window.
+		// The seq is per (scope_kind, scope_key, epoch), so a new life of the
+		// bin starts at 1; the same statement adds the window to the net.
 		seq, net, err := r.db.AllocateInventoryDeltaSeq(invDeltaScopeBin, k, sEpoch, int64(netAdd))
 		if err != nil {
 			log.Printf("uop accumulator: allocate bin seq key=%s epoch=%d: %v", k, sEpoch, err)
@@ -530,15 +439,13 @@ func (r *accumulator) flushBins() {
 			return true
 		}
 
-		// COMMIT: subtract the snapshot from the live entry. Concurrent
-		// recordBin calls during the send may have added to e.delta;
-		// the subtraction leaves only those new contributions for the
-		// next flush. The net now holds exactly what has been enqueued.
+		// COMMIT: subtract the snapshot; what was recorded during the send
+		// stays for the next flush. The net holds exactly what is enqueued.
 		e.mu.Lock()
 		e.delta -= sDelta
 		e.netted = 0
 		e.lastTouched = time.Now().UTC()
-		// Remember the window for a late pickup (Lane H R4): +0 statements.
+		// Remember the window for a late pickup (takeAfterLift).
 		if n := len(e.flushed); n > 0 && e.flushed[n-1].epoch != sEpoch {
 			e.flushed = e.flushed[:0]
 		}
@@ -552,17 +459,10 @@ func (r *accumulator) flushBins() {
 			e.windowStart = time.Time{}
 			e.windowEnd = time.Time{}
 		} else {
-			// Concurrent records arrived. They occurred at times
-			// strictly after sWindowEnd (we captured sWindowEnd from
-			// e.windowEnd at snapshot time, and recordBin only ever
-			// advances windowEnd forward). Set windowStart to
-			// sWindowEnd so the new batch's leading-edge metadata is
-			// correct rather than carrying the original batch's
-			// stale windowStart forward.
+			// Records arrived during the send, at or after sWindowEnd: the
+			// next window starts there. windowEnd, reason and payloadCode
+			// stay as those records set them.
 			e.windowStart = sWindowEnd
-			// windowEnd is naturally the latest concurrent record's
-			// time; leave it alone. reason and payloadCode also stay
-			// as recordBin set them.
 		}
 		e.mu.Unlock()
 
@@ -681,41 +581,29 @@ func (r *accumulator) enqueueBucketLevel(lvl *protocol.LinesideBucketLevel) erro
 	return err
 }
 
-// evictIdle removes entries from the bins/buckets sync.Maps whose
-// delta is zero (for a pile key: clean) and whose last touch was more than
-// maxIdle ago. A bin entry whose netted is non-zero is kept: its records summed to zero after a
-// failed enqueue, and the part the scope's net already holds must still be
-// subtracted from the next window, which a fresh entry would not know.
-// Bounded slow-leak prevention: without eviction every bin or
-// bucket key ever recorded would keep its entry forever, growing
-// the maps multi-week. Deletion is harmless — LoadOrStore
-// recreates the entry on the next record call. Called by flush()
-// after the bin/bucket flush passes complete.
-//
-// Safe to call from the flush goroutine because Range's contract
-// allows concurrent Delete by the same goroutine. The per-entry
-// lock guards the delta+lastTouched read so a Delete races a
-// concurrent recordBin only on the lock acquisition — and the
-// post-delete LoadOrStore is the documented way to handle that.
+// evictIdle deletes the entries with nothing to send (a zero delta; a clean
+// pile key) last touched more than maxIdle ago, so the maps do not keep every
+// key ever recorded; the next record makes the entry again. Kept: a bin entry
+// with a non-zero netted (the next window must still subtract what the net
+// holds) and, for flushedWindowsKeep, one holding flushed windows. Each entry
+// is marked evicted under its lock before the delete (binDeltaEntry.evicted).
+// flush calls it after its two passes.
 func (r *accumulator) evictIdle(maxIdle time.Duration) {
 	cutoff := time.Now().UTC().Add(-maxIdle)
 	r.bins.Range(func(key, value any) bool {
 		e := value.(*binDeltaEntry)
 		e.mu.Lock()
-		// An entry still holding flushed windows is a carrier the pickup has
-		// not cleared yet (Lane H R4): kept for a day, not an hour, so a late
-		// pickup still finds the windows after its lift.
+		// Flushed windows are a carrier whose pickup has not been heard: kept
+		// a day, so a late pickup still finds the windows after its lift.
 		entryCutoff := cutoff
 		if len(e.flushed) > 0 {
 			entryCutoff = time.Now().UTC().Add(-flushedWindowsKeep)
 		}
 		idle := e.delta == 0 && e.netted == 0 && !e.lastTouched.IsZero() && e.lastTouched.Before(entryCutoff)
 		if idle {
-			// Mark before unlocking so a recordBin that acquires the
-			// lock next sees the eviction and retries against a fresh
-			// entry (R68-1). CompareAndDelete only removes this exact
-			// pointer, so a fresh entry a retrying recordBin may have
-			// already stored under the same key is left intact.
+			// Marked before the unlock, so the next recordBin retries;
+			// CompareAndDelete removes only this pointer, never a fresh
+			// entry a retry stored under the key.
 			e.evicted = true
 		}
 		e.mu.Unlock()
@@ -739,16 +627,9 @@ func (r *accumulator) evictIdle(maxIdle time.Duration) {
 	})
 }
 
-// Note: there are no restore-on-failure helpers. Send-then-sweep
-// never mutates the entry until enqueue success, so there is
-// nothing to restore on failure — the entry is already in the
-// correct state.
-
-// clock is the window clock. It is protocol/clock's, not wall time (Lane H,
-// DECISIONS D11 (ii), S4): a window's start is one of the two numbers the
-// late-lift rule compares, the other being Core's lifted_at off clock.Now, so
-// under a sim clock the two must be the same clock. plc/manager.go already
-// reads it.
+// clock is the window clock: protocol/clock's, not wall time. A window's start
+// is one of the two times the late-lift rule compares, the other being Core's
+// lifted_at off clock.Now, so under a sim clock both must read the same clock.
 func (r *accumulator) clock() time.Time {
 	if r.now != nil {
 		return r.now()
@@ -758,9 +639,9 @@ func (r *accumulator) clock() time.Time {
 
 // takeAfterLift takes out of the books, for bin binID, the windows of
 // generation epoch that started at or after liftedAt: the ticks counted after
-// the robot lifted the carrier, which Core refuses as after_lift (Lane H R4,
-// DECISIONS D11 (ii)). It returns their signed sum (negative for consumption)
-// and clears the entry's flushed list, since the carrier has left.
+// the robot lifted the carrier, which Core refuses as after_lift. It returns
+// their signed sum (negative for consumption) and clears the entry's flushed
+// list, since the carrier has left.
 //
 //   - The unflushed part: taken out of the entry if its window started at or
 //     after liftedAt (it is never sent); a window straddling the lift stays
@@ -837,10 +718,7 @@ func (r *accumulator) flushedSinceFromOutbox(binID, epoch int64, since time.Time
 // which is also its seq scope_key (InvDeltaScopeBucketLevel), byte-identical
 // to the key Core guards the level's order on. A mark with no core name keys
 // under "#<local node id>" in its place; the flush resolves the name and sends
-// under the real key.
-//
-// The pipe-delimited format is stable; a rename must come with a coordinated
-// migration on both sides.
+// under the real key. A change to the format is a migration on both sides.
 func bucketLevelKey(coreNodeName string, nodeID int64, payloadCode string, state protocol.LinesideBucketState) string {
 	var sb strings.Builder
 	if coreNodeName != "" {

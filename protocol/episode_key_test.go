@@ -7,23 +7,13 @@ import (
 	"shingo/protocol"
 )
 
-// THE THREE FORMATS ARE A WIRE CONTRACT — PINNED, NOT ROUND-TRIPPED.
-//
-// Once Core stores keys it did not compute, the episode-key FORMAT is a
-// cross-service contract: Edge authors cell and changeover keys, Core stores
-// and compares them, and Core's partial unique index enforces "one open
-// episode per place" over the literal string. Change the format and old rows
-// and new rows describe the same place differently — the index stops seeing
-// them as one place, and a plant ends up with keys in both shapes. Version
-// skew on a FORMAT rather than a field, which is the kind nobody looks for
-// because nothing in protocol/ declares it as a field.
-//
-// A round-trip test cannot catch this. Every other test in this file builds a
-// key with the constructors and parses it with ParseEpisodeKey, so it stays
-// green under any format change as long as the two agree — self-consistency,
-// not a contract. THIS test is the only thing standing between a format
-// change and a silent split, so it hard-codes the strings: changing one has
-// to be acknowledged in a diff rather than merged.
+// TestEpisodeKeyFormats_ArePinned pins each kind's key format as a literal
+// string. The format is a cross-service contract: the Edge authors cell and
+// changeover keys, Core stores and compares them, and Core's partial unique
+// index enforces one open episode per place over the literal string, so a
+// changed format splits one place into two shapes. The other tests here
+// build keys with the constructors and parse them back, which stays green
+// under any format change; this one makes a change show in a diff.
 func TestEpisodeKeyFormats_ArePinned(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -36,12 +26,9 @@ func TestEpisodeKeyFormats_ArePinned(t *testing.T) {
 			want: "thr|SLN_002|SYN-PART07A.06",
 		},
 		{
-			// CHANGED DELIBERATELY, and this test is what required it to be
-			// acknowledged: the fourth component was "supply"/"evacuate", a second
-			// vocabulary for the claim's own role, and it is now the role itself.
-			// The migration this failure demanded is v81; the coordinated-deploy
-			// half is that nothing re-parses a stored cell key (Core parses inbound
-			// wire only, Edge parses stored keys only for the changeover kind).
+			// The fourth component is the claim's role. Nothing re-parses a stored
+			// cell key: Core parses inbound wire only, and the Edge parses stored
+			// keys only for the changeover kind.
 			name: "cell is keyed on the PROCESS, with the claim's ROLE in the identity — NO station",
 			got:  protocol.CellEpisodeKey("SNF2", "PANEL-B", protocol.ClaimRoleConsume),
 			want: "cell|SNF2|PANEL-B|consume",
@@ -69,13 +56,10 @@ func TestEpisodeKeyFormats_ArePinned(t *testing.T) {
 	}
 }
 
-// THREE KINDS, THREE IDENTITIES. This is why episode identity is a computed
-// string and not a column tuple: a tuple wide enough for all three is mostly
-// NULL, and NULLs do not participate in a unique index the way "one open
-// episode per place" needs.
-//
-// The tuple version of this silently passed for two of the three kinds, which
-// is why all three are tested here rather than one representative.
+// TestEpisodeKeys_EveryKindIsParseable pins that every kind's constructor
+// output parses back to its parts, all kinds rather than one representative:
+// each kind has its own identity, which is why identity is a computed string
+// and not a mostly-NULL column tuple.
 func TestEpisodeKeys_EveryKindIsParseable(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -138,14 +122,15 @@ func TestEpisodeKeys_EveryKindIsParseable(t *testing.T) {
 	}
 }
 
-// A cell episode is per PROCESS and per DIRECTION. Both halves matter:
+// TestCellEpisodeKey_ProcessGrainAndDirection pins the cell key's grain: the
+// same process and payload in two roles are two keys, and two nodes of one
+// process in one role (an A/B pair's two claims) are one key.
 //
-//   - Same process, same payload, different direction → two keys. A cell can
-//     genuinely need material brought in and taken out at once, and those are
-//     two demands.
-//   - Different NODES in one process, same payload, same direction → ONE key.
-//     That is the grain rule, and it is what makes an A/B pair's two claims
-//     join one episode instead of minting two for the same need (O8).
+// Scar: the fourth component was once a leg's direction, "supply" or
+// "evacuate", translated by hand from the claim's role. backfillCellOrigin
+// hardcoded "supply" while a produce cell opens under "evacuate", so its join
+// missed the open episode and every sequential backfill landed on Core as an
+// orphan. The key now takes the claim's ClaimRole, which leaves no second word.
 func TestCellEpisodeKey_ProcessGrainAndDirection(t *testing.T) {
 	supply := protocol.CellEpisodeKey("SNF2", "PANEL-B", protocol.ClaimRoleConsume)
 	evac := protocol.CellEpisodeKey("SNF2", "PANEL-B", protocol.ClaimRoleProduce)
@@ -166,35 +151,19 @@ func TestCellEpisodeKey_ProcessGrainAndDirection(t *testing.T) {
 	if protocol.CellEpisodeKey("SNF3", "PANEL-B", protocol.ClaimRoleConsume) == supply {
 		t.Error("two processes must not share an episode")
 	}
-	// TWO STATIONS ARE NOT TWO PLACES — the assertion that used to sit here
-	// said they were, and it was wrong for exactly the reason the grain rule
-	// gives. A process is one place needing one payload no matter which edge
-	// happens to be reporting it, and a process that moves between edges must
-	// keep its open episode. See TestEpisodeKeys_StationScopeByKind.
+	// Two stations are not two places: a process is one place whichever edge
+	// reports it, and one that moves between edges keeps its open episode
+	// (TestEpisodeKeys_StationScopeByKind).
 }
 
-// THE STATION IS SCOPE FOR ONE KIND AND FRAGMENTATION FOR THE OTHER TWO, AND
-// THIS TEST PINS THE ASYMMETRY IN BOTH DIRECTIONS.
-//
-// The rule is not "drop the station" — it is "the qualifier belongs in the key
-// exactly when the thing being identified is not already plant-unique."
-//
-//   - THRESHOLD is keyed on a Core node name, and nodes.name is TEXT NOT NULL
-//     UNIQUE plant-wide. The station adds nothing an identity needs and adds
-//     one thing it must not have: a second edge id splitting one node's
-//     episodes in two.
-//   - CELL is keyed on the Edge process NAME, which Core ALREADY treats as
-//     plant-unique — process_styles' PRIMARY KEY is (process_id, style_id) and
-//     style_claims carries no station column at all. Keeping the station here
-//     makes episode_key disagree with the very mirror that v63's BIGINT→TEXT
-//     change was made to agree with.
-//   - CHANGEOVER is keyed on process_changeovers.id, an EDGE-LOCAL SQLite row
-//     id. Two edges both reach id 7. The station is the counter space that id
-//     lives in, exactly as it is in inventory_delta_dedup, so it STAYS.
-//
-// Delete the station from all three and the changeover kind silently joins one
-// plant's episode to another's under the partial unique index. That is the
-// blanket-migration mistake, committed inside one 180-line file.
+// TestEpisodeKeys_StationScopeByKind pins the station rule both ways: a
+// qualifier belongs in a key exactly when the thing identified is not already
+// plant-unique. THRESHOLD is a Core node name (nodes.name is UNIQUE) and CELL
+// the Edge process name (process_styles keys on it with no station), so
+// neither carries the station, which would split one place's episodes when a
+// second edge reports it. CHANGEOVER is an Edge-local SQLite row id that two
+// edges both reach, so the station, its counter space, stays: without it two
+// edges' changeover 7 would share one key under the partial unique index.
 func TestEpisodeKeys_StationScopeByKind(t *testing.T) {
 	t.Run("threshold ignores the station — the node name is plant-unique", func(t *testing.T) {
 		a := protocol.ThresholdEpisodeKey("SLN_002", "SYN-PART07A.06")
@@ -234,14 +203,12 @@ func TestEpisodeKeys_StationScopeByKind(t *testing.T) {
 	})
 }
 
-// The kinds must not collide with each other. A shared key would put two
-// unrelated demands under one partial unique index entry, so the second would
-// be rejected as a duplicate of something it has nothing to do with.
+// TestEpisodeKeys_KindsDoNotCollide pins that keys of different kinds never
+// share a string: a shared key would put two unrelated demands under one
+// partial unique index entry, and the second would be refused as a duplicate.
 func TestEpisodeKeys_KindsDoNotCollide(t *testing.T) {
-	// Threshold and changeover are both three-part keys now, so the prefix is
-	// the only thing keeping them apart — worth stating, since the collision
-	// this test guards became one component closer after the station left two
-	// of the three formats.
+	// Threshold and changeover are both three-part keys, so the prefix alone
+	// keeps them apart.
 	keys := map[string]string{
 		"threshold":  protocol.ThresholdEpisodeKey("N1", "P"),
 		"cell":       protocol.CellEpisodeKey("P1", "P", protocol.ClaimRoleConsume),
@@ -262,18 +229,11 @@ func TestEpisodeKeys_KindsDoNotCollide(t *testing.T) {
 	}
 }
 
-// "cell|line-1|notanumber|PANEL-B|supply" IS NO LONGER MALFORMED and was
-// removed from this list deliberately: the process component is the Edge process
-// NAME now, so "notanumber" is a perfectly good one. What the removed
-// fmt.Sscanf(parts[2], "%d") ALSO rejected was the empty string, and that is
-// still a defect — a cell key with no process names no place and collides with
-// every other such key under the partial unique index. The empty case took its
-// place in this list rather than the coverage quietly shrinking by one.
-//
-// A key built by hand instead of through the constructors must be rejected
-// rather than silently half-understood — that is the whole value of parsing it
-// back. A mismatched key does not error at the database; it just fails to find
-// the open episode and mints a second one.
+// TestParseEpisodeKey_RejectsMalformed pins that a key built by hand rather
+// than by the constructors is refused, not half understood: at the database a
+// mismatched key does not error, it misses the open episode and mints another.
+// An empty process, node, kanban or type names no place and would collide
+// with every other such key, so each is refused.
 func TestParseEpisodeKey_RejectsMalformed(t *testing.T) {
 	for _, bad := range []string{
 		"",
@@ -291,12 +251,9 @@ func TestParseEpisodeKey_RejectsMalformed(t *testing.T) {
 		"threshold|SMN_001|P",        // the kind's NAME, not its prefix
 		"SMN_001|P",                  // a bare bindingKey with no kind
 
-		// THE OLD FIVE- AND FOUR-PART SHAPES. A key written by the pre-change
-		// code, or by a stale service during a skewed deploy, must be REJECTED
-		// rather than parsed into the wrong components — "plant-a.line-1" would
-		// otherwise land in ProcessID and name a process that does not exist.
-		// demand_origins is unshipped so no stored key has these shapes, but a
-		// mixed-version pair of services can still emit one.
+		// The older five- and four-part shapes, with a station: a service of
+		// an older version can still emit one, and parsed it would put
+		// "plant-a.line-1" in ProcessID, a process that does not exist.
 		"cell|plant-a.line-1|SNF2|PANEL-B|supply",
 		"thr|plant-a.line-1|SLN_002|SYN-PART07A.06",
 	} {

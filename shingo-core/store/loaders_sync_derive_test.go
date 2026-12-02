@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/loaders"
@@ -35,14 +36,10 @@ func seedDedicated(t *testing.T, db *store.DB, name string, nodeIDs ...int64) in
 	t.Helper()
 	id, err := db.CreateLoader(loaders.Loader{Name: name, Role: loaders.RoleProduce,
 		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentThreshold})
-	if err != nil {
-		t.Fatalf("CreateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateLoader")
 	for i, n := range nodeIDs {
-		if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: n,
-			PayloadCode: name + "-P" + string(rune('A'+i)), UOPThreshold: 10 + i}); err != nil {
-			t.Fatalf("UpsertLoaderHome: %v", err)
-		}
+		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: n,
+			PayloadCode: name + "-P" + string(rune('A'+i)), UOPThreshold: 10 + i}), "UpsertLoaderHome")
 	}
 	return id
 }
@@ -61,9 +58,7 @@ func TestDeriveDemandRegistry_RefusesOnlyTheUnresolvedEmpty(t *testing.T) {
 		deleteNode(t, db, n)
 
 		rep, changes, err := db.DeriveDemandRegistry("ST-DR-R")
-		if err != nil {
-			t.Fatalf("DeriveDemandRegistry: %v", err)
-		}
+		testutil.MustNoErr(t, err, "DeriveDemandRegistry")
 		if !rep.Refused || rep.RowsOut != 0 || rep.PriorRows != 1 || rep.Skips.NodeGone != 1 || rep.Changes != 0 {
 			t.Errorf("report = %+v, want refused, rows 0, prior 1, node_gone 1, changes 0", rep)
 		}
@@ -82,18 +77,14 @@ func TestDeriveDemandRegistry_RefusesOnlyTheUnresolvedEmpty(t *testing.T) {
 		if _, _, err := db.DeriveDemandRegistry("ST-DR-A"); err != nil {
 			t.Fatalf("seed derive: %v", err)
 		}
-		if err := db.DeleteLoader(id); err != nil {
-			t.Fatalf("DeleteLoader: %v", err)
-		}
+		testutil.MustNoErr(t, db.DeleteLoader(id), "DeleteLoader")
 
 		var buf bytes.Buffer
 		prev := log.Writer()
 		log.SetOutput(io.MultiWriter(prev, &buf))
 		rep, changes, err := db.DeriveDemandRegistry("ST-DR-A")
 		log.SetOutput(prev)
-		if err != nil {
-			t.Fatalf("DeriveDemandRegistry: %v", err)
-		}
+		testutil.MustNoErr(t, err, "DeriveDemandRegistry")
 		if rep.Refused || rep.LoadersIn != 0 || rep.RowsOut != 0 || rep.PriorRows != 1 || rep.Changes != 1 {
 			t.Errorf("report = %+v, want committed, loaders 0, rows 0, prior 1, changes 1", rep)
 		}
@@ -121,9 +112,7 @@ func TestDeriveDemandRegistry_RefusesOnlyTheUnresolvedEmpty(t *testing.T) {
 		deleteNode(t, db, gone)
 
 		rep, changes, err := db.DeriveDemandRegistry("ST-DR-P")
-		if err != nil {
-			t.Fatalf("DeriveDemandRegistry: %v", err)
-		}
+		testutil.MustNoErr(t, err, "DeriveDemandRegistry")
 		if rep.Refused || rep.RowsOut != 1 || rep.Skips.NodeGone != 1 || len(changes) != 1 {
 			t.Errorf("report = %+v changes = %+v, want committed, rows 1, node_gone 1, one change", rep, changes)
 		}
@@ -140,9 +129,7 @@ func TestDeriveDemandRegistry_RefusesOnlyTheUnresolvedEmpty(t *testing.T) {
 		deleteNode(t, db, n)
 
 		rep, changes, err := db.DeriveDemandRegistry("ST-DR-N")
-		if err != nil {
-			t.Fatalf("DeriveDemandRegistry: %v", err)
-		}
+		testutil.MustNoErr(t, err, "DeriveDemandRegistry")
 		if rep.Refused || rep.PriorRows != 0 || rep.Skips.NodeGone != 1 || len(changes) != 0 {
 			t.Errorf("report = %+v changes = %+v, want committed, prior 0, node_gone 1, no changes", rep, changes)
 		}

@@ -20,11 +20,9 @@ import (
 // stores it (a complex leg's steps_json and its derived delivery node, the last
 // node it acts at; a plain order's delivery node, with the plan Core persists
 // at dispatch when the case carries one), answers CarrierComingTo at every
-// node it names exactly as the case says: the statement's prefilter finds it,
-// and its decision agrees. A complex case with no steps is skipped: Core's
-// intake refuses a complex order with none (dispatch
-// handleComplexOrderRequest), so Core never holds the row; it is the Edge's,
-// a row Core projected down without its steps.
+// node it names exactly as the case says. A complex case with no steps is
+// skipped: Core's intake refuses one (dispatch handleComplexOrderRequest), so
+// Core never holds that row.
 func TestComingVectors_CoreAgreesOverStoredRows(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

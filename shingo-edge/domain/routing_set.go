@@ -9,22 +9,14 @@ import (
 
 // ── THE ROUTING SET ──────────────────────────────────────────────────────────
 //
-// A process's routing set is the list of nodes it may route material through
-// that are not its own positions: where bins come from (source), where they
-// wait on the way (staging) and where they go (destination). The composer
-// offers a press only these, never the plant. Positions stay in
-// process_nodes; the effective routing picture is the union of the two.
-//
-// It is a TABLE (process_routing_nodes), not a role column on process_nodes,
-// because membership in process_nodes is runtime behaviour — the delivered
-// fallback treats "not a process node" as the correct silent answer for a
-// supermarket delivery — and because two writers (changeover_service.Create,
-// StationService.SetNodes) mint and delete process_nodes rows with no role
-// concept. One row per (process, node, role): a buffer is legitimately both a
-// source and a destination.
-//
-// 'waypoint' is deliberately not a role. A key route is ordered and validated
-// against the vendor map, not against this list.
+// A process's routing set is the nodes it may route material through that
+// are not its own positions: sources, staging and destinations. The composer
+// offers a press only these, never the plant. It is a table
+// (process_routing_nodes), not a role column on process_nodes: process_nodes
+// membership is runtime behaviour, and its writers (changeover_service.Create,
+// StationService.SetNodes) know no role. One row per (process, node, role),
+// so a buffer may be a source and a destination. 'waypoint' is not a role:
+// a key route is validated against the vendor map.
 
 // Routing roles — the three ways a node can take part in a process's flow.
 const (
@@ -37,9 +29,9 @@ const (
 const (
 	// RoutingOriginEngineer: typed on the desktop Processes page.
 	RoutingOriginEngineer = "engineer"
-	// RoutingOriginBackfill: derived from live claims' source / staging /
-	// destination fields, once, by migration v25. Lands enabled: the press
-	// already routes material through every one of them.
+	// RoutingOriginBackfill: derived from live claims' source, staging and
+	// destination fields. Lands enabled: the press already routes material
+	// through each.
 	RoutingOriginBackfill = "backfill"
 )
 
@@ -69,27 +61,21 @@ type RoutingNode struct {
 	Origin       string    `json:"origin"`
 	CalledBy     string    `json:"called_by"`
 	CreatedAt    time.Time `json:"created_at"`
-	// StyleCount is how many of the process's LIVE styles name this node in
-	// THIS role — the evidence the Routing picker puts beside a backfilled name
-	// ("inbound source on 10 styles"). It is a read-side count and no column,
-	// taken from the live claims the routing read already holds.
-	//
-	// PER ROLE, not per name, and by the same predicate the removal warning
-	// matches on: a node that is a live source may be nobody's destination,
-	// and one count over every field would put "on 10 styles" beside a
-	// destination row nothing sends to.
+	// StyleCount is how many of the process's live styles name this node in
+	// this role: the evidence the Routing picker puts beside a backfilled name
+	// ("inbound source on 10 styles"), counted from the live claims the
+	// routing read holds (CountRoutingStyles). Per role, by the predicate the
+	// removal warning matches on, so a live source is not counted as a
+	// destination.
 	StyleCount int `json:"style_count"`
 }
 
 // RoutingFieldsFor is the claim-side rule for one role: which of a claim's
 // fields name a node in that role.
 //
-// ONE STATEMENT OF THE RULE, read by the count and by the removal warning. They
-// must agree — "10 styles route through this" and "these styles still route
-// through it" are the same question asked twice — and
-// before this they were two hand-written predicates, one in SQL and one in a
-// correlated subquery, that had already drifted on whether to TRIM the
-// routing row's own name.
+// The one statement of the rule, read by the count and by the removal warning,
+// so "10 styles route through this" and "these styles still route through
+// it" answer one question.
 func RoutingFieldsFor(c NodeClaim, role string) []string {
 	switch role {
 	case RoutingRoleSource:
@@ -104,15 +90,10 @@ func RoutingFieldsFor(c NodeClaim, role string) []string {
 // CountRoutingStyles fills each row's StyleCount from claims already read:
 // how many DISTINCT styles name that row's node in that row's role.
 //
-// IN GO, NOT IN SQL. The SQL form is a correlated COUNT(DISTINCT) with TRIM()
-// on both sides of every comparison, which no index can serve, and it was
-// running on every station poll, every preview and twice per save for a
-// number one panel reads. The caller has the claims in hand; this is a pass
-// over them.
-//
-// Both sides are trimmed, matching the count's own historic behaviour: plant
-// data carries padded names and a row that does not match its claims reads as
-// unused evidence, which is the one answer that must not be invented.
+// In Go, from the claims the caller holds: the SQL form (a correlated
+// COUNT(DISTINCT) with TRIM on both sides) no index can serve. Both sides are
+// trimmed: plant data carries padded names, and a row that does not match
+// its claims would read as unused.
 func CountRoutingStyles(rows []RoutingNode, claims []NodeClaim) {
 	if len(rows) == 0 {
 		return

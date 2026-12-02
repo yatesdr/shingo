@@ -5,27 +5,20 @@ import (
 	"time"
 )
 
-// handlers_demand_episodes.go — the demand browser (Stage 5.1, 5.4, 5.5, 5.6).
+// handlers_demand_episodes.go — the demand browser.
 //
 // PATH IS /demand-episodes, NOT /demand. The latter is the production-quota page
 // and has been since long before the demand grain existed; two unrelated
 // aggregates behind one word at two scales is the overloading the style guide
 // already names as the worst in this codebase, and quietly taking the URL would
 // have made it worse rather than better. Whether the two should be reconciled is
-// an IA decision (Stage 7.6's shape), not a rename to make in passing.
+// an IA decision, not a rename to make in passing.
 
-// episodeWindow is how far back closed episodes are shown.
-//
-// NOT A DISPLAY CONSTANT in the provenance sense — it is a query scope, not a
-// number rendered as a judgement about the floor, and a reader cannot mistake
-// "the last 24 hours" for a claim that 24 hours is normal or healthy. The
-// constants the binding rule covers are the ones that LOOK like knowledge;
-// this one is stated on the page in words.
-//
-// Open episodes are never windowed out regardless of age — see
-// ListDemandEpisodes. An episode open for six hours is the most important row
-// the page can show, and a window on opened_at would drop it exactly as it
-// became worth seeing.
+// episodeWindow is how far back closed episodes are shown: a query scope,
+// stated on the page in words, not a display constant. An open episode is
+// shown whatever its age (ListDemandEpisodes): one open for six hours is the
+// most important row the page can show, and a window on opened_at would drop
+// it exactly as it became worth seeing.
 const episodeWindow = 24 * time.Hour
 
 // episodeLimit caps the page. See ListDemandEpisodes on why the cap is reported
@@ -62,14 +55,10 @@ func (h *Handlers) handleDemandEpisodes(w http.ResponseWriter, r *http.Request) 
 	}
 	SortRows(rows)
 
-	// ── 5.2 — the child-outcome mix ──────────────────────────────────────────
-	//
-	// A SECOND QUERY, AND A FAILURE HERE IS NOT A FAILURE OF THE PAGE. The
-	// episode list is worth rendering without the cause column; what is not
-	// acceptable is rendering the cause column as though it had been read. `ok`
-	// is false on error and AttachCauses puts every row's cause into no-data —
-	// which is the truth, and looks nothing like the zero-order finding it
-	// would otherwise be confused with.
+	// The child-outcome mix: a second query, whose failure is not the page's.
+	// The list is worth rendering without the cause column, but not with one
+	// rendered as though it had been read: on error AttachCauses puts every
+	// row's cause into no-data, which looks nothing like the zero-order finding.
 	counts, causeErr := h.engine.DemandEpisodeService().ChildOutcomesSince(since)
 	byOrigin := FoldChildCounts(counts)
 	AttachCauses(rows, byOrigin, causeErr == nil)
@@ -83,7 +72,7 @@ func (h *Handlers) handleDemandEpisodes(w http.ResponseWriter, r *http.Request) 
 	data["Truncated"] = truncated
 	data["Limit"] = episodeLimit
 
-	// 5.6 — the sweep's share of closes, as a visible number.
+	// The sweep's share of closes, as a visible number.
 	closedBy, err := h.engine.DemandEpisodeService().ClosedBySince(since)
 	if err != nil {
 		// The list is still worth rendering without the summary. Say the summary

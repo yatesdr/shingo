@@ -19,21 +19,17 @@ import (
 )
 
 // WHAT EACH BUTTON MAKES, FOR EVERY ROLE AND SWAP MODE, ON A LINE WITH A BIN
-// AND ON ONE WITHOUT.
-//
-// A line with no bin on it has nothing to lift, so whatever the role and the
-// mode the answer is one plain order bringing a bin to it: a full of the part
-// to a consume line, an empty to a produce line, plus an empty or a full for
-// each bare position of a press. A press whose line holds a bin gets those
-// deliveries ahead of its swap, which is built and queues at Core behind them
-// (W6). Each row drives one request end to end against
-// a Core stub that answers node-bins and counts every call, and records the
-// orders the line then holds, the Core round trips the request made and the
-// orders its demand episode expects.
+// AND ON ONE WITHOUT. A line with no bin has nothing to lift, so whatever the
+// role and mode the answer is one plain order bringing a bin to it (a full of
+// the part to a consume line, an empty to a produce line), plus an empty or a
+// full for each bare position of a press. A press whose line holds a bin gets
+// those deliveries ahead of its swap, which queues at Core behind them. Each
+// row drives one request end to end against a Core stub that answers
+// node-bins and counts every call, and records the orders the line then
+// holds, the Core round trips and the orders its demand episode expects.
 
 const (
-	censusDeck  = "KS-DECK"
-	censusDeck2 = "KS-DECK-2" // the back position of a three-position press
+	censusDeck = "KS-DECK"
 
 	doorMaterial = "material request"
 	doorProduce  = "produce request"
@@ -46,17 +42,15 @@ const (
 	lineDeckBare = "head occupied, paired bare"
 )
 
-// censusResult is what one request left behind.
-// requestTrips is the Core round trips one request makes: none. CHANGED (site
-// 11 of the reads): the request reads its line, paired positions, spot and
-// park from the bins table, where it made one node-bins call.
+// requestTrips is the Core round trips one request makes: none. The request
+// reads its line, paired positions, spot and park from the bins table.
 const requestTrips = 0
 
+// censusResult is what one request left behind.
 type censusResult struct {
 	legs     int    // swap legs (complex orders)
 	toHead   int    // plain orders bound for the line's own position
 	toDeck   int    // plain orders bound for the press's paired position
-	toDeck2  int    // plain orders bound for a three-position press's back position
 	trips    int    // Core round trips the request made (requestTrips)
 	expected int    // the demand episode's expected orders; 0 when none opened
 	refused  string // the refusal, "" when the request went through
@@ -90,13 +84,6 @@ func censusStub(t *testing.T, calls *atomic.Int32, occupied ...string) *httptest
 // given, and a press's paired position when the mode has one.
 func seedCensusCell(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMode, uop int) (*Engine, *store.DB, int64) {
 	t.Helper()
-	return seedCensusPress(t, role, mode, uop, false)
-}
-
-// seedCensusPress is seedCensusCell with a three-position press when threePos
-// is set: a second paired position behind the first.
-func seedCensusPress(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMode, uop int, threePos bool) (*Engine, *store.DB, int64) {
-	t.Helper()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
 	eng.logFn = func(string, ...any) {}
@@ -118,9 +105,6 @@ func seedCensusPress(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMo
 		in.OutboundStaging = "KS-OUT"
 	case protocol.SwapModeTwoRobotPressIndex:
 		in.PairedCoreNode = censusDeck
-		if threePos {
-			in.SecondPairedCoreNode = censusDeck2
-		}
 	}
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
 	testutil.MustNoErr(t, err, "claim")
@@ -136,7 +120,7 @@ func seedCensusPress(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMo
 // wrong), and elsewhere a bin with no part.
 func censusCarrier(role protocol.ClaimRole, node string, occupied bool) protocol.NodeBinInfo {
 	b := protocol.NodeBinInfo{NodeName: node, Occupied: occupied}
-	if occupied && role == protocol.ClaimRoleConsume && (node == censusDeck || node == censusDeck2) {
+	if occupied && role == protocol.ClaimRoleConsume && node == censusDeck {
 		b.PayloadCode, b.UOPRemaining, b.UOPCapacity = ksPart, 40, 40
 	}
 	return b
@@ -152,15 +136,14 @@ func runCensusRow(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMode,
 	case lineDeckBare:
 		occupied = []string{ksLine}
 	}
-	return runCensusPress(t, role, mode, door, uop, false, occupied...)
+	return runCensusPress(t, role, mode, door, uop, occupied...)
 }
 
-// runCensusPress seeds the line (a three-position press when threePos is set)
-// with a bin on exactly the positions named occupied, presses the door and
-// reads what it left.
-func runCensusPress(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMode, door string, uop int, threePos bool, occupied ...string) censusResult {
+// runCensusPress seeds the line with a bin on exactly the positions named
+// occupied, presses the door and reads what it left.
+func runCensusPress(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMode, door string, uop int, occupied ...string) censusResult {
 	t.Helper()
-	eng, db, nodeID := seedCensusPress(t, role, mode, uop, threePos)
+	eng, db, nodeID := seedCensusCell(t, role, mode, uop)
 	var calls atomic.Int32
 	bridgeCore(t, eng, censusStub(t, &calls, occupied...).URL)
 	holdPlaces(t, eng, func(n string) (protocol.NodeBinInfo, bool) {
@@ -190,8 +173,6 @@ func runCensusPress(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMod
 			got.toHead++
 		case o.DeliveryNode == censusDeck:
 			got.toDeck++
-		case o.DeliveryNode == censusDeck2:
-			got.toDeck2++
 		default:
 			t.Errorf("an order the census does not place: %d %s %s->%s", o.ID, o.OrderType, o.SourceNode, o.DeliveryNode)
 		}
@@ -251,6 +232,7 @@ func TestRequestCensus(t *testing.T) {
 		{produce, seq, doorProduce, lineBare, 30, censusResult{toHead: 1, trips: requestTrips, expected: 1}},
 		{produce, seq, doorProduce, lineBare, 0, censusResult{toHead: 1, trips: requestTrips, expected: 1}},
 		{produce, seq, doorProduce, lineOccupied, 30, censusResult{legs: 1, trips: requestTrips, expected: 2}},
+		{produce, seq, doorProduce, lineOccupied, 0, censusResult{trips: requestTrips, refused: noParts}},
 		{produce, pi, doorProduce, lineBare, 30, censusResult{toHead: 1, toDeck: 1, trips: requestTrips, expected: 2}},
 		{produce, pi, doorProduce, lineBare, 0, censusResult{toHead: 1, toDeck: 1, trips: requestTrips, expected: 2}},
 		{produce, pi, doorProduce, lineOccupied, 30, censusResult{legs: 2, trips: requestTrips, expected: 2}},
@@ -288,17 +270,14 @@ func TestRequestCensus(t *testing.T) {
 	}
 }
 
-// A bare position is handled the same for both roles: the material request, the
-// produce request and the empty-bin request make the same row in every mode on
-// a line with no bin, and on a press at every occupancy of the line and each
-// paired position, two positions and three. Any bare position gets one plain
-// delivery; a press whose line holds a bin gets its swap too, behind them (W6),
-// and one whose line is bare gets none. Only what the bin carries differs, a
-// full for consume and an empty for produce.
-//
-// The dry-source check on a consume pair once made the one difference: a Core
-// call the produce row did not make. It is retired (a dry source queues, W6),
-// so the rows are equal as they stand, on a press with every position full too.
+// A bare position is handled the same for both roles: the material request,
+// the produce request and the empty-bin request make the same row in every
+// mode on a line with no bin, and on a press at every occupancy of the line and
+// each paired position, two positions and three. Any bare position gets one
+// plain delivery; a press whose line holds a bin gets its swap too, behind
+// them, and one whose line is bare gets none. What the bin carries differs: a
+// full for consume, an empty for produce. A dry source queues, so the rows are
+// equal on a press with every position full too.
 func TestRequestCensus_BareLineIsTheSameForBothRoles(t *testing.T) {
 	t.Parallel()
 	for _, mode := range protocol.ConfigurableSwapModes() {
@@ -316,51 +295,44 @@ func TestRequestCensus_BareLineIsTheSameForBothRoles(t *testing.T) {
 		})
 	}
 	pi := protocol.SwapModeTwoRobotPressIndex
-	for _, threePos := range []bool{false, true} {
-		positions := []string{ksLine, censusDeck}
-		if threePos {
-			positions = append(positions, censusDeck2)
+	positions := []string{ksLine, censusDeck}
+	// Every subset of the positions holds a bin: bit i set is position i
+	// occupied.
+	for mask := 0; mask < 1<<len(positions); mask++ {
+		var occupied, bare []string
+		for i, pos := range positions {
+			if mask&(1<<i) != 0 {
+				occupied = append(occupied, pos)
+			} else {
+				bare = append(bare, pos)
+			}
 		}
-		// Every subset of the positions holds a bin: bit i set is position i
-		// occupied.
-		for mask := 0; mask < 1<<len(positions); mask++ {
-			var occupied, bare []string
-			for i, pos := range positions {
-				if mask&(1<<i) != 0 {
-					occupied = append(occupied, pos)
-				} else {
-					bare = append(bare, pos)
+		name := fmt.Sprintf("press %d positions/bare %v", len(positions), bare)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			consume := runCensusPress(t, protocol.ClaimRoleConsume, pi, doorMaterial, 30, occupied...)
+			produce := runCensusPress(t, protocol.ClaimRoleProduce, pi, doorProduce, 30, occupied...)
+			emptyBin := runCensusPress(t, protocol.ClaimRoleProduce, pi, doorEmptyBin, 0, occupied...)
+			if produce != consume || emptyBin != consume {
+				t.Errorf("material %+v, produce %+v, empty-bin %+v: want one row", consume, produce, emptyBin)
+			}
+			want := censusResult{trips: requestTrips, expected: len(bare)}
+			if !slices.Contains(bare, ksLine) {
+				want.legs = 2
+				want.expected += 2
+			}
+			for _, pos := range bare {
+				switch pos {
+				case ksLine:
+					want.toHead = 1
+				case censusDeck:
+					want.toDeck = 1
 				}
 			}
-			name := fmt.Sprintf("press %d positions/bare %v", len(positions), bare)
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				consume := runCensusPress(t, protocol.ClaimRoleConsume, pi, doorMaterial, 30, threePos, occupied...)
-				produce := runCensusPress(t, protocol.ClaimRoleProduce, pi, doorProduce, 30, threePos, occupied...)
-				emptyBin := runCensusPress(t, protocol.ClaimRoleProduce, pi, doorEmptyBin, 0, threePos, occupied...)
-				if produce != consume || emptyBin != consume {
-					t.Errorf("material %+v, produce %+v, empty-bin %+v: want one row", consume, produce, emptyBin)
-				}
-				want := censusResult{trips: requestTrips, expected: len(bare)}
-				if !slices.Contains(bare, ksLine) {
-					want.legs = 2
-					want.expected += 2
-				}
-				for _, pos := range bare {
-					switch pos {
-					case ksLine:
-						want.toHead = 1
-					case censusDeck:
-						want.toDeck = 1
-					case censusDeck2:
-						want.toDeck2 = 1
-					}
-				}
-				if consume != want {
-					t.Errorf("got %+v, want %+v: one delivery to each bare position, and the swap behind them while the line holds a bin", consume, want)
-				}
-			})
-		}
+			if consume != want {
+				t.Errorf("got %+v, want %+v: one delivery to each bare position, and the swap behind them while the line holds a bin", consume, want)
+			}
+		})
 	}
 }
 

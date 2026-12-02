@@ -14,28 +14,15 @@ import (
 type Bucket = domain.TelemetryBucket
 
 // GetTimeseries returns mission metrics bucketed by hour or day over the filter
-// window (plan §3.B / §15.B). One row per bucket carries every metric the trend
-// charts and hero sparklines need.
-//
-// COUNTS (total/confirmed/failed/cancelled + success_rate) come from the orders
-// table — the complete terminal record (order_outcome.go) — bucketed on the
-// terminal timestamp COALESCE(completed_at, updated_at). Execution P50/P95 come
-// from mission_telemetry (robot missions only, Q-031) and are merged in by
-// bucket. Sourcing counts from orders is what makes the success-rate line
-// honest for windows where failures terminated inside Core without ever
-// becoming a vendor mission (the old mission_telemetry-only path, blind to
-// those, read a flat 100%).
-//
-// Buckets are PLANT hours and days: loc is the plant zone, passed to SQL as a
-// bound parameter. The session is pinned to UTC (store.pgxConnConfig), so a
-// bare date_trunc('day', ts) cut the plant's day at UTC midnight — 19:00 CDT at
-// a Central plant — and every day bar carried the previous evening.
-//
-// The series is CONTINUOUS (fillBuckets): every bucket from the window's start
-// to the earlier of its end and now is present, and an empty one is a measured
-// zero. A chart that skipped empty hours drew 00, 02, 04, 05 on its axis.
-//
-// bucket must be "hour" or "day"; anything else falls back to "hour".
+// window, one row per bucket with every metric the trend charts and sparklines
+// need. The counts and success rate come from the orders table, bucketed on
+// COALESCE(completed_at, updated_at), so failures that ended inside Core count;
+// execution P50/P95 come from mission_telemetry, merged in by bucket.
+// Buckets are plant hours and days: loc is the plant zone, a bound parameter,
+// since the session is UTC (PIN: TestTimeseries_DayBucketsArePlantDays). The
+// series is continuous (fillBuckets): every bucket from the window's start to
+// the earlier of its end and now, an empty one a measured zero. bucket is "hour"
+// or "day"; anything else falls back to "hour".
 func GetTimeseries(db *sql.DB, f Filter, bucket string, loc *time.Location) ([]Bucket, error) {
 	if bucket != "hour" && bucket != "day" {
 		bucket = "hour"
@@ -81,7 +68,7 @@ func GetTimeseries(db *sql.DB, f Filter, bucket string, loc *time.Location) ([]B
 	crows.Close()
 
 	// 2) Execution P50/P95 from mission_telemetry, same bucket grain. Confirmed
-	// missions with exec_ms>0 only (Q-031); exec_ms computed once per row.
+	// missions with exec_ms>0 only; exec_ms computed once per row.
 	dwhere, dargs := buildWhere(f)
 	if dwhere == "" {
 		dwhere = " WHERE core_completed IS NOT NULL"

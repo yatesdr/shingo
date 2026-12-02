@@ -59,15 +59,10 @@ func TestBuriedIntake_QueueReasonReachesOrderHistory(t *testing.T) {
 
 	order, err := db.GetOrderByUUID("uuid-buried-history")
 	testutil.MustNoErr(t, err, "read back parent")
-	// The SUCCESSFUL arm is "a dig was raised" — no contention fired. Asserting the
-	// dig exists is what keeps this test on the successful arm rather than silently
-	// drifting onto a contention one.
-	//
-	// THE STATUS ASSERTION IS INVERTED (§R.91). It read: `want StatusQueued` —
-	// "the demand waits with its cause while the service dig runs; a status
-	// excursion here means it was re-parented". The demand IS the dig now, so
-	// `reshuffling` is the successful arm and `queued` would mean no excavation
-	// was taken at all.
+	// The successful arm is "a dig was raised", no contention fired; asserting
+	// the dig exists keeps the test on it. The demand is the dig's parent, so
+	// `reshuffling` is the successful arm and `queued` would mean no
+	// excavation was taken.
 	laneClearFor(t, db, order)
 	if order.Status != StatusReshuffling {
 		t.Fatalf("demand status = %q, want %q — a demand that created a dig becomes its parent and "+
@@ -77,9 +72,7 @@ func TestBuriedIntake_QueueReasonReachesOrderHistory(t *testing.T) {
 		t.Errorf("queue_code = %q, want %q", order.QueueCode, protocol.QueueStorageRearranging)
 	}
 
-	// THE CAUSE IS ON THE ROW, AND IT STAYS THERE. This is the ordinary burial —
-	// no contention arm fired, the dig was raised — and it is exactly the case
-	// that used to record nothing.
+	// The cause is on the row and stays there, for the ordinary burial.
 	if order.QueueCause != string(CauseIntakeBuried) {
 		t.Errorf("queue_cause = %q, want %q — an ordinary burial must say why it is waiting, and it "+
 			"is the ordinary one that used to record nothing", order.QueueCause, CauseIntakeBuried)

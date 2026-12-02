@@ -1,15 +1,10 @@
-// Package plantclaims holds the Core mirror of Edge's plant-spec claim set
-// (the plant.claims feed, Edge → Core). process_styles + style_claims are a
-// pure mirror: the handler replaces a process's rows on every message, so
-// the tables reflect Edge's plant spec at a point in time. The dirty index
-// the sourceability recompute consumes (payload_code → set of (process,
-// style)) is derived here from style_claims.
-//
-// Loaders/unloaders (manual_swap claims) never reach the claims mirror — they
-// are excluded at the publisher and enter the computation as pool supply/demand
-// via the loader aggregate, not as style claims. Their seats arrive as the
-// report's Positions, mirrored in process_positions for addressing only
-// (ClaimingStationsSQL); the sourceability recompute never reads them.
+// Package plantclaims holds Core's mirror of Edge's plant-spec claim set (the
+// plant.claims feed, Edge → Core). process_styles and style_claims are replaced
+// per process on every message, so they reflect Edge's plant spec at a point in
+// time; the sourceability recompute derives its payload → (process, style)
+// dirty index from style_claims. Loader and unloader claims never reach the
+// mirror: the Edge publisher sends their seats as the report's Positions,
+// mirrored in process_positions for addressing only (ClaimingStationsSQL).
 package plantclaims
 
 import (
@@ -21,6 +16,7 @@ import (
 
 	"shingo/protocol"
 	"shingocore/plantspec"
+	"shingocore/store/internal/helpers"
 )
 
 // StyleRow is one (process, style) Edge reports in a plant-claims message.
@@ -35,24 +31,17 @@ type StyleRow struct {
 	IsActive bool
 }
 
-// ClaimRow is one node claim under a (process, style), as mirrored.
-// AllowedPayloadCodes is the effective payload set (mirrors
-// PlantClaim.AllowedPayloadCodes on the wire).
+// ClaimRow is one node claim under a (process, style), as mirrored. The
+// destination fields mirror PlantClaim's: ContainmentDestination is where a
+// contained payload's bins divert (blank = unconfigured), PartialDestination
+// where an unfinished carrier goes (blank = where a full goes);
+// AllowedPayloadCodes is the effective payload set.
 //
-// ContainmentDestination mirrors PlantClaim.ContainmentDestination: where a
-// contained payload's bins divert instead of the claim's ordinary FG outbound
-// destination; blank = unconfigured.
-//
-// PartialDestination mirrors PlantClaim.PartialDestination: where the claim's
-// carrier goes when it leaves the line unfinished; blank = where a full goes.
-//
-// The last four are the claim's LEGS — the nodes it draws from, ships to, and
-// is paired with. They are mirrored for the demand loop compiler, which needs
-// the edges between nodes and not just the nodes; the sourceability recompute
-// reads none of them (store/sourceability). Blank
-// means the Edge did not report a leg, which is the same value an Edge too old
-// to publish them leaves behind — and Core must read both as "unknown", never
-// as a node whose name is empty.
+// The last three are the claim's legs: where it draws from, where it ships, its
+// paired position. Blank means the Edge did not report one, which is also what
+// an Edge too old to publish them leaves: Core reads both as unknown, never as a
+// node named "". The sourceability verdict reads none of them.
+// PIN: TestLegColumnsAreNotReadByTheSourceabilityPath
 type ClaimRow struct {
 	ProcessID              string
 	StyleID                string
@@ -69,7 +58,6 @@ type ClaimRow struct {
 	InboundSource          string
 	OutboundDestination    string
 	PairedCoreNode         string
-	SecondPairedCoreNode   string
 }
 
 // IsLoader is the loader question for a mirrored claim, asked through the one
@@ -112,21 +100,16 @@ type Replaced struct {
 	ClaimedNodesMoved bool
 }
 
-// ReplaceProcessFromStation is ReplaceProcess recording WHICH station published
-// the process: process_styles.station_uid, the address the sourceability feed
-// sends that process's verdicts to. stationID "" records NULL — the station is
-// unknown, and the feed then sends the process to every station, as before.
-//
-// It returns what it replaced (Replaced): the station the mirror named for this
-// process BEFORE the replace, and whether the claimed nodes moved, read off
-// the claims' own DELETE at no statement. A different, non-empty previous
-// station means two stations are publishing one process: the caller logs it,
-// and this write — the last writer — is what the mirror keeps.
-//
-// positions are the report's Positions (the seats the process binds at that no
-// claim names: loader windows and homes, FG drains), mirrored in
-// process_positions in the same transaction; nil clears them. Their station is
-// the process's process_styles.station_uid, like the claims'.
+// ReplaceProcessFromStation is ReplaceProcess recording which station published
+// the process (process_styles.station_uid, where the sourceability feed sends
+// its verdicts); stationID "" records NULL, and the feed then sends the process
+// to every station. It returns what it replaced: the station the mirror named
+// before, and whether the claimed nodes moved (read off the claims' own DELETE).
+// A different, non-empty previous station means two stations publish one
+// process: the caller logs it, and this last write is what the mirror keeps.
+// positions are the report's Positions (seats no claim names: loader windows and
+// homes, FG drains), replaced in process_positions in the same transaction; nil
+// clears them.
 func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles []StyleRow, claims []ClaimRow, positions []string, staleGuardConfigGen int64) (out Replaced, err error) {
 	tx, err := db.Begin()
 	if err != nil {
@@ -176,40 +159,18 @@ func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles [
 		}
 	}
 
-	// swap_mode HAS ONE CORE READER. sourceability's claims read
-	// (store/sourceability/read.go, loadStylesAndClaims) scans it into
-	// ClaimRow.SwapMode, and ClaimRow.IsLoader turns it into the forecaster's
-	// skip of loader claims (engine/forecaster.go). An earlier version of this
-	// comment called it write-only; it never was (the A9 census, 2026-11-20).
-	//
-	// The INSERT must carry it in any case: the column is `swap_mode TEXT NOT
-	// NULL` with NO DEFAULT, so omitting it fails every plant-claims replace
-	// with a not-null violation and the mirror stops ingesting.
-	//
-	// Note the wire already excludes loaders: the Edge publisher skips
-	// IsLoaderNode() claims ("pool, not claims"), so manual_swap never reaches
-	// this column in the first place.
-	//
-	// THE FOUR LEG COLUMNS BELOW have readers too: the cancel-return
-	// policy (store/return_sources.go) reads inbound_source and
-	// outbound_destination to know where a line's bins come from and its
-	// empties go, and the containment divert (store/containment.go) reads
-	// outbound_destination to scope itself to the claim's own flow. The
-	// sourceability path still must not, and legs_not_read_test.go names the
-	// sanctioned readers so the next one lands flagged. They are written
-	// because the mirror is REPLACED WHOLESALE on every message:
-	// there is no later pass that could fill them in, so a claim mirrored
-	// without its legs is a claim whose legs are lost until Edge happens to
-	// republish that process. v118 gives them an empty-string default, so unlike
-	// swap_mode they could be dropped from this INSERT later without breaking
-	// ingestion.
+	// swap_mode is NOT NULL with no default, so the INSERT carries it; the
+	// forecaster reads it (ClaimRow.IsLoader). The legs are written because the
+	// mirror is replaced wholesale: a claim mirrored without them loses them
+	// until Edge republishes. They feed the cancel-return policy
+	// (store/return_sources.go) and the containment divert (store/containment.go).
 	styleInsert, err := tx.Prepare(
 		`INSERT INTO style_claims
 		 (process_id, style_id, core_node_name, role, swap_mode, payload_code,
 		  containment_destination, allowed_payload_codes, uop_capacity, reorder_point, seq,
-		  inbound_source, outbound_destination, paired_core_node, second_paired_core_node,
+		  inbound_source, outbound_destination, paired_core_node,
 		  partial_destination)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`)
 	if err != nil {
 		return out, fmt.Errorf("plantclaims replace %s: prepare claim insert: %w", processID, err)
 	}
@@ -226,7 +187,7 @@ func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles [
 		if _, err := styleInsert.Exec(
 			c.ProcessID, c.StyleID, c.CoreNodeName, string(c.Role), string(c.SwapMode),
 			c.PayloadCode, c.ContainmentDestination, string(allowed), c.UOPCapacity, c.ReorderPoint, c.Seq,
-			c.InboundSource, c.OutboundDestination, c.PairedCoreNode, c.SecondPairedCoreNode,
+			c.InboundSource, c.OutboundDestination, c.PairedCoreNode,
 			c.PartialDestination,
 		); err != nil {
 			return out, fmt.Errorf("plantclaims replace %s: insert claim %s: %w", processID, c.CoreNodeName, err)
@@ -238,7 +199,7 @@ func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles [
 	}
 	after := map[string]bool{}
 	for _, c := range claims {
-		addClaimedNodes(after, c.CoreNodeName, c.PairedCoreNode, c.SecondPairedCoreNode)
+		addClaimedNodes(after, c.CoreNodeName, c.PairedCoreNode)
 	}
 	out.ClaimedNodesMoved = !maps.Equal(before, after) || (len(after) > 0 && out.PreviousStation != stationID)
 	return out, nil
@@ -248,18 +209,18 @@ func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles [
 // named, from the same statement.
 func deleteClaims(tx *sql.Tx, processID string) (map[string]bool, error) {
 	rows, err := tx.Query(`DELETE FROM style_claims WHERE process_id = $1
-		RETURNING core_node_name, paired_core_node, second_paired_core_node`, processID)
+		RETURNING core_node_name, paired_core_node`, processID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[string]bool{}
 	for rows.Next() {
-		var own, paired, second string
-		if err := rows.Scan(&own, &paired, &second); err != nil {
+		var own, paired string
+		if err := rows.Scan(&own, &paired); err != nil {
 			return nil, err
 		}
-		addClaimedNodes(out, own, paired, second)
+		addClaimedNodes(out, own, paired)
 	}
 	return out, rows.Err()
 }
@@ -274,9 +235,8 @@ func addClaimedNodes(set map[string]bool, names ...string) {
 }
 
 // replacePositions replaces one process's process_positions rows on tx: one
-// DELETE, and one multi-row INSERT only when there are positions. The
-// replace runs only when a report arrives, which the claims digest makes a
-// change (Lane 0 item 6: "+1 mirror table and its write on change").
+// DELETE, and one multi-row INSERT only when there are positions. It runs only
+// when a report arrives, which the claims digest makes a change.
 func replacePositions(tx *sql.Tx, processID string, positions []string) error {
 	if _, err := tx.Exec(`DELETE FROM process_positions WHERE process_id = $1`, processID); err != nil {
 		return fmt.Errorf("plantclaims replace %s: delete positions: %w", processID, err)
@@ -343,31 +303,20 @@ type ProcessNodeOption struct {
 }
 
 // ListProcessNodeOptions returns every process in the mirror with the Core nodes
-// its claims name, resolved to ids.
-//
-// It exists so a config screen can offer processes and PERSIST NODES. That
-// asymmetry is the round-1 ruling and it is not cosmetic: a process is what a
-// person points at, and what the fence and the door read is nodes. Resolving here,
-// at config time, is one read of the claim mirror for the whole save.
-//
-// The consequence is stated rather than hidden: a claim set that changes AFTER a
-// save leaves the stored node set describing the old topology. That is the same
-// bargain every resolved-at-save reference in this system makes, and the answer
-// is the editor showing what is stored, not a re-resolve nobody asked for.
-//
-// A claim's paired and second paired positions are its positions too: the lift
-// divert keys on the node a cart was lifted from, so a supports set saved without
-// them would not serve the carts lifted there. Pin:
-// TestListProcessNodeOptions_APairedPositionIsAPosition.
-//
-// A process whose claims name nodes Core has never heard of contributes an entry
-// with fewer nodes than it has claims; a process with no resolvable node at all
-// is omitted, because an option that can select nothing is not an option.
+// its claims name, resolved to ids, so a config screen can offer processes and
+// persist nodes: a process is what a person points at, and what the fence and
+// the door read is nodes. A claim set that changes after a save leaves the
+// stored set describing the old topology; the editor shows what is stored. A
+// claim's paired and second paired positions count: the lift divert keys on the
+// node a cart was lifted from.
+// PIN: TestListProcessNodeOptions_APairedPositionIsAPosition
+// A process whose claims name nodes Core does not know contributes fewer nodes;
+// one with no resolvable node is omitted.
 func ListProcessNodeOptions(db *sql.DB) ([]ProcessNodeOption, error) {
 	rows, err := db.Query(`
 		SELECT DISTINCT sc.process_id, n.id, n.name
 		FROM style_claims sc
-		CROSS JOIN LATERAL (VALUES (sc.core_node_name), (sc.paired_core_node), (sc.second_paired_core_node)) AS p(name)
+		CROSS JOIN LATERAL (VALUES (sc.core_node_name), (sc.paired_core_node)) AS p(name)
 		JOIN nodes n ON n.name = p.name
 		ORDER BY sc.process_id, n.name`)
 	if err != nil {
@@ -445,36 +394,20 @@ func ProcessStations(db *sql.DB) (map[string]string, error) {
 	return out, rows.Err()
 }
 
-// ClaimingStationsSQL is the ONE spelling of "the stations whose processes
-// claim the node nameExpr names", as a SELECT of station_uid rows, de-duplicated
-// (UNION). nameExpr is an SQL expression for the node's name: "$1" for a read
-// by name, or a column of an outer row (the lifecycle announcements' RETURNING,
-// bins.LifecycleAddressSQL). Two sources, both publishing station from
-// process_styles.station_uid:
-//   - a style_claims row naming the node as its own position or as one of a
-//     press-index cell's paired positions (a station binds at those too, after a
-//     changeover creates the row: Lane H, H.3; DESIGN-H §4; DECISIONS D9; the
-//     same predicate as the empty scan's, bins.emptyCarrierWhere);
-//   - a process_positions row: a seat the process binds at that no claim names,
-//     a loader window or home or an FG drain (the report's Positions; Lane 0
-//     item 6, closing DESIGN-H §4's S1).
-//
-// The landing (ResolveLandingAddress), StationsClaimingNode and the lifecycle
-// announcements all read it, so they cannot disagree about who owns a seat.
-func ClaimingStationsSQL(nameExpr string) string {
-	return `SELECT ps.station_uid FROM style_claims sc
-		  JOIN process_styles ps ON ps.process_id = sc.process_id AND ps.style_id = sc.style_id
-		 WHERE ` + nameExpr + ` IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
-		   AND ps.station_uid IS NOT NULL
-		UNION
-		SELECT ps.station_uid FROM process_positions pp
-		  JOIN process_styles ps ON ps.process_id = pp.process_id
-		 WHERE pp.core_node_name = ` + nameExpr + ` AND ps.station_uid IS NOT NULL`
-}
+// ClaimingStationsSQL renders "the stations whose processes claim the node
+// nameExpr names", a de-duplicated SELECT of station_uid rows; nameExpr is an SQL
+// expression for the node's name ("$1", or an outer row's column). A station
+// claims a node through a style_claims row naming it as its own or a paired
+// position (the empty scan's predicate, bins.emptyCarrierWhere), or through a
+// process_positions row (a seat no claim names: a loader window or home, an FG
+// drain), each by process_styles.station_uid. The landing, StationsClaimingNode,
+// the lifecycle announcements and the seat judgement (helpers.NodeNotASeatSQL)
+// read it, so they agree on who owns a seat. It is helpers.ClaimingStationsSQL,
+// re-exported, so helpers' readers need not import this package.
+func ClaimingStationsSQL(nameExpr string) string { return helpers.ClaimingStationsSQL(nameExpr) }
 
 // LastArmEdgesSQL is the FROM/WHERE of the last arm's address: every registered
-// Edge (RULINGS-C2c-run-through §4). Shared by the landing and the lifecycle
-// announcements; the alias is er.
+// Edge. Shared by the landing and the lifecycle announcements; the alias is er.
 const LastArmEdgesSQL = `FROM edge_registry er WHERE er.station_uid <> ''`
 
 // StationsClaimingNode lists the stations whose processes claim a node, from
@@ -511,8 +444,7 @@ type PayloadCarriers struct {
 // style active at the node's process (process_styles.is_active, the join
 // store.ReturnSourcesForPayload makes), a claim's payload and its allowed set,
 // each with its carrier types, in code order. A claim under an inactive style
-// is not counted, and a node with no active style lists nothing (owner,
-// 2026-11-12, U3). One statement. A claim with no payload lists "": it
+// is not counted, and a node with no active style lists nothing. One statement. A claim with no payload lists "": it
 // constrains nothing. The bins page's hand move reads it to warn, never to
 // refuse (service.BinService.CarrierTypeWarning).
 func PayloadCarriersAt(db *sql.DB, node string) ([]PayloadCarriers, error) {
@@ -565,15 +497,12 @@ type AddressedStation struct {
 	StationID string
 }
 
-// LandingAddress is what one read tells the landing about where it goes
-// (Lane H, H.3): the stations whose processes claim the node, and the order's
-// own material station (its station, or the one a station-unaware order
-// projects to; empty when it has none).
-//
-// Plant is the last arm's address (RULINGS-C2c-run-through §4, D19's reach
-// gap): every registered Edge (edge_registry), filled ONLY when no station
-// claims the node and the order has no station, and nil otherwise, so a
-// landing that has an address pays nothing for it.
+// LandingAddress is what one read tells the landing about where it goes: the
+// stations whose processes claim the node, and the order's own material station
+// (its station, or the one a station-unaware order projects to; empty when it
+// has none). Plant is the last arm's address, every registered Edge
+// (edge_registry), filled only when no station claims the node and the order has
+// no station, and nil otherwise, so a landing that has an address pays nothing.
 type LandingAddress struct {
 	Claiming  []AddressedStation
 	Order     AddressedStation
@@ -582,23 +511,23 @@ type LandingAddress struct {
 }
 
 // ResolveLandingAddress reads LandingAddress for a carrier placed at nodeName
-// by orderID (0 for a placement with no order). ONE statement, the "+1 mirror
-// read per arrival at a non-storage node" the brief names: the claims mirror,
-// and the order's station together, so the fallback costs nothing more. The
-// last arm's
-// Edges (Plant) come in the same statement, so it costs nothing either.
-//
-// The order's station is spelled as engine.materialStation spells it: the
-// order's requester (its station, or the Core actor that asked) unless it is
-// station-unaware, then the station it projects to. An aware actor's order
-// therefore names its actor here, as it did when the actor sat in the station
-// column, and does not fall to the plant arm.
+// by orderID (0 for a placement with no order), in one statement: the claims
+// mirror, the order's station and the last arm's Edges together. The order's
+// station is spelled as engine.materialStation spells it: its requester unless
+// it is station-unaware, then the station it projects to. The order it names is
+// the one helpers.SpeaksAsUUIDSQL answers: itself, except a station-unaware dig
+// leg, which names its parent, the station's order. A leg that only moves a
+// blocker has no station and lands at no seat, so it is not sent.
+// PIN: TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder
+// PIN: TestSpeaksAs_OneAnswerForEveryAsker
 func ResolveLandingAddress(q Querier, nodeName string, orderID int64) (LandingAddress, error) {
 	rows, err := q.Query(`
 		WITH c AS (`+ClaimingStationsSQL("$1")+`),
-		     o AS (SELECT CASE WHEN station_unaware THEN projects_to_station_uid
-		                 WHEN station_uid <> '' THEN station_uid ELSE requested_by END AS st, edge_uuid
-		             FROM orders WHERE id = $2)
+		     o AS (SELECT CASE WHEN ord.station_unaware THEN ord.projects_to_station_uid
+		                 WHEN ord.station_uid <> '' THEN ord.station_uid ELSE ord.requested_by END AS st,
+		                  `+helpers.SpeaksAsUUIDSQL("ord", "parent")+` AS edge_uuid
+		             FROM orders ord LEFT JOIN orders parent ON parent.id = ord.parent_order_id
+		            WHERE ord.id = $2)
 		SELECT 'claim', c.station_uid, ''
 		  FROM c
 		UNION ALL

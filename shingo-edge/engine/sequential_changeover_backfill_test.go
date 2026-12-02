@@ -11,30 +11,13 @@ import (
 	"shingoedge/store"
 )
 
-// sequential_changeover_backfill_test.go — the double-supply interlock.
-//
-// ensureSequentialBackfill mints Order B whenever a sequential node's active
-// order is released at the line. In STEADY STATE that is right and necessary: Order A
-// (BuildSequentialRemovalSteps) only takes the full bin away, so without Order B
-// the position never gets a fresh carrier.
-//
-// At CHANGEOVER Order A is a different animal. buildSequentialPerPositionSwap is
-// a round trip — lift the old bin, drop it at the outbound destination, fetch the
-// new style's carrier, bring it back to the SAME position. It refills the node
-// itself. Minting Order B there sends a second robot with a second carrier to a
-// position that already has one coming; the two-step Order B wins the race, and
-// the five-step Order A returns to an occupied position and holds forever. The
-// carrier Order B left is claimed by nobody.
-//
-// Observed 8/8 on the demo sim across two trees
-// (REPORT-agent-changeover-wedge-2026-09-10.md §3), and first hit — under a wrong
-// attribution — on 2026-08-28
-// (HANDOFF-sequential-and-lane-streams-2026-08-28.md §5 Run 2).
-//
-// Both halves live in one test file on purpose: the interlock is only correct if
-// it refuses the changeover swap AND still admits the steady-state removal, and a
-// fix that over-reaches breaks a press's ordinary A/B cycling rather than its
-// changeover — a far worse failure, and a silent one.
+// The double-supply interlock (orderRefillsNodeItself), both halves. In steady
+// state Order A (BuildSequentialRemovalSteps) only takes the full bin away, so
+// ensureSequentialBackfill's Order B is the position's only refill. A changeover's
+// buildSequentialPerPositionSwap is a round trip that brings the new carrier back
+// itself, so an Order B beside it is a second carrier for one slot. The halves
+// share a file because an interlock that over-reaches stops a press's ordinary A/B
+// cycling, silently.
 
 // ordersDroppingAt counts the orders whose stored plan sets a bin down at
 // coreNode. It decodes steps_json by hand rather than calling protocol.PlacesBinAt, so
@@ -103,10 +86,13 @@ func releaseAtLine(t *testing.T, eng *Engine, orderID, nodeID int64) {
 	eng.ensureSequentialBackfill(orderID)
 }
 
-// TestSequentialChangeover_OnePositionGetsOneCarrier is the wedge, pinned.
+// TestSequentialChangeover_OnePositionGetsOneCarrier: one sequential position
+// taking a changeover ends with exactly one order bringing it a carrier, its own
+// swap, and no staged backfill.
 //
-// One sequential position taking a changeover must end up with exactly ONE order
-// bringing it a carrier — its own swap. A second one is the deadlock.
+// Scar: on the demo sim, 8 runs of 8 across two trees, Order B was minted beside
+// the changeover swap. The two-step B won the race, the five-step swap came back
+// to an occupied position and held for ever, and B's carrier was claimed by nobody.
 func TestSequentialChangeover_OnePositionGetsOneCarrier(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

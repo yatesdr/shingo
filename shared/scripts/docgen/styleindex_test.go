@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func TestStyleIndex_ListsChaptersByFirstHeading(t *testing.T) {
@@ -12,9 +14,7 @@ func TestStyleIndex_ListsChaptersByFirstHeading(t *testing.T) {
 		"docs/ui-style-guide/notes.txt": "not a chapter",
 	})
 	got, err := styleindexList(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := "1. [`01-a.md`](ui-style-guide/01-a.md) — Alpha\n" +
 		"1. [`02-b.md`](ui-style-guide/02-b.md) — Buttons — the rules\n"
 	if got != want {
@@ -27,9 +27,7 @@ func TestStyleIndex_ListsChaptersByFirstHeading(t *testing.T) {
 
 func TestStyleIndex_TheRealGuide(t *testing.T) {
 	got, err := styleindexList(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !strings.Contains(got, "(ui-style-guide/04-design-tokens.md) — Design tokens\n") {
 		t.Errorf("no Design tokens chapter:\n%s", got)
 	}

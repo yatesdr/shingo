@@ -7,32 +7,24 @@ import (
 	"shingoedge/domain"
 )
 
-// scene_geometry.go — the vendor map's geometry, cached beside the name set.
-//
-// scene_graph.go keeps the NAME set for the key-route validator: in-memory,
-// re-delivered on every sync, nil meaning "could not look". This file keeps
-// the GEOMETRY for the station's cell picture, and it plays by a different
-// rule because it is the bulk of the message and Core only sends it when the
-// Edge's copy is stale: the hot copy is replaced only by a COMPLETE response
-// (domain.NewSceneGeometry), and its revision is what the heartbeater quotes
-// on every node-list request so Core can leave the geometry off.
-//
-// Two consumers of the same points, deliberately not one: the validator's
-// "nil means could not look" contract and the picture's "keep the last good
-// map" contract are opposites, and one cache cannot honour both.
+// scene_geometry.go caches the vendor map's geometry for the station's cell
+// picture, beside the name set scene_graph.go keeps for the key-route
+// validator. The two play by opposite rules, so they are two caches: the name
+// set is replaced on every sync and empty means "could not look"; the geometry
+// is the bulk of the message, Core sends it only when the Edge's copy is
+// stale, and the hot copy is replaced only by a complete response
+// (domain.NewSceneGeometry). Its revision is what the heartbeat's node-list
+// request quotes (SceneRevision), so Core can leave the geometry off.
 
-// SetSceneGeometry offers one node-list response to the geometry cache. A
-// complete response (revision + every point placed + every edge with its
-// endpoints) replaces the hot copy; anything less — the name-only response a
-// matching revision produces, a half-read scene with no revision — leaves it
-// exactly as it was. Called from the node-list-response handler beside
-// SetSceneGraph.
-//
-// protocol.SceneRevisionNone is the one revision with nothing to place: Core
-// has no scene this Edge can cache (never mapped, or the map deleted). The
-// geometry is cleared and that revision held, on disk as well, so the
-// heartbeat quotes it back and the scene feed converges instead of Core
-// resending to an Edge still quoting the old map.
+// SetSceneGeometry offers one node-list response to the geometry cache, beside
+// SetSceneGraph (ApplyNodeList). A complete response (a revision, every point
+// placed, every edge with its endpoints) replaces the hot copy; anything less
+// (the name-only response a matching revision produces, a half-read scene with
+// no revision) leaves it as it was. protocol.SceneRevisionNone is the revision
+// with nothing to place (Core has no scene this Edge can cache): the geometry
+// is cleared and that revision held, on disk as well, so the heartbeat quotes
+// it back and the scene feed converges rather than Core resending to an Edge
+// quoting the old map.
 func (e *Engine) SetSceneGeometry(revision string, points []protocol.ScenePointInfo, edges []protocol.SceneEdgeInfo) {
 	if revision == protocol.SceneRevisionNone {
 		e.holdNoScene()
@@ -49,7 +41,7 @@ func (e *Engine) SetSceneGeometry(revision string, points []protocol.ScenePointI
 		return
 	}
 	// Disk first, then the hot copy, so a write that fails leaves both halves
-	// on the previous scene — the hot copy must never be ahead of what a
+	// on the previous scene — the hot copy should not be ahead of what a
 	// restart would load, or the revision quoted after the restart would be
 	// older than the picture the operator was just looking at.
 	if e.db != nil {
@@ -110,8 +102,8 @@ func (e *Engine) loadSceneGeometry() {
 }
 
 // SceneGeometry returns the hot copy, or nil before the first complete
-// response and while Core has no scene. Callers treat nil as "draw the
-// schematic", never as "the plant has no map".
+// response and while Core has no scene. Callers should read nil as "draw the
+// schematic", not as "the plant has no map".
 func (e *Engine) SceneGeometry() *domain.SceneGeometry {
 	e.sceneGeometryMu.RLock()
 	defer e.sceneGeometryMu.RUnlock()
@@ -133,20 +125,13 @@ func (e *Engine) SceneRevision() string {
 	return ""
 }
 
-// ── the plant generation ─────────────────────────────────────────────────────
-//
 // PlantGeneration is how a station poll tells that the cell picture's two
-// plant-side inputs have moved — the scene geometry above and the NGRP
-// membership SetCoreNodes retains — without reading either.
-//
-// ONE COUNTER FOR BOTH, because they are replaced by the same event: a
-// node-list response from Core carries the node set and (when the Edge's
-// revision is stale) the scene, and both caches are all-or-nothing swaps made
-// while handling it. Two counters would be two names for one fact.
-//
-// SEEDED FROM THE CLOCK for the reason store/processes.NodeGeneration is: the
-// counter is in memory, and a restart taking it back to zero could hand a
-// browser a version it had already seen.
+// plant-side inputs have moved (the scene geometry above and the NGRP
+// membership SetCoreNodes retains) without reading either. One counter serves
+// both because one event replaces both: a node-list response carries the node
+// set and, when the Edge's revision is stale, the scene. It is seeded from the
+// clock at boot, as store/processes.NodeGeneration is, so a restart cannot
+// hand a browser a version it has already seen.
 func (e *Engine) PlantGeneration() uint64 { return e.plantGeneration.Load() }
 
 func (e *Engine) bumpPlantGeneration() { e.plantGeneration.Add(1) }

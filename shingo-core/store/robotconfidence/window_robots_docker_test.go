@@ -5,20 +5,18 @@ package robotconfidence_test
 import (
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
-// The robots count on a lane window — the field the board has carried since
-// it shipped and which read zero on every lane because the window query never
-// selected the column.
-//
-// A separate file from window_docker_test.go: that one carries unrelated
-// in-flight edits, and this test should not have to decide whether to sweep
-// them into a commit.
+// The robots count on a lane window.
 
-// A ROBOT DRIVING THE SAME LANE ON TWO DAYS IS ONE ROBOT. The daily rows each
-// count the robots that drove the lane that day; the window must report the
-// widest day, never the sum, or a two-robot lane reads as four robots over a
-// weekend and "how many AMRs actually run this aisle" stops being answerable.
+// TestLaneWindows_RobotsIsTheWidestDayNotASum: the daily rows each count the
+// robots that drove the lane that day, and the window reports the widest day,
+// not the sum, or a two-robot lane reads as four over a weekend.
+//
+// Scar: the board carried this field from the start and it read zero on every
+// lane, because the window query never selected the column.
 func TestLaneWindows_RobotsIsTheWidestDayNotASum(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -39,9 +37,7 @@ func TestLaneWindows_RobotsIsTheWidestDayNotASum(t *testing.T) {
 	}
 
 	windows, err := db.LaneWindows(day1, day2.AddDate(0, 0, 1))
-	if err != nil {
-		t.Fatalf("lane windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane windows")
 	w, ok := windows["area-a\x00"+laneOf("LM1-LM2")]
 	if !ok {
 		t.Fatalf("no window for the lane: %v", windows)
@@ -55,9 +51,7 @@ func TestLaneWindows_RobotsIsTheWidestDayNotASum(t *testing.T) {
 	// where every row's count is 1 by construction — pinned so a future schema
 	// change cannot silently zero it the way the fleet query was zeroed.
 	robotWindows, err := db.LaneRobotWindows(day1, day2.AddDate(0, 0, 1), "AMR-01")
-	if err != nil {
-		t.Fatalf("lane robot windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lane robot windows")
 	rw, ok := robotWindows["area-a\x00"+laneOf("LM1-LM2")]
 	if !ok {
 		t.Fatalf("no robot window for the lane: %v", robotWindows)

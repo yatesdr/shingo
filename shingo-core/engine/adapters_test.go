@@ -5,26 +5,22 @@ package engine
 import (
 	"sync"
 	"testing"
+	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 )
 
-// adapters_test.go — coverage tests for adapters.go.
-//
-// adapters.go holds two EventBus-bridging emitter structs
-// (dispatchEmitter, pollerEmitter) and one
-// fleet.OrderIDResolver adapter (orderResolver). Each emitter has no
-// state of its own — it just repackages its arguments into an Event
-// and forwards to the bus. These tests assert every emitter method:
-//
-//   - fires an Event with the expected EventType,
-//   - wraps a payload of the expected struct type,
-//   - copies every input argument through to the payload unchanged.
-//
-// The orderResolver test exercises both the happy path (found) and
-// the error path (unknown vendor ID) using a real store.DB.
+// Coverage tests for adapters.go: its two EventBus-bridging emitters
+// (dispatchEmitter, pollerEmitter), the two Engine methods main hands the
+// messaging layer as emitters (EmitBinRowChanged, EmitCellTick) and the
+// fleet.OrderIDResolver adapter (orderResolver). An emitter has no state of its
+// own: it repackages its arguments into an Event for the bus. Each emitter test
+// asserts the EventType, the payload's struct type, and every argument copied
+// through unchanged; the resolver tests take the found and the unknown vendor
+// ID paths over a real store.DB.
 
 // captureBus returns a fresh EventBus wired to a subscriber that
 // records every event keyed by EventType. The last emit for a given
@@ -145,9 +141,9 @@ func TestDispatchEmitter_EmitOrderCompleted(t *testing.T) {
 	}
 }
 
-// TestDispatchEmitter_AllMethodsCovered is a belt-and-suspenders check
-// that emitting every method of the dispatchEmitter fires exactly one
-// matching event type and doesn't leak crosstalk.
+// TestDispatchEmitter_AllMethodsCovered checks that the five order emitters
+// the tests above cover (received, dispatched, failed, cancelled, completed)
+// each fire their own event type and no other.
 func TestDispatchEmitter_AllMethodsCovered(t *testing.T) {
 	t.Parallel()
 	bus, mu, got := captureBus()
@@ -226,6 +222,41 @@ func TestPollerEmitter_EmitOrderStatusChanged_NilSnapshot(t *testing.T) {
 	}
 }
 
+// ── the engine's emitters main hands the messaging layer ────────────
+
+func TestEngine_EmitBinRowChanged(t *testing.T) {
+	t.Parallel()
+	bus, mu, got := captureBus()
+	(&Engine{Events: bus}).EmitBinRowChanged(17)
+
+	mu.Lock()
+	defer mu.Unlock()
+	p, ok := got[EventBinRowChanged].Payload.(BinRowChangedEvent)
+	if !ok {
+		t.Fatalf("payload type = %T, want BinRowChangedEvent", got[EventBinRowChanged].Payload)
+	}
+	if p.BinID != 17 {
+		t.Errorf("BinRowChangedEvent fields = %+v", p)
+	}
+}
+
+func TestEngine_EmitCellTick(t *testing.T) {
+	t.Parallel()
+	bus, mu, got := captureBus()
+	at := time.Date(2026, 11, 25, 6, 30, 0, 0, time.UTC)
+	(&Engine{Events: bus}).EmitCellTick("line-1", 3, 9, at)
+
+	mu.Lock()
+	defer mu.Unlock()
+	p, ok := got[EventCellTick].Payload.(CellTickEvent)
+	if !ok {
+		t.Fatalf("payload type = %T, want CellTickEvent", got[EventCellTick].Payload)
+	}
+	if p.Station != "line-1" || p.ProcessID != 3 || p.StyleID != 9 || !p.RecordedAt.Equal(at) {
+		t.Errorf("CellTickEvent fields = %+v", p)
+	}
+}
+
 // ── orderResolver ───────────────────────────────────────────────────
 
 func TestOrderResolver_ResolveVendorOrderID_Found(t *testing.T) {
@@ -245,9 +276,7 @@ func TestOrderResolver_ResolveVendorOrderID_Found(t *testing.T) {
 
 	r := &orderResolver{db: db}
 	got, err := r.ResolveVendorOrderID("V-FOUND-1")
-	if err != nil {
-		t.Fatalf("ResolveVendorOrderID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveVendorOrderID")
 	if got != order.ID {
 		t.Errorf("got id = %d, want %d", got, order.ID)
 	}

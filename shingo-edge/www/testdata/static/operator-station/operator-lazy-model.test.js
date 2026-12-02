@@ -1,24 +1,13 @@
-// operator-lazy-model.test.js — the station loads composer-model.js when a
-// screen needs it, not at boot: what a cold board requests, what the style
-// chip's flow panel and CHANGEOVER wait on, and what the glass says when the
-// load is lost.
-//
-// Loads the SHIPPING modules whole, operator.js last, into one vm with a small
-// fake DOM, a fake clock and a fake event stream, as operator-refresh.test.js
-// does, but with the real operator-flow.js and composer-boot.js where that
-// file stubs them. The shared files are the three the station imports
-// (clock.js, bus.js, esc.js). window starts with no ComposerModel, as a page
-// whose template carries no composer-model.js tag. Every tag composer-boot.js
-// appends to <head> is kept and answered by the test (load or error); a model
-// tag that loads runs the real composer-model.js in the same context.
-//
-// The two `import()`s are the lines rewritten (vm has no module loader):
-// operator-flow.js's import of composer-boot.js answers with the module
-// already loaded here, as the browser's module map does, and composer-boot.js's
-// import of composer-render.js records the URL and sets window.ComposerUI.
-//
-// Runs under plain Node (no npm). Exit 0 = pass. Run by
-// operator_lazy_model_test.go.
+// operator-lazy-model.test.js, run by TestOperatorLazyModelJS: the station
+// loads composer-model.js when a screen needs it, not at boot: what a cold
+// board requests, what the style chip's flow panel and CHANGEOVER wait on,
+// and what the glass says when the load is lost. The shipping modules load as
+// operator-refresh.test.js loads them, with the real operator-flow.js and
+// composer-boot.js; window starts with no ComposerModel, and every tag
+// composer-boot.js appends is answered by the test (load or error). The two
+// `import()`s are rewritten (vm has no module loader): composer-boot.js
+// answers with the module loaded here, and composer-render.js records the URL
+// and sets window.ComposerUI.
 
 'use strict';
 

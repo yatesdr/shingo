@@ -10,21 +10,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// wait_not_fail_test.go — the C1 audit's two confirmed congestion-terminals.
-//
-// The rule they both violated: demand never terminates for congestion. Neither
-// was a judgement call about where that line falls — in both cases the code
-// already said what it should do somewhere and did the opposite somewhere else.
+// wait_not_fail_test.go — demand never terminates for congestion.
 
-// TestLoaderSourceUnreadable_Waits — every error sourceFromDedicatedLoader can
-// return wraps a database read, and each of those returns says in a comment that
-// it propagates SO THE ORDER QUEUES. The caller mapped all five to a structural
-// terminal, so one failed SELECT against the loader pool killed the order.
+// TestLoaderSourceUnreadable_Waits pins that every error sourceFromDedicatedLoader
+// returns, each wrapping a database read, makes the order wait: one failed SELECT
+// against the loader pool must not kill the order.
 //
-// MUTATION (verified): restore
-// `return SourceResult{Outcome: OutcomeStructural, TermCode: "loader_source", Err: lerr}`
-// at the loader tier in source_finder.go. The outcome assertion fires
-// (OutcomeStructural, want OutcomeWait).
+// MUTATION: return `SourceResult{Outcome: OutcomeStructural, TermCode:
+// "loader_source", Err: lerr}` at the loader tier in source_finder.go: the outcome
+// assertion fires (OutcomeStructural, want OutcomeWait).
 func TestLoaderSourceUnreadable_Waits(t *testing.T) {
 	t.Parallel()
 
@@ -60,25 +54,12 @@ func TestLoaderSourceUnreadable_Waits(t *testing.T) {
 	}
 }
 
-// TestDispatchDirect_FleetRefusalIsNotTerminal — the rollback that could not
-// work.
-//
-// DispatchDirect used to call lifecycle.Fail on a fleet-create error. `failed`
-// has no outgoing edges, so the fulfillment scanner's documented recovery —
-// "override back to sourcing since this is a transient fleet issue, not a
-// permanent failure" — was an illegal transition, logged and swallowed. Every
-// fleet rejection killed the order while the call site read as though it had
-// re-queued, and a rejection on a compound leg took the dig and its parent with
-// it through the sibling cascade.
-//
-// The assertion is on the STATUS, not on the error: DispatchDirect still returns
-// the error, and it always did. What changed is that the order is still alive to
-// act on it.
-//
-// NO MUTATION NOTE, because there is nothing here to mutate. This test builds no
-// order, calls no DispatchDirect and reads no status — it asserts against the
-// static transition table, and putting lifecycle.Fail back would not change one
-// line of it.
+// TestDispatchDirect_FleetRefusalIsNotTerminal asserts against the static
+// transition table: an order a fleet refused can go back to waiting, since
+// `failed` has no outgoing edges and a fleet rejection must leave the order alive
+// to act on DispatchDirect's error. It builds no order and calls no
+// DispatchDirect, so it does not pin DispatchDirect's own disposition, and a
+// lifecycle.Fail put back there would not fire it.
 func TestDispatchDirect_FleetRefusalIsNotTerminal(t *testing.T) {
 	t.Parallel()
 

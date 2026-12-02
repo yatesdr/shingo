@@ -1,17 +1,13 @@
-// Unit tests for the board's per-purpose RELEASE (SHAPE 3.8): the button a
-// changeover tile shows (cellCardAction via changeoverReleasePurpose) and the
-// blue glow (isReleaseReady, operator-render.js).
+// operator-release-purpose.test.js, a case of TestJSUnits: the board's
+// per-purpose RELEASE, the button a changeover tile shows (cellCardAction via
+// changeoverReleasePurpose) and the blue glow (isReleaseReady,
+// operator-render.js). The button names the station wait's purpose and posts
+// it, so a press meant "ready" cannot carry an evac through "tooling done";
+// a node the changeover leaves unchanged keeps its glow. The real functions
+// run in a vm.
 //
-// WHY THIS IS PINNED. A changeover tile used to show one RELEASE whatever the
-// leg was parked at, so a press meant "ready" could carry an evac through
-// "tooling done". The button now names the station wait's purpose and posts
-// it. And a node the changeover leaves unchanged used to lose its glow: the
-// glow took the changeover branch whenever the tile had a task, found no evac
-// on an unchanged task, and went dark mid-shift (L10).
-//
-// Runs under plain Node (no npm): extracts the real functions out of the
-// shipping sources in a vm. Exit 0 = pass, 1 = any failure. Run via the Go
-// wrapper operator_release_purpose_test.go.
+// Scar: the glow took the changeover branch whenever the tile had a task,
+// found no evac on an unchanged task, and went dark mid-shift.
 
 'use strict';
 

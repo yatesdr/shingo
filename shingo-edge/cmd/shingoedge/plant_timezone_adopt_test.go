@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 )
 
@@ -15,18 +16,14 @@ func adoptFixture(t *testing.T, existing string) (*config.Config, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "shingoedge.yaml")
 	cfg := &config.Config{Timezone: existing}
-	if err := cfg.Save(path); err != nil {
-		t.Fatalf("seed config: %v", err)
-	}
+	testutil.MustNoErr(t, cfg.Save(path), "seed config")
 	return cfg, path
 }
 
 func savedTimezone(t *testing.T, path string) string {
 	t.Helper()
 	reloaded, err := config.Load(path)
-	if err != nil {
-		t.Fatalf("reload config: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload config")
 	return reloaded.Timezone
 }
 
@@ -107,9 +104,7 @@ func TestAdoptPlantTimezone_UnwritableConfigLeavesNoPhantom(t *testing.T) {
 	cfg := &config.Config{}
 	// A path inside a file (not a directory) cannot be created on any OS.
 	blocker := filepath.Join(t.TempDir(), "not-a-dir")
-	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
-		t.Fatalf("seed blocker: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(blocker, []byte("x"), 0o644), "seed blocker")
 	unwritable := filepath.Join(blocker, "shingoedge.yaml")
 
 	adoptPlantTimezone(cfg, unwritable, "America/Chicago")

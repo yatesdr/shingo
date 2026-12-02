@@ -4,17 +4,16 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// handlers_styles_delete_guard_test.go — a style a cell is running, or an open
-// changeover is taking a cell to, cannot be retired out from under it (I3,
-// CW#15).
-//
-// Retiring drops the style's claims from Core's demand registry (the publisher
-// walks live styles only), so retiring the ACTIVE style silently ended every
-// demand the running cell had, and retiring a changeover's TARGET left the
-// changeover heading for a style with no claims. Both are 409 with the reason.
-// An idle style retires as before.
+// TestApiDeleteStyle_RefusesActiveAndChangeoverTarget pins that a style a
+// cell runs, or an open changeover is taking it to, is refused (409 with the
+// reason) and stays live, while an idle style retires. Retiring drops the
+// style's claims from Core's demand registry (the publisher walks live styles
+// only): retiring the active style would end every demand of the running
+// cell, and retiring a target would leave its changeover with no claims.
 func TestApiDeleteStyle_RefusesActiveAndChangeoverTarget(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
@@ -30,9 +29,7 @@ func TestApiDeleteStyle_RefusesActiveAndChangeoverTarget(t *testing.T) {
 		return id
 	}
 	active, target, idle := mk("SDG-Active"), mk("SDG-Target"), mk("SDG-Idle")
-	if err := db.SetActiveStyle(pid, &active); err != nil {
-		t.Fatalf("SetActiveStyle: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &active), "SetActiveStyle")
 	if _, err := db.Exec(`INSERT INTO process_changeovers (process_id, from_style_id, to_style_id, state, called_by)
 		VALUES (?, ?, ?, 'in_progress', 'test')`, pid, active, target); err != nil {
 		t.Fatalf("seed changeover: %v", err)

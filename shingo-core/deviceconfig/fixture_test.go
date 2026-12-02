@@ -5,34 +5,31 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// The fixture is a REAL robot's #1500 model file (SJV-SW600, saved by Eric
-// 2026-11-19; the same document RoboShop's Device Config renders), with the
-// one credential value already fingerprinted and the plant's private IPv4s
-// rewritten to TEST-NET (192.0.2.x, last octet kept; the guards' rule) —
-// the raw bytes are never committed, for the same reason the pull path
-// sanitizes before storing.
+// fixturePath is a real robot's #1500 model file (an SJV-SW600; the document
+// RoboShop's Device Config renders), with its one credential value already
+// fingerprinted and the plant's private IPv4s rewritten to TEST-NET
+// (192.0.2.x, last octet kept; the plant-addresses rule): the raw bytes are
+// not committed, for the reason the pull sanitizes before storing.
 const fixturePath = "testdata/SJV-SW600.model"
 
 func fixture(t *testing.T) *ModelFile {
 	t.Helper()
 	raw, err := os.ReadFile(fixturePath)
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read fixture")
 	m, err := Parse(raw)
-	if err != nil {
-		t.Fatalf("parse fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse fixture")
 	return m
 }
 
 // TestMatrixParitySectionsOnly: the matrix carries ONLY the RoboShop-parity
-// sections — the fixture's 51 include 33 (Gripper, arm, fork, empty
-// container shells…) that RoboShop's Device Config does not render, and the
-// floor ruled them out of the matrix (2026-11-20). Storage keeps every
-// leaf (TestGoldenCensus still counts 714); this is the serve-time rule.
+// sections. The fixture's 51 include 33 (Gripper, arm, fork, empty container
+// shells…) that RoboShop's Device Config does not render, so the fixture
+// alone proves the drop. Storage keeps every leaf (TestGoldenCensus still
+// counts 714); this is the serve-time rule.
 func TestMatrixParitySectionsOnly(t *testing.T) {
 	rows := Leaves(fixture(t))
 	view := BuildMatrix([]string{"AMR-01"}, map[string]Pull{"AMR-01": {Vehicle: "AMR-01", Leaves: rows}})
@@ -58,19 +55,13 @@ func TestMatrixParitySectionsOnly(t *testing.T) {
 	}
 }
 
-// TestGoldenCensus pins the live-leaf counting rule the brief ordered pinned
-// at build: LIVE LEAVES INCLUDE THE SELECTED CHOICE'S SUBPARAMS. Trigger is
-// the rule's proof — 16 live leaves (4+3+3+6), not its 12 top-level params,
-// and it matches the brief's hand count exactly.
-//
-// The brief's earlier "530 leaves" is not a rival count: it is EXACT under
-// the pre-pin rule (array params recursed, combo params FLAT — the selected
-// choice's subparams unwalked), and the pinned rule adds exactly those,
-// 714 - 530 = 184. The round-2 dedup disagreement (615 vs 513) was two
-// different keys: by (section, path) — CAN1's and CAN2's canPort collapsing
-// to one — the 714 rows are 513 distinct params, pinned below. One rule,
-// one story: 51 sections, 80 subsections, 714 live param rows, 874
-// rows including every subsection's name and enabled rows.
+// TestGoldenCensus pins the fixture's counts under the live-leaf rule (LIVE
+// LEAVES INCLUDE THE SELECTED CHOICE'S SUBPARAMS; TestGoldenTrigger holds its
+// named example): 51 sections, 80 subsections, 714 live param rows, and 874
+// rows with every subsection's name and enabled rows. Deduplicated by
+// (section, path), where CAN1's and CAN2's canPort are one, the 714 rows are
+// 513 distinct params. Walking a combo's params flat, without the selected
+// choice's subparams, counts 184 fewer.
 func TestGoldenCensus(t *testing.T) {
 	m := fixture(t)
 	rows := Leaves(m)
@@ -144,10 +135,10 @@ func TestGoldenTrigger(t *testing.T) {
 	}
 }
 
-// TestGoldenKnownRows pins rows the section walk verified by hand: the June
-// incident's own row (charger > basic: chargeDI = 7), RoboShop's
-// func:suspendTask on EMCTrigger1, a bare combo (CAN1's canPort = port1),
-// and the device name/enabled rows.
+// TestGoldenKnownRows pins rows checked by hand against RoboShop: chargeDI
+// (charger > basic: chargeDI = 7, the row a past incident turned on),
+// func:suspendTask on EMCTrigger1, a bare combo (CAN1's canPort = port1, on a
+// device the file flags isDisplay:false), and the device name/enabled rows.
 func TestGoldenKnownRows(t *testing.T) {
 	rows := Leaves(fixture(t))
 	find := func(sec, sub, path string) (Leaf, bool) {
@@ -244,13 +235,9 @@ func TestExcludedAtServeOnly(t *testing.T) {
 // sanitized tree; config IS the sanitized bytes.
 func TestSanitizeNoPlaintextInColumns(t *testing.T) {
 	raw, err := os.ReadFile(fixturePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	m, err := Parse(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	// Re-introduce a plaintext credential exactly where the live payload
 	// carries it, so the test proves the scrub rather than the fixture.
 	for i := range m.DeviceTypes {
@@ -268,16 +255,12 @@ func TestSanitizeNoPlaintextInColumns(t *testing.T) {
 		}
 	}
 	config, err := Sanitize(m)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if jsonContains(config, "12345678") {
 		t.Error("plaintext credential in the config JSONB column")
 	}
 	params, err := json.Marshal(Leaves(m))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if jsonContains(params, "12345678") {
 		t.Error("plaintext credential in the params JSONB column")
 	}
@@ -314,9 +297,7 @@ func TestSanitizeRecursesChoices(t *testing.T) {
 		}},
 	}}}
 	out, err := Sanitize(m)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if jsonContains(out, "topsecret") || jsonContains(out, "nestedsecret") {
 		t.Error("credential survived sanitize (top-level or nested-in-choice)")
 	}

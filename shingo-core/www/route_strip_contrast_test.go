@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared"
 )
 
@@ -32,9 +33,7 @@ var rowFlashRe = regexp.MustCompile(`@keyframes row-flash\s*\{\s*0%\s*\{\s*backg
 func TestRouteStripContrast(t *testing.T) {
 	light, dark := themeTokens(t)
 	css, err := fs.ReadFile(staticFS, "static/dashboard.css")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	m := rowFlashRe.FindStringSubmatch(string(css))
 	if m == nil {
 		t.Fatal("dashboard.css has no row-flash keyframe in the form this test reads; it measures nothing")

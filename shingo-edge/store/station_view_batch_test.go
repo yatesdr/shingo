@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
@@ -19,9 +20,7 @@ func TestRuntimesForNodes_MatchesPerNodeGet(t *testing.T) {
 	db := testDB(t)
 
 	pid, err := db.CreateProcess("P", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	mk := func(name string) int64 {
 		id, err := db.CreateProcessNode(processes.NodeInput{
 			ProcessID: pid, CoreNodeName: name, Code: name, Name: name, Sequence: 1, Enabled: true,
@@ -40,14 +39,10 @@ func TestRuntimesForNodes_MatchesPerNodeGet(t *testing.T) {
 	}
 	// Give one of them distinguishable state so an all-zero-value bug can't pass.
 	active, staged := int64(4242), int64(4243)
-	if err := db.UpdateProcessNodeRuntimeOrders(withRow, &active, &staged); err != nil {
-		t.Fatalf("UpdateProcessNodeRuntimeOrders: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(withRow, &active, &staged), "UpdateProcessNodeRuntimeOrders")
 
 	got, err := processes.RuntimesForNodes(db.DB, []int64{withRow, alsoWithRow, noRow})
-	if err != nil {
-		t.Fatalf("RuntimesForNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RuntimesForNodes")
 
 	for _, id := range []int64{withRow, alsoWithRow} {
 		want, err := processes.GetRuntime(db.DB, id)
@@ -75,9 +70,7 @@ func TestListActiveByNodeKeys_MatchesPerNodeCalls(t *testing.T) {
 	db := testDB(t)
 
 	pid, err := db.CreateProcess("P", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	mk := func(core, code string) int64 {
 		id, err := db.CreateProcessNode(processes.NodeInput{
 			ProcessID: pid, CoreNodeName: core, Code: code, Name: code, Sequence: 1, Enabled: true,
@@ -111,9 +104,7 @@ func TestListActiveByNodeKeys_MatchesPerNodeCalls(t *testing.T) {
 	mkOrder("u-blank", &blankNode, "")
 	// Terminal orders must be excluded by both forms.
 	term := mkOrder("u-terminal", &lineNode, "SMN_001")
-	if err := db.UpdateOrderStatus(term, "confirmed"); err != nil {
-		t.Fatalf("UpdateOrderStatus: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderStatus(term, "confirmed"), "UpdateOrderStatus")
 
 	keys := []orders.NodeKey{
 		{ProcessNodeID: lineNode, CoreNodeName: "ALN_001"},
@@ -121,9 +112,7 @@ func TestListActiveByNodeKeys_MatchesPerNodeCalls(t *testing.T) {
 		{ProcessNodeID: blankNode, CoreNodeName: ""},
 	}
 	got, err := orders.ListActiveByNodeKeys(db.DB, keys)
-	if err != nil {
-		t.Fatalf("ListActiveByNodeKeys: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveByNodeKeys")
 
 	for _, k := range keys {
 		want, err := db.ListActiveOrdersByProcessNodeOrSource(k.ProcessNodeID, k.CoreNodeName)
@@ -158,9 +147,7 @@ func TestListActiveByNodeKeys_EmptyInput(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	got, err := orders.ListActiveByNodeKeys(db.DB, nil)
-	if err != nil {
-		t.Fatalf("ListActiveByNodeKeys(nil): %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveByNodeKeys(nil)")
 	if len(got) != 0 {
 		t.Errorf("got %v, want empty", got)
 	}
@@ -184,41 +171,24 @@ func equalOrderUUIDs(a, b []orders.Order) bool {
 	return reflect.DeepEqual(ua, ub)
 }
 
-// TestListActiveByNodeKeys_LaneHeldDerivation pins the signal the operator
-// board's RELEASE button now branches on.
+// TestListActiveByNodeKeys_LaneHeldDerivation pins the LaneHeld derivation the
+// board's RELEASE button branches on (domain.Order.LaneHeld says why it is
+// exact): a staged order with no Edge-authored plan is lane-held, a staged one
+// with a plan is the station's own wait, and a plan-less order in transit is
+// neither.
 //
-// LaneHeld is derived, never stored: an order is lane-held exactly when it is
-// `staged` and carries no Edge-authored step plan. The derivation is exact rather
-// than a heuristic, and the two halves are worth stating separately because each
-// is doing work:
-//
-//   - a STATION wait exists only inside a plan this Edge wrote, so a plan-less
-//     order has no wait of its own to be parked on;
-//   - a plan-less order's fleet waybill is [pickup, dropoff] with no Wait block,
-//     so the fleet never reports WAITING for it and it never reaches `staged` by
-//     any other route.
-//
-// The one thing that puts a plan-less order at `staged` is Core parking it at a
-// lane's gate point — which is precisely the wait no station can satisfy.
-//
-// MUTATION (verified): drop the `status = 'staged'` half of the CASE expression
-// in selectCols. The in_transit assertion fires — a plan-less order that is
-// merely driving would read as lane-held and lose a button it should never have
-// been offered in the first place, which is the quiet failure this pins.
+// MUTATION (verified): drop the `status = 'staged'` half of the CASE in
+// selectCols; the in_transit assertion fires.
 func TestListActiveByNodeKeys_LaneHeldDerivation(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 
 	pid, err := db.CreateProcess("P", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: pid, CoreNodeName: "ALN_009", Code: "aln-009", Name: "aln-009", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("CreateProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcessNode")
 
 	mk := func(uuid, status, steps string) {
 		id, cErr := db.CreateOrder(uuid, protocol.OrderTypeRetrieve, &nodeID, false, 1,
@@ -245,9 +215,7 @@ func TestListActiveByNodeKeys_LaneHeldDerivation(t *testing.T) {
 	mk("lh-transit", "in_transit", "")
 
 	got, err := orders.ListActiveByNodeKeys(db.DB, []orders.NodeKey{{ProcessNodeID: nodeID, CoreNodeName: "ALN_009"}})
-	if err != nil {
-		t.Fatalf("ListActiveByNodeKeys: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveByNodeKeys")
 	byUUID := map[string]orders.Order{}
 	for _, o := range got[nodeID] {
 		byUUID[o.UUID] = o

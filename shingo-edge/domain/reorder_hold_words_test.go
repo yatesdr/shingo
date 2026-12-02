@@ -10,9 +10,7 @@ import (
 // the cause in two or three words. An off says which of its two writers it
 // was: the idle rule's (its note, IdleOffNote) or an older Core's give-up. A
 // person's off draws no chip where the board's header carries the line's
-// switch, and draws one where it does not. Before 2026-11-14 the board spelled
-// these words itself from the kind ("AUTO-REORDER OFF" for both offs), pinned
-// by operator-loader-station.test.js section 21.
+// switch, and draws one where it does not.
 func TestReorderHoldChip(t *testing.T) {
 	t.Parallel()
 	consume := &NodeClaim{Role: protocol.ClaimRoleConsume, ReorderPoint: 110, UOPCapacity: 240, AutoReorder: true}

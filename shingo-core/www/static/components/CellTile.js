@@ -1,17 +1,15 @@
-// CellTile — a production-cell tile (Phase E, Q-025). A pulsing primary dot for
-// the cell's primary Process plus satellite dots for each sub-Process. Color =
-// live state (running/slowed/micro-stop/stopped/no-data); a numeric badge shows
-// the primary's current cycle time. Returns a .cell-tile node; updateCellTile()
-// refreshes it in place and pulseCellDot() animates one dot on a tick — both
-// reuse the same DOM so a 72h kiosk never accumulates nodes (§13). The pulse is
-// a Web Animations call (no class juggling, no node-per-fire).
+// CellTile — a production-cell tile (a .cell-tile node): a pulsing primary dot
+// for the cell's primary Process and a satellite dot for each sub-Process,
+// colored by live state (running, slowed, micro-stop, stopped, no-data), and
+// the primary's current cycle time on a badge. updateCellTile and pulseCellDot
+// reuse the tile's DOM (the pulse is a Web Animations call), so a kiosk left
+// up for days adds no node per update or fire.
 //
 //   const tile = CellTile(cell);            // cell = a /api/cells row
 //   updateCellTile(tile, resolvedState);    // resolvedState = /api/cells/{id}/state
 //   pulseCellDot(tile, processID);          // on a cell-heartbeat for this cell
 //
-// Click handling is left to the caller (missions wires openCellDrill; the kiosk
-// does too) so the component stays surface-agnostic.
+// The caller wires the click (missions.js and heartbeat.js open CellDrill).
 
 import { el, h } from '/static/shared/dom.js';
 

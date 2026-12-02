@@ -79,8 +79,7 @@ func containmentSteps(fgnName, prodName string) []resolvedStep {
 // divert. A multi-cart order's carts land at their drop steps' nodes, read
 // from the plan, so re-pointing the plan's final dropoff re-points the cart
 // set down there with it, and the cart bound for the interior consuming node
-// stays put. There is no second record to keep in step (the junction's
-// dest_node was one, re-pointed by hand, D2).
+// stays put. There is no second record to keep in step.
 func TestPlaceForContainment_MultiCartDropFollowsThePlan(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -368,13 +367,13 @@ func TestPartialHome_ContainmentGoesFirst(t *testing.T) {
 	}
 }
 
-// TestContainmentDivert_AMemberOfAGroupParks pins the order-1208 shape: a
-// claim's containment destination names a slot inside a lane (or another child
-// of a group). The group picks the spot, so a carrier sent to the member can
-// land at another slot of the lane, outside the arrival hold, and walk on
-// unheld. The divert parks instead, on the multi-step leg and the plain move:
-// nothing is sent to the member and the contained part does not go on to FG.
-// Correcting the claim to the group lets the order go, to the group.
+// TestContainmentDivert_AMemberOfAGroupParks: a claim's containment
+// destination names a slot inside a lane (or another child of a group). The
+// group picks the spot, so a carrier sent to the member can land at another
+// slot of the lane, outside the arrival hold, and walk on unheld. The divert
+// parks instead, on the multi-step leg and the plain move: nothing is sent to
+// the member and the contained part does not go on to FG. Correcting the claim
+// to the group lets the order go, to the group.
 func TestContainmentDivert_AMemberOfAGroupParks(t *testing.T) {
 	t.Parallel()
 	for _, shape := range []string{"lane slot", "group child"} {

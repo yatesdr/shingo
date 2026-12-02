@@ -5,6 +5,11 @@ import (
 	"testing"
 )
 
+// TestOperatorArrangementWins: the ordinal decides before the name.
+//
+// Scar: the Edge once sorted a loader's windows by name, with no ordinal on
+// the wire or in its cache, so an operator's dragged arrangement was accepted,
+// stored, sent and thrown away.
 func TestOperatorArrangementWins(t *testing.T) {
 	got := sorted([]Window{
 		{Ordinal: 2, Name: "W-A"},
@@ -28,10 +33,8 @@ func TestFallsBackToNameWhenNothingWasArranged(t *testing.T) {
 }
 
 func TestTenWindowsDoNotReorderThemselves(t *testing.T) {
-	// The trap the name fallback exists to avoid. A plant names its windows W1,
-	// W2, W3 and plain text order matches intent exactly until the loader
-	// reaches ten — at which point W10 sorts before W2 and the funnel target
-	// moves with nobody having touched anything.
+	// Plain text order matches W1, W2, W3 until the loader reaches ten, then
+	// puts W10 before W2 and moves the funnel target with nobody touching it.
 	got := sorted([]Window{
 		{Name: "W10"}, {Name: "W2"}, {Name: "W1"}, {Name: "W20"}, {Name: "W3"},
 	})
@@ -40,7 +43,7 @@ func TestTenWindowsDoNotReorderThemselves(t *testing.T) {
 }
 
 func TestZeroPaddedPlantNamesSortNaturally(t *testing.T) {
-	// The real shape at both plants: SMN_001..SMN_004, PLN_01..PLN_12.
+	// Zero-padded names, SMN_001 or PLN_01.
 	got := sorted([]Window{
 		{Name: "SMN_004"}, {Name: "SMN_001"}, {Name: "SMN_010"}, {Name: "SMN_002"},
 	})
@@ -48,15 +51,13 @@ func TestZeroPaddedPlantNamesSortNaturally(t *testing.T) {
 		"leading zeros must not change a number's value")
 }
 
-// TestOrderIsAStrictWeakOrdering asserts what the comparator actually
-// guarantees, which is what sort.SliceStable needs: nothing sorts before
-// itself, and no two things sort before each other.
+// TestOrderIsAStrictWeakOrdering asserts what the comparator guarantees and
+// sort.SliceStable needs: nothing sorts before itself, and no two things sort
+// before each other.
 //
-// It was called TestOrderIsTotal and it asserted the same `ab && ba` check.
-// That check cannot detect the failure it was named for. A comparator breaks
-// totality by returning false BOTH ways — the two are equal without being
-// identical — and `ab && ba` is false in exactly that case, so the test passed.
-// It listed SMN_03/SMN_3 as "the interesting pair" and was green on it.
+// Scar: this check was once called TestOrderIsTotal, green on SMN_03/SMN_3,
+// the pair that breaks totality: a comparator does that by returning false
+// both ways, exactly where `ab && ba` is false.
 func TestOrderIsAStrictWeakOrdering(t *testing.T) {
 	pairs := [][2]Window{
 		{{Name: "SMN_03"}, {Name: "SMN_3"}},
@@ -77,20 +78,12 @@ func TestOrderIsAStrictWeakOrdering(t *testing.T) {
 	}
 }
 
-// TestLeadingZeroNamesCompareEqual pins the gap the package doc describes, so
-// that it stays a known deferral rather than becoming a surprise.
-//
-// These names are DISTINCT and compare EQUAL. Under a stable sort equal
-// elements keep their input order, and Core and the Edge do not build the same
-// input — Core reads ORDER BY sort_order, position_node_id, the Edge reads its
-// cache unordered. So a loader carrying one of these pairs can have the two
-// sides disagree about which window is first.
-//
-// IF YOU ARE HERE BECAUSE THIS TEST FAILED: you probably added the plain-text
-// tiebreak, which is the right fix. It is also a behaviour change to the rule
-// both modules import — delivery moves at any plant holding such a pair — so
-// re-run the loader parity harness and check the plant configuration before
-// shipping it, then update this test to assert the new ordering.
+// TestLeadingZeroNamesCompareEqual pins the gap the package doc describes:
+// these distinct names compare equal, so a stable sort keeps their input
+// order, which Core and the Edge build differently. A plain-text tiebreak is
+// the fix that turns it red; it moves delivery at any plant holding such a
+// pair, so it should ship as a behaviour change, with this test asserting the
+// new order.
 func TestLeadingZeroNamesCompareEqual(t *testing.T) {
 	pairs := [][2]string{
 		{"SMN_03", "SMN_3"},

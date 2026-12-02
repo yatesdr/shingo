@@ -6,28 +6,16 @@ import (
 	"testing"
 )
 
-// TestFolderShadow_CountsTheFalsePositivesNotTheTruePositives pins the window's
-// POLARITY, which is the one thing about an instrument that cannot be checked
-// by reading it.
+// TestFolderShadow_CountsTheFalsePositivesNotTheTruePositives pins the
+// window's polarity, which reading the instrument cannot check: a firing on a
+// coordinator (its NULL bin_id correct) is the counted false positive, and a
+// firing on an ordinary order is the site being right.
 //
-// ── THE DEFECT THIS EXISTS TO STOP COMING BACK ────────────────────────────
-//
-// The window's job is to measure how often the six `BinID == nil` sites fire
-// on a COORDINATOR, whose NULL bin_id is permanent and correct. Twelve of those
-// read "Core degraded" for a whole rig run against zero real defects, and the
-// count is what the stage-1 cutover is meant to quote.
-//
-// It counted the opposite. NoteFolderShadow took a binIDIsNil parameter and
-// tested `binIDIsNil != ownsNoCargo` (both since removed), which reads like a
-// symmetric comparison of two answers — but all six callers are inside their
-// own nil branch and passed the constant `true`, so it reduced to
-// `!ownsNoCargo` (since removed), and OrderOwnsNoCargo returns TRUE for a coordinator. So
-// it tallied and shouted about the firings that were RIGHT and stayed silent on
-// every one that was wrong.
-//
-// A number that means the reverse of its label is worse than no number: the
-// window would have ended by justifying the opposite of the cutover, with
-// evidence attached.
+// Scar: NoteFolderShadow once took a binIDIsNil parameter that every caller,
+// inside its own nil branch, passed as true, so its test reduced to the
+// negation of OrderOwnsNoCargo's answer and counted the firings that were
+// right while staying silent on every coordinator; on the rig twelve
+// coordinator firings read "Core degraded" all run with no real defect.
 func TestFolderShadow_CountsTheFalsePositivesNotTheTruePositives(t *testing.T) {
 	ResetFolderShadow()
 	t.Cleanup(ResetFolderShadow)

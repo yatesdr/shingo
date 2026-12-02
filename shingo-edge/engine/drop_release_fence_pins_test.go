@@ -7,12 +7,11 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// The drop-changeover release is fenced like the lineside release (Lane H
-// D11 (i), the drop path D20 left bumping at the release). A generation ends at
-// the lift, not at the release: the release writes the declared count on the
-// seat and carries the stream fence, so Core declares it with no bump and the
-// ticks until the lift stay the carrier's in both books (R1); a drop released
-// as empty is not charged afterwards (R3).
+// The drop-changeover release is fenced like the lineside release. A generation
+// ends at the lift, not at the release: the release writes the declared count
+// on the seat and carries the stream fence, so Core declares it with no bump
+// and the ticks until the lift stay the carrier's in both books (R1); a drop
+// released as empty is not charged afterwards (R3).
 
 // dropConsumeRelease builds a consume cell whose incoming style drops the
 // node, with its evac leg staged, and releases it with d.
@@ -33,6 +32,12 @@ func dropConsumeRelease(t *testing.T, d ReleaseDisposition) (*relHarness, []prot
 // on a consume drop. The release carries the fence for the seat's carrier and
 // the seat reads the declared 7, so a tick after the release lands on 7 in
 // both books.
+//
+// Scar: at a plant a changeover that dropped its node released the evac with
+// the toClaim bookkeeping skipped and no disposition, so the returning bin's
+// manifest arrived empty instead of carrying the operator's partial count (node
+// ALN_002). The drop release passes the disposition through
+// (releaseOrderDropFastPath), and the RemainingUOP of 7 here is that count.
 func TestPinDropRelease_IsFencedAndChargesTheBinUntilTheLift(t *testing.T) {
 	t.Parallel()
 	h, envs := dropConsumeRelease(t, dispPartial(7))

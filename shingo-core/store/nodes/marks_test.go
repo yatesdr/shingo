@@ -11,7 +11,7 @@ import (
 	"shingocore/store/nodes"
 )
 
-// A lane is never without a mark: every way to write one refuses a group with no
+// TestLane_NeverWithoutAMark: every way to write a lane refuses a group with no
 // wait points, a group with lanes cannot lose its last wait point, and a
 // database written before the rule is named by UnmarkedLanes (boot refuses it).
 func TestLane_NeverWithoutAMark(t *testing.T) {

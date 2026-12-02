@@ -88,15 +88,11 @@ func TestApiInventoryExport_BodyIsValidXLSX(t *testing.T) {
 
 	// Re-open the workbook with excelize to pin the sheet shape.
 	f, err := excelize.OpenReader(bytes.NewReader(rec.Body.Bytes()))
-	if err != nil {
-		t.Fatalf("open xlsx: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open xlsx")
 	defer f.Close()
 
 	rows, err := f.GetRows("Inventory")
-	if err != nil {
-		t.Fatalf("get rows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get rows")
 	if len(rows) < 1 {
 		t.Fatalf("expected at least a header row, got %d", len(rows))
 	}
@@ -119,7 +115,7 @@ func TestApiInventoryExport_BodyIsValidXLSX(t *testing.T) {
 	}
 }
 
-// --- apiInventoryInvariant (Item 13) ----------------------------------------
+// --- apiInventoryInvariant --------------------------------------------------
 
 // TestApiInventoryInvariant_EmptyDB pins the zero case: with no bins
 // or buckets, the endpoint returns Total=BinSum=BucketSum=0 plus a
@@ -251,15 +247,11 @@ func TestApiInventoryExport_LinesideBucketSheet(t *testing.T) {
 		t.Fatalf("status: got %d, want 200", rec.Code)
 	}
 	f, err := excelize.OpenReader(bytes.NewReader(rec.Body.Bytes()))
-	if err != nil {
-		t.Fatalf("open xlsx: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open xlsx")
 	defer f.Close()
 
 	rows, err := f.GetRows("Lineside Buckets")
-	if err != nil {
-		t.Fatalf("the workbook has no \"Lineside Buckets\" sheet: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the workbook has no \"Lineside Buckets\" sheet")
 	if len(rows) < 1 {
 		t.Fatal("lineside sheet has no header row")
 	}
@@ -281,11 +273,10 @@ func TestApiInventoryExport_LinesideBucketSheet(t *testing.T) {
 // --- apiInventoryLedgerExceptions: report divergences -----------------------
 
 // TestApiInventoryLedgerExceptions_ListsOpenReportDivergences pins where the
-// lineside checksum's findings are read (the owner ruled the placement: beside
-// the delta-integrity panel on /inventory, in the same fetch). An open
-// report_divergence episode is listed by bin with its class, epoch, the two
-// counts and when it opened; a recovered one is not listed. Verify-red at the
-// base: the response has no report_divergences key.
+// lineside checksum's findings are read: beside the delta-integrity panel, in
+// the same fetch. An open report_divergence episode is listed by bin with its
+// class, epoch, the two counts and when it opened; a recovered one is not
+// listed.
 func TestApiInventoryLedgerExceptions_ListsOpenReportDivergences(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -333,7 +324,7 @@ func TestApiInventoryLedgerExceptions_ListsOpenReportDivergences(t *testing.T) {
 // TestApiInventoryLedgerExceptions_CarriesRatiosAboveOne: the answer carries
 // each part's ratio above 1 (uop_ratios), which count history reads to show a
 // count in UoP with its parts beside it; at a ratio-1 plant the key is absent
-// and the answer is what it was (owner, 2026-11-19).
+// and the answer is what it was.
 func TestApiInventoryLedgerExceptions_CarriesRatiosAboveOne(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -363,11 +354,10 @@ func TestApiInventoryLedgerExceptions_CarriesRatiosAboveOne(t *testing.T) {
 
 // --- apiInventoryLedgerExceptions: hold drops and declared-full stamps ------
 
-// TestApiInventoryLedgerExceptions_ListsHoldDropsAndStamps pins the two
 // TestApiInventoryLedgerExceptions_HoldDropsAtALineRunningFull: a strict line
 // at its pack with a full pack held drops a part a stroke (hold_cap) until a
-// bin comes. Seeded as SPR's ALN_011 had it on 2026-10-29: two runs, 180 and
-// 70 drops a minute apart, the runs an hour apart, all in the window.
+// bin comes. Seeded as a Springfield line had it: two runs, 180 and 70 drops a
+// minute apart, the runs an hour apart, all in the window.
 func TestApiInventoryLedgerExceptions_HoldDropsAtALineRunningFull(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -414,12 +404,12 @@ func TestApiInventoryLedgerExceptions_HoldDropsAtALineRunningFull(t *testing.T) 
 	}
 }
 
-// strict-pack lists the ledger fetch carries (lane P0): hold_drop_runs, the
-// hold_dropped exceptions in the window as runs with their seat, part, reason,
-// station, count and span; and declared_full_stamps, the release_declared_full ledger
+// TestApiInventoryLedgerExceptions_ListsHoldDropsAndStamps pins the two
+// strict-pack lists the ledger fetch carries: hold_drop_runs, the hold_dropped
+// exceptions in the window as runs with their seat, part, reason, station,
+// count and span; and declared_full_stamps, the release_declared_full ledger
 // rows in the window with their seat, bin, counted and declared counts, who
-// declared it and when. A row older than the window is not listed. Verify-red
-// at the base: the response has neither key.
+// declared it and when. A row older than the window is not listed.
 func TestApiInventoryLedgerExceptions_ListsHoldDropsAndStamps(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -483,7 +473,7 @@ func TestApiInventoryLedgerExceptions_ListsHoldDropsAndStamps(t *testing.T) {
 }
 
 // TestHandleInventory_PageShape pins the server-rendered parts of the two
-// pages, which are two tabs of one (owner, 2026-10-30): Inventory and Count
+// pages, which are two tabs of one: Inventory and Count
 // history, the active tab marked. /inventory is two tables (supermarket
 // positions, lines) with the doubt line above them, and none of what left it,
 // the Bins link included; /inventory/count-history carries the count ledger
@@ -501,9 +491,9 @@ func TestHandleInventory_PageShape(t *testing.T) {
 			t.Errorf("/inventory has no %s", want)
 		}
 	}
-	// Gone from /inventory on 2026-10-29: the KPI strip, the ledger panels,
-	// the keeper's levels, the piles, the tick feed — and earlier the Cell
-	// column and the consumption drill.
+	// Not on /inventory: the KPI strip, the ledger panels, the keeper's
+	// levels, the piles, the tick feed, the Cell column and the consumption
+	// drill.
 	for _, gone := range []string{
 		`id="inv-kpi"`, `class="ledger-row"`, `id="mg"`, "Lineside Buckets", `id="tick-feed"`,
 		"<th>Cell</th>", `data-action="drillRange:14"`, "Consumption &amp; cover",
@@ -527,7 +517,7 @@ func TestHandleInventory_PageShape(t *testing.T) {
 	if !strings.Contains(body, `id="inv-drill"`) || !strings.Contains(body, "Carriers flagged for a recount") {
 		t.Error("the flagged-carriers modal shell is not on /inventory/count-history")
 	}
-	// Moved off count history (owner, 2026-10-29): the keeper's levels to the
+	// Moved off count history: the keeper's levels to the
 	// Nodes page's kanban, the lineside piles to the Bins page.
 	for _, gone := range []string{`id="mg"`, "Lineside Buckets", "/api/buckets"} {
 		if strings.Contains(body, gone) {

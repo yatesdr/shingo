@@ -11,72 +11,60 @@ modeLabels    two_robot             = "2‑Robot Swap"
 modeLabels    single_robot          = "1‑Robot Swap"
 modeLabels    sequential            = "Sequential A/B"
 
-rowColumns    two_robot_press_index consume partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  possible=true
-rowColumns    two_robot_press_index consume partner blank   | secondPaired field=second_paired_core_node label="Second paired core node" value=""      required=false possible=true
-rowColumns    two_robot_press_index consume partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  possible=true
-rowColumns    two_robot_press_index consume partner no-back | secondPaired field=second_paired_core_node label="Second paired core node" value=""      required=false possible=false
-rowColumns    two_robot_press_index consume partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=true  possible=true
-rowColumns    two_robot_press_index consume partner set     | secondPaired field=second_paired_core_node label="Second paired core node" value="BK_2"  required=false possible=true
-rowColumns    two_robot_press_index consume staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
-rowColumns    two_robot_press_index consume staging blank   | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false possible=true
-rowColumns    two_robot_press_index consume staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
-rowColumns    two_robot_press_index consume staging no-back | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false possible=true
-rowColumns    two_robot_press_index consume staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false possible=true
-rowColumns    two_robot_press_index consume staging set     | parkOld      field=outbound_staging        label="Outbound staging"        value="STG_2" required=false possible=true
-rowColumns    two_robot_press_index produce partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  possible=true
-rowColumns    two_robot_press_index produce partner blank   | secondPaired field=second_paired_core_node label="Second paired core node" value=""      required=false possible=true
-rowColumns    two_robot_press_index produce partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  possible=true
-rowColumns    two_robot_press_index produce partner no-back | secondPaired field=second_paired_core_node label="Second paired core node" value=""      required=false possible=false
-rowColumns    two_robot_press_index produce partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=true  possible=true
-rowColumns    two_robot_press_index produce partner set     | secondPaired field=second_paired_core_node label="Second paired core node" value="BK_2"  required=false possible=true
-rowColumns    two_robot_press_index produce staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
-rowColumns    two_robot_press_index produce staging blank   | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false possible=true
-rowColumns    two_robot_press_index produce staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
-rowColumns    two_robot_press_index produce staging no-back | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false possible=true
-rowColumns    two_robot_press_index produce staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false possible=true
-rowColumns    two_robot_press_index produce staging set     | parkOld      field=outbound_staging        label="Outbound staging"        value="STG_2" required=false possible=true
+rowColumns    two_robot_press_index consume partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  
+rowColumns    two_robot_press_index consume partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  
+rowColumns    two_robot_press_index consume partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=true  
+rowColumns    two_robot_press_index consume staging blank   | (none: a dash)
+rowColumns    two_robot_press_index consume staging no-back | (none: a dash)
+rowColumns    two_robot_press_index consume staging set     | (none: a dash)
+rowColumns    two_robot_press_index produce partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  
+rowColumns    two_robot_press_index produce partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  
+rowColumns    two_robot_press_index produce partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=true  
+rowColumns    two_robot_press_index produce staging blank   | (none: a dash)
+rowColumns    two_robot_press_index produce staging no-back | (none: a dash)
+rowColumns    two_robot_press_index produce staging set     | (none: a dash)
 rowColumns    two_robot             consume partner blank   | (none: a dash)
 rowColumns    two_robot             consume partner no-back | (none: a dash)
 rowColumns    two_robot             consume partner set     | (none: a dash)
-rowColumns    two_robot             consume staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    two_robot             consume staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    two_robot             consume staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=true  possible=true
+rowColumns    two_robot             consume staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
+rowColumns    two_robot             consume staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
+rowColumns    two_robot             consume staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false 
 rowColumns    two_robot             produce partner blank   | (none: a dash)
 rowColumns    two_robot             produce partner no-back | (none: a dash)
 rowColumns    two_robot             produce partner set     | (none: a dash)
-rowColumns    two_robot             produce staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    two_robot             produce staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    two_robot             produce staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=true  possible=true
+rowColumns    two_robot             produce staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
+rowColumns    two_robot             produce staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
+rowColumns    two_robot             produce staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false 
 rowColumns    single_robot          consume partner blank   | (none: a dash)
 rowColumns    single_robot          consume partner no-back | (none: a dash)
 rowColumns    single_robot          consume partner set     | (none: a dash)
-rowColumns    single_robot          consume staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    single_robot          consume staging blank   | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=true  possible=true
-rowColumns    single_robot          consume staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    single_robot          consume staging no-back | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=true  possible=true
-rowColumns    single_robot          consume staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=true  possible=true
-rowColumns    single_robot          consume staging set     | parkOld      field=outbound_staging        label="Outbound staging"        value="STG_2" required=true  possible=true
+rowColumns    single_robot          consume staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
+rowColumns    single_robot          consume staging blank   | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false 
+rowColumns    single_robot          consume staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
+rowColumns    single_robot          consume staging no-back | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false 
+rowColumns    single_robot          consume staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=true  
+rowColumns    single_robot          consume staging set     | parkOld      field=outbound_staging        label="Outbound staging"        value="STG_2" required=true  
 rowColumns    single_robot          produce partner blank   | (none: a dash)
 rowColumns    single_robot          produce partner no-back | (none: a dash)
 rowColumns    single_robot          produce partner set     | (none: a dash)
-rowColumns    single_robot          produce staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    single_robot          produce staging blank   | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=true  possible=true
-rowColumns    single_robot          produce staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    single_robot          produce staging no-back | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=true  possible=true
-rowColumns    single_robot          produce staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=true  possible=true
-rowColumns    single_robot          produce staging set     | parkOld      field=outbound_staging        label="Outbound staging"        value="STG_2" required=true  possible=true
-rowColumns    sequential            consume partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  possible=true
-rowColumns    sequential            consume partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  possible=true
-rowColumns    sequential            consume partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=true  possible=true
-rowColumns    sequential            consume staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
-rowColumns    sequential            consume staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
-rowColumns    sequential            consume staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false possible=true
-rowColumns    sequential            produce partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  possible=true
-rowColumns    sequential            produce partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  possible=true
-rowColumns    sequential            produce partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=true  possible=true
-rowColumns    sequential            produce staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
-rowColumns    sequential            produce staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
-rowColumns    sequential            produce staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false possible=true
+rowColumns    single_robot          produce staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
+rowColumns    single_robot          produce staging blank   | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false 
+rowColumns    single_robot          produce staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
+rowColumns    single_robot          produce staging no-back | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false 
+rowColumns    single_robot          produce staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=true  
+rowColumns    single_robot          produce staging set     | parkOld      field=outbound_staging        label="Outbound staging"        value="STG_2" required=true  
+rowColumns    sequential            consume partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=false 
+rowColumns    sequential            consume partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=false 
+rowColumns    sequential            consume partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=false 
+rowColumns    sequential            consume staging blank   | (none: a dash)
+rowColumns    sequential            consume staging no-back | (none: a dash)
+rowColumns    sequential            consume staging set     | (none: a dash)
+rowColumns    sequential            produce partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=false 
+rowColumns    sequential            produce partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=false 
+rowColumns    sequential            produce partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=false 
+rowColumns    sequential            produce staging blank   | (none: a dash)
+rowColumns    sequential            produce staging no-back | (none: a dash)
+rowColumns    sequential            produce staging set     | (none: a dash)
 rowColumns    (off)                 consume partner blank   | (none: a dash)
 rowColumns    (off)                 consume partner no-back | (none: a dash)
 rowColumns    (off)                 consume partner set     | (none: a dash)
@@ -95,7 +83,6 @@ fieldRequired two_robot_press_index consume outbound_staging                  = 
 fieldRequired two_robot_press_index consume paired_core_node                  = true
 fieldRequired two_robot_press_index consume outbound_destination              = true
 fieldRequired two_robot_press_index consume inbound_source                    = false
-fieldRequired two_robot_press_index consume second_paired_core_node           = false
 fieldRequired two_robot_press_index consume payload_code                      = true
 fieldRequired two_robot_press_index consume allowed_payload_codes             = false
 fieldRequired two_robot_press_index consume reorder_point                     = false
@@ -105,6 +92,7 @@ fieldRequired two_robot_press_index consume sequence                          = 
 fieldRequired two_robot_press_index consume keep_staged_node                  = false
 fieldRequired two_robot_press_index consume changeover_evac_nodes             = false
 fieldRequired two_robot_press_index consume changeover_carryover_disposition  = false
+fieldRequired two_robot_press_index consume changeover_paired_staging         = false
 fieldRequired two_robot_press_index consume reuse_compatible_bins             = false
 fieldRequired two_robot_press_index consume refill_by                         = false
 fieldRequired two_robot_press_index consume auto_confirm                      = false
@@ -121,7 +109,6 @@ fieldRequired two_robot_press_index produce outbound_staging                  = 
 fieldRequired two_robot_press_index produce paired_core_node                  = true
 fieldRequired two_robot_press_index produce outbound_destination              = true
 fieldRequired two_robot_press_index produce inbound_source                    = false
-fieldRequired two_robot_press_index produce second_paired_core_node           = false
 fieldRequired two_robot_press_index produce payload_code                      = true
 fieldRequired two_robot_press_index produce allowed_payload_codes             = false
 fieldRequired two_robot_press_index produce reorder_point                     = false
@@ -131,6 +118,7 @@ fieldRequired two_robot_press_index produce sequence                          = 
 fieldRequired two_robot_press_index produce keep_staged_node                  = false
 fieldRequired two_robot_press_index produce changeover_evac_nodes             = false
 fieldRequired two_robot_press_index produce changeover_carryover_disposition  = false
+fieldRequired two_robot_press_index produce changeover_paired_staging         = false
 fieldRequired two_robot_press_index produce reuse_compatible_bins             = false
 fieldRequired two_robot_press_index produce refill_by                         = false
 fieldRequired two_robot_press_index produce auto_confirm                      = false
@@ -142,12 +130,11 @@ fieldRequired two_robot_press_index produce curtain_required                  = 
 fieldRequired two_robot_press_index produce strict_pack                       = false
 fieldRequired two_robot_press_index produce pack_tolerance_pct                = false
 fieldRequired two_robot_press_index produce hold_limit                        = false
-fieldRequired two_robot             consume inbound_staging                   = true
+fieldRequired two_robot             consume inbound_staging                   = false
 fieldRequired two_robot             consume outbound_staging                  = false
 fieldRequired two_robot             consume paired_core_node                  = false
 fieldRequired two_robot             consume outbound_destination              = true
 fieldRequired two_robot             consume inbound_source                    = false
-fieldRequired two_robot             consume second_paired_core_node           = false
 fieldRequired two_robot             consume payload_code                      = true
 fieldRequired two_robot             consume allowed_payload_codes             = false
 fieldRequired two_robot             consume reorder_point                     = false
@@ -157,6 +144,7 @@ fieldRequired two_robot             consume sequence                          = 
 fieldRequired two_robot             consume keep_staged_node                  = false
 fieldRequired two_robot             consume changeover_evac_nodes             = false
 fieldRequired two_robot             consume changeover_carryover_disposition  = false
+fieldRequired two_robot             consume changeover_paired_staging         = false
 fieldRequired two_robot             consume reuse_compatible_bins             = false
 fieldRequired two_robot             consume refill_by                         = false
 fieldRequired two_robot             consume auto_confirm                      = false
@@ -168,12 +156,11 @@ fieldRequired two_robot             consume curtain_required                  = 
 fieldRequired two_robot             consume strict_pack                       = false
 fieldRequired two_robot             consume pack_tolerance_pct                = false
 fieldRequired two_robot             consume hold_limit                        = false
-fieldRequired two_robot             produce inbound_staging                   = true
+fieldRequired two_robot             produce inbound_staging                   = false
 fieldRequired two_robot             produce outbound_staging                  = false
 fieldRequired two_robot             produce paired_core_node                  = false
 fieldRequired two_robot             produce outbound_destination              = true
 fieldRequired two_robot             produce inbound_source                    = false
-fieldRequired two_robot             produce second_paired_core_node           = false
 fieldRequired two_robot             produce payload_code                      = true
 fieldRequired two_robot             produce allowed_payload_codes             = false
 fieldRequired two_robot             produce reorder_point                     = false
@@ -183,6 +170,7 @@ fieldRequired two_robot             produce sequence                          = 
 fieldRequired two_robot             produce keep_staged_node                  = false
 fieldRequired two_robot             produce changeover_evac_nodes             = false
 fieldRequired two_robot             produce changeover_carryover_disposition  = false
+fieldRequired two_robot             produce changeover_paired_staging         = false
 fieldRequired two_robot             produce reuse_compatible_bins             = false
 fieldRequired two_robot             produce refill_by                         = false
 fieldRequired two_robot             produce auto_confirm                      = false
@@ -194,12 +182,11 @@ fieldRequired two_robot             produce curtain_required                  = 
 fieldRequired two_robot             produce strict_pack                       = false
 fieldRequired two_robot             produce pack_tolerance_pct                = false
 fieldRequired two_robot             produce hold_limit                        = false
-fieldRequired single_robot          consume inbound_staging                   = true
-fieldRequired single_robot          consume outbound_staging                  = true
+fieldRequired single_robot          consume inbound_staging                   = false
+fieldRequired single_robot          consume outbound_staging                  = false
 fieldRequired single_robot          consume paired_core_node                  = false
 fieldRequired single_robot          consume outbound_destination              = true
 fieldRequired single_robot          consume inbound_source                    = false
-fieldRequired single_robot          consume second_paired_core_node           = false
 fieldRequired single_robot          consume payload_code                      = true
 fieldRequired single_robot          consume allowed_payload_codes             = false
 fieldRequired single_robot          consume reorder_point                     = false
@@ -209,6 +196,7 @@ fieldRequired single_robot          consume sequence                          = 
 fieldRequired single_robot          consume keep_staged_node                  = false
 fieldRequired single_robot          consume changeover_evac_nodes             = false
 fieldRequired single_robot          consume changeover_carryover_disposition  = false
+fieldRequired single_robot          consume changeover_paired_staging         = false
 fieldRequired single_robot          consume reuse_compatible_bins             = false
 fieldRequired single_robot          consume refill_by                         = false
 fieldRequired single_robot          consume auto_confirm                      = false
@@ -220,12 +208,11 @@ fieldRequired single_robot          consume curtain_required                  = 
 fieldRequired single_robot          consume strict_pack                       = false
 fieldRequired single_robot          consume pack_tolerance_pct                = false
 fieldRequired single_robot          consume hold_limit                        = false
-fieldRequired single_robot          produce inbound_staging                   = true
-fieldRequired single_robot          produce outbound_staging                  = true
+fieldRequired single_robot          produce inbound_staging                   = false
+fieldRequired single_robot          produce outbound_staging                  = false
 fieldRequired single_robot          produce paired_core_node                  = false
 fieldRequired single_robot          produce outbound_destination              = true
 fieldRequired single_robot          produce inbound_source                    = false
-fieldRequired single_robot          produce second_paired_core_node           = false
 fieldRequired single_robot          produce payload_code                      = true
 fieldRequired single_robot          produce allowed_payload_codes             = false
 fieldRequired single_robot          produce reorder_point                     = false
@@ -235,6 +222,7 @@ fieldRequired single_robot          produce sequence                          = 
 fieldRequired single_robot          produce keep_staged_node                  = false
 fieldRequired single_robot          produce changeover_evac_nodes             = false
 fieldRequired single_robot          produce changeover_carryover_disposition  = false
+fieldRequired single_robot          produce changeover_paired_staging         = false
 fieldRequired single_robot          produce reuse_compatible_bins             = false
 fieldRequired single_robot          produce refill_by                         = false
 fieldRequired single_robot          produce auto_confirm                      = false
@@ -248,10 +236,9 @@ fieldRequired single_robot          produce pack_tolerance_pct                = 
 fieldRequired single_robot          produce hold_limit                        = false
 fieldRequired sequential            consume inbound_staging                   = false
 fieldRequired sequential            consume outbound_staging                  = false
-fieldRequired sequential            consume paired_core_node                  = true
+fieldRequired sequential            consume paired_core_node                  = false
 fieldRequired sequential            consume outbound_destination              = true
 fieldRequired sequential            consume inbound_source                    = true
-fieldRequired sequential            consume second_paired_core_node           = false
 fieldRequired sequential            consume payload_code                      = true
 fieldRequired sequential            consume allowed_payload_codes             = false
 fieldRequired sequential            consume reorder_point                     = false
@@ -261,6 +248,7 @@ fieldRequired sequential            consume sequence                          = 
 fieldRequired sequential            consume keep_staged_node                  = false
 fieldRequired sequential            consume changeover_evac_nodes             = false
 fieldRequired sequential            consume changeover_carryover_disposition  = false
+fieldRequired sequential            consume changeover_paired_staging         = false
 fieldRequired sequential            consume reuse_compatible_bins             = false
 fieldRequired sequential            consume refill_by                         = false
 fieldRequired sequential            consume auto_confirm                      = false
@@ -274,10 +262,9 @@ fieldRequired sequential            consume pack_tolerance_pct                = 
 fieldRequired sequential            consume hold_limit                        = false
 fieldRequired sequential            produce inbound_staging                   = false
 fieldRequired sequential            produce outbound_staging                  = false
-fieldRequired sequential            produce paired_core_node                  = true
+fieldRequired sequential            produce paired_core_node                  = false
 fieldRequired sequential            produce outbound_destination              = true
 fieldRequired sequential            produce inbound_source                    = true
-fieldRequired sequential            produce second_paired_core_node           = false
 fieldRequired sequential            produce payload_code                      = true
 fieldRequired sequential            produce allowed_payload_codes             = false
 fieldRequired sequential            produce reorder_point                     = false
@@ -287,6 +274,7 @@ fieldRequired sequential            produce sequence                          = 
 fieldRequired sequential            produce keep_staged_node                  = false
 fieldRequired sequential            produce changeover_evac_nodes             = false
 fieldRequired sequential            produce changeover_carryover_disposition  = false
+fieldRequired sequential            produce changeover_paired_staging         = false
 fieldRequired sequential            produce reuse_compatible_bins             = false
 fieldRequired sequential            produce refill_by                         = false
 fieldRequired sequential            produce auto_confirm                      = false
@@ -303,7 +291,6 @@ fieldRequired (off)                 consume outbound_staging                  = 
 fieldRequired (off)                 consume paired_core_node                  = false
 fieldRequired (off)                 consume outbound_destination              = false
 fieldRequired (off)                 consume inbound_source                    = false
-fieldRequired (off)                 consume second_paired_core_node           = false
 fieldRequired (off)                 consume payload_code                      = false
 fieldRequired (off)                 consume allowed_payload_codes             = false
 fieldRequired (off)                 consume reorder_point                     = false
@@ -313,6 +300,7 @@ fieldRequired (off)                 consume sequence                          = 
 fieldRequired (off)                 consume keep_staged_node                  = false
 fieldRequired (off)                 consume changeover_evac_nodes             = false
 fieldRequired (off)                 consume changeover_carryover_disposition  = false
+fieldRequired (off)                 consume changeover_paired_staging         = false
 fieldRequired (off)                 consume reuse_compatible_bins             = false
 fieldRequired (off)                 consume refill_by                         = false
 fieldRequired (off)                 consume auto_confirm                      = false
@@ -329,7 +317,6 @@ fieldRequired (off)                 produce outbound_staging                  = 
 fieldRequired (off)                 produce paired_core_node                  = false
 fieldRequired (off)                 produce outbound_destination              = false
 fieldRequired (off)                 produce inbound_source                    = false
-fieldRequired (off)                 produce second_paired_core_node           = false
 fieldRequired (off)                 produce payload_code                      = false
 fieldRequired (off)                 produce allowed_payload_codes             = false
 fieldRequired (off)                 produce reorder_point                     = false
@@ -339,6 +326,7 @@ fieldRequired (off)                 produce sequence                          = 
 fieldRequired (off)                 produce keep_staged_node                  = false
 fieldRequired (off)                 produce changeover_evac_nodes             = false
 fieldRequired (off)                 produce changeover_carryover_disposition  = false
+fieldRequired (off)                 produce changeover_paired_staging         = false
 fieldRequired (off)                 produce reuse_compatible_bins             = false
 fieldRequired (off)                 produce refill_by                         = false
 fieldRequired (off)                 produce auto_confirm                      = false

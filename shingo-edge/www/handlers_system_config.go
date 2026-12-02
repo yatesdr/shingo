@@ -46,8 +46,8 @@ func (h *Handlers) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// An empty new password is refused here, not only in the page (U3
-	// Account; Core already refuses it).
+	// An empty new password is refused here, not only in the page, as Core
+	// refuses it.
 	if req.NewPassword == "" {
 		writeError(w, http.StatusBadRequest, "new password is required")
 		return

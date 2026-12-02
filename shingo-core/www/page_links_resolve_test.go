@@ -14,34 +14,22 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// page_links_resolve_test.go — every page URL the Core front-end navigates to
-// is a route the Core router actually has. The twin of
-// shingo-edge/www/page_links_resolve_test.go, ported 2026-09-26 ("one fact,
-// one owner" stream): the two www surfaces share the failure class — a link
-// built by concatenation in JS is never in anybody's HTML, so a scan of
-// rendered pages cannot see it, and a broken one 404s only for whoever clicks
-// it. Edge learned this twice (the bf5ed4b data-action breakage, then
-// processes-desktop.js linking /operator on 2026-09-15, which shipped to a
-// plant). Core's front-end has the same mixture of href templates, form
-// actions, window.location assignments and window.open calls, and had no
-// check of this shape at all.
-//
-// Asking chi's Match rather than issuing a GET is deliberate (same reason as
-// Edge's twin): a GET cannot tell "no such route" from "no such order" —
-// /missions/999999 is a 404 on a route that exists. Match answers the only
-// question this test is asking.
+// page_links_resolve_test.go checks that every page URL the Core front-end
+// navigates to is a route the Core router has, the twin of
+// shingo-edge/www/page_links_resolve_test.go: a link built by concatenation in
+// JS is in nobody's HTML, so a scan of rendered pages cannot see it, and a
+// broken one 404s only for whoever clicks it. It asks chi's Match rather than
+// issuing a GET: a GET cannot tell "no such route" from "no such order"
+// (/missions/999999 is a 404 on a route that exists).
 
 // pageLinkRe reads navigation targets out of source. The capture stops at a
-// quote, so a JS concatenation yields the literal prefix ("/missions/")
-// rather than a path with an expression glued into it. window.location =
-// (assignment, not the .href member) and window.open( are the remaining JS
-// navigation forms; action= is the form-POST half of the same class — a form
-// can 404 just as a link can.
-//
-// THE TRAILING \s* IS HOISTED OUT OF THE ALTERNATION so it applies to every
-// form (see the Edge twin's history for the version that got this wrong:
-// with the \s* attached to window.location alone, `location.href = "/x"`
-// stopped matching). TestPageLinkRe_ReadsEveryNavigationForm pins that.
+// quote, so a JS concatenation yields the literal prefix ("/missions/") rather
+// than a path with an expression glued into it. window.location = (assignment,
+// not the .href member) and window.open( are the remaining JS navigation
+// forms; action= is the form-POST half of the same class. The trailing \s* is
+// hoisted out of the alternation so it applies to every form: attached to
+// window.location alone, `location.href = "/x"` stops matching.
+// PIN: TestPageLinkRe_ReadsEveryNavigationForm
 var pageLinkRe = regexp.MustCompile(
 	`(?:href=|action=|window\.open\(|location\.(?:href|assign|replace)\s*[=(]|window\.location\s*=)\s*["']?(/[^"'` + "`" + `\s>]*)`)
 

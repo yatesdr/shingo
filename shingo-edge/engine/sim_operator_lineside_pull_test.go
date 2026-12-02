@@ -11,8 +11,7 @@ import (
 	"shingoedge/store/catalog"
 )
 
-// The sim operator pulls lineside, as the floor does (owner, 2026-10-10;
-// BRIEF-unification-C2c-and-handoff Lane 0 item 2): at a consume release with
+// The sim operator pulls lineside, as the floor does: at a consume release with
 // the tracked count at or under LinesidePullPercent of the pack (rounded up),
 // the remainder goes to the lineside pile through the operator's capture door
 // and the bin is released empty; above it, a count release as before. The

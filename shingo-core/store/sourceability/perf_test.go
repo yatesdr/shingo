@@ -14,11 +14,10 @@ import (
 	"shingocore/store/sourceability"
 )
 
-// TestFullRecompute_PlantScalePerf seeds a plant-scale dataset and times one full
-// recompute (BuildInputs + Compute — what the monitor's recomputeAll runs). It
-// reports the wall-clock number the verify pass deferred, and guards against a
-// gross regression. Expect it trivial on real hardware; this runs on a shared CI
-// Postgres container, so the bound is loose.
+// TestFullRecompute_PlantScalePerf seeds a plant-scale dataset and times one
+// full recompute (BuildInputs + Compute, what the monitor's recomputeAll runs),
+// reporting the wall-clock figure and guarding against a gross regression. It
+// runs on a shared CI Postgres container, so the bound is loose.
 func TestFullRecompute_PlantScalePerf(t *testing.T) {
 	sdb := testdb.Open(t)
 	db := sdb.DB

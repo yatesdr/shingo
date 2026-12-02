@@ -1,6 +1,6 @@
 # The engine test harness
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 How Core's engine tests drive a real Engine against the fleet simulator, for anyone who needs to add a test
 or modify the simulator.
@@ -92,10 +92,26 @@ one `scripts/gate.sh` starts and names in `$SHINGO_TEST_PG` — and builds one m
 without re-running the migrations. `testdb.OpenShared` gives every test that passes the same key (a test
 file's, `testdb.FileKey`) one database. The shared infrastructure lives in `shingo-core/internal/testdb`.
 
+## The end-of-test sweeps
+
+Every database `testdb.Open`, `OpenWithConfig` or `OpenSeeded` hands out is swept when its test ends, before it is
+dropped: `testdb.AssertNoPointerWedge`, `testdb.AssertArmorMatchesStatus` and, while `order_history` has its code
+column, `testdb.AssertQueuedCarriesACause`. The sweeps sit in the harness, not in each test, because what they ask
+is no one test's subject: a write that clears one ownership book and not another (a steal, a release, a redirect, a
+recovery) can come from anywhere in the tree, and every test that exercises one pays the check without asking for
+it. `OpenShared`'s databases are not swept.
+
+A sweep is skipped for a test that has already failed (its database is mid-scenario, and a second finding points
+at the wrong write); for a test that opted out with a reason before `Open` (`testdb.DisableWedgeSweep`, for rows
+that are not a plant state, or `testdb.KnownPointerWedge`, for a real finding production code has not fixed); and
+for a database that cannot answer: a handle the test closed, or a column the probe (`sweepProbeSQL`) reads that the
+test renamed to prove a reader fails closed. A sweep that failed on "database is closed" would report those tests'
+own breakage as findings. A test that ends with an ask open on purpose calls `testdb.ExpectAskLeftOpen`.
+
 ## Where the pieces are
 
 - `shingo-core/fleet/simulator` — the fake fleet backend: the transitions (`DriveState`,
-  `DriveFullLifecycle`, `DriveToFailed`), the read-only inspector (`FindOrderByLocation` and its
+  `DriveStateWithRobot`, `DriveSimpleLifecycle`), the read-only inspector (`GetOrder` and its
   siblings), fault injection (`WithCreateFailure`), and `ParallelGroup`.
 - `shingo-core/internal/testdb` — the database (`testdb.Open`), the fixtures (`testdb.SetupStandardData`,
   `testdb.CreateBinAtNode`, the compound layout `testdb.SetupCompound`), and the mock fleet backends

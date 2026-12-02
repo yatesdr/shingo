@@ -16,9 +16,8 @@ import (
 	"shingocore/store/reservations"
 )
 
-// dig_race_pin_docker_test.go — a dig's steal and a hand's claim of one bin
-// (RULINGS-D2-lane0-dig-race; TRACE-231-236-243). Both write the holder's
-// reservation row; whichever is first, the other sees it:
+// dig_race_pin_docker_test.go pins a dig's steal and a hand's claim of one bin.
+// Both write the holder's reservation row; whichever is first, the other sees it:
 //   - hand first: the dig is refused with the holder named, and waits;
 //   - dig first: the hand's claim is refused, the holder un-pointed;
 //   - never: claimed_by set with the reservation gone, a confirmed reservation
@@ -152,8 +151,8 @@ func refusedNamingHolder(t *testing.T, err error, holder int64) {
 }
 
 // The hand claims and confirms, held open; the dig starts and must wait, then
-// be refused naming the holder. RED at 545b8b57: the dig's unconditioned DELETE
-// removes the confirmed row and clears the pointer once the hand commits.
+// be refused naming the holder. Scar: the dig's unconditioned DELETE once
+// removed the confirmed row and cleared the pointer once the hand committed.
 func TestDigRacePin_HandFirstWhileTheDigWaits(t *testing.T) {
 	t.Parallel()
 	for _, points := range []bool{true, false} {
@@ -173,9 +172,9 @@ func TestDigRacePin_HandFirstWhileTheDigWaits(t *testing.T) {
 }
 
 // The dig takes the holder's row, held open; the hand starts and must wait, then
-// be refused. RED at 545b8b57 for a holder not pointing at the bin: nothing the
-// dig wrote locked a row the hand needs, the hand claims on a reservation the
-// dig deleted, and its confirm changes nothing and is not checked.
+// be refused. Scar: for a holder not pointing at the bin, nothing the dig wrote
+// once locked a row the hand needs, so the hand claimed on a reservation the
+// dig deleted, and its confirm changed nothing unchecked.
 func TestDigRacePin_DigFirstWhileTheHandWaits(t *testing.T) {
 	t.Parallel()
 	for _, points := range []bool{true, false} {

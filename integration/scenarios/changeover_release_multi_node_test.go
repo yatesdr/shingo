@@ -1,15 +1,8 @@
-// F' Phase 3 — multi-node changeover release scenario.
-//
-// Two two-robot nodes simultaneously mid-changeover. Each node has its
-// own paired evac+supply orders; a per-node release goes to that node's evac
-// only, and a pickup on either evac sends nothing for either node's supply
-// (S5 deleted the supply-at-pickup chain). This is the regression lock against
-// crosstalk in GetChangeoverNodeTaskByEvacOrderID's lookup or in
-// HandleBinPickedUp's per-event dispatch.
-//
-// Until 2026-10-16 the claims ran the "simple" mode, whose single-robot
-// changeover had a stage leg; that changeover is one order now, with no supply
-// leg, so the nodes are two-robot as this scenario always said.
+// Two two-robot nodes mid-changeover at once: each node has its own evac and
+// supply, a per-node release goes to that node's evac only, and a pickup on
+// either evac releases neither node's supply. It holds against crosstalk in
+// GetChangeoverNodeTaskByEvacOrderID's lookup and in the pickup handler's
+// per-event dispatch.
 //
 //go:build docker
 
@@ -20,6 +13,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	"shingoedge/domain"
 	"shingoedge/orders"
@@ -29,57 +23,35 @@ import (
 	edgeengine "shingoedge/engine"
 )
 
-// TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode validates that
-// two simultaneous Phase-3 swap pairs don't crosstalk: each per-node release
-// reaches its own evac, and neither evac's pickup releases either supply.
-//
-// What this catches that unit tests miss:
-//   - GetChangeoverNodeTaskByEvacOrderID's `WHERE old_material_release_order_id=? LIMIT 1`
-//     under multi-task pressure (regression risk if the predicate ever
-//     drifted to a wider WHERE that could collide).
-//   - HandleBinPickedUp dispatch under back-to-back BinPickedUp events
-//     for distinct evacs — verifies no shared state leaks between
-//     invocations: each pickup departs its own evac and not the other.
-//   - End-to-end through the wire on both pickup deliveries.
-//
-// The pickups' absences are pinned against two witnesses: each envelope
-// reached the handler (its evac reads departed), and a supply left alone was
-// releasable (the operator's release of supply A sends its envelope).
+// TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode pins that two swap
+// pairs open at once do not cross: each per-node release reaches its own evac,
+// and neither evac's pickup, delivered over the wire back to back, releases
+// either supply. The absences have two witnesses: each pickup reached the
+// handler (its evac reads departed), and a supply left alone was releasable
+// (the operator's release of supply A sends its envelope).
 func TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode(t *testing.T) {
 	t.Parallel()
 	const stationID = "edge.test"
 	edge := edgeharness.NewEdge(t, stationID)
 
-	// ── Seed: process + two nodes, full Phase-3 staging on each ──
+	// ── Seed: process + two nodes, a swap pair staged on each ──
 	processID, err := edge.DB.CreateProcess("MULTI-PROC", "multi-node phase3", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeA, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "NODE-A", Code: "NA",
 		Name: "Node A", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node A")
 	nodeB, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "NODE-B", Code: "NB",
 		Name: "Node B", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node B")
 	fromStyleID, err := edge.DB.CreateStyle("From", "from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := edge.DB.CreateStyle("To", "to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
-	if err := edge.DB.SetActiveStyle(processID, &fromStyleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
+	testutil.MustNoErr(t, edge.DB.SetActiveStyle(processID, &fromStyleID), "set active style")
 	for _, nodeName := range []string{"NODE-A", "NODE-B"} {
 		if _, err := upsertClaimLegacySimple(edge.DB, processes.NodeClaimInput{
 			StyleID: fromStyleID, CoreNodeName: nodeName,
@@ -125,18 +97,12 @@ func TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode(t *testing.T) {
 	}
 
 	changeover, err := edge.Engine.StartProcessChangeover(processID, toStyleID, "test", "multi-node scenario")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	taskA, err := edge.DB.GetChangeoverNodeTaskByNode(changeover.ID, nodeA)
-	if err != nil {
-		t.Fatalf("get task A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get task A")
 	taskB, err := edge.DB.GetChangeoverNodeTaskByNode(changeover.ID, nodeB)
-	if err != nil {
-		t.Fatalf("get task B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get task B")
 	if taskA.OldMaterialReleaseOrderID == nil || taskA.NextMaterialOrderID == nil {
 		t.Fatal("task A: expected paired evac+supply")
 	}
@@ -161,12 +127,8 @@ func TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode(t *testing.T) {
 	// In production each click is its own POST to apiReleaseOrder.
 	// Engine-level we exercise ReleaseOrderWithLineside directly.
 	disp := edgeengine.ReleaseDisposition{CalledBy: "multi-node-test"}
-	if err := edge.Engine.ReleaseOrderWithLineside(evacA.ID, disp); err != nil {
-		t.Fatalf("release evac A: %v", err)
-	}
-	if err := edge.Engine.ReleaseOrderWithLineside(evacB.ID, disp); err != nil {
-		t.Fatalf("release evac B: %v", err)
-	}
+	testutil.MustNoErr(t, edge.Engine.ReleaseOrderWithLineside(evacA.ID, disp), "release evac A")
+	testutil.MustNoErr(t, edge.Engine.ReleaseOrderWithLineside(evacB.ID, disp), "release evac B")
 
 	releases := pendingReleases(t, edge)
 	if len(releases) != 2 {
@@ -207,9 +169,7 @@ func TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode(t *testing.T) {
 			PickedUpAt: time.Now().UTC(),
 		},
 	)
-	if err != nil {
-		t.Fatalf("build BinPickedUp A envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build BinPickedUp A envelope")
 	encoded, _ := bpEnv.Encode()
 	departed("before the pickups", nil)
 	edge.Ingestor.HandleRaw(encoded)
@@ -230,9 +190,7 @@ func TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode(t *testing.T) {
 			PickedUpAt: time.Now().UTC(),
 		},
 	)
-	if err != nil {
-		t.Fatalf("build BinPickedUp B envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build BinPickedUp B envelope")
 	encoded, _ = bpEnv.Encode()
 	edge.Ingestor.HandleRaw(encoded)
 	departed("after evac B pickup", map[int64]bool{evacA.ID: true, evacB.ID: true})
@@ -246,9 +204,7 @@ func TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode(t *testing.T) {
 	// operator's own release of supply A sends its envelope, and only its own.
 	// So the two absences above are the pickup's answer, not a supply that
 	// could not have gone.
-	if err := edge.Engine.ReleaseOrderWithLineside(supplyA.ID, disp); err != nil {
-		t.Fatalf("release supply A: %v", err)
-	}
+	testutil.MustNoErr(t, edge.Engine.ReleaseOrderWithLineside(supplyA.ID, disp), "release supply A")
 	if releases = pendingReleases(t, edge); len(releases) != 1 || releases[0].OrderUUID != supplyA.UUID {
 		got := []string{}
 		for _, r := range releases {

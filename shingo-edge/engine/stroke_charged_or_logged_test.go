@@ -1,8 +1,8 @@
-// stroke_charged_or_logged_test.go — decision 55: a stroke of part P charges
-// the P cart standing at its position, into the negative if the count goes
-// there; with no P cart there it is logged in the ledger against the position
-// and the part, with the last cart released there, and nothing else ever
-// happens to it. RED at the characterisation commit: every case.
+// stroke_charged_or_logged_test.go — the no-cart rule: a stroke of part P
+// charges the P cart standing at its position, into the negative if the count
+// goes there; with no P cart there it is logged in the ledger against the
+// position and the part, with the last cart released there, and nothing else
+// ever happens to it.
 package engine
 
 import (
@@ -109,11 +109,10 @@ func TestPinNoCart_AnIncomingStrokeAtAnUnknownCartBoundBeforeTheStartIsLogged(t 
 }
 
 // TestPinNoCart_AStrokePastZeroAndTheReleaseRecordsIt: a stroke at the cart
-// standing at 0 takes it to -1 and draws it; the release from the seat
-// declares -1 there (no floor), marks it released empty, and the envelope and
-// the disposition carry -1 (decision 55's record half: Core records the
-// overpack; before it the wire was clamped to 0). The next stroke is logged,
-// its row naming the cart released and its -1.
+// standing at 0 takes it to -1 and draws it; the release from the seat declares
+// -1 there (no floor), marks it released empty, and the envelope and the
+// disposition carry -1 (Core records the overpack; the wire is not clamped to
+// 0). The next stroke is logged, its row naming the cart released and its -1.
 func TestPinNoCart_AStrokePastZeroAndTheReleaseRecordsIt(t *testing.T) {
 	t.Parallel()
 	eng, nodeID, acc, binID := fenceFixture(t, "NC-NEG")

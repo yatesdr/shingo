@@ -237,12 +237,11 @@ func MigrationVersions(file string, src []byte) ([]int, error) {
 	if len(dups) > 0 {
 		return nil, fmt.Errorf("%s declares %s more than once", file, FormatVersions(dups))
 	}
-	// A retired chain (Core's at v184, the Edge's at v59): the squash replaced
-	// migrations 1..N with a generated baseline that records them, and
-	// migrations.go declares N as RetiredChain. Those versions are declared
-	// still (a database born on the baseline records them), so a release that
-	// adds none since a tag that carried them as entries has added none
-	// (AddedMigrations covers the ones the tag's entries did not spell).
+	// A retired chain (migrations.go's RetiredChain = N): a generated baseline
+	// records migrations 1..N, so they count as declared, and a release since
+	// a tag that carried them as entries adds none (AddedMigrations covers the
+	// ones the tag's entries did not spell).
+	// PIN: TestCheckChangelog_ARetiredChainAddsNoMigration
 	for v, n := 1, retiredChain(f); v <= n; v++ {
 		if !seen[v] {
 			seen[v] = true

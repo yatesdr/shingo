@@ -17,14 +17,13 @@ import (
 	"shingoedge/domain"
 )
 
-// writeNodeWriteError maps a failed process-node write to a status.
-//
-// A Core node may be modelled by exactly ONE process_nodes row per process —
-// UNIQUE(process_id, core_node_name), installed by the collapse migration after
-// Hopkinsville accumulated three PLN_01 rows and counted every press stroke three
-// times. Mapping a node that is already mapped is now refused by the database,
-// which is the point; but it is the caller's mistake, not a server fault, and it
-// deserves a sentence an admin can act on rather than a 500 carrying raw SQLite.
+// writeNodeWriteError maps a failed process-node write to a status. A Core
+// node is one process_nodes row per process (the database's unique index on
+// process_id and core_node_name: each extra row counts every stroke again), so
+// mapping a node already mapped is refused there; it is the caller's mistake,
+// so it answers 409 with a sentence an admin can act on, not a 500 with raw
+// SQLite.
+// PIN: TestProcessNodeWrite_ACoreNodeMappedTwiceIsAConflict
 func writeNodeWriteError(w http.ResponseWriter, in domain.NodeInput, err error) {
 	if strings.Contains(err.Error(), "idx_process_nodes_process_core_name") ||
 		(strings.Contains(err.Error(), "UNIQUE constraint failed") && strings.Contains(err.Error(), "core_node_name")) {
@@ -134,38 +133,15 @@ func (h *Handlers) apiProcessNodeCurtainSetting(w http.ResponseWriter, r *http.R
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-// ── A MINTED core_node_name IS A CLAIM ABOUT CORE'S PLANT ─────────────────
-//
-// process_nodes.core_node_name is Edge's pointer at a node Core owns. Nothing
-// enforces that the pointer resolves: it is free text on this side, typed by an
-// operator into a config form, and a name that matches nothing on Core is
-// accepted, stored, and only discovered later — as an order that will not
-// dispatch, a UOP adjustment that lands nowhere, or a claim configured against
-// a slot that does not exist.
-//
-// The link between the two node families is GUARDED, NOT CONSTRAINED, and it
-// cannot be constrained: they live in different databases in different services.
-// The cured members of this family were cured with constraints; this one can
-// only be cured with a check at the moment the claim is made, which is here.
-//
-// THE LIST IS ALREADY IN THE ROOM. Core's node set arrives on the wire roughly
-// every two minutes and Edge keeps it in engine.CoreNodes() — where it has been
-// display-only, feeding pickers and the manual-order form. Reading it here is
-// the entire available remedy and it is small.
-//
-// ── AND IT MUST KNOW WHETHER IT HAD THE INPUT TO CHECK ────────────────────
-//
-// An EMPTY node set is not evidence that a name is wrong. It means Core has not
-// been heard from — a fresh Edge, a restart, a Kafka gap — and refusing every
-// configuration write on that basis would brick setup exactly when somebody is
-// most likely to be doing it. So an empty set SKIPS the check and says so;
-// absence of data must never render as a finding.
-//
-// A NON-EMPTY set that does not contain the name IS evidence, and it refuses.
-//
-// The bare-name fallback matches the runtime's own key handling: Core sends
-// group children as "Group.CHILD" for display, and the rest of Edge keys on the
-// bare child name (see bareNodeName).
+// coreNodeNameIsUnknown checks a core node name written on this Edge (a
+// process node's core_node_name, a routing row's node) against Core's node set
+// (CoreNodes): the two live in different databases, so no constraint holds the
+// link, and a name that resolves nowhere surfaces later as an order that will
+// not dispatch or a count written nowhere. An empty node set (Core not heard
+// from: a fresh Edge, a restart, a Kafka gap) skips the check and logs that it
+// did, since refusing setup then is worse; a non-empty set without the name
+// refuses with the sentence. A group child sent as "Group.CHILD" also matches
+// by its bare name, as the runtime keys it (bareNodeName).
 func (h *Handlers) coreNodeNameIsUnknown(name string) (string, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {

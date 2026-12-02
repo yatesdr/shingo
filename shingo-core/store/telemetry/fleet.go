@@ -11,18 +11,12 @@ import (
 )
 
 // queryNoJIT runs a query with JIT compilation disabled, handing the rows to
-// scan before the transaction closes.
-//
-// The concurrency queries are cheap to EXECUTE and expensive to PLAN: at
-// Springfield, 322ms of GetHourlyConcurrency's 526ms was JIT compilation. The
-// planner's cost estimate crosses jit_above_cost because of the
-// generate_series x correlated-subquery shape, then spends most of the budget
-// compiling a query that touches a few thousand rows.
-//
-// SET LOCAL needs a transaction — a bare SET on a pooled connection leaks the
-// setting to whatever runs next on it. The callback shape is what keeps the tx
-// alive for exactly as long as the cursor and no longer; read-only, so the
-// deferred rollback is the correct close in every path.
+// scan before the transaction closes. The concurrency queries are cheap to run
+// and expensive to plan: the generate_series x correlated-subquery shape crosses
+// jit_above_cost, and compiling took most of GetHourlyConcurrency's time at a
+// plant. SET LOCAL needs a transaction (a bare SET on a pooled connection leaks
+// to whatever runs next), and the callback keeps the read-only tx alive exactly
+// as long as the cursor; the deferred rollback is the close.
 func queryNoJIT(db *sql.DB, query string, args []any, scan func(*sql.Rows) error) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -44,25 +38,14 @@ func queryNoJIT(db *sql.DB, query string, args []any, scan func(*sql.Rows) error
 	return scan(rows)
 }
 
-// ── Busy time: finished missions AND open orders ───────────────────────────
-//
-// A robot is busy from its assignment (the first acknowledged/in_transit row,
-// see assignmentExpr) until it puts the load down. For a finished mission that
-// end is completionExpr. For an order that is still open it is NOW: the robot
-// is on it — moving, or held at a staging node with the bin on its deck — and
-// that time is exactly as spent as a finished mission's. Counting only finished
-// missions made a robot parked on a held order for nine hours read as the least
-// used robot in the fleet.
-//
-// "Open" is: not terminal, a robot on it, and no completion row yet. The last
-// clause keeps a delivered-awaiting-confirm order out — the robot already put
-// it down, and its mission_telemetry row (written at the vendor terminal) has
-// that span already. An open order that has a telemetry row but no completion
-// (a vendor failure parked in `faulted`) contributes nothing from that row,
-// because completionExpr is NULL for it, so nothing is counted twice.
-
-// openOrderCond is the WHERE body selecting open orders a robot is on. alias is
-// the orders table alias.
+// openOrderCond is the WHERE body selecting open orders a robot is on; alias is
+// the orders table alias. A robot is busy from its assignment (assignmentExpr)
+// until it puts the load down: completionExpr for a finished mission, now for an
+// open order, which is time as spent (the robot is moving, or held at a staging
+// node with the bin on its deck). "Open" is not terminal, a robot on it, and no
+// completion row: a delivered-awaiting-confirm order is out (its
+// mission_telemetry row has the span), and a faulted order with a telemetry row
+// adds nothing from that row (completionExpr is NULL), so nothing counts twice.
 func openOrderCond(alias string) string {
 	return fmt.Sprintf(`%[1]s.robot_id <> '' AND %[1]s.status NOT IN (%[2]s)
 		AND NOT EXISTS (SELECT 1 FROM order_history oc
@@ -70,26 +53,16 @@ func openOrderCond(alias string) string {
 		alias, protocol.TerminalStatusSQLList())
 }
 
-// busyIntervalsCTE is the `exec` and `busy` CTEs every fleet query reads: the
-// per-robot busy time, the hourly curve, the peak and the daily rollup.
+// busyIntervalsCTE is the `exec` and `busy` CTEs every fleet query reads (the
+// per-robot busy time, the hourly curve, the peak, the daily rollup).
 // `exec(robot_id, s, e)` is one row per interval a robot spent on an order,
-// finished missions and open orders together, restricted to intervals
-// overlapping [startArg, endArg); an open order's interval ends at nowArg.
-// `busy(robot_id, s, e)` is the same instants merged per robot (robotUnionCTEs),
-// so a robot on two orders at once is one robot for that time, not two.
-// stationCond, when non-empty, is appended to the filter (it reads the
-// station_uid column).
-//
-// The mission_telemetry half keeps its core_created/core_completed bound for
-// the index: those bracket the computed execution interval, so it is a superset
-// filter and cannot drop a mission that overlaps the window.
-//
-// ONE READ OF ORDER HISTORY. Each order's bounds (its first assignment row and
-// its first completion row, the statuses assignmentExpr and completionExpr
-// read) come from one grouped pass over the history of the orders in play,
-// not two correlated subqueries per mission. Over 30 days at plant scale
-// (7,500 missions) the correlated shape cost the per-robot query 1.3 s with
-// JIT on and 0.2 s with it off.
+// finished missions and open orders together, overlapping [startArg, endArg);
+// an open order's interval ends at nowArg. `busy` is the same instants merged
+// per robot (robotUnionCTEs). stationCond, when non-empty, is appended to the
+// filter (it reads station_uid). The mission_telemetry half keeps its
+// core_created/core_completed bound for the index, a superset of the computed
+// interval. Each order's bounds come from one grouped pass over the history of
+// the orders in play, not two correlated subqueries per mission.
 func busyIntervalsCTE(startArg, endArg, nowArg, stationCond string) string {
 	return fmt.Sprintf(`exec_ord AS (
 			SELECT mt.robot_id, mt.station_uid, mt.requested_by, mt.order_id, false AS open
@@ -124,14 +97,11 @@ func busyIntervalsCTE(startArg, endArg, nowArg, stationCond string) string {
 }
 
 // robotUnionCTEs merges src(robot_id, s, e) into name(robot_id, s, e): per
-// robot, the disjoint intervals covering exactly the instants src covers.
-//
-// A ROBOT IS BUSY OR IT IS NOT. Nothing in Core keeps a robot on one open order
-// at a time — an order whose terminal report was lost stays open while the
-// robot runs its next mission — so summing intervals counted those hours twice,
-// and the min(busy, window) cap in the handler only hid it at 100%. Pinned by
-// TestOverviewPin_OverlapIsCountedOnce.
-//
+// robot, the disjoint intervals covering exactly the instants src covers. A
+// robot is busy or it is not: nothing keeps a robot on one open order at a time
+// (an order whose terminal report was lost stays open while the robot runs its
+// next mission), so summed intervals would count those hours twice.
+// PIN: TestOverviewPin_OverlapIsCountedOnce
 // Gaps and islands: sorted by start, an interval opens a new island when it
 // starts after every earlier interval of that robot has ended. Touching
 // intervals merge, which changes no length.
@@ -153,25 +123,16 @@ func robotUnionCTEs(src, name string) string {
 		)`, src, name)
 }
 
-// peakPerBucketCTEs adds two CTEs after `busy` and a `buckets(gs)` CTE the
-// caller supplies: `sweep`, a running count of robots on an order, and
-// `peaks(gs, peak)`, its maximum inside each hour bucket.
-//
-// ONE PASS OVER THE EVENTS. Every busy interval is +1 at its start and −1 at
-// its end, and every bucket start is a 0 marker; one ordered window sum is the
-// number of robots on an order after each event, and the latest marker at or
-// before an event names its bucket. The count only rises at a start, so a
-// bucket's peak is the larger of the count at its marker and the counts after
-// the starts inside it. busy is disjoint per robot, so the count is robots, not
-// orders. This replaced a join of every candidate instant against every
-// interval, which grew with the square of the window's missions (30 days at
-// plant scale: 7.3 s; the cost table is in the round-2 report).
-//
-// Ties at one instant sort ends, then the marker, then starts: intervals are
-// half-open [s, e), so a mission that ends on the hour is not on the next one,
-// and one that starts on the hour is. An end on a bucket boundary is assigned
-// to the bucket before and filtered out by t < gs + 1 hour, as is anything
-// after the last bucket; events before the first bucket only seed the count.
+// peakPerBucketCTEs adds two CTEs after `busy` and a caller's `buckets(gs)`:
+// `sweep`, a running count of robots on an order, and `peaks(gs, peak)`, its
+// maximum inside each hour bucket. Each busy interval is +1 at its start and -1
+// at its end, each bucket start a 0 marker; one ordered window sum gives the
+// count after each event and the latest marker names its bucket. The count
+// rises only at a start, so a bucket's peak is the larger of the count at its
+// marker and after the starts inside it; busy is disjoint per robot, so it
+// counts robots. Ties sort ends, then the marker, then starts: intervals are
+// half-open [s, e). An end on a bucket boundary falls in the bucket before and
+// is filtered out by t < gs + 1 hour; events before the first bucket seed it.
 const peakPerBucketCTEs = `,
 		ev AS (
 			SELECT s AS t, 2 AS k, 1 AS d FROM busy
@@ -188,9 +149,9 @@ const peakPerBucketCTEs = `,
 			GROUP BY gs
 		)`
 
-// RobotMissionAgg is per-robot mission activity over a window — the basis for
+// RobotMissionAgg is per-robot mission activity over a window: the basis for
 // the utilization bar (% of the window a robot spent on orders) and the
-// per-robot rows on the Robot Fleet section (plan §15.C).
+// per-robot rows on the Robot Fleet section.
 //
 // Missions counts finished missions only; an open order is not a mission yet.
 // BusyMS counts both — see busyIntervalsCTE.
@@ -200,23 +161,14 @@ type RobotMissionAgg struct {
 	BusyMS   int64  `json:"busy_ms"`
 }
 
-// GetRobotMissionAggs returns mission count + busy time per robot over the
-// filter window (robot_id scoping in the filter is ignored here — the fleet
-// view wants every robot).
-//
-// ONE INTERVAL SET. Busy time reads busyIntervalsCTE, the intervals behind the
-// hourly curve, the peak and the daily average: every finished mission or open
-// order overlapping the window, assignment to completion (or to now), merged
-// per robot (robotUnionCTEs) and clipped to [Since, min(now, Until)]. A mission
-// that crosses a window edge counts only its part inside the window, as it
-// does in the curve; selecting finished missions by core_completed and
-// counting them whole put a mission that crossed the start in whole and one
-// that crossed the end in not at all. FAULTED TIME IS BUSY (R9): a robot whose
-// order is faulted is still on it and cannot take other work.
-//
-// Missions is the finished missions GetStats' WHERE selects (buildWhere):
-// finished in the window, and in the State if one is given. State does not
-// narrow busy time, which is the robot's, not an outcome's.
+// GetRobotMissionAggs returns mission count and busy time per robot over the
+// filter window; a robot_id in the filter is ignored (the fleet view wants every
+// robot). Busy time reads busyIntervalsCTE, the intervals behind the curve, the
+// peak and the daily average, merged per robot and clipped to
+// [Since, min(now, Until)], so a mission crossing a window edge counts only its
+// part inside. Faulted time is busy: the robot is still on the order. Missions
+// is the finished missions GetStats' WHERE selects (buildWhere): finished in the
+// window, in the State if one is given. State does not narrow busy time.
 func GetRobotMissionAggs(db *sql.DB, f Filter, now time.Time) ([]RobotMissionAgg, error) {
 	// Drop any robot_id filter — the fleet view aggregates the whole fleet.
 	f.RobotID = ""
@@ -276,7 +228,7 @@ func GetRobotMissionAggs(db *sql.DB, f Filter, now time.Time) ([]RobotMissionAgg
 
 // HourConcurrency is one hour's fleet concurrency: the most robots on an order
 // at the same instant within that hour (finished missions and open orders).
-// Powers the Fleet Load chart's "robots used" curve (plan §15.C).
+// Powers the Fleet Load chart's "robots used" curve.
 type HourConcurrency struct {
 	Hour        time.Time `json:"hour"`
 	Concurrency int64     `json:"concurrency"`
@@ -288,7 +240,7 @@ type HourConcurrency struct {
 // The series stops at the hour now falls in: an hour that has not happened is
 // not a measured zero, and drawing it as one dived the curve to the floor at
 // the right edge of every Today chart.
-// Intervals are execution time (Q-031) — assignment to completion from
+// Intervals are execution time — assignment to completion from
 // order_history, so a robot isn't counted while its order merely queued or
 // after it delivered — plus open orders up to now. An optional stationID
 // scopes to one station's orders ("" = all).
@@ -335,24 +287,16 @@ type DayConcurrency struct {
 	Avg  float64   `json:"avg"`
 }
 
-// GetDailyConcurrency rolls fleet concurrency up to per-day peak/avg over
-// [since, until], so the Fleet Load chart honors the range selector instead of
-// only ever showing one day. Same intervals as GetHourlyConcurrency, computed
-// hourly across the whole range then grouped by day. The average is the
-// robots' merged busy time (robotUnionCTEs) over the time that has ELAPSED
-// (each hour up to now), so today's average is not diluted by hours that have
-// not happened. Each merged interval is cut into the hours it spans by
-// arithmetic from since, then joined to its bucket on equality — not compared
-// against every bucket, which was intervals × hours.
-//
-// DAYS ARE PLANT DAYS. The hours step in absolute time from since (a plant
-// midnight) and are grouped by their local date in tz, the plant zone passed as
-// a bound parameter — the session is UTC, so a bare date_trunc('day') cut every
-// day at UTC midnight: an evening mission at a Central plant landed on the next
-// day, and a seven-day window came back as eight buckets with a partial edge at
-// each end. Each day is labelled with its plant midnight; the fall-back day is
-// 25 hours long and is one bucket. An optional stationID scopes to one
-// station's orders ("" = all).
+// GetDailyConcurrency rolls fleet concurrency up to per-day peak and average
+// over [since, until], the intervals of GetHourlyConcurrency computed hourly and
+// grouped by day. The average is merged busy time over the elapsed hours (up to
+// now), so today is not diluted by hours to come; each interval is cut into its
+// hours by arithmetic from since and joined to its bucket on equality. Days are
+// plant days: hours step from since (a plant midnight) and group by their local
+// date in tz, a bound parameter, each labelled with its plant midnight; the
+// fall-back day is one 25-hour bucket. stationID scopes to one station ("" =
+// all).
+// PIN: TestOverviewPin_FleetPlantDays
 func GetDailyConcurrency(db *sql.DB, since, until, now time.Time, tz, stationID string) ([]DayConcurrency, error) {
 	args := []any{since, until, now, tz}
 	stationCond := ""

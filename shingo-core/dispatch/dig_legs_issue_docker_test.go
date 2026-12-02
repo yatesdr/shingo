@@ -12,10 +12,10 @@ import (
 	"shingocore/store/reservations"
 )
 
-// dig_legs_issue_docker_test.go — a dig's legs are issued holding no bin row:
-// each stamps the bin it moves, which its parent's lane holds, and the dig's
-// ranked steal and parking pencil are its own acts after the row. A leg that
-// declared its bin as a cart to hold would meet both of these at its issue.
+// A dig's legs are issued holding no bin row: each stamps the bin it moves,
+// which its parent's lane holds, and the dig's ranked steal and parking pencil
+// are its own acts after the row. A leg that declared its bin as a cart to
+// hold would meet both of these at its issue.
 
 // TestDigLegs_OneBinTwoLegs_BothIssued: one plan moves one bin twice (an
 // unbury followed by a retrieve of the same bin). The bin index admits one

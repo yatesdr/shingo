@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store"
@@ -16,10 +17,14 @@ func ticksEnv(station string) *protocol.Envelope {
 	return &protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: station}}
 }
 
-// TestProductionTicks_BatchProjectsSynchronously: one production.ticks message
-// is one pass's ticks; the handler projects them before it returns, and emits
-// once per row it actually inserted. A redelivered batch inserts and emits
-// nothing; a batch mixing old and new rows emits only the new.
+// TestProductionTicks_BatchProjectsSynchronously pins that one production.ticks
+// message, one pass's ticks, is projected before the handler returns, with one
+// emit per row inserted. A redelivered batch inserts and emits nothing; a
+// batch mixing old and new rows emits only the new.
+//
+// Scar: the projection was a non-blocking send to a 4096-deep queue that
+// dropped ticks when full, and a dropped tick is not a missing dot:
+// ComputeStops turns the gap into a stop, and MTBF and Lost count it.
 func TestProductionTicks_BatchProjectsSynchronously(t *testing.T) {
 	t.Parallel()
 	h := newTickHarness(t)
@@ -52,29 +57,22 @@ func TestProductionTicks_BatchProjectsSynchronously(t *testing.T) {
 		t.Errorf("emits after a mixed batch = %+v, want one more for id 14", em)
 	}
 	var rows int
-	if err := h.db.QueryRow(`SELECT count(*) FROM cell_part_events WHERE station_uid='stn-a'`).Scan(&rows); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, h.db.QueryRow(`SELECT count(*) FROM cell_part_events WHERE station_uid='stn-a'`).Scan(&rows), "")
 	if rows != 4 {
 		t.Errorf("rows = %d, want 4", rows)
 	}
 }
 
-// TestProductionTicks_OneStatementPerMessage: the Core cost of a pass is one
+// TestProductionTicks_OneStatementPerMessage pins that a pass costs Core one
 // multi-row INSERT … ON CONFLICT DO NOTHING RETURNING, whatever the batch size
-// and whether or not it is a redelivery. The dedup table's INSERT per tick is
-// gone.
+// and whether or not it is a redelivery.
 func TestProductionTicks_OneStatementPerMessage(t *testing.T) {
 	t.Parallel()
 	_, cfg := testdb.OpenWithConfig(t)
 	cdb, counter, err := store.OpenCounting(cfg)
-	if err != nil {
-		t.Fatalf("open counting: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting")
 	t.Cleanup(func() { cdb.Close() })
-	if err := cdb.EnsureHeartbeatPartitions(time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, cdb.EnsureHeartbeatPartitions(time.Now().UTC()), "")
 	svc := NewCoreDataService(cdb, &captureResponder{}, service.EpochAnnounce{})
 	t0 := msTime(200, 0)
 	batch := protocol.ProductionTicks{Ticks: []protocol.ProductionTickEvent{
@@ -91,10 +89,10 @@ func TestProductionTicks_OneStatementPerMessage(t *testing.T) {
 	}
 }
 
-// TestEdgeHeartbeat_RecordsTickLag: the Edge's periodic heartbeat carries the
-// shipper's lag; Core keeps the latest per station in the SAME UPDATE that
-// already marks the station alive. A heartbeat without the fields (an older
-// Edge) leaves the previous report, and its time, alone.
+// TestEdgeHeartbeat_RecordsTickLag pins that the heartbeat's tick-shipper lag
+// is kept, the latest per station, in the same UPDATE that marks the station
+// alive. A heartbeat without the fields (an older Edge) leaves the previous
+// report, and its time, alone.
 func TestEdgeHeartbeat_RecordsTickLag(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -107,9 +105,7 @@ func TestEdgeHeartbeat_RecordsTickLag(t *testing.T) {
 	svc.HandleEdgeHeartbeat(ticksEnv(uid), &protocol.EdgeHeartbeat{TickPending: &pending, TickOldestUnsentAgeMS: &age})
 
 	e, err := db.GetEdgeByUID(uid)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if e.TickPending == nil || *e.TickPending != 12 || e.TickOldestUnsentAgeMS == nil || *e.TickOldestUnsentAgeMS != 4200 || e.TickReportedAt == nil {
 		t.Fatalf("edge lag = %v/%v at %v, want 12/4200 stamped", e.TickPending, e.TickOldestUnsentAgeMS, e.TickReportedAt)
 	}
@@ -117,20 +113,19 @@ func TestEdgeHeartbeat_RecordsTickLag(t *testing.T) {
 
 	svc.HandleEdgeHeartbeat(ticksEnv(uid), &protocol.EdgeHeartbeat{})
 	e, err = db.GetEdgeByUID(uid)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if e.TickPending == nil || *e.TickPending != 12 || e.TickReportedAt == nil || !e.TickReportedAt.Equal(first) {
 		t.Errorf("a heartbeat without lag fields moved the report: %v at %v", e.TickPending, e.TickReportedAt)
 	}
 }
 
-// TestProductionTicks_BadRowDoesNotSinkThePage: one tick whose recorded_at
-// falls outside every partition (an Edge with a wrong clock) makes the page's
-// multi-row INSERT fail. The Edge has already moved its cursor, so the handler
-// retries that page row by row: the good ticks land and emit, the bad one is
-// logged and counted against the station on edge_registry.tick_rejected, which
-// the Inventory page's tick-feed panel shows.
+// TestProductionTicks_BadRowDoesNotSinkThePage pins that one tick whose
+// recorded_at falls outside every partition (an Edge with a wrong clock), which
+// fails the page's multi-row INSERT, does not take the page with it. The Edge
+// has already moved its cursor, so the handler retries the page row by row:
+// the good ticks land and emit, and the bad one is logged and counted against
+// the station on edge_registry.tick_rejected (the count history page's tick
+// feed panel).
 func TestProductionTicks_BadRowDoesNotSinkThePage(t *testing.T) {
 	t.Parallel()
 	h := newTickHarness(t)
@@ -153,9 +148,7 @@ func TestProductionTicks_BadRowDoesNotSinkThePage(t *testing.T) {
 		t.Errorf("emits = %d, want 2", n)
 	}
 	var rejected int64
-	if err := h.db.QueryRow(`SELECT tick_rejected FROM edge_registry WHERE station_uid = $1`, uid).Scan(&rejected); err != nil {
-		t.Fatalf("read tick_rejected: %v", err)
-	}
+	testutil.MustNoErr(t, h.db.QueryRow(`SELECT tick_rejected FROM edge_registry WHERE station_uid = $1`, uid).Scan(&rejected), "read tick_rejected")
 	if rejected != 1 {
 		t.Errorf("tick_rejected = %d, want 1", rejected)
 	}

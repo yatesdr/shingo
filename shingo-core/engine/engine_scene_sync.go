@@ -20,20 +20,13 @@ func (e *Engine) emitNodeChange(nodeID int64, nodeName, action string) {
 	}})
 }
 
-// SyncScenePoints persists fleet scene areas to the database.
-// Returns the total number of points synced and a map of bin
-// location instanceName → areaName.
-//
-// The scenesync.LogFn(...) conversion is required because
-// engine.LogFunc and scenesync.LogFn are structurally identical
-// but nominally distinct named types; Go requires type identity,
-// not structural equivalence, for assignment. The conversion is
-// free at runtime.
-//
-// Robot routes are named from the scene this writes, so the route index is
-// rebuilt after it (rebuildPointIndex). The Edges hold the scene, so it goes
-// through the plant-wide change door after; an area written again unchanged
-// keeps its revision (scene.Revision), and nothing is sent for it.
+// SyncScenePoints persists fleet scene areas to the database, returning the
+// number of points synced and a map of bin location instanceName to areaName.
+// The scenesync.LogFn conversion is needed because engine.LogFunc is a
+// distinct named type. Robot routes are named from the scene this writes, so
+// the route index is rebuilt after it (rebuildPointIndex); the change goes out
+// through the plant-wide change door, and an area written again unchanged
+// keeps its revision (scene.Revision), so nothing is sent for it.
 func (e *Engine) SyncScenePoints(areas []fleet.SceneArea) (int, map[string]string) {
 	gate, prev := e.sceneGate()
 	total, locations := scenesync.SyncScenePoints(e.db, scenesync.LogFn(e.logFn), areas, gate, prev)
@@ -42,26 +35,14 @@ func (e *Engine) SyncScenePoints(areas []fleet.SceneArea) (int, map[string]strin
 	return total, locations
 }
 
-// sceneGate reports the scene hash this sync is being taken against, and when
-// the previous one landed.
-//
-// The hash is what says a sync is an EDIT rather than a restart: SceneSync
-// today fires on a fleet reconnect, which is restart-shaped, so without it
-// every Core bounce would look like a map change. It arrives on the
-// /robotsStatus envelope that Core already polls every two seconds.
-//
-// An empty hash means the fleet backend has not been polled yet or does not
-// publish one. The diff still runs — a real edit must not be missed because
-// the gate was unknown — but it is recorded as ungated so a reader can tell
-// "the scene hash moved" from "we looked and could not tell".
-//
-// THE READ-MODIFY-WRITE OF lastSceneSync TAKES A LOCK, and it is a real lock
-// rather than a comment because e.sceneSyncing does not cover this. SceneSync
-// calls this BEFORE passing the atomic to scenesync.Sync, and SyncScenePoints
-// calls it without touching the atomic at all — so two HTTP handlers and the
-// fleet-reconnect goroutine can be inside this function together. Without the
-// lock two syncs read the same `prev` and one diff row claims a window that
-// another sync already consumed.
+// sceneGate reports the scene hash this sync is taken against, and when the
+// previous one landed. The hash says a sync is an edit, not a restart: SceneSync
+// also fires on a fleet reconnect. An empty hash (not polled yet, or not
+// published) still runs the diff, recorded as ungated. The read-modify-write of
+// lastSceneSync takes sceneGateMu: SceneSync calls this before handing the
+// atomic to scenesync.Sync, and SyncScenePoints without it, so two HTTP
+// handlers and the reconnect goroutine can be in here together.
+// PIN: TestRace_SceneGate_EveryCallerGetsADistinctPredecessor
 func (e *Engine) sceneGate() (string, *time.Time) {
 	p, ok := e.fleet.(fleet.SceneStateProvider)
 	if !ok {

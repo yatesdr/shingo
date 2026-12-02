@@ -6,41 +6,25 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/orders"
 )
 
-// append_concurrent_release_docker_test.go — the release that lost a CAS race
-// to a writer heading for the same status.
-//
 // Release and MarkInTransit both target in_transit. appendSegmentAndAdvance
-// hands the segment to the fleet FIRST, so between the robot starting to move
-// and the staged→in_transit write landing, the wiring layer's fleet poll can
-// see it running and call MarkInTransit. The CAS then finds in_transit where
-// its snapshot said staged and refuses.
-//
-// That refusal used to be reported as a failed release. It is not one — the
-// order is exactly where the release was taking it, and the robot is already
-// driving. The observable damage was a split brain: Edge marked the order
-// failed while Core had it confirmed. Springfield PLN_002 at 2026-08-26
-// 21:14:31, and ten times across the fleet in the ten days before it.
-//
-// The sibling file append_fails_closed_docker_test.go pins the opposite
-// property — that a release which genuinely did NOT land stays an error. These
-// two are the same discriminator read in both directions, so they belong
-// together: is the order where the transition was going?
+// hands the segment to the fleet first, so the fleet poll can see the robot
+// running and call MarkInTransit before the staged-to-in_transit write lands;
+// the release's CAS then finds in_transit and refuses. A refused CAS whose
+// order already stands at the release's target is not a failure.
+// append_fails_closed_docker_test.go holds the other direction: a release that
+// did not land stays an error.
 
-// concurrentWriter moves the ROW without touching the caller's struct — which
-// is precisely the shape of the race. The in-memory order still says staged;
-// the database has moved on.
-//
-// Terminal statuses take the TerminalizeOrder door: the store refuses a raw
-// UpdateOrderStatus into one ("route terminal transitions through
-// TerminalizeOrder"), so staging the hostile cases through the front door is
-// not optional here — and it is the more faithful simulation anyway, since a
-// real concurrent cancel arrives that way too.
-func concurrentWriter(t *testing.T, db *store.DB, id int64, to protocol.Status) {
+// concurrentWriter moves the row without touching the caller's struct, which is
+// the race's shape: the in-memory order still says staged. It writes as the
+// fleet poll does (MarkInTransit, MarkDelivered), and terminal statuses take
+// TerminalizeOrder, as a concurrent cancel does.
+func concurrentWriter(t *testing.T, db *store.DB, lc *LifecycleService, id int64, to protocol.Status) {
 	t.Helper()
 	if protocol.IsTerminal(to) {
 		if _, err := db.TerminalizeOrder(id, to, "concurrent writer"); err != nil {
@@ -48,13 +32,27 @@ func concurrentWriter(t *testing.T, db *store.DB, id int64, to protocol.Status) 
 		}
 		return
 	}
-	if err := db.UpdateOrderStatus(id, string(to), "concurrent writer"); err != nil {
+	cur, err := db.GetOrder(id)
+	testutil.MustNoErr(t, err, "the concurrent writer's own read")
+	switch to {
+	case protocol.StatusInTransit:
+		err = lc.MarkInTransit(cur, "", "fleet", protocol.OrderUpdate{})
+	case protocol.StatusDelivered:
+		err = lc.MarkDelivered(cur, "fleet", protocol.OrderUpdate{})
+	default:
+		t.Fatalf("no fleet report writes %s", to)
+	}
+	if err != nil {
 		t.Fatalf("stage the concurrent write to %s: %v", to, err)
 	}
 }
 
-// The benign race: the fleet poll got there first and wrote the SAME status
-// the release wanted. The postcondition holds, so the release completed.
+// TestAppendSegment_ConcurrentInTransitIsNotAFailure: the fleet poll wrote the
+// status the release wanted first, so the release completed.
+//
+// Scar: the refused CAS was once reported as a failed release while the robot
+// drove on: Edge marked the order failed and Core had it confirmed, seen at
+// Springfield and ten times across the fleet in ten days.
 func TestAppendSegment_ConcurrentInTransitIsNotAFailure(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -66,7 +64,7 @@ func TestAppendSegment_ConcurrentInTransitIsNotAFailure(t *testing.T) {
 		o.VendorOrderID = "sg-appendconc-benign"
 	})
 	// MarkInTransit lands between the fleet append and our transition.
-	backend.SetOnRelease(func() { concurrentWriter(t, db, ord.ID, protocol.StatusInTransit) })
+	backend.SetOnRelease(func() { concurrentWriter(t, db, d.lifecycle, ord.ID, protocol.StatusInTransit) })
 
 	err := d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "concurrent probe")
 	if err != nil {
@@ -87,10 +85,9 @@ func TestAppendSegment_ConcurrentInTransitIsNotAFailure(t *testing.T) {
 	testdb.RequireOrderStatus(t, db, ord.EdgeUUID, protocol.StatusInTransit)
 }
 
-// The hostile race, and the reason this cannot be "a refused CAS means someone
-// else did it for us": the concurrent writer CANCELLED the order. The release
-// did not land, the caller must hear about it, and the error must still carry
-// that the fleet has the blocks.
+// TestAppendSegment_ConcurrentCancelStaysAFailure: the concurrent writer
+// cancelled the order, so the release did not land; the caller hears an error,
+// and the error still says the fleet has the blocks.
 func TestAppendSegment_ConcurrentCancelStaysAFailure(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -101,7 +98,7 @@ func TestAppendSegment_ConcurrentCancelStaysAFailure(t *testing.T) {
 		o.Status = protocol.StatusStaged
 		o.VendorOrderID = "sg-appendconc-cancel"
 	})
-	backend.SetOnRelease(func() { concurrentWriter(t, db, ord.ID, protocol.StatusCancelled) })
+	backend.SetOnRelease(func() { concurrentWriter(t, db, d.lifecycle, ord.ID, protocol.StatusCancelled) })
 
 	err := d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "concurrent probe")
 	if err == nil {
@@ -116,10 +113,10 @@ func TestAppendSegment_ConcurrentCancelStaysAFailure(t *testing.T) {
 	}
 }
 
-// A concurrent write to any other non-target status is the same failure. Pinned
-// separately from the cancel case because `delivered` is the one an over-eager
-// "it's fine, someone moved it" reading would most plausibly wave through — it
-// looks like progress, and it is not the status this release was writing.
+// TestAppendSegment_ConcurrentDeliveredStaysAFailure: a concurrent write to any
+// other non-target status is the same failure. `delivered` is the one a "someone
+// moved it" reading would most plausibly wave through, since it looks like
+// progress.
 func TestAppendSegment_ConcurrentDeliveredStaysAFailure(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -130,7 +127,7 @@ func TestAppendSegment_ConcurrentDeliveredStaysAFailure(t *testing.T) {
 		o.Status = protocol.StatusStaged
 		o.VendorOrderID = "sg-appendconc-delivered"
 	})
-	backend.SetOnRelease(func() { concurrentWriter(t, db, ord.ID, protocol.StatusDelivered) })
+	backend.SetOnRelease(func() { concurrentWriter(t, db, d.lifecycle, ord.ID, protocol.StatusDelivered) })
 
 	err := d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "concurrent probe")
 	if err == nil {

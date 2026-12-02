@@ -51,9 +51,7 @@ func TestResolveNodeStaging_StorageSlotUnderLane(t *testing.T) {
 
 	// LANE node type is seeded by migrations.
 	laneType, err := db.GetNodeTypeByCode("LANE")
-	if err != nil {
-		t.Fatalf("get LANE node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE node type")
 
 	laneNode := &nodes.Node{Name: "LANE-A", Enabled: true, NodeTypeID: &laneType.ID, ParentID: testdb.MarkedGroup(t, db, "LANE-A-GRP")}
 	testutil.MustNoErr(t, db.CreateNode(laneNode), "create lane node")
@@ -94,13 +92,12 @@ func TestResolveNodeStaging_NonLaneParent(t *testing.T) {
 	}
 }
 
-// NGRP root itself → staged=false (storage container).
-// Regression for the dead-string bug: the v6 SMKT→NGRP rename (commit
-// 3e3fb4a) left isStorageSlot's `NodeTypeCode == "NODE_GROUP"` check
-// matching nothing. Concrete symptom: a loader's L2 to an NGRP outbound
-// destination delivered the bin as `staged`, which the group resolver's
-// availability gate rejects — downstream retrieves from the same NGRP
-// then couldn't see the just-stored bin.
+// NGRP root itself → staged=false (storage container): a bin delivered to an
+// NGRP as `staged` is one the group resolver's availability gate rejects, so
+// retrieves from the same NGRP could not see the just-stored bin.
+//
+// Scar: a node-type rename left isStorageSlot checking a code that matched
+// nothing, and a loader's delivery to an NGRP outbound landed `staged`.
 func TestResolveNodeStaging_NGRPRoot(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -110,9 +107,7 @@ func TestResolveNodeStaging_NGRPRoot(t *testing.T) {
 	eng := newTestEngine(t, db, sim)
 
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP node type")
 	grpNode := &nodes.Node{Name: "SMKT-AREA-A", Enabled: true, IsSynthetic: true, NodeTypeID: &grpType.ID}
 	testutil.MustNoErr(t, db.CreateNode(grpNode), "create NGRP")
 	grpNode, _ = db.GetNode(grpNode.ID)
@@ -136,9 +131,7 @@ func TestResolveNodeStaging_NGRPDirectChild(t *testing.T) {
 	eng := newTestEngine(t, db, sim)
 
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP node type")
 	grpNode := &nodes.Node{Name: "SMKT-AREA-C", Enabled: true, IsSynthetic: true, NodeTypeID: &grpType.ID}
 	testutil.MustNoErr(t, db.CreateNode(grpNode), "create NGRP")
 

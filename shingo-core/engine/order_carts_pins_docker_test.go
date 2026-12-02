@@ -2,12 +2,9 @@
 
 package engine
 
-// order_carts_pins_docker_test.go — U0 of the order-carts stream: an order's
-// carts are order_bins rows, one per lift, kept after the order ends. Each pin
-// names what it asserts at main f8f22f19 (red or green) in its header; the
-// predictions are in the design folder's PINS.md
-// (press6-buffer-design-2026-10-30). The rows are read with raw SQL so every
-// pin compiles at the pre-change tree.
+// An order's carts are order_bins rows, one per lift, kept after the order
+// ends. A pin's "RED at main" says what the tree did before the carts became
+// rows. The rows are read with raw SQL.
 
 import (
 	"fmt"
@@ -118,8 +115,9 @@ func (c *cartsSwap) confirm(t *testing.T) {
 
 // TestOrderCartsPin_ASwapKeepsBothCartsRowsAfterConfirm: a two-cart swap that
 // completes keeps a row for A and a row for B. RED at main: the terminal
-// release deletes the junction (store/orders.go:1711) and the completion net
-// defers DeleteOrderBins (wiring_completion.go:790-792).
+// release deletes the junction (store/orders.go, releaseOrderHoldingsTx) and the
+// completion net defers DeleteOrderBins (wiring_completion.go,
+// handleMultiBinCompleted).
 func TestOrderCartsPin_ASwapKeepsBothCartsRowsAfterConfirm(t *testing.T) {
 	t.Parallel()
 	c := newCartsSwap(t, "carts-confirm")
@@ -222,7 +220,7 @@ func TestOrderCartsPin_TwoCartsInFlightKeepTheirOrder(t *testing.T) {
 // whose completion was never stamped, with A at W and B at P. The repair finds
 // both carts where their drops put them and moves nothing. RED at main: the
 // repair reads orders.bin_id (A) and order.DeliveryNode (P), moves A onto P and
-// evicts B (recovery_service.go:39-62, store/recovery PlaceBinTx).
+// evicts B (recovery_service.go's ReapplyOrderCompletion, store/recovery PlaceBinTx).
 func TestOrderCartsPin_ReapplyMovesNothingOnALandedSwap(t *testing.T) {
 	t.Parallel()
 	c := newCartsSwap(t, "carts-reapply")
@@ -283,8 +281,8 @@ func TestOrderCartsPin_APickupAfterTheEndLiftsItsRowsCart(t *testing.T) {
 
 // TestOrderCartsPin_AnUnreadableCartsReadFailsClosed: the settle cannot read the
 // order's carts, and it moves nothing. RED at main: `orderBins, _ :=`
-// (wiring_completion.go:244) reads an error as "no rows", takes the single-cart
-// path and moves bin_id's cart (A) to the delivery node.
+// (wiring_completion.go, applyBinArrivalForOrder) reads an error as "no rows",
+// takes the single-cart path and moves bin_id's cart (A) to the delivery node.
 func TestOrderCartsPin_AnUnreadableCartsReadFailsClosed(t *testing.T) {
 	t.Parallel()
 	c := newCartsSwap(t, "carts-unreadable")
@@ -377,7 +375,7 @@ func TestOrderCartsPin_ALostStoreEventStillResolvesTheNextSetDown(t *testing.T) 
 // TestOrderCartsPin_PlacementIntentIsTheCartsOwnDrop: the swap cancelled with
 // A set down at W; where A was going is W, its own drop, not the order's
 // delivery node P. RED at main: placementIntent reads the last order's
-// delivery_node (stranded_transit.go:385-393).
+// delivery_node (stranded_transit.go).
 func TestOrderCartsPin_PlacementIntentIsTheCartsOwnDrop(t *testing.T) {
 	t.Parallel()
 	c := newCartsSwap(t, "carts-intent")
@@ -421,32 +419,10 @@ func TestOrderCartsPin_LiftProofIsTheCartsOwnLift(t *testing.T) {
 	}
 }
 
-// TestOrderCartsPin_TheBinsFeedShipsTheCartThatDropsAtTheWatchedNode: the
-// live swap delivers B to P; the inbound read the bins feed ships to the Edge
-// (NodeBinsInbound.BinType) names B's type for P, not A's. RED at main: the read
-// joins COALESCE(bin_id, named_bin_id), which is A (orders.go:1796).
-func TestOrderCartsPin_TheBinsFeedShipsTheCartThatDropsAtTheWatchedNode(t *testing.T) {
-	t.Parallel()
-	c := newCartsSwap(t, "carts-feed")
-	other := &bins.BinType{Code: "CARTS-OTHER", Description: "the other type"}
-	testutil.MustNoErr(t, c.db.CreateBinType(other), "create B's type")
-	_, err := c.db.DB.Exec(`UPDATE bins SET bin_type_id=$1 WHERE id=$2`, other.ID, c.b.ID)
-	testutil.MustNoErr(t, err, "give B its own type")
-
-	in, err := orders.ListInFlightByDeliveryNodes(c.db.DB, []string{c.p.Name})
-	testutil.MustNoErr(t, err, "the inbound read")
-	if len(in) != 1 || in[0].OrderID != c.order.ID {
-		t.Fatalf("inbound to %s = %+v, want the swap %d once", c.p.Name, in, c.order.ID)
-	}
-	if in[0].BinTypeCode != other.Code {
-		t.Fatalf("the feed ships %q for %s, want %q (B, the cart that drops there)", in[0].BinTypeCode, c.p.Name, other.Code)
-	}
-}
-
 // TestOrderCartsPin_ASingleClaimComplexOrderWritesItsRow: a complex order that
 // claims one cart writes that cart's row at its confirm, with the cart's pick
-// and drop. RED at main: the allocator writes rows only for len(claimed) > 1
-// (allocator.go:1176).
+// and drop. RED at main: the allocator wrote rows only for len(claimed) > 1
+// (then in allocator.go's recordClaimedBins).
 func TestOrderCartsPin_ASingleClaimComplexOrderWritesItsRow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -473,7 +449,7 @@ func TestOrderCartsPin_ASingleClaimComplexOrderWritesItsRow(t *testing.T) {
 // TestOrderCartsPin_TheCancelReturnRecoversBThroughItsRow: cancelled with B on
 // the robot, the deck loaded and the robot free: the return is the swap's (a
 // return order recovering the swap, or a hold naming it). RED at main: the
-// cancel return reads B's orders by bin_id (cancel_return.go:83), finds the
+// cancel return reads B's orders by bin_id (cancel_return.go, maybeReturnCarriedBin), finds the
 // older confirmed order, and stands down.
 func TestOrderCartsPin_TheCancelReturnRecoversBThroughItsRow(t *testing.T) {
 	t.Parallel()

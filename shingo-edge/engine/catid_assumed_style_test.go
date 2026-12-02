@@ -1,12 +1,9 @@
-// catid_assumed_style_test.go — decision 56: with exactly two live styles on
-// a process and exactly one of them pinned, a confirmed CATID outside the
+// catid_assumed_style_test.go — withAssumed: with exactly two live styles on
+// a process and exactly one of them with a pin, a confirmed CATID outside the
 // pinned set is taken as the unpinned style's part, marked assumed: the
 // attribution, the force and the one-tap read it so, and the strip asks for
-// the pin, yellow, beside today's unmapped item and its pin verbs. With three
-// or more live styles, or none pinned, nothing is assumed. Nothing is ever
-// pinned by it. RED at the gate fold's commit: every two-style case (the
-// unmapped item and its suggestion are today's, held); the others are today's
-// behaviour, held.
+// the pin, yellow, beside the unmapped item and its pin verbs. With three or
+// more live styles, or none with a pin, nothing is assumed. It writes no pin.
 package engine
 
 import (

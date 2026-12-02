@@ -3,16 +3,22 @@
 package dispatch
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
+	"shingocore/dispatch/binresolver"
+	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 	"shingocore/store/payloads"
+	"shingocore/store/reservations"
 )
 
 // makeLoaderBin creates an available, manifest-confirmed bin of payloadCode at
@@ -21,9 +27,7 @@ import (
 func makeLoaderBin(t *testing.T, db *store.DB, payloadCode string, nodeID int64, label string, uop int, loadedAt time.Time) *bins.Bin {
 	t.Helper()
 	bt, err := db.GetBinTypeByCode("DEFAULT")
-	if err != nil {
-		t.Fatalf("get DEFAULT bin type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get DEFAULT bin type")
 	b := &bins.Bin{BinTypeID: bt.ID, Label: label, NodeID: &nodeID, Status: "available"}
 	if err := db.CreateBin(b); err != nil {
 		t.Fatalf("create bin %s: %v", label, err)
@@ -49,9 +53,7 @@ func makeLoaderBin(t *testing.T, db *store.DB, payloadCode string, nodeID int64,
 func makeEmptyBin(t *testing.T, db *store.DB, nodeID int64, label string) *bins.Bin {
 	t.Helper()
 	bt, err := db.GetBinTypeByCode("DEFAULT")
-	if err != nil {
-		t.Fatalf("get DEFAULT bin type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get DEFAULT bin type")
 	b := &bins.Bin{BinTypeID: bt.ID, Label: label, NodeID: &nodeID, Status: "available"}
 	if err := db.CreateBin(b); err != nil {
 		t.Fatalf("create empty bin %s: %v", label, err)
@@ -71,31 +73,19 @@ func makeEmptyBin(t *testing.T, db *store.DB, nodeID int64, label string) *bins.
 // buffer is sourced only because it is marked as such.)
 func dedicatedLoaderFixture(t *testing.T, db *store.DB, role string) (pos *nodes.Node, buffer *nodes.Node) {
 	t.Helper()
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}); err != nil {
-		t.Fatalf("create payload PART-X: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}), "create payload PART-X")
 	pos = &nodes.Node{Name: "LX-P1", Enabled: true}
-	if err := db.CreateNode(pos); err != nil {
-		t.Fatalf("create position: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(pos), "create position")
 	buffer = &nodes.Node{Name: "LX-B1", Enabled: true}
-	if err := db.CreateNode(buffer); err != nil {
-		t.Fatalf("create buffer: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(buffer), "create buffer")
 	loaderID, err := db.CreateLoader(store.Loader{
 		Name: "LX", Role: role, Layout: "dedicated_positions", Replenishment: "operator",
 	})
-	if err != nil {
-		t.Fatalf("create loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create loader")
 	// Pinned home position (payload X) + an explicit BUFFER slot (home_kind=buffer,
 	// no payload). The buffer is a real pool member; an unpinned home would be inert.
-	if err := db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: pos.ID, PayloadCode: "PART-X", Kind: loaders.HomeKindHome}); err != nil {
-		t.Fatalf("upsert pinned home: %v", err)
-	}
-	if err := db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: buffer.ID, Kind: loaders.HomeKindBuffer}); err != nil {
-		t.Fatalf("upsert buffer: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: pos.ID, PayloadCode: "PART-X", Kind: loaders.HomeKindHome}), "upsert pinned home")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{LoaderID: loaderID, PositionNodeID: buffer.ID, Kind: loaders.HomeKindBuffer}), "upsert buffer")
 	return pos, buffer
 }
 
@@ -164,15 +154,12 @@ func TestPlanMove_DedicatedLoaderPool_DrainsBufferedPartialOldestFirst(t *testin
 	}
 }
 
-// TestPlanMove_DedicatedLoaderPosition_EmptyPayload_ClaimsPhysicalBin pins the
-// manual-empty-move fix: a MOVE with NO payload from a dedicated home position is a
-// direct relocation of the (true-empty) carrier parked there, NOT a part-keyed pool
-// drain. It must claim the physical bin at the position via the concrete-node path
-// and dispatch — never route through the payload-keyed loader pool, which can't
-// resolve an empty and would queue the order, after which the fulfiller's
-// empty-payload guard hard-fails it. (Live repro: Springfield manual "Move" of the
-// empty CARRIERs sitting on SMN_014..016 → "order has empty payload_code; cannot
-// match a source bin".)
+// TestPlanMove_DedicatedLoaderPosition_EmptyPayload_ClaimsPhysicalBin: a move
+// with no payload from a dedicated home position is a direct relocation of the
+// empty carrier parked there, not a part-keyed pool drain: it claims the
+// physical bin through the concrete-node path and dispatches. The pool cannot
+// resolve an empty and would queue the order, which the fulfiller's
+// empty-payload guard then fails ("order has empty payload_code").
 func TestPlanMove_DedicatedLoaderPosition_EmptyPayload_ClaimsPhysicalBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -232,9 +219,7 @@ func TestPlanRetrieveEmpty_DedicatedLoaderPool_FillPrefersPartialOverEmpty(t *te
 		t.Fatalf("fill claimed %v, want the partial of X %d (fresh empty was %d)", testdb.OnlyCart(t, order), partial.ID, emptyBin.ID)
 	}
 	got, err := db.GetBin(partial.ID)
-	if err != nil {
-		t.Fatalf("reload partial: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload partial")
 	if got.PayloadCode != "PART-X" || got.UOPRemaining != 5 {
 		t.Fatalf("partial manifest changed by claim: payload=%q uop=%d, want PART-X/5", got.PayloadCode, got.UOPRemaining)
 	}
@@ -289,8 +274,8 @@ func TestPlanRetrieve_DedicatedLoaderPool_NoPartInPoolQueues(t *testing.T) {
 		Quantity:     1.0,
 	})
 
-	// (C1: the door parks a finder wait `queued` with its cause and tells the
-	// station once.)
+	// The door parks a finder wait `queued` with its cause and tells the
+	// station once.
 	if o := testdb.AssertOrderStatus(t, db, "loader-empty-pool-1", StatusQueued); o != nil && o.QueueCode == "" {
 		t.Errorf("parked with no cause on the row")
 	}
@@ -300,5 +285,84 @@ func TestPlanRetrieve_DedicatedLoaderPool_NoPartInPoolQueues(t *testing.T) {
 	order := dispatchSimpleViaScanner(t, d, db, "loader-empty-pool-1")
 	if testdb.OnlyCart(t, order) != nil {
 		t.Fatalf("order claimed bin %d (stray global %d) — must not fall through to the global scan", *testdb.OnlyCart(t, order), stray.ID)
+	}
+}
+
+// TestFinder_ANamedLoaderGroupRanksAsItsPool: a source naming a dedicated
+// loader's group (tier 1) takes the bin a source naming one of its homes takes
+// (tier 2, the loader's pool), because the group's flat children rank as the
+// pool (binresolver's scanLoaderGroup): the same members, an unpinned home left
+// out; the same eligibility, a staged bin and an unconfirmed partial taken as
+// the pool takes them; the same steer to where a swap's return can land
+// (Need.LiftFrom). The loader's positions stand in the park world's group, with
+// an unpinned home (HOME2) among them, and a fresh full of X on X's home.
+func TestFinder_ANamedLoaderGroupRanksAsItsPool(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	for _, c := range []struct {
+		name  string
+		stand func(t *testing.T, db *store.DB, w *parkWorld)
+		lift  string // the role the need's LiftFrom names, "" none
+		want  string
+	}{
+		{name: "an older partial on a buffer", want: "src-buf",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				makeLoaderBin(t, db, "PART-X", w.at(t, db, "BUF").ID, "src-buf", 5, now.Add(-2*time.Hour))
+			}},
+		{name: "an older staged full on a buffer", want: "src-buf",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				b := makeLoaderBin(t, db, "PART-X", w.at(t, db, "BUF").ID, "src-buf", 10, now.Add(-2*time.Hour))
+				mustExecDispatch(t, db, `UPDATE bins SET status='staged' WHERE id=$1`, b.ID)
+			}},
+		{name: "an older partial on a buffer, its manifest unconfirmed", want: "src-buf",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				b := makeLoaderBin(t, db, "PART-X", w.at(t, db, "BUF").ID, "src-buf", 5, now.Add(-2*time.Hour))
+				mustExecDispatch(t, db, `UPDATE bins SET manifest_confirmed=false WHERE id=$1`, b.ID)
+			}},
+		{name: "an older full on an unpinned home", want: "src-home",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				makeLoaderBin(t, db, "PART-X", w.at(t, db, "HOME2").ID, "src-home2", 10, now.Add(-2*time.Hour))
+			}},
+		{name: "a newer full on the spot the return can land on", lift: "BUF2", want: "src-buf2",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				makeLoaderBin(t, db, "PART-X", w.at(t, db, "BUF2").ID, "src-buf2", 10, now.Add(time.Hour))
+			}},
+		{name: "an older full another order has reserved", want: "src-home",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				b := makeLoaderBin(t, db, "PART-X", w.at(t, db, "BUF").ID, "src-buf", 10, now.Add(-2*time.Hour))
+				holder := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "src-holder" })
+				testdb.ReserveBin(t, db, holder.ID, b.ID)
+			}},
+	} {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			w := newParkWorld(t, db)
+			testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{LoaderID: w.fx.loaderID,
+				PositionNodeID: w.at(t, db, "HOME2").ID, Kind: loaders.HomeKindHome}), "HOME2, a home with no part")
+			w.groupLoader(t, db)
+			gid := w.at(t, db, "GROUP").ID
+			testutil.MustNoErr(t, db.ReparentNode(w.at(t, db, "HOME2").ID, &gid, 0), "HOME2 in the loader's group")
+			makeLoaderBin(t, db, "PART-X", w.at(t, db, "HOME").ID, "src-home", 10, now)
+			c.stand(t, db, w)
+			var liftFrom []int64
+			if c.lift != "" {
+				liftFrom = []int64{w.at(t, db, c.lift).ID}
+			}
+			f := plan.NewFinder(db, &binresolver.DefaultResolver{DB: db}, nil)
+			pick := func(source string) string {
+				pl := f.Pick(plan.Need{SourceNode: w.node[source], PayloadCode: "PART-X", Intent: plan.IntentFull,
+					DeliveryNode: w.node["LINE"], Asker: reservations.Anyone, LiftFrom: liftFrom})
+				if pl.Bin == nil {
+					return fmt.Sprintf("none (outcome %d, cause %v)", pl.Outcome, pl.Cause)
+				}
+				return pl.Bin.Label
+			}
+			home, group := pick("HOME"), pick("GROUP")
+			if home != c.want || group != c.want {
+				t.Errorf("naming the home takes %s, naming the group %s; want %s from both", home, group, c.want)
+			}
+		})
 	}
 }

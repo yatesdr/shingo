@@ -31,9 +31,7 @@ func TestWiring_RetrieveCompletion_ProduceResetsToZero(t *testing.T) {
 	// Create a retrieve order (empty bin delivery to produce node)
 	orderID, err := db.CreateOrder("uuid-retrieve-prod", orders.TypeRetrieve,
 		&nodeID, false, 1, "PRODUCE-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 	deliveredBin := int64(43)
 	db.UpdateOrderBinID(orderID, &deliveredBin)
@@ -67,9 +65,7 @@ func seedConsumeNode(t *testing.T, db *store.DB, cfg consumeNodeConfig) (process
 	}
 
 	processID, err := db.CreateProcess(prefix+"-PROC", prefix+" test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: prefix + "-NODE",
@@ -78,13 +74,9 @@ func seedConsumeNode(t *testing.T, db *store.DB, cfg consumeNodeConfig) (process
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	styleID, err = db.CreateStyle(prefix+"-STYLE", prefix+" style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	db.SetActiveStyle(processID, &styleID)
 
 	claimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -95,17 +87,12 @@ func seedConsumeNode(t *testing.T, db *store.DB, cfg consumeNodeConfig) (process
 		PayloadCode:  cfg.PayloadCode,
 		UOPCapacity:  cfg.UOPCapacity,
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 
 	db.EnsureProcessNodeRuntime(nodeID)
-	// Default seed: a bin is "physically at the slot" (active_bin_id set)
-	// so PLC tick tests emit deltas via binAtNode and decrement the cache
-	// without each test having to set active_bin_id explicitly.
-	// Delivery-completion tests that exercise the bin-pointer turnover path
-	// overwrite via SetProcessNodeRuntimeForDeliveredBin; gap tests clear
-	// the pointer via SetProcessNodeActiveBinID.
+	// Default seed: a bin is at the slot (active_bin_id set) so PLC tick tests
+	// emit deltas via binAtNode and decrement the cache without each setting
+	// active_bin_id; gap tests clear the pointer via SetProcessNodeActiveBinID.
 	defaultBin := int64(1)
 	db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &defaultBin, cfg.InitialUOP)
 	return processID, nodeID, styleID, claimID
@@ -127,9 +114,7 @@ func TestWiring_RetrieveCompletion_ConsumeResetsToCapacity(t *testing.T) {
 	// Create a retrieve order (full bin delivery to consume node)
 	orderID, err := db.CreateOrder("uuid-retrieve-con", orders.TypeRetrieve,
 		&nodeID, false, 1, "CONSUME-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 	deliveredBin := int64(42)
 	db.UpdateOrderBinID(orderID, &deliveredBin)
@@ -146,14 +131,6 @@ func TestWiring_RetrieveCompletion_ConsumeResetsToCapacity(t *testing.T) {
 	}
 	_ = processID
 }
-
-// (Item 8 deleted TestWiring_RetrieveCompletion_ConsumePartialBin_ResetsToBinUOP
-// on the grounds that runtime reset to claim.UOPCapacity unconditionally and
-// "the reconciler heals to Core's authoritative value within ~60s". That
-// reconciler no longer exists — demand_reconciler closes episodes and never
-// writes the count back — so the unconditional capacity reset spent years with
-// no healer behind it. The count now comes from Core on the delivery envelope,
-// which is what the deleted test was reaching for.)
 
 // TestWiring_CounterDelta_ProduceIncrementsUOP verifies that counter delta
 // events increment UOP for produce nodes (counting UP toward capacity).
@@ -205,17 +182,11 @@ func TestWiring_CounterDelta_ConsumeDecrementsUOP(t *testing.T) {
 	}
 }
 
-// TestWiring_CounterDelta_ConsumeAllowsNegative inverts
-// TestWiring_CounterDelta_ConsumeFloorsAtZero, which it replaced in `feat:
-// UOP bin-as-truth refactor`: that test pinned that consume node UOP never
-// went negative when delta exceeded remaining.
-// Item 5.6 changed the contract: consume ticks past the runtime's
-// remaining count drive into negative territory rather than flooring
-// at zero. Real bins overpack — operator runs an extra cycle before
-// noticing — and the cache must mirror that signed reality so it
-// stays in lockstep with Core (which never clamped). The pre-Item-5.6
-// "floors at zero" behavior caused permanent reconciler ping-pong
-// against any negative-Core scope.
+// TestWiring_CounterDelta_ConsumeAllowsNegative: consume ticks past the
+// runtime's remaining count drive it negative rather than flooring at zero.
+// Real bins overpack (an operator runs an extra cycle before noticing), and the
+// cache mirrors that signed count so it stays in lockstep with Core, which does
+// not clamp.
 func TestWiring_CounterDelta_ConsumeAllowsNegative(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -246,9 +217,7 @@ func TestWiring_MoveCompletion_ManualSwap(t *testing.T) {
 	db := testEngineDB(t)
 
 	processID, err := db.CreateProcess("BL-PROC", "manual swap test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "BL-NODE",
@@ -257,13 +226,9 @@ func TestWiring_MoveCompletion_ManualSwap(t *testing.T) {
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	styleID, err := db.CreateStyle("BL-STYLE", "manual swap style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	db.SetActiveStyle(processID, &styleID)
 
 	claimID, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -275,9 +240,7 @@ func TestWiring_MoveCompletion_ManualSwap(t *testing.T) {
 		UOPCapacity:         100,
 		OutboundDestination: "STORAGE-NODE",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 
 	db.EnsureProcessNodeRuntime(nodeID)
 	db.SetProcessNodeRuntime(nodeID, &claimID, 75)
@@ -285,9 +248,7 @@ func TestWiring_MoveCompletion_ManualSwap(t *testing.T) {
 	// Create a move order
 	orderID, err := db.CreateOrder("uuid-move-bl", orders.TypeMove,
 		&nodeID, false, 1, "DEST-NODE", "", "BL-NODE", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 	db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
 
@@ -297,12 +258,9 @@ func TestWiring_MoveCompletion_ManualSwap(t *testing.T) {
 	emitOrderCompleted(eng, orderID, "uuid-move-bl", orders.TypeMove, &nodeID)
 
 	runtime, _ := db.GetProcessNodeRuntime(nodeID)
-	// Cache binding no longer asserted at confirm under the new contract.
-	// After the side-cycle refactor (commit 4f9212b + tryAutoRequest
-	// removal), applyManualSwap clears ActiveOrderID without
-	// queueing a follow-up threshold request. New empties are driven by
-	// line REQUESTs through the loader replenishment path, not by
-	// completion-time auto-requests at the loader.
+	// Cache binding is not asserted at confirm: applyManualSwap clears
+	// ActiveOrderID and queues no follow-up threshold request. New empties come
+	// from line REQUESTs through the loader replenishment path.
 	if runtime.ActiveOrderID != nil {
 		t.Errorf("ActiveOrderID = %d after manual_swap move completion; expected nil (no more threshold auto-request)", *runtime.ActiveOrderID)
 	}
@@ -317,23 +275,17 @@ func TestHandlePayloadCatalog_PruneDeletedEntries(t *testing.T) {
 	db := testEngineDB(t)
 
 	// Seed local catalog with two entries as if they were previously synced from core
-	if err := db.UpsertPayloadCatalog(&catalog.CatalogEntry{
+	testutil.MustNoErr(t, db.UpsertPayloadCatalog(&catalog.CatalogEntry{
 		ID: 1, Name: "PART-A", Code: "PART-A", Description: "Part A", UOPCapacity: 100,
-	}); err != nil {
-		t.Fatalf("seed PART-A: %v", err)
-	}
-	if err := db.UpsertPayloadCatalog(&catalog.CatalogEntry{
+	}), "seed PART-A")
+	testutil.MustNoErr(t, db.UpsertPayloadCatalog(&catalog.CatalogEntry{
 		ID: 2, Name: "PART-B", Code: "PART-B", Description: "Part B", UOPCapacity: 50,
-	}); err != nil {
-		t.Fatalf("seed PART-B: %v", err)
-	}
+	}), "seed PART-B")
 
 	// Simulate core responding with only PART-A (PART-B was deleted in core)
-	if err := db.UpsertPayloadCatalog(&catalog.CatalogEntry{
+	testutil.MustNoErr(t, db.UpsertPayloadCatalog(&catalog.CatalogEntry{
 		ID: 1, Name: "PART-A", Code: "PART-A", Description: "Part A", UOPCapacity: 100,
-	}); err != nil {
-		t.Fatalf("upsert active PART-A: %v", err)
-	}
+	}), "upsert active PART-A")
 
 	// Prune entries not in core's active set
 	activeIDs := []int64{1}
@@ -341,9 +293,7 @@ func TestHandlePayloadCatalog_PruneDeletedEntries(t *testing.T) {
 
 	// Verify PART-A still exists
 	entryA, err := db.GetPayloadCatalogByCode("PART-A")
-	if err != nil {
-		t.Fatalf("PART-A should still exist: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PART-A should still exist")
 	if entryA.Code != "PART-A" {
 		t.Errorf("PART-A code = %q, want PART-A", entryA.Code)
 	}
@@ -373,9 +323,7 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 	t.Helper()
 
 	processID, err := db.CreateProcess("AB-PROC", "a/b cycling test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeAID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "AB-NODE-A",
@@ -384,9 +332,7 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node A")
 	nodeBID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "AB-NODE-B",
@@ -395,44 +341,36 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 		Sequence:     2,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node B")
 
 	styleID, err = db.CreateStyle("AB-STYLE", "a/b style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	db.SetActiveStyle(processID, &styleID)
 
 	claimAID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID:        styleID,
 		CoreNodeName:   "AB-NODE-A",
 		Role:           "consume",
-		SwapMode:       "simple",
+		SwapMode:       "sequential",
 		PayloadCode:    "PART-AB",
 		UOPCapacity:    100,
 		ReorderPoint:   10,
 		AutoReorder:    domain.Ptr(true),
 		PairedCoreNode: "AB-NODE-B",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim A")
 	claimBID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID:        styleID,
 		CoreNodeName:   "AB-NODE-B",
 		Role:           "consume",
-		SwapMode:       "simple",
+		SwapMode:       "sequential",
 		PayloadCode:    "PART-AB",
 		UOPCapacity:    100,
 		ReorderPoint:   10,
 		AutoReorder:    domain.Ptr(true),
 		PairedCoreNode: "AB-NODE-A",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim B")
 
 	db.EnsureProcessNodeRuntime(nodeAID)
 	db.EnsureProcessNodeRuntime(nodeBID)
@@ -653,12 +591,12 @@ func seedABProducePair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID,
 	db.SetActiveStyle(processID, &styleID)
 
 	claimAID, _ = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: styleID, CoreNodeName: "ABP-A", Role: "produce", SwapMode: "simple",
+		StyleID: styleID, CoreNodeName: "ABP-A", Role: "produce", SwapMode: "sequential",
 		PayloadCode: "PART-ABP", UOPCapacity: 100, InboundSource: "SRC-EMPTY",
 		PairedCoreNode: "ABP-B",
 	})
 	claimBID, _ = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: styleID, CoreNodeName: "ABP-B", Role: "produce", SwapMode: "simple",
+		StyleID: styleID, CoreNodeName: "ABP-B", Role: "produce", SwapMode: "sequential",
 		PayloadCode: "PART-ABP", UOPCapacity: 100, InboundSource: "SRC-EMPTY",
 		PairedCoreNode: "ABP-A",
 	})
@@ -691,11 +629,11 @@ func seedAsymmetricABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeB
 	db.SetActiveStyle(processID, &styleID)
 
 	claimAID, _ = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: styleID, CoreNodeName: "ASYM-A", Role: "consume", SwapMode: "simple",
+		StyleID: styleID, CoreNodeName: "ASYM-A", Role: "consume", SwapMode: "sequential",
 		PayloadCode: "PART-ASYM", UOPCapacity: 100, PairedCoreNode: "ASYM-B",
 	})
 	claimBID, _ = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: styleID, CoreNodeName: "ASYM-B", Role: "consume", SwapMode: "simple",
+		StyleID: styleID, CoreNodeName: "ASYM-B", Role: "consume", SwapMode: "sequential",
 		PayloadCode: "PART-ASYM", UOPCapacity: 100,
 		// PairedCoreNode intentionally empty — B doesn't know about A
 	})
@@ -725,28 +663,23 @@ func TestWiring_ABFlip_DuringChangeover(t *testing.T) {
 	style2, _ := db.CreateStyle("AB-STYLE-2", "second style", processID)
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: style2, CoreNodeName: "AB-NODE-A", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-NEW", UOPCapacity: 100,
+		PayloadCode: "PART-NEW", UOPCapacity: 100, InboundSource: "AB-SRC",
 	})
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: style2, CoreNodeName: "AB-NODE-B", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-NEW", UOPCapacity: 100,
+		PayloadCode: "PART-NEW", UOPCapacity: 100, InboundSource: "AB-SRC",
 	})
+	abDestination(t, db, styleID)
 
 	if _, err := eng.StartProcessChangeover(processID, style2, "test", "flip during co"); err != nil {
 		t.Fatalf("start changeover: %v", err)
 	}
 
-	// A CHANGEOVER DOES NOT BLOCK THE FLIP — that is still what this asserts.
-	// What changed (owner ruling 2026-08-28) is that the flip now asks whether
-	// the TARGET can feed the line, and during a changeover that means its own
-	// changeover order has delivered. So make the target ready, which is the
-	// state the operator would actually be flipping from; the guard's override
-	// is exercised separately by the flip-guard tests.
-	// AB-NODE-B is a CONSUME position, so "ready" is two facts, not one: its own
-	// order delivered AND the material now on it belongs to the INCOMING style.
-	// A full bin of the outgoing part feeds a press about to run the new one
-	// exactly as well as an empty carrier does — which is nothing. The second
-	// half caught this fixture when the conjunct landed.
+	// A changeover does not block the flip, but the flip asks whether the target
+	// can feed the line: in a changeover its own order has delivered and, on a
+	// consume position like AB-NODE-B, the material on it is the incoming style's.
+	// So the target is made ready, the state the operator flips from; the guard's
+	// override is exercised by the flip-guard tests.
 	if co, cErr := db.GetActiveProcessChangeover(processID); cErr == nil && co != nil {
 		if task, tErr := db.GetChangeoverNodeTaskByNode(co.ID, nodeBID); tErr == nil &&
 			task != nil && task.NextMaterialOrderID != nil {
@@ -857,21 +790,20 @@ func TestWiring_ABPairsAcrossStyles(t *testing.T) {
 	// Create Style 2 with NO pairing (both nodes unpaired)
 	style2ID, _ := db.CreateStyle("AB-STYLE-NO-PAIR", "no pairing", processID)
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: style2ID, CoreNodeName: "AB-NODE-A", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-X", UOPCapacity: 100,
+		StyleID: style2ID, CoreNodeName: "AB-NODE-A", Role: "consume", SwapMode: "sequential",
+		PayloadCode: "PART-X", UOPCapacity: 100, InboundSource: "AB-SRC",
 		// No PairedCoreNode
 	})
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: style2ID, CoreNodeName: "AB-NODE-B", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-X", UOPCapacity: 100,
+		StyleID: style2ID, CoreNodeName: "AB-NODE-B", Role: "consume", SwapMode: "sequential",
+		PayloadCode: "PART-X", UOPCapacity: 100, InboundSource: "AB-SRC",
 		// No PairedCoreNode
 	})
+	abDestination(t, db, style1ID)
 
 	// Start and complete changeover to Style 2
 	co, err := eng.StartProcessChangeover(processID, style2ID, "test", "unpair")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	// Both node tasks are "swap" (PART-AB → PART-X). Satisfy the cutover
 	// gate (canCompleteChangeover) by stamping linked orders to terminal
@@ -977,10 +909,9 @@ func TestWiring_AB_AsymmetricPair(t *testing.T) {
 	rtA, _ = db.GetProcessNodeRuntime(nodeAID)
 	rtB, _ = db.GetProcessNodeRuntime(nodeBID)
 
-	// Node A: inactive, and NOT a pair — B does not name it back — so it is no
-	// fallback either (SYNTH-round3 finding 8). This test documented the old
-	// double charge here: the fallthrough charged A beside B, two carts per
-	// stroke. TestFallthrough_OneWayPairNeverDoubleCharges pins the rule.
+	// Node A: inactive, and not a pair (B does not name it back), so it is no
+	// fallback either: A is not charged beside B.
+	// PIN: TestFallthrough_OneWayPairNeverDoubleCharges
 	if rtA.RemainingUOPCached != 75 {
 		t.Errorf("Asym A after flip (inactive, one-way, no fallthrough): RemainingUOP = %d, want 75", rtA.RemainingUOPCached)
 	}
@@ -1084,5 +1015,17 @@ func TestWiring_CounterDelta_NoLinesideBucket(t *testing.T) {
 	runtime, _ := db.GetProcessNodeRuntime(nodeID)
 	if runtime.RemainingUOPCached != 93 {
 		t.Errorf("RemainingUOP = %d, want 93 (no bucket, full delta hits counter)", runtime.RemainingUOPCached)
+	}
+}
+
+// abDestination makes the A/B pair's claims of style 1-Robot Swaps with their
+// stagings and an outbound destination, so a changeover out of it can plan
+// both positions: START refuses a position it cannot plan (rule 13), and
+// seedABPair's claims are in the retired "simple" mode, which has no trip.
+func abDestination(t *testing.T, db *store.DB, styleID int64) {
+	t.Helper()
+	if _, err := db.DB.Exec(`UPDATE style_node_claims SET swap_mode='single_robot', outbound_destination='AB-DEST',
+		inbound_staging='AB-IN-'||core_node_name, outbound_staging='AB-OUT-'||core_node_name WHERE style_id=?`, styleID); err != nil {
+		t.Fatalf("the A/B pair's destination: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 
+	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/store/processes"
@@ -80,55 +81,33 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 		coreNodeName = node.CoreNodeName
 	}
 
-	// Check staging/delivery order (NextMaterialOrderID)
-	if task.NextMaterialOrderID != nil {
-		if order, err := e.db.GetOrder(*task.NextMaterialOrderID); err == nil {
-			if orders.IsTerminal(order.Status) {
-				switch task.State {
-				case domain.NodeTaskStagingRequested:
-					if toStyleID > 0 && coreNodeName != "" {
-						if toClaim, err := e.db.GetStyleNodeClaimByNode(toStyleID, coreNodeName); err == nil {
-							claimID := toClaim.ID
-							if e.inventoryDelta != nil {
-								// A BOUND CARRIER KEEPS ITS COUNT. The arm fires
-								// because the staging order reached a terminal state
-								// while Edge was down — which is precisely the case
-								// where the bin was delivered and its count seeded, so
-								// zeroing here destroys a measurement of something
-								// physically standing at the node. Advance the claim;
-								// leave the number alone.
-								//
-								// The claim-only statement is what leaves it alone.
-								// This used to re-read the runtime and write its count
-								// back (0 when no carrier was bound, and 0 on a failed
-								// read, over a bound carrier); the re-read went with
-								// it (DESIGN-H §9.1).
-								if err := e.inventoryDelta.SetClaim(task.ProcessNodeID, &claimID); err != nil {
-									log.Printf("changeover: set runtime for node %d: %v", task.ProcessNodeID, err)
-								}
-							}
-						}
-					}
-					if err := e.db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskStaged); err != nil {
-						log.Printf("changeover: update node task %d to staged: %v", task.ID, err)
-					}
-					advanced = true
-				case domain.NodeTaskReleaseRequested:
-					if err := e.db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskReleased); err != nil {
-						log.Printf("changeover: update node task %d to released: %v", task.ID, err)
-					}
-					advanced = true
-				}
+	// The new cart's order at staging_requested, the state START leaves a node
+	// in with its legs out (planSwapAction, planAddAction, the tooling
+	// decorator), ends as START means it (startLegEnded): confirmed, the claim
+	// advances and the node is released, as applyChangeoverRelease does live.
+	// PIN: TestRestore_AnEndedStartLegReadsAsStartMeansIt
+	if task.NextMaterialOrderID != nil && task.State == domain.NodeTaskStagingRequested {
+		if order, err := e.db.GetOrder(*task.NextMaterialOrderID); err == nil && orders.IsTerminal(order.Status) {
+			if order.Status == orders.StatusConfirmed {
+				e.restoreClaimAdvance(task, toStyleID, coreNodeName)
 			}
+			next := startLegEnded(order.Status, domain.NodeTaskReleased)
+			if err := e.db.UpdateChangeoverNodeTaskState(task.ID, next); err != nil {
+				log.Printf("changeover: update node task %d to %s: %v", task.ID, next, err)
+			}
+			advanced = true
 		}
 	}
 
-	// Check evacuation/clear order (OldMaterialReleaseOrderID)
+	// The old cart's order (OldMaterialReleaseOrderID) at empty_requested: the
+	// state START leaves a drop marked for a tool change in (planDropAction),
+	// read the same way: done, the line is clear.
 	if task.OldMaterialReleaseOrderID != nil {
 		if order, err := e.db.GetOrder(*task.OldMaterialReleaseOrderID); err == nil {
 			if orders.IsTerminal(order.Status) && task.State == domain.NodeTaskEmptyRequested {
-				if err := e.db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskLineCleared); err != nil {
-					log.Printf("changeover: update node task %d to line_cleared: %v", task.ID, err)
+				next := startLegEnded(order.Status, domain.NodeTaskLineCleared)
+				if err := e.db.UpdateChangeoverNodeTaskState(task.ID, next); err != nil {
+					log.Printf("changeover: update node task %d to %s: %v", task.ID, next, err)
 				}
 				advanced = true
 			}
@@ -136,4 +115,39 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 	}
 
 	return advanced
+}
+
+// startLegEnded is the state a node task takes when a leg START made ended
+// while the Edge was down: done when the leg ran (confirmed) or Core found it
+// unneeded (skipped, as HandleSkipped reads it); error, for Retry or Skip, when
+// it failed or was cancelled.
+func startLegEnded(status protocol.Status, done domain.NodeTaskState) domain.NodeTaskState {
+	if status == orders.StatusFailed || status == orders.StatusCancelled {
+		return domain.NodeTaskError
+	}
+	return done
+}
+
+// restoreClaimAdvance points the node at the incoming style's claim, as a
+// release does live (advanceClaimOnRelease): the new cart's leg ran.
+func (e *Engine) restoreClaimAdvance(task *processes.NodeTask, toStyleID int64, coreNodeName string) {
+	if toStyleID <= 0 || coreNodeName == "" {
+		return
+	}
+	toClaim, err := e.db.GetStyleNodeClaimByNode(toStyleID, coreNodeName)
+	if err != nil {
+		return
+	}
+	claimID := toClaim.ID
+	sink := e.deltaSink()
+	if sink == nil {
+		return
+	}
+	// A bound carrier keeps its count: the leg ended while the Edge was down,
+	// so the bin was delivered and its count seeded, a measurement of what
+	// stands at the node. The claim-only statement leaves it alone.
+	// PIN: TestPinH_ClaimAdvanceStatementWritesNoCount
+	if err := sink.SetClaim(task.ProcessNodeID, &claimID); err != nil {
+		log.Printf("changeover: set runtime for node %d: %v", task.ProcessNodeID, err)
+	}
 }

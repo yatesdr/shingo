@@ -9,16 +9,13 @@ import (
 
 // SubjectRouter is the second-tier dispatch table for TypeData envelopes.
 // Where Router[K] decodes from env.Payload, SubjectRouter decodes from
-// data.Body — the inner payload nested inside the already-decoded Data
-// envelope. Wired by CoreDataService and EdgeHandler to replace the
-// 12+14 case Subject switches that motivated the router cutover.
+// data.Body, the inner payload of the already-decoded Data envelope. Core's
+// buildSubjectRouter and the Edge's buildInboundRouter build one each.
 //
-// The two routers are intentionally separate types rather than one
-// generic Router[K] with a configurable body source: the entry-point
-// signatures differ (Dispatch(env, key) vs Dispatch(env, data)) and a
-// single shared type would force an awkward decoder-function field on
-// every router. Subject dispatch is a distinct enough pattern that
-// duplicating ~60 lines reads more clearly than generalizing.
+// It is a type of its own rather than a Router[K] with a configurable body
+// source: the entry points differ (Dispatch(env, key) against
+// Dispatch(env, data)), and duplicating a few dozen lines reads more clearly
+// than a decoder-function field on every router.
 type SubjectRouter struct {
 	routes   map[string]subjectHandler
 	globalMW []Middleware
@@ -41,14 +38,10 @@ func NewSubject() *SubjectRouter {
 // RegisterSubject binds a Data subject to a handler that receives a
 // typed payload of type T. The payload is unmarshaled from data.Body at
 // dispatch time; if unmarshal fails the handler is not invoked (the
-// error is logged with the subject for correlation).
-//
-// Standalone generic function — mirrors Register[K, T] for the same
-// reason (Go disallows generic methods on generic receivers, and we
-// keep the API shape parallel even though SubjectRouter itself is not
-// generic).
-//
-// Re-registering an existing subject replaces the previous handler.
+// error is logged with the subject for correlation). Re-registering an
+// existing subject replaces the previous handler. A function, as Register
+// is: a Go method takes no type parameters of its own.
+// PIN: TestSubjectRegister_PayloadDecodeFailureSkipsHandler
 func RegisterSubject[T any](r *SubjectRouter, subject string, fn func(*protocol.Envelope, *T)) {
 	r.routes[subject] = func(env *protocol.Envelope, data *protocol.Data) {
 		var p T
@@ -60,11 +53,9 @@ func RegisterSubject[T any](r *SubjectRouter, subject string, fn func(*protocol.
 	}
 }
 
-// RegisterSubjectBare binds a subject to a handler that receives only
-// the envelope — for subjects whose payload body is empty or whose
-// handler doesn't need the decoded body. Replaces the pre-router cases
-// that did the type-specific unmarshal only to discard the result
-// (e.g., SubjectNodeListRequest, SubjectCatalogPayloadsRequest).
+// RegisterSubjectBare binds a subject to a handler that receives the
+// envelope alone, without decoding the body: for a subject whose body is
+// empty or unread (Core's SubjectCatalogPayloadsRequest).
 func RegisterSubjectBare(r *SubjectRouter, subject string, fn func(*protocol.Envelope)) {
 	r.routes[subject] = func(env *protocol.Envelope, _ *protocol.Data) {
 		fn(env)

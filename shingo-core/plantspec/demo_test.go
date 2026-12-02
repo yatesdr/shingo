@@ -1,17 +1,17 @@
 package plantspec
 
-import "testing"
+import (
+	"testing"
+
+	"shingo/protocol/testutil"
+)
 
 // The shipped plant must always load + validate — guards plants/master.yaml (its
 // [demo] section is what these tests read) against drift (a dangling ref or missing staging would break `make dev-seed`).
 func TestShippedDemoPlantValid(t *testing.T) {
 	p, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("plants/master.yaml invalid: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
+	testutil.MustNoErr(t, p.Validate(), "plants/master.yaml invalid")
 }
 
 // The demo plant must seed both shared loader TYPES so each is exercisable end to end:
@@ -23,9 +23,7 @@ func TestShippedDemoPlantValid(t *testing.T) {
 // tuning the demo (window counts, adding/dropping a leg) doesn't trip it.
 func TestShippedDemoPlantLoaderTypes(t *testing.T) {
 	p, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 
 	byNode := map[string]Claim{}
 	for _, c := range p.Claims {
@@ -59,17 +57,8 @@ func TestShippedDemoPlantLoaderTypes(t *testing.T) {
 	}
 }
 
-// THE FIXTURE MUST KEEP BOTH TOOLING SHAPES REACHABLE.
-//
-// This is the guard the N1 defect went uncaught for want of. The staged tooling
-// evacuation shipped, was configured on the demo press, and never executed —
-// because the only marked press's changeover was ALSO a different-bin-type one,
-// and the bin-type fan-out disqualified the tooling pass before it ran. The
-// feature looked configured and did nothing, on the fixture written to exercise
-// it, and no test could tell.
-//
-// So the demo now pins the two shapes deliberately, and this asserts the
-// CONFIGURATION that makes each reachable:
+// TestShippedDemoPlantKeepsBothToolingShapesReachable: the demo fixture keeps
+// both tooling shapes reachable, and this asserts the configuration of each:
 //
 //   - PRESS-1-RUN -> PRESS-1-ALT: same nodes, DIFFERENT bin type. Keeping the
 //     bin types different is the point — that combination is exactly what used
@@ -78,13 +67,15 @@ func TestShippedDemoPlantLoaderTypes(t *testing.T) {
 //   - PRESS-1-RUN -> PRESS-1-MOVED: same press, DISJOINT nodes. The marked
 //     positions leave the style entirely and the new positions arrive empty.
 //
-// Shape-based, not value-based: it does not care WHICH bin types or WHICH
-// nodes, only that the relationships hold.
+// Shape-based, not value-based: it does not care which bin types or nodes,
+// only that the relationships hold.
+//
+// Scar: the staged tooling evacuation was configured on the demo press and
+// never ran: the one marked press's changeover also changed bin type, and the
+// bin-type fan-out disqualified the tooling pass first.
 func TestShippedDemoPlantKeepsBothToolingShapesReachable(t *testing.T) {
 	p, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 
 	binTypeOf := map[string]string{}
 	for _, pl := range p.Payloads {
@@ -162,9 +153,7 @@ func TestShippedDemoPlantKeepsBothToolingShapesReachable(t *testing.T) {
 //     its own editor would reject.
 func TestShippedDemoPlantKeepsCarryoverDriveable(t *testing.T) {
 	p, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 	claimFor := func(style string) *Claim {
 		for i := range p.Claims {
 			if p.Claims[i].Style == style {

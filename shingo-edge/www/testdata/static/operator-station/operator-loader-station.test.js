@@ -1,35 +1,13 @@
-// Characterisation of the loader and unloader station's glass as it is:
-// what the board draws for each layout, every act it offers a loader or
-// unloader tile, the state that offers it, and exactly what its tap posts.
-//
-// WHY THE WHOLE PATH AND NOT cardModel. cardModel says load, unload or
-// nothing; the acts themselves are chosen in the board's model (boardModel,
-// operator-board-model.js) and opened by the render layer (renderGrid's
-// boardActs, renderHeader, createNodeButton on the node grid), in the node
-// modal (renderModal, handleModalAction) and in the load modal (openLoadBin).
-// So this loads the SHIPPING modules whole — operator-render, operator-board,
-// operator-modal, operator-load-bin, operator-supply-refusal,
-// operator-board-model, operator-window-state, operator-state, operator-util,
-// order-status — into
-// one vm with a small fake DOM, renders a view, taps what the glass offers and
-// captures the request at fetch. A pinned post is the method, the route and
-// the JSON body as postAction puts them on the wire.
-//
-// Stubbed, because they are not the loader's: the flow picture and the
-// composer (operator-flow.js, composer-boot.js), the keypad, the release
-// prompt, and the shared clock helpers.
-//
-// The outcomes are pinned as they are. Five were wrong when this was first
-// written and are fixed; each is labelled "fixed" below with what it was.
-// Others that later work changes are labelled "today". A change to any of them
-// is a changed outcome and has to be named.
-//
-// The tiles are built as BuildView ships them: a loader tile carries
-// tile.loader and no claim, its bin carries stocked and no count, and the
-// served cells ride view.serves.
-//
-// Runs under plain Node (no npm). Exit 0 = pass, 1 = any failure. Run via the
-// Go wrapper operator_loader_station_test.go.
+// operator-loader-station.test.js, a case of TestJSUnits: the loader and
+// unloader station's glass as it is, what the board draws for each layout,
+// every act it offers a tile, the state that offers it, and what its tap
+// posts (method, route and JSON body as postAction puts them on the wire).
+// The acts are chosen in the board's model (boardModel) and opened by the
+// render layer, the node modal and the load modal, not by cardModel, so the
+// shipping modules load whole into one vm with a small fake DOM; the flow
+// picture, the composer, the keypad, the release prompt and the clock
+// helpers are stubbed. Tiles are built as BuildView ships them: a loader tile
+// carries tile.loader and no claim, and the served cells ride view.serves.
 
 'use strict';
 
@@ -498,8 +476,8 @@ function spyLoadBin() {
 }
 spyLoadBin();
 
-// Changed (2026-11-10): a LOAD posts the part and the count and no manifest;
-// the Edge builds the bin's lines from its catalog copy (section 14).
+// A LOAD posts the part and the count and no manifest; the Edge builds the
+// bin's lines from its catalog copy (section 14).
 const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -643,11 +621,13 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         'Clear partials opened by a tap: the numbered card, the home act, where the partial comes from');
 
     // The card's tap: the confirm, naming the home and the spot, then
-    // clear-loader-home with an empty body. Core records the zero and says, in
-    // the server's one sentence, what brings the partial home (here: not yet,
-    // the none arm), and the confirm
-    // closes as a done act does: the server's one sentence as the board's
-    // success toast, the view refreshed.
+    // clear-loader-home with an empty body. The server's one sentence says what
+    // brings the partial home (here the none arm), and the confirm closes as a
+    // done act does: that sentence as the success toast, the view refreshed.
+    //
+    // Scar: at Springfield a home's clear confirmed with the bin still on the
+    // cart, and 800 parts rode off recorded as an empty; the confirm says to take
+    // the bin off first (operator-render.js confirmClearLoaderHome).
     const toasts = () => toastsUp().map(toastWords);
     await tap(h1);
     eq(overlayTexts()[0], 'Full bin off SMN_H1?', 'the clear\'s confirm names the home and the tote');
@@ -722,9 +702,9 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(pcCards().length, 0, 'clear in flight: the home draws no Load card (changed: it drew LOAD)');
     eq([...zoneEl('Bring partials home').descendants().filter(n => n.classList.contains('os-pc-spot-box'))].map(n => n.className),
         ['os-pc-spot-box os-pc-spot-box--coming'], 'clear in flight: its spot is drawn as coming');
-    // Changed: the node modal no longer offers TAP TO LOAD on the empty Order A
-    // holds (Core refuses that LOAD, owner 2026-10-18); once Order A has
-    // delivered it gives the carrier up and the load returns.
+    // The node modal offers no TAP TO LOAD on the empty Order A holds (Core
+    // refuses that LOAD); once Order A has delivered it gives the carrier up
+    // and the load returns.
     resetDOM();
     ctx.openModal(1);
     eq(modalActions().map(a => a.dataset.action).filter(a => a.indexOf('demand-card') === 0), [],
@@ -933,9 +913,23 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
             process: { id: 1, name: 'LDR', active_style_id: 11, target_style_id: 12 } });
     render();
     eq(headerButtons(), ['CUTOVER', 'CANCEL', 'REFRESH'], 'during a changeover: CUTOVER and CANCEL');
+    const toastsAfter = (seen) => toastsUp().filter(n => seen.indexOf(n) < 0)
+        .map(n => [(/notice-toast--(\w+)/.exec(n.className) || [])[1], toastWords(n)]);
+    let seen = toastsUp();
     await tap(headerButton('CUTOVER'));
     await tapOverlay('CONFIRM CUTOVER');
     eq(posts(), [{ method: 'POST', url: '/api/processes/1/changeover/cutover', body: {} }], 'CUTOVER posts changeover/cutover');
+    eq(toastsAfter(seen), [['success', 'Cutover complete']], 'CUTOVER answered ok: Cutover complete');
+    // A refused CUTOVER (the door's 400: nothing open, or the changeover ended
+    // before the door reached it) is the error toast with the door's sentence,
+    // never Cutover complete.
+    render();
+    seen = toastsUp();
+    scripted = [{ status: 400, body: { error: 'no changeover is open on this process: nothing to cut over' } }];
+    await tap(headerButton('CUTOVER'));
+    await tapOverlay('CONFIRM CUTOVER');
+    eq(toastsAfter(seen), [['error', 'no changeover is open on this process: nothing to cut over']],
+        'CUTOVER refused: the error toast with its sentence, not Cutover complete');
     render();
     await tap(headerButton('CANCEL'));
     await tapOverlay('CANCEL CHANGEOVER');
@@ -1121,11 +1115,10 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 // ── 11. A board that overflows the screen ─────────────────────────────────
 {
     // 40 homes to load, four refusals of parts no cell runs (plain, so they may
-    // be cut), at 1280 x 768: the zones give way from the last. A cut zone draws the cards that fit and a "+N more"
-    // for exactly the rest (a bug fixed: a zone cut to no card drew its title
-    // and nothing to tap). "+N more" opens that zone in place, every card at
-    // the fit's size, and the board scrolls; "Show less" folds it back
-    // (changed: it opened Show all, SPR 2026-11-18).
+    // be cut), at 1280 x 768: the zones give way from the last. A cut zone
+    // draws the cards that fit and a "+N more" for exactly the rest (never a
+    // title with nothing to tap), which opens the zone in place and the board
+    // scrolls; "Show less" folds it back.
     const homes = [], serves = [];
     for (let i = 0; i < 40; i++) {
         const p = 'PART-' + (100 + i);
@@ -1225,17 +1218,12 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 
 // ── 14. The load modal's template: the view's, the manifest read the fallback ──
 {
-    // Changed (2026-11-10): a tap read the part's manifest
-    // (GET /api/payload/{code}/manifest) before the modal could be used, and a
-    // loader screen on lossy Wi-Fi timed it out (Hopkinsville). The view
-    // carries each part's template (view.load_templates); a tap opens from it
-    // with no request, the count starts at its capacity, and LOAD posts the
-    // part and the count, never a manifest: the Edge builds the bin's lines.
+    // A tap opens from the view's template (view.load_templates) with no
+    // request, the count at its capacity, and LOAD posts part and count, no
+    // manifest. A part the view does not carry is read; "No manifest template"
+    // only for an answer with no lines, and a failed read is not that.
     //
-    // The read stays for a part the view does not carry: it shows the row's
-    // lines; "No manifest template for this payload" only for an answer with no
-    // lines, which the Edge gives only when its copy has no row for the
-    // payload. A failed read is not "no template".
+    // Scar: the manifest read before the modal timed out on lossy Wi-Fi.
     const rowsEl = document.getElementById('load-bin-rows');
     const rowsText = () => rowsEl.innerHTML.replace(/<[^>]*>/g, '');
     const shown = () => [rowsEl].concat(rowsEl.descendants()).map(n => n.innerHTML).join('');
@@ -1308,10 +1296,9 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 // ── 15. The cells line, and a refused part a cell runs ─────────────────────
 {
     // The cells row is one line by default, each cell with its most urgent
-    // row's words; a tap opens the tiles under it and a second folds them (SPR
-    // 2026-10-28: on a 10-inch tablet the tiles took a third of the screen). A
-    // refused part a cell runs is a red card with its mark, in a red "No parts
-    // available" section, as the old boards drew it.
+    // row's words; a tap opens the tiles under it and a second folds them, so
+    // a 10-inch tablet keeps its screen. A refused part a cell runs is a red
+    // card with its mark, in a red "No parts available" section.
     const homes = [
         loaderTile(1, 'SMN_L1', { parts: ['PART-A'], bin: EMPTY, dedicated: true }),
         loaderTile(2, 'SMN_L2', { parts: ['PART-B'], bin: EMPTY, dedicated: true,
@@ -1340,9 +1327,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 // ── 16. The presses line, and a cart cleared and on its way ────────────────
 {
     // An unloader's status row folds to one line like a loader's cells: the
-    // same line, one state (SPR 2026-10-28: the FG unloader's presses row stayed
-    // open after the cells folded). A cart emptied at a window whose move off it
-    // is live says it is leaving, not nothing.
+    // same line, one state. A cart emptied at a window whose move off it is
+    // live says it is leaving, not nothing.
     const leaving = order(9010, 'in_transit', { order_type: 'move', source_node: 'ULN_P2', delivery_node: 'ULN_S2' });
     const windows = [
         loaderTile(1, 'ULN_P1', { role: 'consume', parts: ['PART-A'], bin: FULL('PART-A'), uop: 12, operator: true }),
@@ -1353,7 +1339,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const bar = () => grid.descendants().find(n => n.classList.contains('os-pc-cellbar'));
     const presses = () => grid.descendants().filter(n => n.classList.contains('os-pc-press'));
     const label = () => part(bar(), 'os-pc-cellbar-label');
-    eq([label(), presses().length], ['Presses', 0], 'presses: one folded line, no press tile drawn');
+    eq([label(), presses().length], ['Lines', 0], 'presses: one folded line under the word the owner chose, no press tile drawn');
     await tap(bar());
     eq([presses().length, grid.classList.contains('os-pc-cellsopen')], [1, true], 'presses: a tap opens the tiles, and the board may scroll');
     await tap(bar());
@@ -1368,17 +1354,15 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     render();
 }
 
-// ── 17. A two-stage unloader's stage 2, at every site the role census names ─
+// ── 17. A two-stage unloader's stage 2, at every site that reads its role ───
 //
-// work/partials-stage2-2026-10-29/CENSUS-role-2026-10-29.md, J1-J7. Every
-// stage-2 window here comes from stageTwoTile, so the role these run under is
-// set in one place.
+// Every stage-2 window here comes from stageTwoTile, so the role these run
+// under is set in one place.
 {
-    // stageTwoTile is a stage-2 window as BuildView ships it since 2026-10-29:
-    // produce and takes_bare, no parts unless given (SPR's has none),
-    // operator-replenished, the CLEAR panels' carriers on it (the server gives
-    // them to any window worked as an unloader's). Until then it was consume
-    // with no takes_bare, and this section ran green on that shape first.
+    // stageTwoTile is a stage-2 window as BuildView ships it: produce and
+    // takes_bare, no parts unless given, operator-replenished, the CLEAR
+    // panels' carriers on it (the server gives them to any window worked as an
+    // unloader's).
     const stageTwoTile = (id, core, o) => {
         const t = loaderTile(id, core, Object.assign({ role: 'produce', parts: [], operator: true,
             outbound: o && o.pulled_directly ? '' : 'S2-OUT' }, o));
@@ -1398,14 +1382,13 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const bare = stageTwoTile(2, 'ST2_B1', { pulled_directly: true, bin: BARE, partial_parts: ['PART-K'] });
     const held = stageTwoTile(3, 'ST2_B2', { pulled_directly: true, bin: HELD });
 
-    // J1, J2: the pair's station is a board of carts, no bar.
+    // The pair's station is a board of carts, no bar.
     setView([stage1, bare, held]);
     render();
     eq([slotTiles().length, zoneTitles(), barButtons().length, headerButtons()], [0, ['At the windows'], 0, []],
         'stage 2: a board of carts, one list, no bar, no header buttons');
-    // Changed: the bare cart's card said "The cart waits here for the line"
-    // (5b983220), which a bare cart does not (a bug fixed); its tap was Send on,
-    // and is EMPTY ON or PARTIAL ON (ruling 2026-10-29).
+    // A bare cart's card does not say it waits for the line; its tap is EMPTY
+    // ON or PARTIAL ON.
     const bareCard = pcCards().find(c => cardText(c)[0] === 'ST2_B1');
     eq(cardText(bareCard), ['ST2_B1', 'TOTE-1 · cart, no bin'], 'stage 2, a bare cart: it names itself and its type, no note (amended 2026-11-24 from the "no bin" word, which denied the cart on the stage-2 screen)');
     await tap(bareCard);
@@ -1441,7 +1424,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await tap(pcCards().find(c => cardText(c)[0] === 'ST2_B1'));
     eq(overlayButtons(), ['EMPTY ON', 'CANCEL'], 'stage 2, a bare cart, no line sources from here: EMPTY ON alone');
 
-    // A consume side (owner 2026-10-29): the lines that source from here take
+    // A consume side: the lines that source from here take
     // fulls, so what goes on a bare cart is a full (FULL ON, the LOAD door with
     // the count at the pack) or a partial; never an empty.
     const consumeSide = stageTwoTile(2, 'ST2_B1', { pulled_directly: true, bin: BARE, stage_two_side: 'consume',
@@ -1473,29 +1456,27 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(cardText(heldCard).slice(-1)[0].indexOf('Partial · held for P400 · since ') === 0, true,
         'stage 2, a held partial: held for its line, since its arrival');
     await tap(heldCard);
-    // Changed (ruling 2026-10-29): COUNT, UNLOAD, CANCEL became one primary,
-    // PARTIAL OFF · EMPTY ON, the same post, with COUNT small beside it.
+    // One primary, PARTIAL OFF · EMPTY ON, with COUNT small beside it.
     eq(overlayButtons(), ['PARTIAL OFF · EMPTY ON', 'COUNT', 'CANCEL'], 'stage 2, a held partial: PARTIAL OFF · EMPTY ON, COUNT, CANCEL');
     await tapOverlay('PARTIAL OFF · EMPTY ON');
     eq(posts(), [{ method: 'POST', url: '/api/process-nodes/3/clear-bin', body: { unload: true } }],
         'stage 2, a held partial: PARTIAL OFF · EMPTY ON posts clear-bin with unload');
 
-    // J3: a stage 2 that lists a part, first on a board beside a loader: no
-    // bar. Fixed: it offered Request full, a full asked into a window stage 1
-    // feeds (pinned so on the consume stage 2, 5b983220).
+    // A stage 2 that lists a part, first on a board beside a loader: no bar,
+    // and no Request full (a full asked into a window stage 1 feeds).
     setView([stageTwoTile(2, 'ST2_C1', { parts: ['PART-K'], bin: NONE }),
         loaderTile(5, 'SMN_C5', { parts: ['PART-K'], bin: NONE, operator: true })]);
     render();
     eq(barButtons().map(b => b.textContent), [], 'stage 2 first on a payload board, fixed: no bar asks for a full');
 
-    // J5: the window's card model reads an unloader's.
+    // The window's card model reads an unloader's.
     const dressed = stageTwoTile(2, 'ST2_D1', { parts: ['PART-K'], bin: EMPTY });
     const m = ctx.cardModel(dressed, 'PART-K');
     eq([m.statusText, m.action], ['SWAP', 'unload'], 'stage 2, an empty cart: cardModel says SWAP, unload');
     eq(ctx.isOwnEmptyOut(dressed, order(1701, 'in_transit', { order_type: 'move', source_node: 'ST2_D1' })), true,
         'stage 2: a move off the window is its own empty-out');
 
-    // J6: the node modal.
+    // The node modal.
     setView([stage1, bare, held]);
     resetDOM();
     ctx.openModal(2);
@@ -1508,7 +1489,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(modalActions().map(a => a.dataset.action).filter(a => a.indexOf('request') >= 0),
         [], 'stage 2 modal, idle with a part, fixed: no request (it offered TAP TO REQUEST FULL)');
 
-    // J1, J7: stage 2 beside a press is the node grid; its slot is an
+    // Stage 2 beside a press is the node grid; its slot is an
     // unloader window.
     const press = { node: { id: 9, process_id: 1, core_node_name: 'PLN_X1', name: 'PLN_X1' },
         runtime: { remaining_uop_cached: 10, active_bin_id: 1 }, orders: [],
@@ -1532,7 +1513,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 // ── 18. The LOAD's count is the one typed ───────────────────────────────────
 {
     // The load modal posts the part and the count the person typed on the
-    // keypad (changed 2026-11-10: and no manifest); a count of 0 posts nothing.
+    // keypad, and no manifest; a count of 0 posts nothing.
     let keypad = null;
     const realKeypad = ctx.openKeypad;
     ctx.openKeypad = function (_node, _value, opts) { keypad = opts; };
@@ -1555,11 +1536,9 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     ctx.openKeypad = realKeypad;
 }
 
-// ── 19. REQUEST EMPTY's part, and the parts the glass offers (P0 pins) ────
-//
-// What each REQUEST EMPTY door posts for the part, today, so the shared
-// picker and the brief's REQUEST EMPTY ruling change it on purpose (census
-// rows 48–49, bug 12). Three doors, three answers:
+// ── 19. REQUEST EMPTY's part, and the parts the glass offers ──────────────
+// What each REQUEST EMPTY door posts for the part, so a change is made on
+// purpose. Three doors, three answers:
 //   - the board bar's Request empty posts no part (sections 1 and 2);
 //   - the node modal's demand cards on a loader tile post THEIR card's part:
 //     one card per allowed part, so a person picks by the card they tap;
@@ -1569,10 +1548,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 //     not be manual_swap (protocol.ConfigurableSwapModes), so the manual_swap
 //     claim tile below is not a shape the server sends today; the swap-mode
 //     line is, and RequestEmptyBin's swap-mode arm reads no part.
-// Then each answer apiRequestEmptyBin gives — writeError's 400, writeAskPending's
-// 202, the router's Recoverer's empty 500 for a panic — and a fetch that
-// rejects: what the glass shows and does next. The station's postAction reads
-// a `notice` and an `exit` too; apiRequestEmptyBin writes neither.
+// Then what the glass shows for each answer apiRequestEmptyBin gives (400,
+// 202 pending, a panic's empty 500) and a rejected fetch.
 {
     // The toasts shown since seen was taken (the station keeps three up, so a
     // count would miss one that pushed an older one out), each as its level and
@@ -1633,7 +1610,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         runtime: { remaining_uop_cached: 0 }, active_claim: Object.assign({ role: 'produce', uop_capacity: 24 }, claim),
         orders: [], bin_state: NONE, swap_ready: false, releases_as_pair: false,
     });
-    // At a manual_swap claim the press names no part (ruling 1): Core chooses
+    // At a manual_swap claim the press names no part: Core chooses
     // from the loader's mix, and the Edge names the member. The first allowed
     // part would pick a dedicated home Core did not choose.
     const claimCases = [
@@ -1695,7 +1672,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     scripted = [];
 }
 
-// ── 20. The load modal's part buttons (census row 48) ──────────────────────
+// ── 20. The load modal's part buttons ──────────────────────────────────────
 {
     // One part: one button, selected on open (its template drawn). Several: a
     // button per part in the order given, none selected, "Select a payload
@@ -1723,10 +1700,9 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 {
     // The node grid's press tiles beside a loader: the chips a tile draws,
     // what its tap's panel says, the header's switch for the line, and the
-    // partial line. Pinned as the board drew them at fb48197c, then changed
-    // (2026-11-14); each "changed" below names what it was. The chip's words
-    // are the server's (auto_reorder_chip, domain.ReorderHoldChip, pinned in
-    // Go): the board draws them and spells no rule.
+    // partial line; each "changed" below names what the board drew before.
+    // The chip's words are the server's (auto_reorder_chip,
+    // domain.ReorderHoldChip): the board draws them and spells no rule.
     const pressTile = (id, core, o) => Object.assign({
         node: { id: id, process_id: 1, core_node_name: core, name: core },
         runtime: { remaining_uop_cached: 10, active_bin_id: 1 }, orders: [],
@@ -1802,7 +1778,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([KEEPER, WAITS, 'SMN_A1 cannot supply PART-A — Loader one', CONTAINED].map(s => modalHTML().includes(ctx.esc(s))),
         [true, true, true, true], 'the panel says every chip\'s sentence (changed: count_waits\'s alone)');
     eq([modalHTML().includes(' title='),
-        modalHTML().includes('<div class="os-action-why">A swap or another delivery is on its way to this press</div>')],
+        modalHTML().includes('<div class="os-action-why">A swap or another delivery is on its way to this position or its outside</div>')],
         [false, true], 'a disabled SEND BACK: its reason under it (changed: on hover)');
     setView([pressTile(24, 'WLN_24', { send_back: { state: 'enabled', outside: 'OUT-1', outbound: 'DOCK' } })]);
     resetDOM();
@@ -1886,9 +1862,10 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     // Show all draws the home in its Bring partials home card's words and the
     // section's colour, and its tap opens the node modal, which offers REPLACE
     // PARTIAL and BRING PARTIAL HOME. BRING PARTIAL HOME is the board card's
-    // confirm, and it posts clear-loader-home (SPR 2026-11-18: Show all drew
-    // the home as a plain spot, and its modal had no way to bring the partial
-    // home).
+    // confirm, and it posts clear-loader-home.
+    //
+    // Scar: Show all drew the home as a plain spot, and its modal had no way
+    // to bring the partial home.
     const PARTIAL = Object.assign(FULL('PART-A', 12), { partial: true });
     setView([loaderTile(1, 'SMN_029', { dedicated: true, outbound: '', parts: ['PART-A'], bin: PARTIAL,
         buffer: [{ node: 'SMN_B1', state: 'partial' }, { node: 'SMN_B2', state: 'open' }],

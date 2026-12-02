@@ -7,6 +7,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/store"
@@ -14,23 +15,17 @@ import (
 )
 
 // lastOriginState decodes the most recent demand.origin message off the
-// outbox. The close REASON is only observable there — it is the thing Core
-// acts on — so a test that checked only "the row is gone" would pass while
-// shipping the wrong reason.
-//
-// THE DECODE IS THREE LAYERS AND THE MIDDLE ONE IS EASY TO MISS.
-// NewDataEnvelope wraps the body in a Data{subject, data} before putting it in
-// the envelope's payload, so unmarshalling the envelope payload STRAIGHT into
-// DemandOriginState succeeds — JSON ignores unknown fields — and yields a zero
-// struct with every assertion reading empty. It cost a debugging round here.
-// Hence the guards below: a decode that produced nothing must fail loudly
-// rather than return a blank that a test then compares against "".
+// outbox. The close reason is observable only there, the thing Core acts on,
+// so a test that checked only "the row is gone" would pass while shipping the
+// wrong reason. The decode is three layers: NewDataEnvelope wraps the body in
+// a Data{subject, data} before the envelope's payload, so unmarshalling the
+// payload straight into DemandOriginState succeeds (JSON ignores unknown
+// fields) and yields a zero struct; a decode that produced nothing fails loudly
+// rather than returning a blank a test compares against "".
 func lastOriginState(t *testing.T, db *store.DB) protocol.DemandOriginState {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(500)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	var got protocol.DemandOriginState
 	found := false
 	for _, m := range msgs {
@@ -38,20 +33,14 @@ func lastOriginState(t *testing.T, db *store.DB) protocol.DemandOriginState {
 			continue
 		}
 		var env protocol.Envelope
-		if err := json.Unmarshal(m.Payload, &env); err != nil {
-			t.Fatalf("unmarshal envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "unmarshal envelope")
 		var data protocol.Data
-		if err := env.DecodePayload(&data); err != nil {
-			t.Fatalf("decode data layer: %v", err)
-		}
+		testutil.MustNoErr(t, env.DecodePayload(&data), "decode data layer")
 		if data.Subject != protocol.SubjectDemandOrigin {
 			t.Fatalf("data subject = %q, want %q", data.Subject, protocol.SubjectDemandOrigin)
 		}
 		var st protocol.DemandOriginState
-		if err := json.Unmarshal(data.Body, &st); err != nil {
-			t.Fatalf("decode origin state: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(data.Body, &st), "decode origin state")
 		if st.OriginID == "" || st.EpisodeKey == "" {
 			t.Fatalf("decoded an EMPTY origin state from %s — the decode is wrong, not the code under test", data.Body)
 		}
@@ -80,13 +69,12 @@ func (k *tickerTaker) NewTicker(d time.Duration) clock.Ticker {
 }
 
 // TestDemandReconciler_TheDefaultClock pins the clock the demand reconciler's
-// loop takes its ticker from, as an Edge runs it: with DemandReconcileClock
-// unset, the process default as it stands when the loop starts, not when the
-// engine was built, so a sim clock installed during boot paces the loop
-// (clock.Default), for an engine built by New and for one built bare; with it
-// set, the clock given and never the default. The keep-staged scenarios
-// (integration/scenarios kickClock) set it to fire the level keeper's pass
-// themselves; what they stand in for is this.
+// loop takes its ticker from: with DemandReconcileClock unset, the process
+// default as it stands when the loop starts, not when the engine was built, so
+// a sim clock installed during boot paces the loop (clock.Default), for an
+// engine built by New and for one built bare; with it set, the clock given.
+// The keep-staged scenarios (integration/scenarios kickClock) set it to fire
+// the level keeper's pass themselves.
 //
 // Not parallel: it installs a default clock and restores it before any
 // parallel test in this package runs.
@@ -134,6 +122,73 @@ func TestDemandReconciler_TheDefaultClock(t *testing.T) {
 	}
 }
 
+// TestEngineStart_EveryLoopKeepsItsCadence: the period of each loop Start
+// launches, what the stop's join must keep. The five that take their ticker
+// from the process clock are read from the tickers they take, on an engine
+// started with no clock given: the PLC poll (config.DefaultPollRate), the CATID
+// monitor's read (plcPollInterval) and three a minute apart (the slot watch,
+// the demand reconciler, the parked-ticks monitor); the three on a wall-clock
+// ticker or timer of their own are their constants.
+//
+// Not parallel: it installs a default clock and restores it before any
+// parallel test in this package runs.
+func TestEngineStart_EveryLoopKeepsItsCadence(t *testing.T) {
+	def := &tickerTaker{Clock: clock.Real(), took: make(chan time.Duration, 32)}
+	prev := clock.Default()
+	clock.SetDefault(def)
+	t.Cleanup(func() { clock.SetDefault(prev) })
+	eng := New(Config{AppConfig: &config.Config{StationUID: "edge.a"}, DB: testEngineDB(t)})
+	eng.Start()
+	t.Cleanup(eng.Stop)
+
+	want := map[time.Duration]int{config.DefaultPollRate: 1, plcPollInterval: 1, time.Minute: 3}
+	got := map[time.Duration]int{}
+	seen := func() bool {
+		for d, n := range want {
+			if got[d] < n {
+				return false
+			}
+		}
+		return true
+	}
+	for deadline := time.After(10 * time.Second); !seen(); {
+		select {
+		case d := <-def.took:
+			got[d]++
+		case <-deadline:
+			t.Fatalf("the loops on the process clock took tickers %v in 10 s, want %v", got, want)
+		}
+	}
+	for drained := false; !drained; {
+		select {
+		case d := <-def.took:
+			got[d]++
+		default:
+			drained = true
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("the loops on the process clock took tickers %v, want %v", got, want)
+	}
+	for d, n := range want {
+		if got[d] != n {
+			t.Errorf("the loops on the process clock took %d ticker(s) of %v, want %d (all: %v)", got[d], d, n, got)
+		}
+	}
+	for _, c := range []struct {
+		name      string
+		got, want time.Duration
+	}{
+		{"the lineside report (linesideReportInterval)", linesideReportInterval, time.Minute},
+		{"the release-intent floor (intentFloor)", intentFloor, 15 * time.Second},
+		{"the robot watch's resend (protocol.RobotWatchInterval)", protocol.RobotWatchInterval, 5 * time.Second},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s = %v, want %v", c.name, c.got, c.want)
+		}
+	}
+}
+
 // THE FIRST THING TO GET RIGHT IS NOT CLOSING THINGS.
 //
 // A reconciler that closes live episodes is worse than no reconciler: the
@@ -171,9 +226,7 @@ func TestReconciler_ClosesRecoveredEpisode(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	// The level came back and cleared the edge — without the close landing.
-	if err := db.SetClaimBelowReorderSince(claim.ID, nil); err != nil {
-		t.Fatalf("clear falling edge: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetClaimBelowReorderSince(claim.ID, nil), "clear falling edge")
 
 	eng.reconcileDemandEpisodes()
 
@@ -209,12 +262,8 @@ func TestReconciler_ClosesEpisodeWhenClaimGone(t *testing.T) {
 	// still exists, still flagged below — which is exactly the stale reading
 	// the active-style scoping exists to ignore.
 	otherStyle, err := db.CreateStyle("RECON-GONE-OTHER", "", procID)
-	if err != nil {
-		t.Fatalf("create other style: %v", err)
-	}
-	if err := db.SetActiveStyle(procID, &otherStyle); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create other style")
+	testutil.MustNoErr(t, db.SetActiveStyle(procID, &otherStyle), "set active style")
 
 	eng.reconcileDemandEpisodes()
 
@@ -264,9 +313,7 @@ func TestReconciler_KeepsEpisodeOpenWhileAnyClaimBelow(t *testing.T) {
 	}
 
 	// A gets its material; B is still starving.
-	if err := db.SetClaimBelowReorderSince(claimA.ID, nil); err != nil {
-		t.Fatalf("clear A: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetClaimBelowReorderSince(claimA.ID, nil), "clear A")
 
 	eng.reconcileDemandEpisodes()
 
@@ -292,17 +339,11 @@ func TestReconciler_ClosesChangeoverOnTerminalState(t *testing.T) {
 			eng := testEngine(t, db)
 
 			procID, err := db.CreateProcess("RECON-CO-"+tc.name, "", "", "", false)
-			if err != nil {
-				t.Fatalf("create process: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create process")
 			fromStyle, err := db.CreateStyle("FROM-"+tc.name, "", procID)
-			if err != nil {
-				t.Fatalf("create from style: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create from style")
 			toStyle, err := db.CreateStyle("TO-"+tc.name, "", procID)
-			if err != nil {
-				t.Fatalf("create to style: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create to style")
 			if _, err := eng.changeoverService.Create(procID, &fromStyle, toStyle, "op", "", nil, nil, nil, nil); err != nil {
 				t.Fatalf("create changeover: %v", err)
 			}
@@ -345,13 +386,11 @@ func TestReconciler_IgnoresThresholdEpisodes(t *testing.T) {
 	eng := testEngine(t, db)
 
 	key := protocol.ThresholdEpisodeKey("SLN_002", "PANEL-B")
-	if err := db.OpenDemandOrigin(&store.OpenOrigin{
+	testutil.MustNoErr(t, db.OpenDemandOrigin(&store.OpenOrigin{
 		EpisodeKey: key, OriginID: "11111111-1111-1111-1111-111111111111",
 		Kind: protocol.EpisodeKindThreshold, CoreNodeName: "SLN_002",
 		PayloadCode: "PANEL-B", OpenedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("open threshold episode: %v", err)
-	}
+	}), "open threshold episode")
 
 	eng.reconcileDemandEpisodes()
 

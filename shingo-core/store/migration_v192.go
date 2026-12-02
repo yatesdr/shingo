@@ -3,113 +3,171 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"shingocore/store/schema"
 )
 
-// v192 - Cleaning becomes Maintenance, and the schedule dies.
-//
-// The air-knife cleaning loop was a clock: a setup with a frequency sent the
-// robot that had gone longest without a pass. Maintenance is a person's act:
-// a person picks a robot and a move point and calls it over, and the robot is
-// out of service until someone releases it. Nothing runs on a clock any more,
-// so everything the clock needed goes away:
-//
-//   - cleaning_mission_setup → maintenance_setup, minus frequency and the
-//     active_from/active_to hours (never read since v158 - the loop ran
-//     around the clock). What remains is what a call-over reads: the move
-//     points and the battery floor.
-//   - cleaning_missions → maintenance_calls, and it records PEOPLE now:
-//     point (where the robot was called to), called_by, released_by. The
-//     dispatched/finished pair becomes called_at/released_at; state and
-//     reason were the loop's bookkeeping and are dropped. An open call is
-//     released_at IS NULL, and one robot can only be in maintenance once
-//     (partial unique index).
-//   - cleaning_opt_outs → dropped. The opt-out said which robots the
-//     interval skipped; with no interval there is nothing to skip.
-//
-// DOWN restores the v158 shape: the tables, the dropped columns (empty),
-// the opt-outs (empty - the robots they named are gone), and the index
-// names. The call rows keep their new columns; a down is for the binary
-// rollback, not for history.
+// v192 drops bin_loader_home_bin_types, a loader window's own carrier list
+// beside its node's Allowed Bin Types: one list, the node's, which every reader
+// asks through binresolver.CarrierAllowedAt. Up loses no list. Per window with
+// rows: a node with no list, own or inherited, takes the rows as its own
+// ('specific'); a node with its own equal list takes 'specific'; a node
+// inheriting an equal list goes on inheriting. Where the lists differ, v192
+// refuses, naming each window and both lists, and changes nothing: the person
+// installing makes them one on the release before and installs again.
+// PIN: TestV192_TwoListsThatDisagreeRefuseTheUpgrade
+// Down refills the table from each window's effective node list
+// (GetEffectiveBinTypes), so the release before picks and pulls as this build.
+// PIN: TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild
+
+// v192Disagreements is every window whose list (bin_loader_home_bin_types) is
+// not the same set as the Allowed Bin Types its node has, its own (own) or,
+// with none of its own, the one it inherits (inherited: v192EffectiveLists),
+// each as a person finds it: the node's name and both lists by code. A window
+// whose node has neither is not one: its list is carried.
+const v192Disagreements = `
+	WITH win AS (
+	  SELECT t.position_node_id AS id, string_agg(bt.code, ', ' ORDER BY bt.code) AS codes,
+	         array_agg(t.bin_type_id ORDER BY t.bin_type_id) AS ids
+	    FROM bin_loader_home_bin_types t JOIN bin_types bt ON bt.id = t.bin_type_id
+	   GROUP BY t.position_node_id),
+	own AS (
+	  SELECT x.node_id AS id, string_agg(bt.code, ', ' ORDER BY bt.code) AS codes,
+	         array_agg(x.bin_type_id ORDER BY x.bin_type_id) AS ids
+	    FROM node_bin_types x JOIN bin_types bt ON bt.id = x.bin_type_id
+	   GROUP BY x.node_id),
+	inherited AS (
+	  SELECT e.win AS id, string_agg(bt.code, ', ' ORDER BY bt.code) AS codes,
+	         array_agg(e.bin_type_id ORDER BY e.bin_type_id) AS ids
+	    FROM (` + v192EffectiveLists + `) e JOIN bin_types bt ON bt.id = e.bin_type_id
+	   GROUP BY e.win)
+	SELECT n.name || ': the loader page lists ' || win.codes || '; its Allowed Bin Types' ||
+	       CASE WHEN own.id IS NULL THEN ', from its group, are ' || inherited.codes
+	            ELSE ' are ' || own.codes END
+	  FROM win JOIN nodes n ON n.id = win.id
+	  LEFT JOIN own ON own.id = win.id
+	  LEFT JOIN inherited ON inherited.id = win.id
+	 WHERE (own.id IS NOT NULL AND win.ids <> own.ids)
+	    OR (own.id IS NULL AND inherited.id IS NOT NULL AND win.ids <> inherited.ids)
+	 ORDER BY n.name`
+
+// v192Up is migration 192's apply function.
 func v192Up(tx *sql.Tx) error {
-	steps := []struct {
-		name string
-		sql  string
-	}{
-		{"rename setup", `ALTER TABLE cleaning_mission_setup RENAME TO maintenance_setup`},
-		{"setup constraint", `ALTER TABLE maintenance_setup RENAME CONSTRAINT cleaning_mission_setup_id_check TO maintenance_setup_id_check`},
-		{"drop frequency", `ALTER TABLE maintenance_setup DROP COLUMN IF EXISTS frequency`},
-		{"drop active_from", `ALTER TABLE maintenance_setup DROP COLUMN IF EXISTS active_from`},
-		{"drop active_to", `ALTER TABLE maintenance_setup DROP COLUMN IF EXISTS active_to`},
-		{"rename missions", `ALTER TABLE cleaning_missions RENAME TO maintenance_calls`},
-		{"calls key", `ALTER TABLE maintenance_calls RENAME CONSTRAINT cleaning_missions_pkey TO maintenance_calls_pkey`},
-		{"calls sequence", `ALTER SEQUENCE cleaning_missions_id_seq RENAME TO maintenance_calls_id_seq`},
-		{"drop state", `ALTER TABLE maintenance_calls DROP COLUMN IF EXISTS state`},
-		{"drop reason", `ALTER TABLE maintenance_calls DROP COLUMN IF EXISTS reason`},
-		{"called_at", `ALTER TABLE maintenance_calls RENAME COLUMN dispatched_at TO called_at`},
-		{"released_at", `ALTER TABLE maintenance_calls RENAME COLUMN finished_at TO released_at`},
-		{"point", `ALTER TABLE maintenance_calls ADD COLUMN IF NOT EXISTS point text NOT NULL DEFAULT ''`},
-		{"called_by", `ALTER TABLE maintenance_calls ADD COLUMN IF NOT EXISTS called_by text NOT NULL DEFAULT ''`},
-		{"released_by", `ALTER TABLE maintenance_calls ADD COLUMN IF NOT EXISTS released_by text NOT NULL DEFAULT ''`},
-		{"time index", `ALTER INDEX IF EXISTS idx_cleaning_missions_time RENAME TO idx_maintenance_calls_time`},
-		{"vehicle index", `ALTER INDEX IF EXISTS idx_cleaning_missions_vehicle_time RENAME TO idx_maintenance_calls_vehicle_time`},
-		{"one open call per robot", `CREATE UNIQUE INDEX IF NOT EXISTS uq_maintenance_calls_open
-			ON maintenance_calls (vehicle_id) WHERE released_at IS NULL`},
-		{"drop opt-outs", `DROP TABLE IF EXISTS cleaning_opt_outs`},
-		{"setup comment", `COMMENT ON TABLE maintenance_setup IS 'The move points and battery floor a call-over picks from (v192, was cleaning_mission_setup v158); read by the call-over doors and the Maintenance tab.'`},
-		{"calls comment", `COMMENT ON TABLE maintenance_calls IS 'One row per call-over: a person sent a robot to a move point and it stays out of service until released (v192, was cleaning_missions v158). released_at IS NULL is in maintenance.'`},
+	if !schema.TableExists(tx, "bin_loader_home_bin_types") {
+		return nil
 	}
-	for _, s := range steps {
-		if _, err := tx.Exec(s.sql); err != nil {
-			return fmt.Errorf("v192 %s: %w", s.name, err)
+	for _, q := range []string{
+		`LOCK TABLE bin_loader_home_bin_types, node_bin_types, node_properties IN ACCESS EXCLUSIVE MODE`,
+	} {
+		if err := migrationExec(tx, "v192", q); err != nil {
+			return err
+		}
+	}
+	if err := v192RefuseDisagreements(tx); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		// The windows whose node has no list, own or inherited, take the
+		// window's. One that inherits an equal list takes nothing, and inherits.
+		`INSERT INTO node_bin_types (node_id, bin_type_id)
+		 SELECT t.position_node_id, t.bin_type_id FROM bin_loader_home_bin_types t
+		  WHERE NOT EXISTS (SELECT 1 FROM node_bin_types x WHERE x.node_id = t.position_node_id)
+		    AND NOT EXISTS (SELECT 1 FROM (` + v192EffectiveLists + `) e WHERE e.win = t.position_node_id)`,
+		// Every window whose node now holds a list of its own holds it as the
+		// list that applies; an inheriting one keeps its mode.
+		`INSERT INTO node_properties (node_id, key, value)
+		 SELECT DISTINCT t.position_node_id, 'bin_type_mode', 'specific' FROM bin_loader_home_bin_types t
+		  WHERE EXISTS (SELECT 1 FROM node_bin_types x WHERE x.node_id = t.position_node_id)
+		 ON CONFLICT (node_id, key) DO UPDATE SET value = 'specific', updated_at = NOW()`,
+		`DROP TABLE bin_loader_home_bin_types`,
+	} {
+		if err := migrationExec(tx, "v192", q); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func v192Verify(q schema.Querier) bool {
-	return schema.TableExists(q, "maintenance_setup") &&
-		schema.TableExists(q, "maintenance_calls") &&
-		schema.TableAbsent(q, "cleaning_opt_outs") &&
-		schema.ColumnExists(q, "maintenance_setup", "min_battery") &&
-		schema.ColumnAbsent(q, "maintenance_setup", "frequency") &&
-		schema.ColumnExists(q, "maintenance_calls", "point") &&
-		schema.ColumnExists(q, "maintenance_calls", "called_at") &&
-		schema.ColumnExists(q, "maintenance_calls", "released_at") &&
-		schema.ColumnExists(q, "maintenance_calls", "called_by") &&
-		schema.ColumnExists(q, "maintenance_calls", "released_by") &&
-		schema.IndexExists(q, "uq_maintenance_calls_open")
+// v192RefuseDisagreements is v192's refusal: every window whose two lists
+// differ, named, or nil when there is none.
+func v192RefuseDisagreements(tx *sql.Tx) error {
+	rows, err := tx.Query(v192Disagreements)
+	if err != nil {
+		return fmt.Errorf("v192: read the windows whose two carrier lists differ: %w", err)
+	}
+	defer rows.Close()
+	var differ []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return err
+		}
+		differ = append(differ, s)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(differ) == 0 {
+		return nil
+	}
+	return fmt.Errorf("v192: this release keeps one carrier list per loader window, its Allowed Bin Types, and "+
+		"%d window(s) have two that differ: %s. Nothing was changed. On the release before this one, make each "+
+		"window's two lists the same (the loader page's list, or the nodes page's Allowed Bin Types), "+
+		"then install this release again", len(differ), strings.Join(differ, "; "))
 }
 
+// v192Verify is v192's post-condition: the table is gone. Catalog reads only.
+func v192Verify(q schema.Querier) bool {
+	return schema.TableAbsent(q, "bin_loader_home_bin_types")
+}
+
+// v192EffectiveLists is each loader window's node's Allowed Bin Types as
+// GetEffectiveBinTypes reads them ('all' none; 'specific' its own; else the
+// nearest node up its groups, itself first, that has any), one row a type.
+const v192EffectiveLists = `
+	WITH RECURSIVE up AS (
+	  SELECT h.position_node_id AS win, n.id AS at, n.parent_id, 0 AS hop
+	    FROM bin_loader_homes h JOIN nodes n ON n.id = h.position_node_id
+	  UNION ALL
+	  SELECT up.win, p.id, p.parent_id, up.hop + 1
+	    FROM up JOIN nodes p ON p.id = up.parent_id
+	   WHERE up.hop < 64),
+	mode AS (
+	  SELECT h.position_node_id AS win, COALESCE(p.value, '') AS mode
+	    FROM bin_loader_homes h
+	    LEFT JOIN node_properties p ON p.node_id = h.position_node_id AND p.key = 'bin_type_mode'),
+	nearest AS (
+	  SELECT DISTINCT ON (up.win) up.win, up.at
+	    FROM up WHERE EXISTS (SELECT 1 FROM node_bin_types x WHERE x.node_id = up.at)
+	   ORDER BY up.win, up.hop)
+	SELECT m.win, x.bin_type_id
+	  FROM mode m
+	  JOIN LATERAL (
+	    SELECT CASE WHEN m.mode = 'all' THEN NULL
+	                WHEN m.mode = 'specific' THEN m.win
+	                ELSE (SELECT nr.at FROM nearest nr WHERE nr.win = m.win) END AS src) s ON TRUE
+	  JOIN node_bin_types x ON x.node_id = s.src`
+
+// v192Down makes bin_loader_home_bin_types again as the baseline declared it
+// and fills it with each loader window's node's Allowed Bin Types, so the
+// release before this one reads, from both lists, the list this build read.
 func v192Down(tx *sql.Tx) error {
-	steps := []struct {
-		name string
-		sql  string
-	}{
-		{"opt-outs", `CREATE TABLE IF NOT EXISTS cleaning_opt_outs (vehicle_id text NOT NULL, CONSTRAINT cleaning_opt_outs_pkey PRIMARY KEY (vehicle_id))`},
-		{"open index", `DROP INDEX IF EXISTS uq_maintenance_calls_open`},
-		{"vehicle index", `ALTER INDEX IF EXISTS idx_maintenance_calls_vehicle_time RENAME TO idx_cleaning_missions_vehicle_time`},
-		{"time index", `ALTER INDEX IF EXISTS idx_maintenance_calls_time RENAME TO idx_cleaning_missions_time`},
-		{"released_by", `ALTER TABLE maintenance_calls DROP COLUMN IF EXISTS released_by`},
-		{"called_by", `ALTER TABLE maintenance_calls DROP COLUMN IF EXISTS called_by`},
-		{"point", `ALTER TABLE maintenance_calls DROP COLUMN IF EXISTS point`},
-		{"finished_at", `ALTER TABLE maintenance_calls RENAME COLUMN released_at TO finished_at`},
-		{"dispatched_at", `ALTER TABLE maintenance_calls RENAME COLUMN called_at TO dispatched_at`},
-		{"reason", `ALTER TABLE maintenance_calls ADD COLUMN IF NOT EXISTS reason text NOT NULL DEFAULT ''`},
-		{"state", `ALTER TABLE maintenance_calls ADD COLUMN IF NOT EXISTS state text NOT NULL DEFAULT 'finished'`},
-		{"missions name", `ALTER TABLE maintenance_calls RENAME TO cleaning_missions`},
-		{"missions key", `ALTER TABLE cleaning_missions RENAME CONSTRAINT maintenance_calls_pkey TO cleaning_missions_pkey`},
-		{"missions sequence", `ALTER SEQUENCE maintenance_calls_id_seq RENAME TO cleaning_missions_id_seq`},
-		{"active_to", `ALTER TABLE maintenance_setup ADD COLUMN IF NOT EXISTS active_to text NOT NULL DEFAULT '00:00'`},
-		{"active_from", `ALTER TABLE maintenance_setup ADD COLUMN IF NOT EXISTS active_from text NOT NULL DEFAULT '00:00'`},
-		{"frequency", `ALTER TABLE maintenance_setup ADD COLUMN IF NOT EXISTS frequency interval NOT NULL DEFAULT '24h'`},
-		{"setup name", `ALTER TABLE maintenance_setup RENAME TO cleaning_mission_setup`},
-		{"setup key", `ALTER TABLE cleaning_mission_setup RENAME CONSTRAINT maintenance_setup_id_check TO cleaning_mission_setup_id_check`},
-	}
-	for _, s := range steps {
-		if _, err := tx.Exec(s.sql); err != nil {
-			return fmt.Errorf("v192 down %s: %w", s.name, err)
+	for _, q := range []string{
+		`CREATE TABLE IF NOT EXISTS bin_loader_home_bin_types (
+		    position_node_id bigint NOT NULL,
+		    bin_type_id bigint NOT NULL,
+		    CONSTRAINT bin_loader_home_bin_types_pkey PRIMARY KEY (position_node_id, bin_type_id),
+		    CONSTRAINT bin_loader_home_bin_types_bin_type_id_fkey FOREIGN KEY (bin_type_id)
+		        REFERENCES bin_types(id) ON DELETE CASCADE,
+		    CONSTRAINT bin_loader_home_bin_types_position_node_id_fkey FOREIGN KEY (position_node_id)
+		        REFERENCES bin_loader_homes(position_node_id) ON DELETE CASCADE)`,
+		`COMMENT ON TABLE bin_loader_home_bin_types IS 'What each loader window can physically take (v75).'`,
+		`INSERT INTO bin_loader_home_bin_types (position_node_id, bin_type_id) ` + v192EffectiveLists +
+			` ON CONFLICT DO NOTHING`,
+	} {
+		if err := migrationExec(tx, "v192 down", q); err != nil {
+			return err
 		}
 	}
 	return nil

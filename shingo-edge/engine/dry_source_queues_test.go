@@ -11,12 +11,10 @@ import (
 )
 
 // dry_source_queues_test.go — a consume REQUEST into a source Core reports dry
-// queues (owner: "queue is correct, it's trying to source a part"). The pair is
-// created and parks at Core on waiting_for_material until stock lands; a second
-// request while it is parked creates nothing (the swap is in flight), so the
-// Springfield 2026-07-21 loop (two legs created and cancelled together, again
-// and again) has nothing to re-arm. The refusal that stood here
-// (guardSourceKnownDry) is retired with its pins.
+// queues. The pair is created and parks at Core on waiting_for_material until
+// stock lands; a second request while it is parked creates nothing (the swap
+// is in flight), so a loop of two legs created and cancelled together, again
+// and again (as at Springfield), has nothing to re-arm.
 
 // occupiedStub answers node-bins "occupied" for every node asked, so the
 // REQUEST really builds a pair (no node-empty downgrade). A failed write is

@@ -9,20 +9,15 @@ import { partPicker, partSource } from '/static/shared/part-picker.js';
 import { toast } from '/static/shared/notice.js';
 import { postAct } from '/static/js/ask-act.js';
 
-// Production page — operator-facing actions for the per-process node grid.
-//
-// Extracted from inline <script> blocks in templates/production.html as
-// part of the UI consistency refactor. Functions remain attached to
-// window (called from inline onclick / data-action handlers in the
-// template); refactoring those callers to delegated event handlers is
-// out of scope here.
+// production.js: the Production page's operator actions for the per-process
+// node grid, an ES module whose verbs reach the template's data-action
+// buttons through the page's delegateActions map.
 
-// Material page Release prompt — mirrors orders.js releaseOrder. Asks
-// operator to declare bin's remaining parts so the manifest sync at Core
-// uses the declared count rather than runtime.RemainingUOPCached, which
-// may be stale or zeroed (e.g. by a prior release-click on the slot).
-// Empty/0 → bin released as empty (manifest cleared); positive integer
-// → manifest preserved with that count.
+// releaseNodeWithPrompt is the Material page's Release, as orders.js
+// releaseOrder: the operator declares the bin's remaining parts, so Core's
+// manifest sync uses the declared count rather than runtime.RemainingUOPCached,
+// which may be stale or zeroed. Empty or 0 releases the bin empty (manifest
+// cleared); N keeps the manifest at that count.
 async function releaseNodeWithPrompt(nodeID, el) {
     var pack = el && el.dataset ? Number(el.dataset.uopCapacity) || 0 : 0;
     var ratio = el && el.dataset ? Number(el.dataset.uopRatio) || 1 : 1;
@@ -60,13 +55,9 @@ async function releaseNodeWithPrompt(nodeID, el) {
 // parts.
 function binContents(binState, ratio) {
     const held = binState.uop_remaining || 0;
-    // OWNER-WORDS
     if (binState.held_since) return 'Partial, held (' + countSaid(held, ratio, String(held)) + ' declared)';
-    // OWNER-WORDS
     if (!binState.stocked) return 'Empty';
-    // OWNER-WORDS
     if (binState.partial) return 'Partial';
-    // OWNER-WORDS
     return binState.uop_capacity > 0 ? 'Full' : 'Has parts';
 }
 
@@ -82,7 +73,6 @@ function viewBinContents() {
     html += '<div><div style="color:var(--text-muted);font-size:0.8rem">Payload</div><strong>' + escapeHtml(binState.payload_code || 'empty') + '</strong></div>';
     // The bins table carries whether the bin holds parts and whether fewer
     // than its part's capacity, never a count (binContents).
-    // OWNER-WORDS
     html += '<div><div style="color:var(--text-muted);font-size:0.8rem">Contents</div><strong>' + escapeHtml(binContents(binState, Number(this.dataset.uopRatio) || 1)) + '</strong></div>';
     html += '<div><div style="color:var(--text-muted);font-size:0.8rem">Bin Type</div>' + escapeHtml(binState.bare ? 'Cart, no bin' : (binState.bin_type_code || '-')) + '</div>';
     html += '<div><div style="color:var(--text-muted);font-size:0.8rem">Confirmed</div>' + (binState.manifest_confirmed ? 'Yes' : 'No') + '</div>';
@@ -213,12 +203,10 @@ async function onLoadPayloadChanged() {
             uopInput.addEventListener('input', showUopNote);
             showUopNote();
         }
-        // The input is a COUNT — how many of the part are in the carrier. The
-        // default is a full bin of it by the count rule (count.js linePieces):
-        // a template of one line counts pieces, so its default is the standard
-        // pack itself and never the pack times an assembly's pieces per cycle.
-        // It stays editable: this form is the operator saying what is actually
-        // in the bin.
+        // The input is a count of the part in the carrier, defaulting to a
+        // full bin by the count rule (count.js linePieces: a one-line template
+        // counts pieces, so the standard pack itself), and editable: the
+        // operator says what is in the bin.
         items.forEach(function(item, i) {
             var row = document.createElement('div');
             row.style.cssText = 'display:grid;grid-template-columns:1fr 80px;gap:0.5rem;align-items:center;margin-bottom:0.5rem;padding:0.5rem;border:1px solid var(--border);border-radius:4px';
@@ -284,13 +272,10 @@ async function clearLinesideBucket() {
     }
     try {
         await api.post('/api/lineside/buckets/' + encodeURIComponent(bucketID) + '/clear');
-        // THE ROW LEAVES ON THE CLICK, not on the next reload. This table sits
-        // OUTSIDE the page's htmx swap region (#production-content wraps the
-        // production-body partial only), so the SSE-driven refreshes never
-        // re-render it - before this, a cleared bucket stayed on screen until
-        // a full page load, and the toast was promising something the screen
-        // denied. When the last bucket goes, the server's empty-state row
-        // takes its place.
+        // The row leaves on the click, not on the next reload: this table is
+        // outside the page's htmx swap region (#production-content wraps the
+        // production-body partial only), so no SSE refresh redraws it. When
+        // the last bucket goes, the server's empty-state row takes its place.
         var tbody = tr.closest('tbody');
         tr.remove();
         if (tbody && !tbody.querySelector('tr[data-bucket-id]')) {

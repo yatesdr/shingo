@@ -7,75 +7,59 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestSwapBuilders_EveryLegEndsOnADropoff pins an invariant Core depends on
-// without stating it, and which nothing was checking.
-//
-// Core derives order.DeliveryNode from extractEndpoints (complex_steps.go), which
-// takes the last PICKUP-OR-DROPOFF of a leg. That value is not merely displayed:
-// patchRedirectSegments (complex_release.go) rewrites the final segment's last
-// DROPOFF to it, so a redirect issued while the order was staged reaches the
-// robot. The two agree only because every leg we build happens to end on a
-// dropoff — so on the happy path the patch rewrites a dropoff to itself.
-//
-// Build a leg that ends on a pickup and that stops being true: Core's
-// delivery_node would name a pickup node, and the patch would re-aim the robot's
-// final drop at it. Nothing would fail loudly; a robot would just take a bin to
-// the wrong place.
-//
-// So: every leg ends on a dropoff. If a new mode needs a leg that does not, this
-// test is where you find out that it is not a local decision.
+// TestSwapBuilders_EveryLegEndsOnADropoff: every leg the swap builders make
+// ends on a dropoff, an invariant Core depends on without stating it. Core
+// derives order.DeliveryNode from the last pickup or dropoff of a leg
+// (extractEndpoints), and patchRedirectSegments rewrites the final segment's
+// last dropoff to it so a redirect issued while the order was staged reaches
+// the robot. A leg ending on a pickup would re-aim the robot's final drop at a
+// pickup node, silently. A new mode that needs such a leg is not a local
+// decision.
 func TestSwapBuilders_EveryLegEndsOnADropoff(t *testing.T) {
 	t.Parallel()
 
-	claim := func(secondPaired string) *processes.NodeClaim {
+	claim := func() *processes.NodeClaim {
 		return &processes.NodeClaim{
-			CoreNodeName:         "PRESS",
-			Role:                 protocol.ClaimRoleConsume,
-			InboundSource:        "MARKET-EMPTIES",
-			InboundStaging:       "IN-STAGING",
-			OutboundStaging:      "OUT-STAGING",
-			OutboundDestination:  "MARKET",
-			PairedCoreNode:       "INDEX-B",
-			SecondPairedCoreNode: secondPaired,
+			CoreNodeName:        "PRESS",
+			Role:                protocol.ClaimRoleConsume,
+			InboundSource:       "MARKET-EMPTIES",
+			InboundStaging:      "IN-STAGING",
+			OutboundStaging:     "OUT-STAGING",
+			OutboundDestination: "MARKET",
+			PairedCoreNode:      "INDEX-B",
 		}
 	}
 
-	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim(""))
-	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim(""))
-	pi3R1, pi3R2 := BuildTwoRobotPressIndexSwapSteps(claim("INDEX-C"))
+	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim())
+	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim())
 	// Flipped (RefillBy (Robot 2)): R1 evac-only, R2 indexes AND refills.
 	// Every leg invariant applies to the new shapes unchanged — that is the
 	// point of running them through the same table rather than asserting the
 	// step lists somewhere else.
-	flipped := func(secondPaired string) *processes.NodeClaim {
-		c := claim(secondPaired)
+	flipped := func() *processes.NodeClaim {
+		c := claim()
 		c.RefillBy = protocol.RefillByIndexRobot
 		return c
 	}
-	fl2R1, fl2R2 := BuildTwoRobotPressIndexSwapSteps(flipped(""))
-	fl3R1, fl3R2 := BuildTwoRobotPressIndexSwapSteps(flipped("INDEX-C"))
+	fl2R1, fl2R2 := BuildTwoRobotPressIndexSwapSteps(flipped())
 
 	legs := []struct {
 		name  string
 		steps []protocol.ComplexOrderStep
 	}{
-		{"single_robot", BuildSingleSwapSteps(claim(""))},
-		{"sequential removal", BuildSequentialRemovalSteps(claim(""))},
-		{"sequential backfill", BuildSequentialBackfillSteps(claim(""))},
+		{"single_robot", BuildSingleSwapSteps(claim())},
+		{"sequential removal", BuildSequentialRemovalSteps(claim())},
+		{"sequential backfill", BuildSequentialBackfillSteps(claim())},
 		{"two_robot A", twoRobotA},
 		{"two_robot B", twoRobotB},
 		{"press_index 2-pos R1", pi2R1},
 		{"press_index 2-pos R2", pi2R2},
-		{"press_index 3-pos R1", pi3R1},
-		{"press_index 3-pos R2", pi3R2},
 		{"press_index FLIPPED 2-pos R1", fl2R1},
 		{"press_index FLIPPED 2-pos R2", fl2R2},
-		{"press_index FLIPPED 3-pos R1", fl3R1},
-		{"press_index FLIPPED 3-pos R2", fl3R2},
 	}
-	from, to := claim(""), claim("")
+	from, to := claim(), claim()
 	to.CoreNodeName = "PRESS-B"
-	for name, steps := range keepStagedLegs(claim(""), from, to) {
+	for name, steps := range keepStagedLegs(claim(), from, to) {
 		legs = append(legs, struct {
 			name  string
 			steps []protocol.ComplexOrderStep
@@ -99,84 +83,65 @@ func TestSwapBuilders_EveryLegEndsOnADropoff(t *testing.T) {
 	}
 }
 
-// TestEveryEdgeAuthoredWaitIsStamped is W1's drift test on the Edge side: every
-// wait this station authors declares that the station owns it.
+// TestEveryEdgeAuthoredWaitIsStamped: every wait this station authors, in
+// every builder, declares that the station owns it (WaitKind station, exactly).
+// The stamp is made, not inferred: the Edge holds the plan it authored, and an
+// unstamped wait cannot tell "unmarked because I own it" from "unmarked because
+// nobody said", for the Edge or the board it draws. It also keeps Core's kinds
+// out: a lane or vacate wait is Core's to author and release
+// (protocol.IsCoreWaitKind), and a station builder that wrote one would hand
+// Core a wait whose fact Core never stamped.
 //
-// ── WHY DECLARING IT MATTERS ──────────────────────────────────────────────
-//
-// The old rule was "no kind means the operator's", and inside Core that was
-// enough — the splice stamps the lane waits and everything else is the
-// station's by elimination. It fails at the boundary. The Edge holds the plan it
-// authored and used to receive no stamp at all, so it could not tell "unmarked
-// because I own it" from "unmarked because nobody said", and neither could the
-// board it draws. The sim operator guessed with a three-strike retry cap and
-// guessed wrong; a human at an HMI has less to go on than that.
-//
-// So the stamp is now made, not inferred, and this walks every builder to keep
-// it that way. A twenty-third wait added as a raw literal fails here rather than
-// reaching a plant as an unowned step.
-//
-// It also keeps the Core kinds out: a lane or vacate wait is Core's to author
-// and release (protocol.IsCoreWaitKind), and a station builder that wrote one
-// would hand Core a wait whose fact Core never stamped. The want below is
-// station, exactly, so either fails here.
+// Scar: the sim operator guessed at unmarked waits with a three-strike retry
+// cap, and guessed wrong.
 func TestEveryEdgeAuthoredWaitIsStamped(t *testing.T) {
 	t.Parallel()
 
-	claim := func(secondPaired string) *processes.NodeClaim {
+	claim := func() *processes.NodeClaim {
 		return &processes.NodeClaim{
-			CoreNodeName:         "PRESS",
-			Role:                 protocol.ClaimRoleConsume,
-			InboundSource:        "MARKET-EMPTIES",
-			InboundStaging:       "IN-STAGING",
-			OutboundStaging:      "OUT-STAGING",
-			OutboundDestination:  "MARKET",
-			PairedCoreNode:       "INDEX-B",
-			SecondPairedCoreNode: secondPaired,
+			CoreNodeName:        "PRESS",
+			Role:                protocol.ClaimRoleConsume,
+			InboundSource:       "MARKET-EMPTIES",
+			InboundStaging:      "IN-STAGING",
+			OutboundStaging:     "OUT-STAGING",
+			OutboundDestination: "MARKET",
+			PairedCoreNode:      "INDEX-B",
 		}
 	}
 	// Flipped press-index shapes go through the same wait-stamp check: the
 	// flip moves steps between legs, and an unstamped wait is exactly the kind
 	// of thing that rides along in a move.
-	flipped2 := func(secondPaired string) *processes.NodeClaim {
-		c := claim(secondPaired)
+	flipped2 := func() *processes.NodeClaim {
+		c := claim()
 		c.RefillBy = protocol.RefillByIndexRobot
 		return c
 	}
-	fl2R1b, fl2R2b := BuildTwoRobotPressIndexSwapSteps(flipped2(""))
-	fl3R1b, fl3R2b := BuildTwoRobotPressIndexSwapSteps(flipped2("INDEX-C"))
-	from, to := claim(""), claim("")
+	fl2R1b, fl2R2b := BuildTwoRobotPressIndexSwapSteps(flipped2())
+	from, to := claim(), claim()
 	to.CoreNodeName = "PRESS-B"
 
-	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim(""))
-	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim(""))
-	pi3R1, pi3R2 := BuildTwoRobotPressIndexSwapSteps(claim("INDEX-C"))
+	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim())
+	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim())
 	swapCO := BuildSwapChangeoverSteps(from, to, "PRESS-B", "PRESS")
 	toolCO := toolChangeLeg(from, to)
 
 	legs := map[string][]protocol.ComplexOrderStep{
-		"release":                      BuildReleaseSteps(claim("")),
-		"staged release":               BuildStagedReleaseSteps(claim("")),
-		"stage":                        BuildStageSteps(claim("")),
-		"staged deliver":               BuildStagedDeliverSteps(claim("")),
-		"single_robot":                 BuildSingleSwapSteps(claim("")),
-		"sequential removal":           BuildSequentialRemovalSteps(claim("")),
-		"sequential backfill":          BuildSequentialBackfillSteps(claim("")),
+		"release":                      BuildReleaseSteps(claim()),
+		"staged release":               BuildStagedReleaseSteps(claim()),
+		"single_robot":                 BuildSingleSwapSteps(claim()),
+		"sequential removal":           BuildSequentialRemovalSteps(claim()),
+		"sequential backfill":          BuildSequentialBackfillSteps(claim()),
 		"two_robot A":                  twoRobotA,
 		"two_robot B":                  twoRobotB,
 		"press_index FLIPPED 2-pos R1": fl2R1b,
 		"press_index FLIPPED 2-pos R2": fl2R2b,
-		"press_index FLIPPED 3-pos R1": fl3R1b,
-		"press_index FLIPPED 3-pos R2": fl3R2b,
 		"press_index 2-pos R1":         pi2R1,
 		"press_index 2-pos R2":         pi2R2,
-		"press_index 3-pos R1":         pi3R1,
-		"press_index 3-pos R2":         pi3R2,
-		"changeover swap A":            swapCO.StepsA,
-		"changeover swap B":            swapCO.StepsB,
+		"changeover swap A":            swapCO.SupplySteps(),
+		"changeover swap B":            swapCO.EvacSteps(),
 		"changeover tool change":       toolCO,
 	}
-	for name, steps := range keepStagedLegs(claim(""), from, to) {
+	for name, steps := range keepStagedLegs(claim(), from, to) {
 		legs[name] = steps
 	}
 
@@ -203,85 +168,60 @@ func TestEveryEdgeAuthoredWaitIsStamped(t *testing.T) {
 	}
 }
 
-// TestEveryStagingDropoffIsDeclared is the mirror of the wait stamp, one field
-// over: every dropoff this station authors at a STAGING node declares that the
-// node holds one bin and must be reserved.
+// TestEveryStagingDropoffIsDeclared: every dropoff this station authors at a
+// staging node declares that the node holds one bin (ExclusiveSlot on
+// protocol.ComplexOrderStep), and no line dropoff does. Core gates its
+// destination checks on node role, a staging node reads as a station with no
+// parent, and the staging designation lives in this side's cell config, so the
+// station is the one party that knows. Undeclared, two orders take one staging
+// node; declared on a line node, a supply leg waits on the node its sibling
+// evac is clearing, a deadlock.
 //
-// ── WHY DECLARING IT MATTERS ──────────────────────────────────────────────
-//
-// Core gates its destination checks on node ROLE, and a staging node fails that
-// test — it is seeded as a station with no parent, so Core reads "not a storage
-// slot" and both the capacity check and the slot reservation stand down. Nothing
-// reserves the node and nothing asks whether it is free.
-//
-// Core cannot repair that by looking harder: every station carries the one
-// STATION node type, the plantspec Kind is advisory and unpersisted, and the
-// inbound/outbound staging designation lives in the cell config on THIS side.
-// The station is the only party that knows, which makes this the exact shape of
-// the wait stamp above — a fact the far side cannot infer, carried on the wire
-// rather than guessed at.
-//
-// Undeclared, two orders can take one staging node and the second robot arrives
-// to find it full. (A Springfield attribution stood here; §R.112 falsified it —
-// see protocol.ComplexOrderStep.ExclusiveSlot.)
-//
-// LINE DROPOFFS MUST NOT BE DECLARED, and that half is asserted too. Gating a
-// supply leg on a line node its sibling evac is on the way to clear re-creates
-// the deadlock Core's 2b05dce fixed, so this test fails in both directions: a
-// staging dropoff that is not declared, and a line dropoff that is.
-//
-// MUTATION (verified): return a plain literal from stagingDropoff. Eight legs
-// report an undeclared staging dropoff.
+// MUTATION: a plain literal from stagingDropoff fails eight legs.
 func TestEveryStagingDropoffIsDeclared(t *testing.T) {
 	t.Parallel()
 
-	claim := func(secondPaired string) *processes.NodeClaim {
+	claim := func() *processes.NodeClaim {
 		return &processes.NodeClaim{
-			CoreNodeName:         "PRESS",
-			Role:                 protocol.ClaimRoleConsume,
-			InboundSource:        "MARKET-EMPTIES",
-			InboundStaging:       "IN-STAGING",
-			OutboundStaging:      "OUT-STAGING",
-			OutboundDestination:  "MARKET",
-			PairedCoreNode:       "INDEX-B",
-			SecondPairedCoreNode: secondPaired,
+			CoreNodeName:        "PRESS",
+			Role:                protocol.ClaimRoleConsume,
+			InboundSource:       "MARKET-EMPTIES",
+			InboundStaging:      "IN-STAGING",
+			OutboundStaging:     "OUT-STAGING",
+			OutboundDestination: "MARKET",
+			PairedCoreNode:      "INDEX-B",
 		}
 	}
-	from, to := claim(""), claim("")
+	from, to := claim(), claim()
 	to.CoreNodeName = "PRESS-B"
 
 	// The staging nodes, by name — the same two every fixture claim carries. A
 	// dropoff at one of these is staging; a dropoff anywhere else is not.
 	staging := map[string]bool{"IN-STAGING": true, "OUT-STAGING": true}
-	// The nodes that must NEVER be declared: a line dropoff gated this way is the
-	// 2b05dce deadlock coming back.
-	line := map[string]bool{"PRESS": true, "PRESS-B": true, "INDEX-B": true, "INDEX-C": true}
+	// The nodes that must never be declared: a line dropoff gated this way is
+	// the supply-behind-evac deadlock coming back.
+	line := map[string]bool{"PRESS": true, "PRESS-B": true, "INDEX-B": true}
 
-	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim(""))
-	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim(""))
-	pi3R1, pi3R2 := BuildTwoRobotPressIndexSwapSteps(claim("INDEX-C"))
+	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim())
+	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim())
 	swapCO := BuildSwapChangeoverSteps(from, to, "PRESS-B", "PRESS")
 	toolCO := toolChangeLeg(from, to)
 
 	legs := map[string][]protocol.ComplexOrderStep{
-		"release":                BuildReleaseSteps(claim("")),
-		"staged release":         BuildStagedReleaseSteps(claim("")),
-		"stage":                  BuildStageSteps(claim("")),
-		"staged deliver":         BuildStagedDeliverSteps(claim("")),
-		"single_robot":           BuildSingleSwapSteps(claim("")),
-		"sequential removal":     BuildSequentialRemovalSteps(claim("")),
-		"sequential backfill":    BuildSequentialBackfillSteps(claim("")),
+		"release":                BuildReleaseSteps(claim()),
+		"staged release":         BuildStagedReleaseSteps(claim()),
+		"single_robot":           BuildSingleSwapSteps(claim()),
+		"sequential removal":     BuildSequentialRemovalSteps(claim()),
+		"sequential backfill":    BuildSequentialBackfillSteps(claim()),
 		"two_robot A":            twoRobotA,
 		"two_robot B":            twoRobotB,
 		"press_index 2-pos R1":   pi2R1,
 		"press_index 2-pos R2":   pi2R2,
-		"press_index 3-pos R1":   pi3R1,
-		"press_index 3-pos R2":   pi3R2,
-		"changeover swap A":      swapCO.StepsA,
-		"changeover swap B":      swapCO.StepsB,
+		"changeover swap A":      swapCO.SupplySteps(),
+		"changeover swap B":      swapCO.EvacSteps(),
 		"changeover tool change": toolCO,
 	}
-	for name, steps := range keepStagedLegs(claim(""), from, to) {
+	for name, steps := range keepStagedLegs(claim(), from, to) {
 		legs[name] = steps
 	}
 
@@ -317,33 +257,28 @@ func TestEveryStagingDropoffIsDeclared(t *testing.T) {
 	}
 }
 
-// TestPressIndexSteadyState_IndexLegPicksUpEmpty is the hop A3 regression
-// (2026-07-23): the steady-state press-index index leg (R2) fetches the on-deck
-// carrier as an EMPTY, so a wrong-part stamp on that empty — the half-cutover
-// state that hung Hopkinsville — doesn't block the pickup. Every R2 pickup at a
-// paired / on-deck node must carry Empty=true (Core then drops the payload
-// filter and takes the empty regardless of its stamp).
+// TestPressIndexSteadyState_IndexLegPicksUpEmpty: the steady-state press-index
+// index leg (R2) fetches the on-deck carrier as an empty: every R2 pickup at a
+// paired or on-deck node carries Empty=true, so Core drops the payload filter
+// and a wrong-part stamp on that empty does not block the pickup.
+//
+// Scar: a half-cutover wrong-part stamp on the on-deck empty hung Hopkinsville.
 func TestPressIndexSteadyState_IndexLegPicksUpEmpty(t *testing.T) {
 	t.Parallel()
 
-	claim := func(secondPaired string) *processes.NodeClaim {
+	claim := func() *processes.NodeClaim {
 		return &processes.NodeClaim{
-			CoreNodeName:         "PRESS",
-			Role:                 protocol.ClaimRoleProduce,
-			InboundSource:        "MARKET-EMPTIES",
-			OutboundDestination:  "MARKET",
-			PairedCoreNode:       "INDEX-B",
-			SecondPairedCoreNode: secondPaired,
+			CoreNodeName:        "PRESS",
+			Role:                protocol.ClaimRoleProduce,
+			InboundSource:       "MARKET-EMPTIES",
+			OutboundDestination: "MARKET",
+			PairedCoreNode:      "INDEX-B",
 		}
 	}
 
 	// 2-position: R2 = wait(B) → pickup(B, empty) → dropoff(PRESS).
-	_, r2 := BuildTwoRobotPressIndexSwapSteps(claim(""))
+	_, r2 := BuildTwoRobotPressIndexSwapSteps(claim())
 	assertIndexPickupsEmpty(t, "2-pos", r2, map[string]bool{"INDEX-B": true})
-
-	// 3-position: R2 picks up at B AND C, both empties moving forward.
-	_, r3 := BuildTwoRobotPressIndexSwapSteps(claim("INDEX-C"))
-	assertIndexPickupsEmpty(t, "3-pos", r3, map[string]bool{"INDEX-B": true, "INDEX-C": true})
 
 	// A CONSUME press-index would index FULL bins, not empties — its index
 	// pickups must stay full (produce-scoped flagging).
@@ -382,24 +317,22 @@ func assertIndexPickupsEmpty(t *testing.T, label string, steps []protocol.Comple
 	}
 }
 
-// TestSingleRobotChangeover_TheFetchNamesTheIncomingPart pins P1 at the
-// builder: the single_robot changeover order carries the FROM payload (it lifts
-// the outgoing bin), so the step that fetches the new carrier must name the TO
-// part or Core judges it against the outgoing one. The collect at inbound
-// staging is the relay of the carrier this order parked, and names nothing:
-// Core reads a pickup at a node its own plan set down on as that carrier, never
-// as a source (since 2026-10-16; a part-naming collect could be given a stray
-// bin standing on staging). When the part does not change, the fetch says
-// nothing.
+// TestSingleRobotChangeover_TheFetchNamesTheIncomingPart: the single_robot
+// changeover order carries the FROM payload (it lifts the outgoing bin), so the
+// step that fetches the new carrier names the TO part, or Core judges it
+// against the outgoing one. The collect at inbound staging is the relay of the
+// carrier this order parked and names nothing: Core reads a pickup at a node its
+// own plan set down on as that carrier, not as a source, so no stray bin on
+// staging can answer it. When the part does not change, the fetch says nothing.
 func TestSingleRobotChangeover_TheFetchNamesTheIncomingPart(t *testing.T) {
 	t.Parallel()
 	{
 		for _, c := range []struct{ to, want string }{{"P-TO", "P-TO"}, {"P-FROM", ""}} {
-			from := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, "P-FROM", "", false)
-			to := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, c.to, "", false)
-			d := buildSingleRobotChangeoverSwap(from, to)
+			from := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, "P-FROM", false)
+			to := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, c.to, false)
+			d := BuildSwapChangeoverSteps(from, to, "", "")
 			var fetches, collects []protocol.ComplexOrderStep
-			for _, s := range d.StepsB {
+			for _, s := range d.EvacSteps() {
 				switch {
 				case s.Action == protocol.ActionPickup && s.Node == to.InboundSource:
 					fetches = append(fetches, s)
@@ -410,8 +343,8 @@ func TestSingleRobotChangeover_TheFetchNamesTheIncomingPart(t *testing.T) {
 			if len(fetches) != 1 || fetches[0].PayloadCode != c.want || fetches[0].Empty {
 				t.Errorf("to=%s: fetches %+v, want one naming %q, not Empty", c.to, fetches, c.want)
 			}
-			if len(collects) != 1 || collects[0] != relayPickup(to) {
-				t.Errorf("to=%s: collects %+v, want the one relay %+v", c.to, collects, relayPickup(to))
+			if len(collects) != 1 || collects[0] != relayPickup(to.InboundStaging) {
+				t.Errorf("to=%s: collects %+v, want the one relay %+v", c.to, collects, relayPickup(to.InboundStaging))
 			}
 		}
 	}
@@ -427,15 +360,16 @@ func keepStagedLegs(base, from, to *processes.NodeClaim) map[string][]protocol.C
 	ksTo := *to
 	ksTo.KeepStagedNode = ksTo.InboundStaging
 	a, b := BuildTwoRobotSwapSteps(&ks)
-	two := buildTwoRobotChangeoverSwap(from, &ksTo)
-	single := buildSingleRobotChangeoverSwap(from, &ksTo)
+	// Both changeover shapes, whatever from's own type: the swap's builders.
+	twoSupply, twoEvac := swap{from: from, to: &ksTo, at: ksTo.InboundStaging, wait: readyWait}.twoRobot()
+	single := swap{from: from, to: &ksTo, at: ksTo.InboundStaging, park: from.OutboundStaging, wait: readyWait}.singleRobot()
 	return map[string][]protocol.ComplexOrderStep{
 		"keep-staged two_robot A":                 a,
 		"keep-staged two_robot B":                 b,
 		"keep-staged single_robot":                BuildSingleSwapSteps(&ks),
-		"keep-staged changeover two_robot supply": two.Roles.supply.steps,
-		"keep-staged changeover two_robot evac":   two.Roles.evac.steps,
-		"keep-staged changeover single_robot B":   single.StepsB,
+		"keep-staged changeover two_robot supply": twoSupply,
+		"keep-staged changeover two_robot evac":   twoEvac,
+		"keep-staged changeover single_robot B":   single,
 	}
 }
 

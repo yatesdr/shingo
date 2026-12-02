@@ -66,14 +66,12 @@ func floorRecords(t *testing.T, db *store.DB, orderID int64) int {
 	return n
 }
 
-// TestC2bPin_TheFloorRecordsOnlyWhatItsOwnCallReleased is F6. The lane's dig
-// lets go and an EVENT evaluates the lane while the floor's pass runs (the hook
-// stands in for it, between the floor reading the waiting set and its own
-// evaluation). The waiter is released by that event. The floor's own call
-// releases nothing, so it records nothing: its "freed" used to be the
-// before/after diff over the whole pass, which counted the event's release as
-// its own. The second half pins the other side: a release the floor's own call
-// makes is still recorded.
+// TestC2bPin_TheFloorRecordsOnlyWhatItsOwnCallReleased: the lane's dig lets go
+// and an event evaluates the lane while the floor's pass runs (the hook stands
+// in for it, between the floor reading the waiting set and its own
+// evaluation). The event releases the waiter; the floor's own call releases
+// nothing and records nothing. The second half: a release the floor's own call
+// makes is recorded.
 //
 // MUTATION: count a waiter as the floor's whenever its state changed (drop the
 // owned test in SweepLaneWaiters); the first half records the event's release.
@@ -101,9 +99,9 @@ func TestC2bPin_TheFloorRecordsOnlyWhatItsOwnCallReleased(t *testing.T) {
 	t.Run("the floor's own release is still recorded", func(t *testing.T) {
 		t.Parallel()
 		d, db, waiter, laneID, digger := floorWaiterAtHeldLane(t, "C2BF6F")
-		// CONVERTED (DECISIONS D27 R1): one pass while the dig holds the lane, so
-		// the waiter is in the previous pass's snapshot; the floor records only a
-		// waiter a pass already left waiting.
+		// One pass while the dig holds the lane puts the waiter in the previous
+		// pass's snapshot; the floor records only a waiter a pass already left
+		// waiting.
 		if freed := d.SweepLaneWaiters(); freed != 0 {
 			t.Fatalf("the held pass reported %d release(s); the dig still holds the lane", freed)
 		}
@@ -117,10 +115,10 @@ func TestC2bPin_TheFloorRecordsOnlyWhatItsOwnCallReleased(t *testing.T) {
 	})
 }
 
-// heldOneLegCompound is a compound whose one pending leg sources from a slot of
-// a lane, held by a refusing fleet and swept once by the floor while held, so
-// the leg was in a floor pass's snapshot before the race the pin stages (an
-// earlier pass saw it waiting; R1 then cannot be what silences the record).
+// heldOneLegCompound is a compound whose one pending leg sources from a lane
+// slot, held by a refusing fleet and swept once by the floor while held, so
+// the leg is in a floor pass's snapshot before the race the pin stages (the
+// previous-snapshot rule cannot be what silences the record).
 func heldOneLegCompound(t *testing.T, prefix string) (*Dispatcher, *store.DB, *testdb.MockBackend, *orders.Order, *orders.Order) {
 	t.Helper()
 	db := testdb.Open(t)
@@ -149,15 +147,13 @@ func heldOneLegCompound(t *testing.T, prefix string) (*Dispatcher, *store.DB, *t
 	return d, db, backend, parent, leg
 }
 
-// TestF2Pin_TheFloorRecordsACompoundItAdvancedNotOneItTried — DECISIONS D27 F2
-// (TRACE-floor-releases.md (b), order 263). redriveHeldCompoundLegs returned
-// every parent it ITERATED, and the floor counted a held leg as its own release
-// whenever its parent was in that list and the leg's state had changed. Order
-// 263: the creator dispatched the leg, the floor's AdvanceCompoundOrder lost
-// the hand's status CAS ("fleet handover lost the CAS", which returns nil),
-// and the floor still wrote a lane_floor_release row.
+// TestF2Pin_TheFloorRecordsACompoundItAdvancedNotOneItTried: the creator
+// dispatches the leg, the floor's AdvanceCompoundOrder loses the hand's status
+// CAS ("fleet handover lost the CAS", which returns nil), and the floor writes
+// no lane_floor_release row: redriveHeldCompoundLegs returns only the parents
+// it advanced, not every parent it iterated.
 //
-// MUTATION: return the iterated parents from redriveHeldCompoundLegs again; the
+// MUTATION: return the iterated parents from redriveHeldCompoundLegs; the
 // lost-CAS subtest records the creator's dispatch as the floor's.
 func TestF2Pin_TheFloorRecordsACompoundItAdvancedNotOneItTried(t *testing.T) {
 	t.Parallel()
@@ -165,9 +161,9 @@ func TestF2Pin_TheFloorRecordsACompoundItAdvancedNotOneItTried(t *testing.T) {
 	t.Run("the floor loses the leg's CAS to another caller", func(t *testing.T) {
 		t.Parallel()
 		d, db, _, parent, leg := heldOneLegCompound(t, "F2CAS")
-		// The other caller (263's intake dispatching its own first leg) wins
-		// inside the floor's own advance: after the floor listed the parent and
-		// before its hand's CAS.
+		// The other caller (the intake dispatching its own first leg) wins inside
+		// the floor's own advance: after the floor listed the parent and before its
+		// hand's CAS.
 		won := false
 		d.SetPreHandHook(func(orderID int64) {
 			if orderID == leg.ID && !won {
@@ -212,13 +208,12 @@ func TestF2Pin_TheFloorRecordsACompoundItAdvancedNotOneItTried(t *testing.T) {
 	})
 }
 
-// TestR1Pin_AWaiterBornSinceThePreviousPassIsNotAMissedEvent — DECISIONS D27
-// R1 (TRACE-floor-releases.md, "Ruling needed"). All seven traced floor
-// releases were the floor's tick landing 5-60 ms after an order became a
-// waiter, ahead of the event that made it one and was about to evaluate it.
-// The floor still frees every waiter it finds; it writes the defect row only
-// for one whose same waiting state (order, state tuple, cause) was already in
-// the previous pass's snapshot: it waited a whole interval and nothing freed it.
+// TestR1Pin_AWaiterBornSinceThePreviousPassIsNotAMissedEvent: the floor frees
+// every waiter it finds but writes the defect row only for one whose same
+// waiting state (order, state tuple, cause) was in the previous pass's
+// snapshot, a waiter that waited a whole interval with nothing freeing it.
+// Every traced floor release had been the tick landing milliseconds after an
+// order became a waiter, ahead of the event about to evaluate it.
 //
 // MUTATION: drop the previous-snapshot test in SweepLaneWaiters; the first
 // subtest records a waiter no pass had seen.

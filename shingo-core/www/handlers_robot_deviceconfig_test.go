@@ -31,8 +31,7 @@ import (
 // where the interfaces already exist). The fleet is the simulator wrapped
 // with the one capability under test, returning the parse fixture with the
 // credential RE-INJECTED — the live payload shape, plaintext on the wire —
-// so the handler's scrub-before-store order is proven, not assumed
-// (round-2 heron H1 / umber-lynx).
+// so the handler's scrub-before-store order is proven, not assumed.
 
 // fakeDeviceConfigFleet implements fleet.DeviceConfigReader over the
 // simulator backend, recording relay starts and optionally blocking inside
@@ -208,7 +207,7 @@ func TestDeviceConfigPull_SingleFlight(t *testing.T) {
 }
 
 // TestDeviceConfigPull_ServerGap: two sequential pulls start ≥200 ms apart
-// — the pacing is a server property, not client goodwill (SYNTH-round1 §d).
+// — the pacing is a server property, not client goodwill.
 func TestDeviceConfigPull_ServerGap(t *testing.T) {
 	h, _, sim := testHandlersWithDeviceConfigFleet(t)
 	sim.raw = liveShapedFixture(t)
@@ -230,8 +229,8 @@ func TestDeviceConfigPull_ServerGap(t *testing.T) {
 }
 
 // TestVehicleColumnsNaturalOrder pins the matrix's column order: the fleet's
-// ids sort AMR-02 before AMR-10, which the cache's iteration order does not
-// give (the floor saw 1, 10, 04… on the first live sitting, 2026-11-20).
+// ids sort AMR-02 before AMR-10, which the cache's iteration order (1, 10,
+// 04…) does not give.
 func TestVehicleColumnsNaturalOrder(t *testing.T) {
 	got := []string{"AMR-10", "AMR-01", "AMR-04", "AMR-12", "AMR-09", "AMR-05", "AMR-02"}
 	sort.Slice(got, func(i, j int) bool { return vehicleLess(got[i], got[j]) })

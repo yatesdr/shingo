@@ -1,16 +1,9 @@
-// Package recovery holds order-completion repair + recovery-action
-// persistence for shingo-core.
-//
-// Phase 5 of the architecture plan moved RepairConfirmedOrderCompletion,
-// ReleaseTerminalBinClaim, and the recovery_actions CRUD out of the flat
-// store/ package and into this sub-package. The outer store/ keeps
-// one-line delegate methods on *store.DB; callers name recovery.Action
-// directly.
-//
-// The two repair methods cross orders + bins in a single transaction,
-// but they are grouped here (rather than at the outer store/ level)
-// because they form the "recovery" aggregate-of-coordinators cluster
-// that the operations dashboard invokes.
+// Package recovery holds Core's recovery writes: the completion repair, the
+// release of a terminal order's bin claim, and the recovery_actions record.
+// The two repairs cross orders and bins in one transaction each and live here,
+// beside the record of who ran them, rather than in the store package. The
+// store package keeps one-line delegates on *store.DB (store/recovery.go,
+// store/recovery_actions.go); callers name recovery.Action directly.
 package recovery
 
 import (
@@ -64,9 +57,9 @@ func ListActions(db *sql.DB, limit int) ([]*Action, error) {
 // each of its carts still owed one (places: the caller skips a cart already at
 // its drop; none is a completion with nothing left to place).
 //
-// onPlaced is the landing verb (Lane H, H.2), called in this transaction: a
-// repair may be the only record that the carrier arrived, so its seat hears of
-// it like any other drop (DESIGN-H §3). Nil announces nothing.
+// onPlaced is the landing verb, called in this transaction: a repair may be the
+// only record that the carrier arrived, so its seat hears of it like any other
+// drop. Nil announces nothing.
 func RepairConfirmedOrderCompletion(db *sql.DB, orderID int64, places []RepairPlace, onPlaced helpers.OnPlaced) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -87,22 +80,10 @@ func RepairConfirmedOrderCompletion(db *sql.DB, orderID int64, places []RepairPl
 	if _, err := tx.Exec(`INSERT INTO order_history (order_id, status, detail, created_at) VALUES ($1, 'confirmed', 'order completion repaired', $2)`, orderID, clock.Now().UTC()); err != nil {
 		return fmt.Errorf("insert history: %w", err)
 	}
-	// ONE PLACEMENT, shared with the two arrival writers. Every defect this
-	// path carried came from spelling the placement itself: it evicted no stale
-	// ghost until that was added by hand, it unclaimed without scope long after
-	// 445f79eb fixed the same line in applyArrival, and it released no bin
-	// reservation at all — so a repaired bin stayed reserved until its owning
-	// order terminalized.
-	//
-	// A repair is a HANDOFF: the whole method is "this order's completion is
-	// being finished", so the order is done with the bin. orderID is the placer
-	// by construction.
-	//
-	// IT DOES NOT RELEASE THE DESTINATION SLOT, which is the one place this
-	// caller differs from the arrival writers. A repair reconstructs a completion
-	// that already happened, possibly long ago; the slot's dispatch-time claim,
-	// if there is one, belongs to whatever is driving there now, and clearing it
-	// would take a live claim off a slot on the strength of a historical event.
+	// The arrival writers' placement (helpers.PlaceBinTx), a handoff scoped to
+	// orderID's own claim that keeps the destination slot's claim
+	// (BinPlacement.ReleaseDestinationSlot says why). The scope:
+	// PIN: TestRepair_ScopesItsUnclaimAndCouplesTheReservation
 	for _, p := range places {
 		placed, err := helpers.PlaceBinTx(tx, helpers.BinPlacement{
 			BinID:                  p.BinID,
@@ -140,8 +121,10 @@ type RepairPlace struct {
 	ExpiresAt *time.Time
 }
 
-// ReleaseTerminalBinClaim clears a stale bin claim only when the
-// claiming order is already terminal. Returns the claiming-order ID.
+// ReleaseTerminalBinClaim clears a bin's claim when the claiming order is
+// terminal (completed, cancelled or failed) or gone, and refuses while it is
+// live. It returns the claiming order's ID.
+// PIN: TestCoverage_ReleaseTerminalBinClaimRejectsActiveOrder
 func ReleaseTerminalBinClaim(db *sql.DB, binID int64) (int64, error) {
 	tx, err := db.Begin()
 	if err != nil {

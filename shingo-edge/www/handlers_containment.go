@@ -1,12 +1,9 @@
 package www
 
-// handlers_containment.go — the Edge side of quality containment (v100).
-//
-// The page is a shop-floor screen (public, like the operator stations): it
-// renders the Edge's held copy of Core's containment feed (LocalContainment —
-// Core pushes it on every known containment write and the heartbeat heals a
-// missed push), grouped by this Edge's own claims that declare a containment
-// route, with the three verbs:
+// handlers_containment.go — the Edge side of quality containment. The page is
+// a shop-floor screen (public, like the stations) rendering the Edge's held
+// copy of Core's containment feed (LocalContainment), grouped by this Edge's
+// claims that declare a containment route, with the three verbs:
 //
 //	Verify Good  — a bin at a containment node, verified, walks to its
 //	               claim's ordinary outbound (the FG drop). Per bin.
@@ -17,12 +14,10 @@ package www
 //	               at FG before/while the flag flipped (in-transit bins land
 //	               at FG by design; recall is the mop).
 //
-// Rendering makes no call to Core. Nothing is blanked for being old: a copy
-// Core has not confirmed for FeedAsOfAfter renders with "as of HH:MM" beside
-// it. The page reloads on the SSE `containment` event, sent when the held copy
-// changes; the release verb still refuses a bin that is no longer there (the
-// engine checks the bin is still standing at the node before creating
-// anything).
+// Rendering makes no call to Core, and nothing is blanked for being old: a
+// copy unconfirmed for FeedAsOfAfter shows "as of HH:MM". The page reloads on
+// the SSE `containment` event; the release verb still refuses a bin no longer
+// standing at the node.
 
 import (
 	"encoding/json"
@@ -45,9 +40,7 @@ const (
 
 // containmentFlagRow and containmentHeldRow are the feed's rows as the page and
 // its JSON twin render them: the times as the RFC 3339 text Core's JSON
-// carries, and "" for none — the shape the page served when it read Core's
-// body into string fields, so the JSON and the rendered "Since" column are
-// unchanged.
+// carries, and "" for none.
 type containmentFlagRow struct {
 	PayloadCode   string `json:"payload_code"`
 	Active        bool   `json:"active"`
@@ -118,9 +111,9 @@ func (h *Handlers) handleContainmentPage(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// apiGetContainmentState is the page's JSON twin — same picture for a poller
-// or the station screens. "as_of" and "notice" appear only when set, so a
-// current copy serves the body it always did.
+// apiGetContainmentState is the page's JSON twin, the same picture for a
+// poller; no page in the tree reads it (the page reloads on the SSE
+// containment event). "as_of" and "notice" appear only when set.
 func (h *Handlers) apiGetContainmentState(w http.ResponseWriter, r *http.Request) {
 	v, err := h.containmentPicture()
 	if err != nil {
@@ -310,10 +303,10 @@ func (h *Handlers) apiContainmentRelease(w http.ResponseWriter, r *http.Request)
 
 // apiContainmentUnhold clears a bin's hold marker — the stray's way out. A
 // bin held while in transit, or whose containment move died unobserved,
-// otherwise sits on the held list forever: no release path reaches it, and
-// the hold's purpose (keeping it out of the ordinary flow) is served by the
-// marker, not by anything that would clear it. Machine path through Core's
-// telemetry endpoint, station-level attribution.
+// otherwise stays on the held list: no release path reaches it, and the
+// hold's purpose (keeping it out of the ordinary flow) is served by the
+// marker, not by anything that would clear it. The clear is an ask to Core
+// (engine.SetBinQualityHold), attributed to the containment screen.
 func (h *Handlers) apiContainmentUnhold(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		BinID int64 `json:"bin_id"`
@@ -366,9 +359,9 @@ func (h *Handlers) apiContainmentRecall(w http.ResponseWriter, r *http.Request) 
 	writeJSONWithTrigger(w, r, map[string]any{"status": "ok", "created": created, "refusals": refusals}, "refreshMaterial")
 }
 
-// holdMarker is what the containment screen's release of a held bin asks of
+// holdMarker is what the containment screen's unhold of a bin asks of
 // the engine beyond EngineOrchestration: the marker's clear, an ask to Core
-// (engine.SetBinQualityHold). Asserted, as the catalog stamp's clock is, so the
+// (engine.SetBinQualityHold). Asserted, as catalogFeedClock is, so the
 // orchestration interface does not widen for it.
 type holdMarker interface {
 	SetBinQualityHold(binID int64, hold bool, by string) error

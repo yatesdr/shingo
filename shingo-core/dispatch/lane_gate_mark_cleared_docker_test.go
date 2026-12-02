@@ -10,30 +10,20 @@ import (
 	"shingocore/store/orders"
 )
 
-// lane_gate_mark_cleared_docker_test.go — a dwelling robot says why it waits.
-//
-// This file held the ROLLBACK rule's two tests (a mark cleared mid-dwell, and
-// the next order into a now-unmarked lane). A lane is never without a mark now:
-// the store refuses removing a group's last wait point while it has lanes
-// (store/nodes TestLane_NeverWithoutAMark), so neither state can be produced
-// and both tests are retired.
+// A dwelling robot says why it waits. A lane is never without a mark (the
+// store refuses removing a group's last wait point while it has lanes:
+// TestLane_NeverWithoutAMark).
 
-// TestGateDwell_CarriesItsCauseAndClearsItOnEntry closes the operator gap F-11
-// exposed: a dwelling robot with nothing on its row to say why.
+// TestGateDwell_CarriesItsCauseAndClearsItOnEntry: a dwelling robot's row
+// carries the evaluator's verdict, and the cause is cleared when it enters.
+// The lane is marked, the order staged with its wait at index 0, and another
+// order holds the lane, so the verdict is lane-occupied.
 //
-// Three orders sat `staged` for 77 minutes on the lane-stress rig with a blank
-// queue_cause. The board showed three robots doing nothing and no sentence
-// anywhere explaining it — and the answer was in the evaluator's own verdict on
-// every pass, thrown away into a debug log.
+// MUTATION: delete the recordLaneWait call on evaluateGroupReleasesPass's
+// refusal arm; the cause assertion fires with an empty string.
 //
-// DESIGN §16 rule 7: occupancy is the first refusal a dweller can take here. The
-// lane is marked, the order is staged with its wait at index 0, and another
-// order holds the lane — so the verdict is lane-occupied and that is what has to
-// reach the row.
-//
-// MUTATION (verified 2026-08-10): delete the setQueueReason on the refusal arm
-// of EvaluateLaneReleases. The cause assertion fires with an empty string, which
-// is the state the rig sat in.
+// Scar: three orders sat `staged` 77 minutes on the lane-stress rig with a
+// blank queue_cause while the verdict went to a debug log.
 func TestGateDwell_CarriesItsCauseAndClearsItOnEntry(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

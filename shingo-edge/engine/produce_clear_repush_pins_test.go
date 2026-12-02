@@ -12,12 +12,12 @@ import (
 // re-pushes only the loader that owns the window (rePushOwnLoader): one
 // empties ask to Core, and nothing staged at another loader.
 //
-// BEFORE (pinned at e83cccd1) it walked EVERY operator-staged produce loader with
-// a read each, and staged an empty at any of them that had a free window —
-// including a loader whose window this tap did not free.
-//
 // Two Core-owned, operator-staged produce loaders: A (window WA, the one being
 // cleared) and B (window WB, free, nothing in flight).
+//
+// Scar: CLEAR walked EVERY operator-staged produce loader with a read each, and
+// staged an empty at any of them that had a free window — including a loader
+// whose window this tap did not free.
 func TestProduceClear_RePushesOnlyItsOwnLoader(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

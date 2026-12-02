@@ -26,8 +26,10 @@ func (r *readErrRecorder) readErrors() []string {
 }
 
 // TestPoll_NonNumericReadIsRaisedNotCounted: a counter read that is not a
-// number counts nothing and is raised as a read error, naming the value;
-// a numeric read after it counts again. Before, it returned in silence.
+// number counts nothing and is raised as a read error, naming the value; a
+// numeric read after it counts again.
+//
+// Scar: such a read once returned in silence.
 func TestPoll_NonNumericReadIsRaisedNotCounted(t *testing.T) {
 	t.Parallel()
 	em := &readErrRecorder{}

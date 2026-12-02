@@ -1,30 +1,23 @@
-// Shingo Edge — the Edge admin hub: what every admin page does on load, and
+// Shingo Edge: the Edge admin hub, what every admin page does on load, and
 // the Edge's own page verbs.
 //
-// ES module, every Edge admin page's first entry (an inline import after its
-// import map), before the page's own module. A page imports each shared helper
-// from the file that defines it (/static/shared/dom.js, layer.js, notice.js,
-// bus.js, …); this module exports
-// only what is the Edge's: api, refreshOnEvents, the process selector verbs,
-// and the Processes page's modal pair until it moves.
-//
-// On load it:
+// An ES module, every Edge admin page's first entry (an inline import after
+// its import map), before the page's own module. A page imports each shared
+// helper from the file that defines it (/static/shared/dom.js, layer.js,
+// notice.js, bus.js, ...); this module exports only what is the Edge's: api,
+// refreshOnEvents and the process selector verbs. On load it:
 //   1. localizes <time data-utc=…> after every htmx swap, and once on
 //      DOMContentLoaded for the first render (clock.js);
 //   2. arms the live elapsed/countdown spans, re-armed after swaps;
 //   3. sorts the tables marked for it (list.js);
 //   4. puts every failed htmx request on the notice (shared/http.js's
-//      hookHtmxErrors): a partial refresh or an hx-post action that is
-//      refused, or never answered, used to keep the old content and say
-//      nothing;
+//      hookHtmxErrors), so a partial refresh or an hx-post action that is
+//      refused, or never answered, says so instead of keeping the old content;
 //   5. shows the new-build banner on the bus's build-changed, and the
 //      lost-connection banner from its disconnected to its next connected.
 //      Those are the bus's own frames, which open no stream (shared/bus.js):
 //      a page that holds a stream for its own topics shows the banners on
 //      it, and a page that holds none still holds none.
-//
-// window.ShingoEdge carries toast for the one classic consumer,
-// templates/diagnostics.html's inline script.
 
 import {
     clearLostConnectionBanner, showLostConnectionBanner, showNewBuildBanner, toast,
@@ -61,18 +54,17 @@ onSSE('connected', clearLostConnectionBanner);
 // topic subscribed here would open the stream before the page's topics were
 // known, and the page's would reopen it. The bus's own frames open nothing,
 // so the banners above are subscribed here, once. Their words are
-// notice.js's (the same on Core and the station): an admin page shows the
-// new-build banner and the person picks the moment (ruling 4; a kiosk
-// reloads).
+// notice.js's (the same on Core and the station). An admin page shows the
+// new-build banner and the person picks the moment to reload; a kiosk reloads
+// by itself (bus.js setSSEReloadOnBuild).
 
 // refreshOnEvents fires an htmx partial's "sse:<type>" triggers from the
 // page's one bus stream: each sse: name in the element's hx-trigger becomes a
 // subscription, through the page's own onSSE, that calls htmx.trigger(the
 // element, 'sse:<type>', data). The hx-trigger keeps its list, throttles and
-// from: as the template writes them. htmx-sse.js did this from a second
-// stream it opened on the element. The page calls it, with its onSSE, beside
-// its other subscriptions, so the stream opens once with all of the page's
-// topics. The element is looked up again on each frame (a page that dropped
+// from: as the template writes them, and the element opens no stream of its
+// own. The page calls it, with its onSSE, beside its other subscriptions, so
+// the stream opens once with all of the page's topics. The element is looked up again on each frame (a page that dropped
 // it does nothing). It returns how many types it subscribed.
 export function refreshOnEvents(id, onSSE) {
     var el = document.getElementById(id);
@@ -100,19 +92,22 @@ function sseTriggerTypes(el) {
 }
 
 // --- api: the HTTP door, for a page that catches a refusal ---
-// The pages call api.get / post / put / patch / del and catch what it
-// rejects. Behind the names is shared/http.js's door with its notice off:
-// every caller shows the refusal itself, and the door showing it too would
-// say it twice. It resolves the answer's body (null for a 204 or an empty
-// 2xx, which used to reject with a SyntaxError) and rejects an Error whose
-// message is the door's one sentence: the server's own error, else "No
-// answer from the server", "Signed out", "Server error (500)" and the rest
-// http.js lists. A write given no body sends {}, the door's rule.
+// api.get / post / put / patch / del are shared/http.js's door with its notice
+// off (but for a 401, which the door always shows): every caller shows the
+// refusal itself, and the door showing it too would say it twice. Each
+// resolves the answer's body (null for a 204 or an empty 2xx) and rejects an
+// Error whose message is the door's one sentence (the server's own error,
+// else http.js's "No answer from the server", "Signed out", "Server error
+// (500)" and the rest) and whose status is the HTTP status, 0 when nothing
+// answered: the Orders page's cancel shows Core's 409 as an answer, not an
+// error. A write given no body sends {}, the door's rule.
 const QUIET = { notice: false };
 function answered(p) {
     return p.then(function(res) {
         if (res.ok) return res.body;
-        throw new Error(res.error);
+        const err = new Error(res.error);
+        err.status = res.status;
+        throw err;
     });
 }
 export const api = {
@@ -124,12 +119,10 @@ export const api = {
 };
 
 // --- Process selector navigation handlers ---
-// Templates that emit `<select data-action-change="navigateToProcess">`
-// (changeover.html, production.html) or `="navigateToProcessOrOrders"`
-// (orders.html) pull these in via their per-page handler map. The
-// pre-SPRINT-3 auto-dispatcher resolved them through `window[verb]`;
-// after the dispatcher went away these need to be in the page's
-// delegateActions map. SPRINT 4 promotes them to module exports.
+// A template's `<select data-action-change="navigateToProcess">`
+// (changeover.html, partials/production-body.html) or
+// `="navigateToProcessOrOrders"` (orders.html) reaches these only through
+// its page's delegateActions map, which imports them from here.
 
 export function navigateToProcess(el) {
     if (el && el.value) {

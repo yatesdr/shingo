@@ -12,21 +12,14 @@ import (
 	"shingocore/store/demands"
 )
 
-// threshold_sweep_rebuild_test.go — A BINDING THE SWEEP ENDED, COMING BACK.
-//
-// The reconciling sweep closes the episode of a binding demand_registry no
-// longer has. What has to hold afterwards is that the binding returning, through
-// any door that engages one, is a NEW demand: exactly one closed episode for the
-// withdrawal and one open one for the return. A floor that quietly un-monitors
-// a loader is the same outage as the one it was built to prevent, just harder
-// to see.
-//
-// This file used to pin the sweep's rebuild of the monitor's binding memory,
-// and the STALE BINDING IN MEMORY line that announced it. Both are gone with
-// the memory: the monitor reads demand_registry, so there is nothing for a
-// sweep to rebuild and no disagreement for a line to report. What the line
-// was for — naming the writer that empties a station — is now the registry
-// derive's own line (store.DeriveDemandRegistry).
+// A binding the sweep ended, coming back. The reconciling sweep closes the
+// episode of a binding demand_registry no longer has; the binding returning,
+// through any door that engages one, is a NEW demand: one closed episode for
+// the withdrawal and one open for the return. A floor that quietly un-monitors
+// a loader is the outage it was built to prevent, harder to see. The monitor
+// reads demand_registry, so a sweep rebuilds nothing; the writer that empties a
+// station is named by the registry derive's own line
+// (store.DeriveDemandRegistry).
 
 // sweptAwayBinding engages a binding the way production does, takes its
 // demand_registry rows away with nothing firing, and lets the SWEEP be the thing

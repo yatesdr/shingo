@@ -88,13 +88,11 @@ func (e *Engine) robotRefreshLoop() {
 			// accrues on the polls where nothing changed.
 			e.tapRobotHours(robots, now)
 
-			// The live robot feed: one robot.positions per station with a live
-			// watch, from this poll. Before the hash short-circuit, because a
-			// reader counts the polls it missed (interval_ms) and a robot that
-			// stands still is still answered; with no live watch it does nothing
-			// at all (robot_watch.go). This poll answers every watch asked for
-			// since the last, so the asks are cleared first: one that lands after
-			// the clear is answered from this poll straight after it.
+			// The live robot feed (robot_watch.go): one robot.positions per
+			// station with a live watch, before the hash short-circuit, since a
+			// still robot is still answered. With no watch it does nothing. The
+			// asks are cleared first, so one landing after the clear is answered
+			// from this poll straight after it.
 			e.robotWatches.takeAsked()
 			e.publishRobotPositions(robots, now, nil)
 
@@ -105,25 +103,17 @@ func (e *Engine) robotRefreshLoop() {
 			}
 			prevHash = hash
 
-			// A bin riding a robot's deck is placed the moment that deck
-			// reports empty. BEHIND the hash short-circuit, unlike the sampler
-			// above: the sampler wants the readings a still robot produces, and
-			// this wants a transition. jack_state is part of the hashed status,
-			// so a deck going 1 → 3 MOVES the hash by construction — the tick
-			// that matters is never the one short-circuited away. An earlier cut
-			// ran it before the check on the reasoning that a parked robot stops
-			// changing, which bought nothing (the unload had already changed the
-			// hash) and cost a DB query every 2 seconds forever on a plant with
-			// no carried bins at all. The reconciliation sweep re-checks the same
-			// population, so a missed edge is bounded by that interval, not lost.
+			// A bin riding a deck is placed the moment the deck reports empty.
+			// Behind the hash short-circuit, unlike the sampler: this wants a
+			// transition, and jack_state is in the hashed status, so a deck
+			// going 1 → 3 moves the hash. The reconciliation sweep re-checks the
+			// same population, so a missed edge waits one interval.
 			e.sweepCarriedBins()
 
-			// A table turn re-asks its held orders on a robot status change:
-			// the table angle and task state are in the hashed status, so a turn
-			// settling moves the hash. Behind the short-circuit for the same
-			// reason as sweepCarriedBins, and behind an in-memory flag as well,
-			// because on a running plant the fleet hash moves on almost every
-			// tick: with no turn pending this asks nothing at all
+			// A table turn re-asks its held orders on a status change (the
+			// table angle and task state are hashed), behind the short-circuit
+			// and an in-memory flag: the fleet hash moves on almost every tick,
+			// and with no turn pending this asks nothing
 			// (dispatch/table_turn_hold.go).
 			if e.dispatcher != nil && e.dispatcher.TableTurnPending() {
 				e.dispatcher.RedriveTableTurns(0)
@@ -148,13 +138,10 @@ func (e *Engine) robotRefreshLoop() {
 const laneLivenessFloorInterval = 60 * time.Second
 
 // laneLivenessFloorLoop is the lane liveness floor: the periodic pass over the
-// two wait populations no other floor covers — gate-staged dwellers and
-// compound legs Core has not yet handed to the fleet.
-//
-// It is the third and fourth instances of a shape this system already had twice
-// (the fulfillment sweep, AdvanceStuckReshuffleParents), which is why it is
-// eleven lines: everything it needs is level-triggered and idempotent already,
-// so the loop is a trigger and nothing else. See dispatch.SweepLaneWaiters.
+// two wait populations no other floor covers, gate-staged dwellers and
+// compound legs Core has not yet handed to the fleet. What it drives is
+// level-triggered and idempotent already, so the loop is only a trigger
+// (dispatch.SweepLaneWaiters).
 func (e *Engine) laneLivenessFloorLoop() {
 	if e.dispatcher == nil {
 		return
@@ -174,15 +161,10 @@ func (e *Engine) laneLivenessFloorLoop() {
 				e.logFn("engine: lane liveness floor released %d order(s) an event should have — "+
 					"see recovery_actions (%s) for the causes", n, "lane_floor_release")
 			}
-			// THE STANDOFF TRIPWIRE RIDES THE SAME TICK, and after the floor
-			// rather than before it: the floor's re-drive is what clears a wait
-			// that only looked circular, so asking first would report standoffs
-			// that the very next line dissolves. What survives a floor pass is
-			// the real thing.
-			//
-			// Alarm only — it records and a human rules the incident. Silent at
-			// zero, which is its normal state, so this line means a set of loaded
-			// robots is holding itself still.
+			// The standoff tripwire rides the same tick, after the floor: the
+			// floor's re-drive clears a wait that only looked circular, so what
+			// survives it is real. Alarm only, silent at zero: a line here means
+			// a set of loaded robots is holding itself still.
 			if n := e.dispatcher.SweepMutualDigHolds(); n > 0 {
 				e.logFn("engine: %d MUTUAL DIG HOLD(S) detected — digs waiting on each other in a "+
 					"closed loop that cannot self-clear. See recovery_actions (%s). Dig admission "+
@@ -190,15 +172,10 @@ func (e *Engine) laneLivenessFloorLoop() {
 					"usable-capacity claim", n, "dig_standoff_detected")
 			}
 
-			// THE STALLED-CHAPTER WATCHDOG RIDES THE SAME TICK, and last, for the
-			// same reason the tripwire goes after the floor: the two passes above
-			// re-drive the machinery that clears a chapter which had only stopped
-			// looking stuck. What is still quiet after both of them has genuinely
-			// stopped.
-			//
-			// This one RESOLVES rather than reports (§R.99). It is the floor §R.91
-			// owed: a demand in `reshuffling` with an open leg is a machine-owned
-			// wait that no sweep covered.
+			// The stalled-chapter watchdog runs last on the same tick, after the
+			// passes that clear a chapter which only looked stuck. It resolves
+			// rather than reports: a demand in `reshuffling` with an open leg is
+			// a machine-owned wait no other sweep covers.
 			if r := e.dispatcher.SweepStalledChapters(); r.Dissolved+r.Waiting+r.Residue > 0 {
 				e.logFn("engine: stalled-chapter watchdog: %d dissolved and re-queued, %d waiting on a "+
 					"committed vehicle, %d unresolvable — see recovery_actions (%s) for the last group, "+
@@ -244,14 +221,11 @@ func (e *Engine) claimSweepLoop() {
 			} else if orphaned > 0 {
 				e.logFn("engine: released %d orphaned bin claims from terminal orders", orphaned)
 			}
-			// AND THE LIVE-ORDER ARM, on the same tick and with its own count.
-			//
-			// Kept separate from the sweep above because the two are different
-			// defects: that one heals a claim that leaked past a terminal
-			// transition, this one heals ownership drift under an order that is
-			// still running. A merged number could not tell them apart, and they
-			// send the reader to different files. Each row is also logged
-			// individually and loudly by the sweep itself — this line is the count.
+			// And the live-order arm, on the same tick with its own count: that
+			// sweep heals a claim leaked past a terminal transition, this one
+			// ownership drift under a running order, and a merged number could
+			// not tell them apart. Each row is logged by the sweep; this is the
+			// count.
 			drifted, err := e.db.ReleaseAcquiringOrphanClaims()
 			if err != nil {
 				e.logFn("engine: acquiring-order orphan claim sweep error: %v", err)

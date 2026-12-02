@@ -24,6 +24,7 @@ import (
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 	"shingocore/store/payloads"
 )
 
@@ -354,10 +355,10 @@ func TestApiBinClear_UnknownBinTypeCode_Returns400(t *testing.T) {
 
 // TestApiBinClear_BinTypeCodeKnownNotInNodeSet_Returns200 verifies that a
 // bin_type_code that exists globally but is not in the node's node_bin_types
-// set is now accepted (200). The node-membership check was dropped in the
-// dunnage redesign: the picker derives options from payload→dunnage mappings,
-// not node_bin_types, so node-membership is no longer the gate. Blast radius
-// of a mis-pick is "starves out, repair via re-type" (R3), not data corruption.
+// set is accepted (200): the picker derives options from payload→dunnage
+// mappings, not node_bin_types, so node membership is not the gate. A
+// mis-pick's blast radius is "starves out, repair via re-type", not data
+// corruption.
 func TestApiBinClear_BinTypeCodeKnownNotInNodeSet_Returns200(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -368,9 +369,7 @@ func TestApiBinClear_BinTypeCodeKnownNotInNodeSet_Returns200(t *testing.T) {
 	// that the node_bin_types table does NOT list — must now succeed.
 	testutil.MustNoErr(t, db.SetNodeBinTypes(sd.StorageNode.ID, []int64{sd.BinType.ID}), "set node bin types")
 	other := &bins.BinType{Code: "45x48-OTHER", Description: "not in node set"}
-	if err := db.CreateBinType(other); err != nil {
-		t.Fatalf("create other bin type: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(other), "create other bin type")
 	clearsWithin(t, db, sd.BinType.Code, other.Code)
 
 	rec := postJSON(t, h.apiBinClear, "/api/telemetry/bin-clear",
@@ -397,9 +396,7 @@ func TestApiBinClear_NoBinTypeCode_LeavesTypeUnchanged(t *testing.T) {
 	}
 
 	after, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("get bin post-clear: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bin post-clear")
 	if after.PayloadCode != "" {
 		t.Errorf("PayloadCode = %q, want empty (manifest must clear)", after.PayloadCode)
 	}
@@ -644,12 +641,16 @@ func TestBinClearDoor_Arms(t *testing.T) {
 		}
 	}
 	clearCols := []string{"delta_epoch", "loaded_at", "manifest", "manifest_confirmed", "payload_code", "uop_remaining", "updated_at"}
+	// The default is taken into a local: the returned func runs on every
+	// parallel arm that shares it, and writing the captured cols there is a
+	// data race.
 	wroteClear := func(label string, cols ...string) func(*doorFix) (map[int64][]string, map[string]int) {
 		return func(f *doorFix) (map[int64][]string, map[string]int) {
-			if cols == nil {
-				cols = clearCols
+			want := cols
+			if want == nil {
+				want = clearCols
 			}
-			return map[int64][]string{binIDOf(f, label): cols}, map[string]int{"bin_uop_ledger": 1}
+			return map[int64][]string{binIDOf(f, label): want}, map[string]int{"bin_uop_ledger": 1}
 		}
 	}
 	// heldPartial is a carrier of 7 of CL-PPH standing in a partial home of
@@ -709,6 +710,108 @@ func TestBinClearDoor_Arms(t *testing.T) {
 			},
 			answer: refusedAt(storage, http.StatusConflict, "bin CL-HELD holds 7 of CL-PPH, unfinished and held here to be called "+
 				"back to its line; UNLOAD to clear it anyway")},
+		// A cart a robot is coming for is not cleared: its claimant is an order
+		// the fleet holds whose plan lifts it here (robotComingRefusal), one
+		// sentence for a robot staged at the node, one for on its way. These
+		// clear: a cart set down here and not lifted again, a claim the fleet
+		// has not taken, a reservation, an ended order's claim, an unreadable one.
+		{name: "a cart a robot staged at the node is to lift is refused",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := onStorage(t, f, "CL-STAGED")
+				o := testdb.CreateOrder(t, f.db, stagedFor(storage(f), storage(f)))
+				testdb.ClaimBinForTest(t, f.db, b.ID, o.ID)
+				return clearBody(f, nil), []int64{b.ID}
+			},
+			answer: func(t *testing.T, f *doorFix) (int, string) {
+				return refusalAt(t, f, storage(f), http.StatusConflict,
+					"Not cleared: a robot is staged at "+storage(f)+" to take CL-STAGED to CL-LINE.")
+			}},
+		{name: "a cart a robot staged elsewhere is to lift is refused",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := onStorage(t, f, "CL-STAGED-AWAY")
+				o := testdb.CreateOrder(t, f.db, stagedFor("CL-AWAY", storage(f)))
+				testdb.ClaimBinForTest(t, f.db, b.ID, o.ID)
+				return clearBody(f, nil), []int64{b.ID}
+			},
+			answer: func(t *testing.T, f *doorFix) (int, string) {
+				return refusalAt(t, f, storage(f), http.StatusConflict,
+					"Not cleared: a robot is on its way to take CL-STAGED-AWAY to CL-LINE.")
+			}},
+		{name: "a cart an order in transit has claimed is refused",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := onStorage(t, f, "CL-TRANSIT")
+				o := testdb.CreateOrder(t, f.db, func(o *orders.Order) {
+					o.Status, o.SourceNode, o.DeliveryNode = protocol.StatusInTransit, storage(f), "CL-LINE"
+				})
+				testdb.ClaimBinForTest(t, f.db, b.ID, o.ID)
+				return clearBody(f, nil), []int64{b.ID}
+			},
+			answer: func(t *testing.T, f *doorFix) (int, string) {
+				return refusalAt(t, f, storage(f), http.StatusConflict,
+					"Not cleared: a robot is on its way to take CL-TRANSIT to CL-LINE.")
+			}},
+		// A single-robot swap fed from the node: the cart goes to the line by
+		// way of inbound staging; the order's last stop is the old cart's.
+		{name: "the refusal names where the cart is set down, not the order's last stop",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := onStorage(t, f, "CL-RELAY")
+				o := testdb.CreateOrder(t, f.db, func(o *orders.Order) {
+					o.OrderType, o.Status, o.DeliveryNode = protocol.OrderTypeComplex, protocol.StatusInTransit, "CL-OUT"
+					o.StepsJSON = fmt.Sprintf(`[{"action":"pickup","node":%q},{"action":"dropoff","node":"CL-STAGE"},`+
+						`{"action":"wait","node":"CL-LINE"},{"action":"pickup","node":"CL-LINE"},`+
+						`{"action":"dropoff","node":"CL-OUTSTAGE"},{"action":"pickup","node":"CL-STAGE"},`+
+						`{"action":"dropoff","node":"CL-LINE"},{"action":"pickup","node":"CL-OUTSTAGE"},`+
+						`{"action":"dropoff","node":"CL-OUT"}]`, storage(f))
+				})
+				testdb.ClaimBinForTest(t, f.db, b.ID, o.ID)
+				testdb.SeedCartRow(t, f.db, o.ID, b.ID, 0, 1)
+				testdb.SeedCartRow(t, f.db, o.ID, b.ID, 5, 6)
+				return clearBody(f, nil), []int64{b.ID}
+			},
+			answer: func(t *testing.T, f *doorFix) (int, string) {
+				return refusalAt(t, f, storage(f), http.StatusConflict,
+					"Not cleared: a robot is on its way to take CL-RELAY to CL-LINE.")
+			}},
+		// An index press's Robot 1 that also refills: the press's cart set down
+		// at its outbound (here, an unloader's window), the refill still to
+		// fetch, the claim kept to its end (ApplyIntermediateStore). The
+		// unloader's CLEAR of that cart is its ordinary step.
+		{name: "a cart its claimant set down here and does not lift again still clears",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := onStorage(t, f, "CL-SET-DOWN")
+				o := testdb.CreateOrder(t, f.db, func(o *orders.Order) {
+					o.OrderType, o.Status, o.DeliveryNode = protocol.OrderTypeComplex, protocol.StatusInTransit, "CL-BACK"
+					o.StepsJSON = fmt.Sprintf(`[{"action":"wait","node":"CL-FRONT"},{"action":"pickup","node":"CL-FRONT"},`+
+						`{"action":"dropoff","node":%q},{"action":"pickup","node":"CL-SOURCE"},`+
+						`{"action":"dropoff","node":"CL-BACK"}]`, storage(f))
+				})
+				testdb.ClaimBinForTest(t, f.db, b.ID, o.ID)
+				testdb.SeedCartRow(t, f.db, o.ID, b.ID, 1, 2)
+				testutil.MustNoErr(t, f.db.AdvanceOrderStepsDone(o.ID, 3), "its set-down done")
+				return clearBody(f, nil), []int64{b.ID}
+			},
+			answer: cleared("CL-SET-DOWN", "PART-A", 100, "DEFAULT"),
+			wrote:  wroteClear("CL-SET-DOWN")},
+		{name: "a cart claimed while Core asks the fleet still clears",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := onStorage(t, f, "CL-ASKING")
+				o := testdb.CreateOrder(t, f.db, testdb.AskingFor(protocol.StatusPending, "CL-JOB"), func(o *orders.Order) {
+					o.SourceNode, o.DeliveryNode = storage(f), "CL-LINE"
+				})
+				testdb.ClaimBinForTest(t, f.db, b.ID, o.ID)
+				return clearBody(f, nil), []int64{b.ID}
+			},
+			answer: cleared("CL-ASKING", "PART-A", 100, "DEFAULT"),
+			wrote:  wroteClear("CL-ASKING")},
+		{name: "a cart a queued order has only reserved clears",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := onStorage(t, f, "CL-SOFT")
+				o := testdb.CreateOrder(t, f.db)
+				testdb.ReserveBin(t, f.db, o.ID, b.ID)
+				return clearBody(f, nil), []int64{b.ID}
+			},
+			answer: cleared("CL-SOFT", "PART-A", 100, "DEFAULT"),
+			wrote:  wroteClear("CL-SOFT")},
 		{name: "a stage 1 with nowhere to send the cart is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				_, _, w1, _ := twoStagePair(t, f.h, f.db, "CLN", []string{"CLN-S1-W1"}, nil)
@@ -740,6 +843,26 @@ func TestBinClearDoor_Arms(t *testing.T) {
 			},
 			answer: cleared("CL-OK", "PART-A", 100, "DEFAULT"),
 			wrote:  wroteClear("CL-OK")},
+		{name: "a claim an ended order left on the cart is no hold: the clear empties it",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := onStorage(t, f, "CL-ENDED")
+				o := testdb.CreateOrder(t, f.db)
+				testdb.ClaimBinForTest(t, f.db, b.ID, o.ID)
+				testdb.SeedOrderStatus(t, f.db, o.ID, string(protocol.StatusConfirmed), "")
+				return clearBody(f, nil), []int64{b.ID}
+			},
+			answer: cleared("CL-ENDED", "PART-A", 100, "DEFAULT"),
+			wrote:  wroteClear("CL-ENDED")},
+		{name: "a claim whose order cannot be read is no hold: the clear empties it",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := onStorage(t, f, "CL-UNREAD")
+				// Written straight to the row: no order 987654321 exists to read.
+				_, err := f.db.Exec(`UPDATE bins SET claimed_by = 987654321 WHERE id = $1`, b.ID)
+				testutil.MustNoErr(t, err, "a claim naming no order")
+				return clearBody(f, nil), []int64{b.ID}
+			},
+			answer: cleared("CL-UNREAD", "PART-A", 100, "DEFAULT"),
+			wrote:  wroteClear("CL-UNREAD")},
 		{name: "UNLOAD clears a held partial",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := heldPartial(t, f, "CL-HELD-UNLOAD")
@@ -766,6 +889,17 @@ func TestBinClearDoor_Arms(t *testing.T) {
 			answer: cleared("CL-TWO-2", "PART-A", 100, "DEFAULT"),
 			wrote:  wroteClear("CL-TWO-2")},
 	})
+}
+
+// stagedFor is a CreateOrder option: a line's supply staged at its wait at
+// waitAt, to lift its cart at liftAt next and take it to CL-LINE (a two-robot
+// supply with no staging waits where it lifts).
+func stagedFor(waitAt, liftAt string) func(*orders.Order) {
+	return func(o *orders.Order) {
+		o.OrderType, o.Status, o.DeliveryNode = protocol.OrderTypeComplex, protocol.StatusStaged, "CL-LINE"
+		o.StepsJSON = fmt.Sprintf(`[{"action":"wait","node":%q},{"action":"pickup","node":%q},`+
+			`{"action":"dropoff","node":"CL-LINE"}]`, waitAt, liftAt)
+	}
 }
 
 // clearHomeRig is the smallest dedicated loader a home clear takes: home
@@ -845,12 +979,11 @@ func TestClearHomeDoor_AdapterArms(t *testing.T) {
 				return http.StatusOK, doorJSON(t, protocol.ClearHomeResponse{Status: "ok", Arm: protocol.ClearArmSpot,
 					BinID: e.ID, DeltaEpoch: e.DeltaEpoch, ParentUUID: parent})
 			},
-			// The carrier is zeroed and claimed by the empty's move, which is
-			// dispatched at once; the partial is held by reservation, not on its
-			// row. Three orders (the parent, the partial's move, the empty's
-			// move), each projected to the station, the dispatched move's ack, and
-			// two status tells, each queued by its write: the parent's move into
-			// reshuffling and the empty's move's dispatched.
+			// The carrier is zeroed and claimed by the empty's move, dispatched at
+			// once; the partial is held by reservation, not on its row. Outbox:
+			// the three orders each projected to the station, the dispatched
+			// move's ack, and two status tells (the parent into reshuffling, the
+			// empty's move dispatched).
 			wrote: func(f *doorFix) (map[int64][]string, map[string]int) {
 				return map[int64][]string{binIDOf(f, "CHW-E"): {"claimed_by", "delta_epoch", "loaded_at", "manifest",
 						"manifest_confirmed", "payload_code", "uop_remaining", "updated_at"}},

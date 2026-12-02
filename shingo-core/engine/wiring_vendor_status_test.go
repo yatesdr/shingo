@@ -18,7 +18,7 @@ import (
 	"shingocore/store/orders"
 )
 
-// --- Characterization tests for handleVendorStatusChange (wiring.go:179-262) ---
+// --- Characterization tests for handleVendorStatusChange (wiring_vendor_status.go) ---
 //
 // handleVendorStatusChange is called via EventBus when the fleet backend
 // fires a status update. These tests drive state through the simulator,
@@ -65,8 +65,9 @@ func TestVendorStatus_RunningUpdatesStatus(t *testing.T) {
 
 // A ROBOT ALREADY ON ITS WAIT NODE. The fleet finishes the Wait block within a
 // poll and reports CREATED -> WAITING with no RUNNING between, so a dispatched
-// order goes straight to staged. Refused, it stayed dispatched while the station
-// was told staged, and Core rejected every release (SPR order 7664, 2026-10-08).
+// order goes straight to staged. Refused, it would stay dispatched while the
+// station was told staged, and Core would reject every release (as it did for
+// a Springfield order).
 func TestVendorStatus_WaitingStraightFromDispatchedStages(t *testing.T) {
 	t.Parallel()
 	db, _, sim, order, _, _ := dispatchRetrieveOrder(t)
@@ -98,9 +99,7 @@ func TestVendorStatus_RunningAfterReleaseRecordsVendorState(t *testing.T) {
 	sim.DriveStateWithRobot(order.VendorOrderID, "RUNNING", "AMB-01")
 	sim.DriveState(order.VendorOrderID, "WAITING")
 	staged := testdb.RequireOrderStatus(t, db, "vs-order-1", "staged")
-	if err := eng.Dispatcher().Lifecycle().Release(staged, "test"); err != nil {
-		t.Fatalf("release: %v", err)
-	}
+	testutil.MustNoErr(t, eng.Dispatcher().Lifecycle().Release(staged, "test"), "release")
 	sim.DriveState(order.VendorOrderID, "RUNNING")
 
 	got := testdb.RequireOrderStatus(t, db, "vs-order-1", "in_transit")
@@ -238,7 +237,7 @@ func TestVendorStatus_StoppedCancels(t *testing.T) {
 // fleet's code and text, on the order row, the history row and the event the
 // Edge's OrderCancelled is built from.
 //
-// The snapshot is HK core order 3166's (2026-11-04, the 400t press). The
+// The snapshot is a Hopkinsville order's, from a press. The
 // simulator emits no snapshot, so the poller's event is driven directly — the
 // same call the bus makes. MUTATION: pass nil instead of ev.Snapshot to
 // handleFleetOrderCancelled and all three assertions fail.

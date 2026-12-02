@@ -13,24 +13,14 @@ import (
 
 // --- js-imports --------------------------------------------------------------
 //
-// Every name a served module imports, or re-exports from another module, is
-// one that module exports, and every module it names is a file in the tree.
-//
-// WHY. A browser links a page's whole module graph before any of it runs, and
-// one import of a name its module does not export is a SyntaxError at link
-// time: no module of that graph runs, and the page is blank. js-parse cannot
-// see it (both files parse), js-undeclared cannot (an imported name is
-// declared), and the node harnesses cannot, because they strip the imports and
-// lend the names into one scope. Deleting the station's showToast with one
-// unused import of it left (operator-modal.js) would have blanked every
-// station, with every gate green (2026-11-21, the toasts' move onto
-// shared/notice.js).
-//
-// WHAT IT READS: every tracked .js under a www/static directory and directly
-// under shared/ (served at /static/shared/), as importers and as modules to
-// import from; a vendored or minified file only as the latter. Tests are left
-// out: a *.test.js is never served. jsimports.js says how a specifier
-// resolves, and why import() and a classic script are left alone.
+// Every name a served module imports or re-exports is one its module exports,
+// and every module it names is a file in the tree: one import of a name its
+// module does not export is a link-time SyntaxError that blanks the page, and
+// neither js-parse, js-undeclared nor the node harnesses (which strip the
+// imports) see it. Importers are the tracked .js under a www/static directory
+// and directly under shared/, tests left out; jsimports.js says how a
+// specifier resolves.
+// Scar: repolint-js-imports-dead-import
 
 //go:embed jsimports.js
 var importsScript string

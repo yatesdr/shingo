@@ -8,30 +8,15 @@ import (
 )
 
 // TestFleetMessagesAreRenderedAsMessages asserts that every page rendering the
-// fleet's errors / warnings / notices reads the fields off them, rather than
-// stringifying the object.
+// fleet's errors, warnings and notices reads the fields off them
+// ({code, desc, times, timestamp}) rather than stringifying the object. It
+// cannot see whether the wording matches, only that the fields are read; the
+// wording rule is the comment at orders.js's fleetMessages.
 //
-// They arrive as OBJECTS — {code, desc, times, timestamp}. orders.js ran
-// escapeHtml over each one, and escaping an object yields the literal text
-// "[object Object]". So every vendor refusal that page ever showed was that
-// string, on the one surface an operator opens to find out why an order died.
-//
-// IT COST A REAL DIAGNOSIS. On 2026-09-22 a move was STOPPED by the fleet two
-// seconds after dispatch. The page said "[object Object]". The answer was in the
-// same payload the page already had: code 60009, "Cannot find path to
-// [SMN_011]" — a destination the robot map cannot route to. Somebody had to read
-// the database to learn what the screen was holding.
-//
-// TWO PAGES SHOW THESE NOW, which is the reason this is a test and not a fixed
-// bug: mission-detail.js had it right the whole time and orders.js never did, so
-// the same message rendered two ways on two screens and only one of them was
-// worth reading. An operator who learns to distrust a screen does not go back to
-// it.
-//
-// WHAT IT CANNOT SEE: whether the wording matches, only that the fields are
-// read. A page that prints the code and drops the description passes here and is
-// still worse than the one beside it. The wording rule lives in the comment at
-// orders.js's fleetMessages; this is the floor under it.
+// Scar: orders.js escaped each message object, printing "[object Object]" for
+// every vendor refusal, while mission-detail.js read the fields: a move the
+// fleet stopped two seconds after dispatch read "[object Object]" on the board,
+// and its "Cannot find path" code was found only by reading the database.
 func TestFleetMessagesAreRenderedAsMessages(t *testing.T) {
 	t.Parallel()
 

@@ -1,51 +1,34 @@
-// operator-robot-panel.js — the robot panel's life cycle on a cell operator
-// screen: the top bar's ROBOTS toggle, when the panel shows and when it goes,
-// and the drawing, loaded the first time it shows (operator-robot-map.js).
-//
-// THE RULES ARE THE LEAD'S (shared-map LEAD-NOTES D13), on the owner's brief:
-//
-//   - A CELL OPERATOR SCREEN is a station page that is not a board (a board,
-//     every tile a loader's, draws its own top line and no header). It is the
-//     page whose header carries the style chip, the door to its cell picture.
-//   - THE TOGGLE ENABLES THE PANEL FOR THIS SCREEN, remembered per operator
-//     station in this browser as "on" or "off". IT IS OFF UNTIL AN OPERATOR
-//     TURNS IT ON (owner, 2026-11-15: "easier to roll out at the plant is off
-//     by default then let operators opt in"): a screen with nothing stored,
-//     where nobody has pressed ROBOTS, or a store that cannot be read, shows
-//     no panel, loads nothing and opens no stream, as hidden does. A store
-//     that cannot be written still flips the toggle for this page life. The
-//     button's colours say which it is with no order running: on, its outline
-//     is the accent; off, the outline recedes and the word dims (owner: "the
-//     colors do enough there").
+// operator-robot-panel.js: the robot panel's life cycle on a cell operator
+// screen (a station page that is not a board; its header carries the style
+// chip): the top bar's ROBOTS toggle, when the panel shows and goes, and the
+// drawing (operator-robot-map.js), loaded the first time it shows.
+//   - THE TOGGLE enables the panel for this screen, stored per operator station
+//     in this browser as "on" or "off". It is off until an operator turns it
+//     on: nothing stored, or a store that cannot be read, shows no panel, loads
+//     nothing and opens no stream. A store that cannot be written still flips
+//     the toggle for this page's life. aria-pressed says which it is.
 //   - WHILE ENABLED, the panel shows when one of the screen's orders has a
-//     robot (robotOrders: a status Core sends positions for, with a robot id)
-//     and goes when none does. A reshuffling parent has no robot: Core tracks
-//     its child legs, not it.
-//   - A TAP ON THE PANEL hides it until the screen's next order gets a robot.
-//     The toggle is unchanged, and a press while the panel is tap-hidden shows
-//     it again. The panel's top edge says so: TAP TO HIDE (owner H2,
-//     operator-robot-map.js), part of the one tap target.
+//     robot (robotOrders) and goes when none does.
+//   - A TAP ON THE PANEL hides it until the screen's next order gets a robot; a
+//     toggle press while it is tap-hidden shows it again. Its top edge says TAP
+//     TO HIDE (operator-robot-map.js), part of the one tap target.
 //   - {available: false} on the panel's stream (no live robot feed at this
-//     Edge, or its Core link down: U9's one signal) hides it. The panel is
-//     tried again when the screen's robot orders change (an order gets or
-//     loses a robot, or moves status), when the view's Core copies turn
-//     current again (coreStale: the board's "as of" goes), when this screen's
-//     own event stream reconnects (robotPanelLinkBack), or on a toggle press.
-//     Nothing retries on a timer: hidden is zero work.
+//     Edge, or its Core link down) hides it. It is tried again when the
+//     screen's robot orders change (ordersKey), when the view's Core copies
+//     turn current again (coreStale), when this screen's own event stream
+//     reconnects (robotPanelLinkBack), or on a toggle press; no timer retries.
 //   - A HIDDEN PAGE (document.hidden: the tablet's screen off, another tab)
-//     hides it like any cause, and the page shown again shows it again (lead
-//     ruling on U10, 5). A panel under a modal or the flow panel keeps
-//     working: the page is shown, and that was accepted.
+//     hides it like any cause, and the page shown again shows it again. A panel
+//     under a modal or the flow panel keeps working: the page is shown.
 //   - HIDDEN, WHATEVER THE CAUSE, IS ZERO WORK: the drawing's stream is closed,
 //     its comet loop stopped, its timers cleared, and nothing writes to it
-//     (operator-robot-map.js hide). Pinned by operator-robot-panel.test.js.
-//
-// WHY THE DRAWING IS LOADED LATE. The map (operator-robot-map.js) and the five
-// shared scene modules under it are about 33 kB gzipped (measured 2026-11-14)
-// that most screens never need (no robot order, or a board). They load on the
-// first show, by their hashed URLs, and are held for the page's life; a load
-// that fails is tried again by the same triggers as {available: false}, never
-// once per view refresh. This file is what every cell screen pays at boot.
+//     (operator-robot-map.js hide).
+// The drawing and the shared scene modules under it, which most screens never
+// need, load on the first show by their hashed URLs and are held for the
+// page's life; a load that fails is tried again by the same triggers as
+// {available: false}, not once per view refresh. This file is what every cell
+// screen pays at boot.
+// PIN: TestJSUnits/operator-robot-panel.test.js
 
 import { stationID } from './operator-util.js';
 import { claimedNodes } from './operator-state.js';
@@ -64,8 +47,8 @@ function readEnabled() {
     }
 }
 
-// writeEnabled stores both states: "on" must be written, now that nothing
-// stored means off.
+// writeEnabled stores "on" or "off"; "on" must be written, since nothing
+// stored reads as off.
 function writeEnabled(on) {
     try {
         localStorage.setItem(STORE_KEY, on ? 'on' : 'off');
@@ -88,10 +71,9 @@ let shown = false;
 let map = null;          // operator-robot-map.js's panel, once loaded
 let mapLoading = null;
 
-// robotOrders is the screen's orders that have a robot, as D13 reads it: on
-// one of its tiles, in a status Core sends positions for
-// (protocol.IsVendorTracked: dispatched, in_transit, staged, faulted), with
-// the robot Core named. Each once, by id.
+// robotOrders is the screen's orders that have a robot: on one of its tiles,
+// in a status Core sends positions for (isVendorTracked), with the robot Core
+// named. Each once, by id, in id order.
 export function robotOrders(view) {
     const seen = {}, out = [];
     ((view && view.nodes) || []).forEach(function (tile) {
@@ -115,13 +97,12 @@ function cellScreen(view) {
 }
 
 // coreStale says the view's copies of Core's feeds are old: the board's own
-// "Bins as of" / "Catalog as of" (view.bins.as_of, view.catalog.as_of, set by
-// the Edge's stampStationBins and stampStationCatalog through
-// engine.CurrentAt). A copy is current while a heartbeat ack confirmed it
-// within engine.FeedAsOfAfter (150 s): the rule the panel's {available} reads
-// for Core's link (U9). Every board is nudged when a copy crosses it either
-// way, so the first view after Core answers again is current. A view holding
-// neither copy says nothing either way (false).
+// "Bins as of" / "Catalog as of" (view.bins.as_of, view.catalog.as_of), which
+// the Edge's stampStationBins and stampStationCatalog set only when the copy
+// is older than engine.FeedAsOfAfter by engine.CurrentAt, the rule the panel's
+// {available} reads for Core's link. Every board is nudged when a copy
+// crosses it either way, so the first view after Core answers again is
+// current. A view holding neither copy says nothing either way (false).
 function coreStale(view) {
     return !!view && !!((view.bins && view.bins.as_of) || (view.catalog && view.catalog.as_of));
 }

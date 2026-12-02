@@ -13,16 +13,10 @@ import (
 	"shingocore/store/nodes"
 )
 
-// --- TC-ClaimBin: Silent Claim Overwrite ---
-// Regression: guards against silent bin claim overwrites (fixed 2026-03-27).
-// Demonstrates that ClaimBin allows a second order to silently overwrite an
-// existing claim. In production, two near-simultaneous dispatches could race:
-// both call FindSourceBinFIFO (which returns the same unclaimed bin), then
-// both call ClaimBin. The second ClaimBin silently steals the bin from the
-// first order because the SQL lacks AND claimed_by IS NULL.
-//
-// This test expects the second ClaimBin to FAIL (return an error), proving
-// the bug exists when it doesn't.
+// TestClaimBin_SilentOverwrite: a second ClaimBin on a claimed bin fails
+// rather than silently overwriting the first order's claim (the claimed_by IS
+// NULL guard), so two near-simultaneous dispatches that both found the same
+// unclaimed bin cannot both hold it.
 func TestClaimBin_SilentOverwrite(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -52,22 +46,12 @@ func TestClaimBin_SilentOverwrite(t *testing.T) {
 	}
 }
 
-// --- TC-24: Complex order bin poaching ---
-// Regression: complex orders never call ClaimBin, leaving the bin's
-// claimed_by field NULL even while a robot is physically carrying it.
-// A concurrent order could then claim the same bin.
-//
-// This is most realistic with empty bins: a complex order moves an empty
-// bin from storage to a line, and while the robot is in transit, another
-// order sources the same payload and claims the in-flight bin.
-//
-// Setup: 1 bin at storage. Complex order picks it up (robot RUNNING).
-// Then a retrieve order for the same payload tries to source a bin.
-// Expected (current behavior): retrieve claims the same bin — BUG.
-// Expected (fixed): retrieve finds no free bin and does not poach.
-//
-// (Originally the poacher was a plain store order; store dispatch was
-// removed, so this drives a retrieve — the same source-claim-exclusion path.)
+// TestComplexOrder_BinPoachingPrevention: a complex order claims its bin at
+// dispatch, so a bin a robot is carrying for it cannot be sourced by another
+// order. One bin at storage; a complex order picks it up (robot RUNNING); a
+// retrieve for the same payload then finds no free bin and does not poach.
+// Most realistic with empty bins, moved from storage to a line while another
+// order sources the same payload.
 func TestComplexOrder_BinPoachingPrevention(t *testing.T) {
 	t.Parallel()
 	// complex orders now claim bins at dispatch, preventing poaching.

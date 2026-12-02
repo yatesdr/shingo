@@ -8,6 +8,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"shingo/protocol/testutil"
 	"shingocore/plantspec"
 	"shingocore/store/nodes"
 )
@@ -52,7 +53,7 @@ CREATE TABLE line_counters (
   warlink_managed INTEGER NOT NULL DEFAULT 0, UNIQUE (plc_name, tag_name));
 -- HAND-COPIED FROM THE EDGE SCHEMA, and it drifts. seeddev cannot import the
 -- edge module, so this DDL is maintained by hand against
--- shingo-edge/store/schema/schema.snapshot.sql; a column the seeder learns to
+-- shingo-edge/store/schema/baseline.sql; a column the seeder learns to
 -- write fails here with "no such column" until it is added in both places.
 -- That failure is the only thing keeping the two in step.
 CREATE TABLE style_node_claims (
@@ -66,13 +67,14 @@ CREATE TABLE style_node_claims (
   allowed_payload_codes TEXT NOT NULL DEFAULT '',
   keep_staged_node TEXT NOT NULL DEFAULT '',
   paired_core_node TEXT NOT NULL DEFAULT '', auto_confirm INTEGER NOT NULL DEFAULT 0,
-  second_paired_core_node TEXT NOT NULL DEFAULT '', refill_by TEXT NOT NULL DEFAULT 'clearing_robot',
+  refill_by TEXT NOT NULL DEFAULT 'clearing_robot',
   sequence INTEGER NOT NULL DEFAULT 0, lineside_soft_threshold INTEGER NOT NULL DEFAULT 0,
   reuse_compatible_bins INTEGER NOT NULL DEFAULT 0, auto_push INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   below_reorder_since TEXT,
   changeover_evac_nodes TEXT NOT NULL DEFAULT '',
   changeover_carryover_disposition TEXT NOT NULL DEFAULT 'replace',
+  changeover_paired_staging TEXT NOT NULL DEFAULT '',
   key_route TEXT NOT NULL DEFAULT '', key_task TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'admin', called_by TEXT NOT NULL DEFAULT '',
   updated_at TEXT, retired_at TEXT, source_preset_id INTEGER, source_preset_version INTEGER,
@@ -117,33 +119,21 @@ func openSeededEdge(t *testing.T) (*sql.DB, string, *plantspec.Plant) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "edge.db")
 	db, err := sql.Open("sqlite", path+"?_foreign_keys=on")
-	if err != nil {
-		t.Fatalf("open edge sqlite: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open edge sqlite")
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(edgeDDL); err != nil {
 		t.Fatalf("apply edge DDL: %v", err)
 	}
 	// Stable fixture, not plants/master.yaml — see TestSeedCore_DemoPlant for the rationale.
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")
-	if err != nil {
-		t.Fatalf("load seed fixture: %v", err)
-	}
-	if err := plant.Validate(); err != nil {
-		t.Fatalf("validate demo plant: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load seed fixture")
+	testutil.MustNoErr(t, plant.Validate(), "validate demo plant")
 	// One transaction, the way the production entry point runs it (seed_edge.go
 	// wraps seedEdgeDB in Begin/Commit) — not 800-odd autocommit round trips.
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	if err := seedEdgeDB(tx, plant, fakeBinIDs(plant)); err != nil {
-		t.Fatalf("seedEdgeDB: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin")
+	testutil.MustNoErr(t, seedEdgeDB(tx, plant, fakeBinIDs(plant)), "seedEdgeDB")
+	testutil.MustNoErr(t, tx.Commit(), "commit")
 	return db, path, plant
 }
 
@@ -173,12 +163,11 @@ func fakeBinIDs(p *plantspec.Plant) map[string]int64 {
 	return m
 }
 
-// Asserts the dev-seed WIRING for the demo plant — swap-mode claims, the
-// multi-window loader (PLK_LOADER synthetic identity + its three windows on
-// per-window operator stations), and runtime-state binding. Plant-size row totals
-// (processes / styles / payloads / …) are deliberately NOT pinned: the dev plant
-// grows often, so a raw COUNT(*) pin is pure churn with no real signal.
-
+// TestSeedEdge_DemoPlant asserts the dev seed's wiring for the fixture plant:
+// swap-mode claims, the multi-window loader (PLK_LOADER's synthetic identity
+// and its three windows on per-window operator stations) and runtime-state
+// binding. Plant-size row totals are not asserted: the plant grows, and a
+// COUNT(*) there would move with every edit for no signal.
 func TestSeedEdge_DemoPlant(t *testing.T) {
 	db, _, _ := openSeededEdge(t)
 
@@ -206,29 +195,16 @@ func TestSeedEdge_DemoPlant(t *testing.T) {
 	if n := count(`SELECT COUNT(*) FROM process_node_runtime_states r JOIN process_nodes pn ON r.process_node_id=pn.id WHERE pn.core_node_name='PLN_004' AND r.active_pull=0`); n != 1 {
 		t.Fatalf("PRESS-2 parked side active_pull=0: want 1, got %d", n)
 	}
-	// A LOADER WINDOW GETS NO EDGE CLAIM ROW, and this assertion is the inverse of
-	// the one it replaces. PLK_W1's manual_swap claim used to round-trip into
-	// style_node_claims with its role, payload, capacity and outbound destination,
-	// and that row was a second authority for six facts Core owns: the same
-	// fixture entry builds the bin_loader on the Core side, the Edge receives it
-	// on every node-list sync, and SynthClaim serves the window from the
-	// aggregate. manual_swap is retired as a persisted value, so seed_edge now
-	// skips the claim INSERT for a loader entry.
-	//
-	// Asserted across the whole database rather than on PLK_W1 alone: the rule is
-	// that NO loader claim is stored, and a per-node check would pass while the
-	// homes, the single windows or the unloader still seeded one.
+	// A loader window gets no Edge claim row (Core owns the six facts it would
+	// hold; SynthClaim serves the window from the aggregate). Across the whole
+	// database, not PLK_W1 alone: a per-node check would pass while the homes,
+	// the single windows or the unloader still seeded one.
 	if n := count(`SELECT COUNT(*) FROM style_node_claims WHERE swap_mode='manual_swap'`); n != 0 {
 		t.Fatalf("loader claims must not be seeded on the Edge (Core owns them); got %d", n)
 	}
-	// The FIXTURE still says manual_swap and must: plantspec reads it through
-	// Claim.IsLoader to build the loader on the Core side, so what changed is
-	// what the Edge persists, not what the spec describes. The nodes and their
-	// per-window operator stations below are seeded from those same entries and
-	// are unaffected — which is the half that would break if the re-cut had
-	// deleted the entries instead.
-	// The synthetic loader identity PLK_LOADER is NOT a physical node — no anchor
-	// process_node or claim exists for it (the windows are its only nodes).
+	// The fixture still says manual_swap (Claim.IsLoader builds Core's loader
+	// from it); its nodes and per-window stations are seeded as before. The
+	// synthetic identity PLK_LOADER is no node: no process_node or claim.
 	if n := count(`SELECT COUNT(*) FROM style_node_claims WHERE core_node_name='PLK_LOADER'`); n != 0 {
 		t.Fatalf("PLK_LOADER should have no claim (synthetic identity), got %d", n)
 	}
@@ -254,9 +230,9 @@ func TestSeedEdge_DemoPlant(t *testing.T) {
 		t.Fatalf("WELD-1 process_nodes: want 2, got %d", n)
 	}
 	// PRESS-1 has 2 process_nodes: the front, and the paired back slot, which
-	// has no claim of its own but is a position of the cell, as at a plant. A
-	// recipe names it as paired_core_node, and a preset may name only positions
-	// and routing-set members (pick-a-part sim, 2026-10-18).
+	// has no claim of its own but is a position of the cell, as at a plant: a
+	// recipe names it as paired_core_node, and a preset may name only
+	// positions and routing-set members.
 	if n := count(`SELECT COUNT(*) FROM process_nodes WHERE process_id=(SELECT id FROM processes WHERE name='PRESS-1') AND core_node_name IN ('PLN_001','PLN_002')`); n != 2 {
 		t.Fatalf("PRESS-1 process_nodes: want 2, got %d", n)
 	}
@@ -264,19 +240,15 @@ func TestSeedEdge_DemoPlant(t *testing.T) {
 	// Consume node's cached count = its seeded bin's UOP (BIN-ACT-W1-LH, uop:15
 	// in the fixture) so it drains to reorder.
 	var w1LhUOP int
-	if err := db.QueryRow(`SELECT r.remaining_uop_cached FROM process_node_runtime_states r
-		JOIN process_nodes pn ON r.process_node_id=pn.id WHERE pn.core_node_name='ALN_001'`).Scan(&w1LhUOP); err != nil {
-		t.Fatalf("ALN_001 (WELD-1 consume LH) cached uop: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT r.remaining_uop_cached FROM process_node_runtime_states r
+		JOIN process_nodes pn ON r.process_node_id=pn.id WHERE pn.core_node_name='ALN_001'`).Scan(&w1LhUOP), "ALN_001 (WELD-1 consume LH) cached uop")
 	if w1LhUOP != 15 {
 		t.Fatalf("ALN_001 remaining_uop_cached: want 15, got %d", w1LhUOP)
 	}
 	// Produce node's cached count = 0 (empty bin at seed).
 	var p1LhUOP int
-	if err := db.QueryRow(`SELECT r.remaining_uop_cached FROM process_node_runtime_states r
-		JOIN process_nodes pn ON r.process_node_id=pn.id WHERE pn.core_node_name='PLN_001'`).Scan(&p1LhUOP); err != nil {
-		t.Fatalf("PLN_001 (PRESS-1 LH output) cached uop: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT r.remaining_uop_cached FROM process_node_runtime_states r
+		JOIN process_nodes pn ON r.process_node_id=pn.id WHERE pn.core_node_name='PLN_001'`).Scan(&p1LhUOP), "PLN_001 (PRESS-1 LH output) cached uop")
 	if p1LhUOP != 0 {
 		t.Fatalf("PLN_001 remaining_uop_cached: want 0, got %d", p1LhUOP)
 	}
@@ -286,35 +258,25 @@ func TestSeedEdge_DemoPlant(t *testing.T) {
 // part, Core's bin carries it, and the seat the cart binds knows it too,
 // recorded as the seed's word. A bin the spec names no part for is the
 // hand-placed cart's shape, and its seat is seeded as the Edge's bind records
-// such a cart: the claim's part, assumed, not known (decision 57). Before this
-// the seeder wrote no identity at all, so every seeded seat read as one that
-// could not say.
+// such a cart: the claim's part, assumed, not known.
 func TestSeedEdge_ASeededCartsSeatKnowsItsPart(t *testing.T) {
 	t.Parallel()
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")
-	if err != nil {
-		t.Fatalf("load seed fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load seed fixture")
 	// The hand-placed row: WELD-1's consume cart with its part taken off the spec.
 	for i := range plant.Bins {
 		if plant.Bins[i].Name == "BIN-ACT-W1-LH" {
 			plant.Bins[i].Payload = ""
 		}
 	}
-	if err := plant.Validate(); err != nil {
-		t.Fatalf("validate: %v", err)
-	}
+	testutil.MustNoErr(t, plant.Validate(), "validate")
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "edge.db")+"?_foreign_keys=on")
-	if err != nil {
-		t.Fatalf("open edge sqlite: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open edge sqlite")
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(edgeDDL); err != nil {
 		t.Fatalf("apply edge DDL: %v", err)
 	}
-	if err := seedEdgeInTx(t, db, plant); err != nil {
-		t.Fatalf("seedEdgeDB: %v", err)
-	}
+	testutil.MustNoErr(t, seedEdgeInTx(t, db, plant), "seedEdgeDB")
 
 	for _, row := range []struct {
 		node, what   string
@@ -366,9 +328,7 @@ func (f fakeChecker) GetNodeByName(name string) (*nodes.Node, error) {
 
 func TestCrossValidate(t *testing.T) {
 	_, path, _ := openSeededEdge(t)
-	if err := crossValidate(fakeChecker{resolve: true}, path); err != nil {
-		t.Fatalf("crossValidate (all resolve) should pass: %v", err)
-	}
+	testutil.MustNoErr(t, crossValidate(fakeChecker{resolve: true}, path), "crossValidate (all resolve) should pass")
 	if err := crossValidate(fakeChecker{resolve: false}, path); err == nil {
 		t.Fatal("crossValidate (none resolve) should report mismatches")
 	}
@@ -385,16 +345,12 @@ func TestSeedEdge_WritesRoutingAndPartSets(t *testing.T) {
 
 	rows, err := db.Query(`SELECT p.name, r.core_node_name, r.role, r.origin, r.enabled
 		FROM process_routing_nodes r JOIN processes p ON p.id = r.process_id`)
-	if err != nil {
-		t.Fatalf("read routing rows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read routing rows")
 	have := map[string]bool{}
 	for rows.Next() {
 		var proc, name, role, origin string
 		var enabled int
-		if err := rows.Scan(&proc, &name, &role, &origin, &enabled); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&proc, &name, &role, &origin, &enabled), "scan")
 		if origin != "engineer" || enabled != 1 {
 			t.Errorf("%s %s (%s): origin %q enabled %d, want engineer and on", proc, name, role, origin, enabled)
 		}
@@ -439,10 +395,8 @@ func TestSeedEdge_WritesRoutingAndPartSets(t *testing.T) {
 			continue
 		}
 		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM process_payloads pp JOIN processes p ON p.id = pp.process_id
-			WHERE p.name = ? AND pp.payload_code = ?`, proc, c.Payload).Scan(&n); err != nil {
-			t.Fatalf("read part set: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM process_payloads pp JOIN processes p ON p.id = pp.process_id
+			WHERE p.name = ? AND pp.payload_code = ?`, proc, c.Payload).Scan(&n), "read part set")
 		if n != 1 {
 			t.Errorf("claim %s/%s runs %s and %s's part set lacks it", c.Style, c.CoreNode, c.Payload, proc)
 		}
@@ -456,24 +410,18 @@ func TestSeedEdge_StationCounterBindsItsNodes(t *testing.T) {
 	db, _, _ := openSeededEdge(t)
 	var plcName string
 	var polled sql.NullString
-	if err := db.QueryRow(`SELECT plc_name, last_poll_at FROM line_counters WHERE tag_name = 'WELD-2_STATION_01'`).Scan(&plcName, &polled); err != nil {
-		t.Fatalf("station counter row: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT plc_name, last_poll_at FROM line_counters WHERE tag_name = 'WELD-2_STATION_01'`).Scan(&plcName, &polled), "station counter row")
 	if plcName != "WELD-2" || polled.Valid {
 		t.Errorf("station counter = plc %q, polled %v; want WELD-2, unread", plcName, polled)
 	}
 	rows, err := db.Query(`SELECT n.core_node_name FROM process_nodes n JOIN line_counters lc ON lc.id = n.line_counter_id
 		WHERE lc.tag_name = 'WELD-2_STATION_01' ORDER BY n.core_node_name`)
-	if err != nil {
-		t.Fatalf("bound nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bound nodes")
 	defer rows.Close()
 	var bound []string
 	for rows.Next() {
 		var n string
-		if err := rows.Scan(&n); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&n), "scan")
 		bound = append(bound, n)
 	}
 	if strings.Join(bound, ",") != "ALN_004" {
@@ -487,9 +435,7 @@ func TestSeedEdge_StationCounterBindsItsNodes(t *testing.T) {
 func TestStationCounterSpec_RefusesAnUnknownNodeAndASharedTag(t *testing.T) {
 	t.Parallel()
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")
-	if err != nil {
-		t.Fatalf("load seed fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load seed fixture")
 	plant.StationCounters = []plantspec.StationCounter{
 		{Process: "WELD-2", TagName: "WELD-2_STATION_02", Nodes: []string{"NO_SUCH_NODE"}},
 		{Process: "WELD-2", TagName: "WELD-2_COUNTER", Nodes: []string{"ALN_004"}},

@@ -290,17 +290,16 @@ func TestApiMissionStats_AcceptsFilters(t *testing.T) {
 	testutil.MustNoErr(t, json.NewDecoder(rec.Body).Decode(&stats), "decode")
 }
 
-// --- R6 / U5: mission detail stages, missions list in flight -----------------
+// --- mission detail stages, missions list in flight -------------------------
 
 // TestApiGetMission_LegRowCarriesNoBlockView pins that a leg row is served with
-// its raw blocks_json and no decoded block view.
+// its raw blocks_json and no decoded block view: a leg row's blocks_json is
+// the engine's blockLeg record (blockId, binTask, startTime…), not a
+// fleet.BlockSnapshot, and the page reads blocks_json for the leg itself.
 //
-// Before R6 every event carried a "blocks" view decoded as fleet.BlockSnapshot
-// (block_id, state). A leg row's blocks_json is the engine's blockLeg record
-// (blockId, binTask, startTime…), so the keys never lined up and the chip
-// arrived with a location and a blank id and state — the "Blocks: UTN_013: -"
-// chip on every leg. The stage view prints no chips, so the mapping is gone
-// rather than fixed; the page reads blocks_json for the leg itself.
+// Scar: every event carried a "blocks" view decoded as fleet.BlockSnapshot
+// (block_id, state); the keys never lined up, and every leg showed a
+// "Blocks: UTN_013: -" chip with a blank id and state.
 func TestApiGetMission_LegRowCarriesNoBlockView(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)

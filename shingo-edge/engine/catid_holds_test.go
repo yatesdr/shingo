@@ -114,7 +114,7 @@ func TestHold_HeldTickStillShipsUnderTodaysStyle(t *testing.T) {
 	if len(hs) != 1 || hs[0].CATID != "1007" || hs[0].ProcessNodeID != 0 || hs[0].Qty != 4 || hs[0].Strokes != 2 || hs[0].Reason != holdReasonHeld {
 		t.Fatalf("holds = %+v, want one held draw of 4 over 2 strokes on 1007", hs)
 	}
-	// Info, not red (decision 55, the strip): a share is a ledger row, a count
+	// Info, not red (the strip): a share is a ledger row, a count
 	// a person clears; it was red while a landing was to clear it, and
 	// nothing lands it now.
 	if it, ok := healthKinds(t, eng, pid)[catidKindHeld]; !ok || it.Severity != CatidHealthInfo {
@@ -489,8 +489,7 @@ func (s *strokeOnConsume) Consumed(ev uop.TickEvent) error {
 // TestHold_ReleaseChargesWhatItLatched: two holds a person Charges in turn; a
 // stroke grows the second while the first is charged, after the Charge's
 // preview read it. The second is charged the quantity its latch resolved, and
-// the stroke's own draw opens a row of its own. (Pinned on the landing release
-// until decision 55 deleted it.)
+// the stroke's own draw opens a row of its own.
 func TestHold_ReleaseChargesWhatItLatched(t *testing.T) {
 	t.Parallel()
 	eng, pid, _, _, _ := holdRig(t, "1003")
@@ -502,7 +501,7 @@ func TestHold_ReleaseChargesWhatItLatched(t *testing.T) {
 		testutil.MustNoErr(t, err, "hold "+v)
 	}
 	holds := openHolds(t, eng, pid)
-	eng.SetInventoryDeltaSink(&strokeOnConsume{fakeDeltaSink: eng.inventoryDelta.(*fakeDeltaSink), stroke: func() {
+	eng.SetInventoryDeltaSink(&strokeOnConsume{fakeDeltaSink: eng.deltaSink().(*fakeDeltaSink), stroke: func() {
 		_, err := eng.db.HoldCatidDraw(pid, "1004", 0, "", holdReasonHeld, 2, time.Now())
 		testutil.MustNoErr(t, err, "a stroke on 1004")
 	}})

@@ -227,10 +227,10 @@ func formatTTE(sec float64) string {
 // SourceabilityPageView is everything the Core sourcing page renders.
 type SourceabilityPageView struct {
 	Processes []SourcingProcessView
-	// Ahead is every place's forecast (D2): the bin its firing door would take,
+	// Ahead is every place's forecast: the bin its firing door would take,
 	// or why there is none, and when it will need it. Soonest first.
 	Ahead []domain.ForecastView
-	// Score is the forecasts' record over the last day (D2.3): opened, expired,
+	// Score is the forecasts' record over the last day: opened, expired,
 	// recovered by another hand, withdrawn.
 	Score domain.ForecastScore
 	// Queue is the at-risk lines ordered by time-to-empty ascending (fill first).
@@ -364,13 +364,11 @@ func (e *Engine) SourceabilityPage() (SourceabilityPageView, error) {
 			sv.Claims = append(sv.Claims, cv)
 		}
 
-		// Drop the "Default" placeholder when it carries no claims. "Default" is
-		// a real styles row on Edge (from the plant spec / RoboShop import — no
-		// shingo code creates one; verified across shingo-core and shingo-edge),
-		// but on this plant every "Default" style has zero claims and is never a
-		// genuine changeover target. A NON-Default style with no claims still
-		// surfaces as "not set up" so the operator knows to configure it;
-		// Default-with-no-claims is plant-spec noise, so it is dropped.
+		// Drop the "Default" placeholder when it carries no claims: it is a
+		// real Edge styles row (from the plant spec or a RoboShop import) and
+		// never a changeover target. A non-Default style with no claims still
+		// shows as "not set up", so the operator knows to configure it.
+		// PIN: TestSourceabilityPage_DropsClaimlessDefault
 		if st.StyleID == "Default" && len(sv.Claims) == 0 {
 			continue
 		}

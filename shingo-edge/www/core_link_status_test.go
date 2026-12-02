@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/engine"
 )
@@ -144,6 +145,7 @@ func TestCoreLink_OffsetFollowsTheEdgeClock(t *testing.T) {
 // TestDiagnostics_CoreLinkNotes: each feed reads "No data from Core yet",
 // "current", or "as of HH:MM" in the plant zone once its confirmation is older
 // than FeedAsOfAfter. Nothing is hidden for being old.
+// serial: stores the package's plantZone (usePlantLocation); a parallel NewRouter stores UTC over it
 func TestDiagnostics_CoreLinkNotes(t *testing.T) {
 	chicago, err := time.LoadLocation("America/Chicago")
 	if err != nil {
@@ -187,9 +189,7 @@ func TestDiagnostics_CoreLinkNotes(t *testing.T) {
 	tmpl := template.Must(template.New("").Funcs(templateFuncs()).
 		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
 	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "diagnostics.html", map[string]any{"Page": "logs", "CoreLink": view}); err != nil {
-		t.Fatalf("render diagnostics.html: %v", err)
-	}
+	testutil.MustNoErr(t, tmpl.ExecuteTemplate(&buf, "diagnostics.html", map[string]any{"Page": "logs", "CoreLink": view}), "render diagnostics.html")
 	for _, needle := range []string{"Core clock offset about -1.5 s", "nodes: as of 09:05", "scene: No data from Core yet"} {
 		if !strings.Contains(buf.String(), needle) {
 			t.Errorf("rendered Diagnostics missing %q", needle)
@@ -208,9 +208,7 @@ func TestDiagnostics_ShowsTheRunningBuild(t *testing.T) {
 	render := func(version, commit string) string {
 		var buf bytes.Buffer
 		data := map[string]any{"Page": "logs", "BuildVersion": version, "BuildCommit": commit}
-		if err := tmpl.ExecuteTemplate(&buf, "diagnostics.html", data); err != nil {
-			t.Fatalf("render diagnostics.html: %v", err)
-		}
+		testutil.MustNoErr(t, tmpl.ExecuteTemplate(&buf, "diagnostics.html", data), "render diagnostics.html")
 		return buf.String()
 	}
 	if got := render(h.buildVersion, h.buildCommit); !strings.Contains(got, "v0.1.0 &middot; 1a2b3c4d") {
@@ -233,10 +231,9 @@ func TestCoreLinkSummary_BeforeAck(t *testing.T) {
 // TestAsOfCopies_Characterised pins what each of the Edge's as-of copies says
 // for the same feed times. All five call engine.CurrentAt (binsAsOf,
 // stampStationCatalog, containmentAsOf, coreLinkFeedNote, and the engine's
-// crossingsLocked, pinned beside it in feed_aging_test.go). Before they did,
-// coreLinkFeedNote took the confirmation, else the arrival, and the last row
-// was the fix: a copy that arrived just now on top of an old confirmation was
-// current to the station and "as of" to Diagnostics; it is current to both.
+// crossingsLocked, pinned beside it in feed_aging_test.go). The last row is a
+// copy that arrived just now on top of an old confirmation: current to both
+// the station and Diagnostics.
 func TestAsOfCopies_Characterised(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
@@ -275,8 +272,7 @@ func TestAsOfCopies_Characterised(t *testing.T) {
 }
 
 // TestCoreLink_ListsEveryFeed: /status and Diagnostics list every feed, in
-// protocol.AllFeeds order. Bins was missing until the list came from the
-// engine's feed descriptor.
+// protocol.AllFeeds order, from the engine's feed descriptor.
 func TestCoreLink_ListsEveryFeed(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)

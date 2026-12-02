@@ -9,7 +9,7 @@ import (
 	"shingo/protocol/debuglog"
 )
 
-// historyPageSize is how many rows a paged history view shows (R25: the
+// historyPageSize is how many rows a paged history view shows (the
 // Orders page's views other than Active, and the Logs page).
 const historyPageSize = 100
 
@@ -83,7 +83,7 @@ func newHistoryPage(path string, query url.Values, page, shown, total int) *hist
 	return p
 }
 
-// logsPage is the Logs page's slice of the debug ring (R25). The ring answers
+// logsPage is the Logs page's slice of the debug ring. The ring answers
 // oldest first; page 1 is the newest historyPageSize entries, still shown
 // oldest first so the table reads down to the latest line.
 func logsPage(all []debuglog.Entry, subsystem string, page int) ([]debuglog.Entry, *historyPage) {

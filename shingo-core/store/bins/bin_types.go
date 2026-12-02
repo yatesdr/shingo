@@ -11,14 +11,12 @@ import (
 	"shingocore/store/internal/helpers"
 )
 
-// BinType is the bin-type domain entity. The struct lives in
-// shingocore/domain (Stage 2A); this alias keeps the bins.BinType name
-// used by ScanBinType, CreateType, UpdateType, and the cross-aggregate
-// GetEffectiveBinTypes reader at the outer store/ level.
+// BinType is the bin-type domain entity, domain.BinType under the name this
+// package's reads and writes use.
 type BinType = domain.BinType
 
-// BinTypeSelectCols is exported so cross-aggregate readers (e.g. GetEffectiveBinTypes
-// at the outer store/ level, which JOINs node ancestors) can reuse the column list.
+// BinTypeSelectCols is the bin_types column list ScanBinType reads, in its
+// order: every bin-type read in this package selects it.
 const BinTypeSelectCols = `id, code, description, width_in, height_in, length_in, family_id, (SELECT f.code FROM carrier_families f WHERE f.id = family_id) AS family_code, required_robot_group, bare, bare_of, totes_per_layer, created_at, updated_at`
 
 // ScanBinType reads a single bin_types row. Exported so cross-aggregate readers
@@ -53,7 +51,7 @@ func ScanBinTypes(rows *sql.Rows) ([]*BinType, error) {
 // CreateType inserts a new bin type and sets bt.ID on success. Bare and BareOf
 // are not written: bare is generated from bare_of, and bare_of has one writer,
 // EnsureBareMarkerTx. A type with no family stated takes a family of one, in the same
-// statement (the insert trigger bin_types_family_of_one, which v172 added).
+// statement (the insert trigger bin_types_family_of_one).
 func CreateType(db *sql.DB, bt *BinType) error {
 	id, err := helpers.InsertID(db, `INSERT INTO bin_types (code, description, width_in, height_in, length_in, required_robot_group, totes_per_layer, family_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, 0)) RETURNING id`,
@@ -144,8 +142,8 @@ func EnsureBareMarker(db *sql.DB, typeID int64) (int64, error) {
 }
 
 // TypeBareOf returns the carrier a bare marker stands for, or nil for a real
-// type. The two dispatch fences read it to admit a marker where its carrier is
-// admitted, and only after the direct match failed.
+// type. Its reader is binresolver.CarrierAllowedAt, which admits a marker where
+// its carrier is admitted, once the direct match has failed.
 func TypeBareOf(db *sql.DB, typeID int64) (*int64, error) {
 	var bareOf sql.NullInt64
 	if err := db.QueryRow(`SELECT bare_of FROM bin_types WHERE id=$1`, typeID).Scan(&bareOf); err != nil {
@@ -174,8 +172,8 @@ func TypeAdmits(list []*BinType, typeID int64, bareOf *int64) bool {
 }
 
 // BareTypeCodes returns the codes of those ids that are flagged bare, in code
-// order. The payload-rule save asks it: a bare type holds no container, so it
-// can never be a carrier a part is declared to travel in.
+// order. The payload-rule save asks it (service.PayloadService): a bare type
+// holds no container, so it is no carrier a part may be declared to travel in.
 func BareTypeCodes(db *sql.DB, ids []int64) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -281,7 +279,7 @@ type CarrierFamily struct {
 	Types []string `json:"types"`
 	// LiftBinTask is the RDS binTask key a lift of a cart of this family sends,
 	// and WaitBinTask the one a wait directly in front of such a lift at the
-	// same node sends (v180). Blank sends the default; dispatch's carrier keys
+	// same node sends. Blank sends the default; dispatch's carrier keys
 	// read them, the Bins page shows and sets them (SetFamilyKeys).
 	LiftBinTask string `json:"lift_bintask"`
 	WaitBinTask string `json:"wait_bintask"`

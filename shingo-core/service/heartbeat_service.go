@@ -8,8 +8,8 @@ import (
 	"shingocore/store/heartbeat"
 )
 
-// HeartbeatService is the read surface for the production-heartbeat dashboards
-// (plan §12): it reads cell_part_events and runs the pure analytical core
+// HeartbeatService is the read surface for the production-heartbeat
+// dashboards: it reads cell_part_events and runs the pure analytical core
 // (ComputeCellState/Stops/Metrics). Reached via the engine by handlers_cells
 // (www-no-direct-store depguard). The ingest/projection side lives in
 // messaging.CoreDataService.
@@ -35,7 +35,7 @@ func (s *HeartbeatService) CellCatalog(station string) ([]store.EdgeCell, error)
 
 // Stops returns the discrete stop events in [since, until]. The target cycle is
 // the stream's own median per-part gap (heartbeat.EstimateTarget): nothing
-// configures one (cell_targets never had a writer, and v185 drops it).
+// configures one.
 func (s *HeartbeatService) Stops(cellID string, since, until time.Time) ([]heartbeat.StopEvent, error) {
 	events, err := s.db.ListCellPartEvents(cellID, since, until)
 	if err != nil {
@@ -58,7 +58,7 @@ func (s *HeartbeatService) ListCells() ([]heartbeat.CellConfig, error) {
 // DashboardCells resolves the cells a heartbeat dashboard shows: the catalog
 // cells (ListCells) scoped to the dashboard's stations, with
 // per-dashboard overrides from its config JSON applied (hide a cell, rename it).
-// This is the "cell setup lives with the dashboard" path (refactor #4) — the
+// This is the "cell setup lives with the dashboard" path: the
 // kiosk reads it instead of the global /api/cells when rendered as a board.
 // Empty stations = whole plant; empty/absent config = show all, default names.
 func (s *HeartbeatService) DashboardCells(stations []string, configJSON []byte) ([]heartbeat.CellConfig, error) {
@@ -128,7 +128,7 @@ func (s *HeartbeatService) derivedCatalogCells() ([]heartbeat.CellConfig, error)
 // deriveCellConfig maps one catalog cell to a CellConfig. cell_id = the PLC
 // label (PLC names are plant-unique in practice); the first binding's process
 // is the primary pulse, the rest satellites — an operator refines this via the
-// per-dashboard setup (refactor #4). Returns false when the cell has no
+// per-dashboard setup. Returns false when the cell has no
 // process bindings (nothing to pulse).
 func deriveCellConfig(c store.EdgeCell) (heartbeat.CellConfig, bool) {
 	var bindings []struct {

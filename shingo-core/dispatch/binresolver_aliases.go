@@ -29,13 +29,13 @@ type (
 // direct re-declare) so errors.Is still unwraps correctly.
 var ErrBuried = binresolver.ErrBuried
 
-// The compile-time check that *store.DB satisfies the resolvers' Store. It
-// lived in binresolver, which is now a planner part and must not import
-// shingocore/store (planner-purity, B1).
+// The compile-time check that *store.DB satisfies the resolvers' Store. It is
+// here because binresolver may not import shingocore/store (the planner-purity
+// depguard rule in .golangci.yml).
 var _ binresolver.Store = (*store.DB)(nil)
 
-// The storage algorithm code, exported as an untyped string constant so it
-// behaves identically to the original at call sites.
+// StoreDPTH is binresolver.StoreDPTH, the depth-first storage algorithm's code,
+// an untyped string constant as there.
 const StoreDPTH = binresolver.StoreDPTH
 
 // BinUnavailableReason mirrors binresolver.BinUnavailableReason. Returns ""

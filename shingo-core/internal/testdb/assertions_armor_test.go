@@ -74,9 +74,7 @@ func holdRowFromBeforeV181(t *testing.T, db *store.DB) {
 // the fleet is carrying, pointing at a bin it holds in neither book.
 func TestArmorAssertion_CatchesAnUnarmoredDispatch(t *testing.T) {
 	t.Parallel()
-	// BEFORE Open, and that ordering is load-bearing: cleanups are LIFO, and
-	// DisableWedgeSweep registers one that clears the flag. Called after Open, its
-	// cleanup runs BEFORE the sweep and the opt-out silently does nothing.
+	// Before Open: DisableWedgeSweep says why.
 	testdb.DisableWedgeSweep(t, "this test MANUFACTURES the violating states so the assertions have something to catch")
 	db := testdb.Open(t)
 
@@ -90,20 +88,18 @@ func TestArmorAssertion_CatchesAnUnarmoredDispatch(t *testing.T) {
 	}
 }
 
-// TestArmorAssertion_ACompoundSiblingsClaimIsArmor is clause 1's SELECTIVITY
-// half, and it is the one the clause was wrong about at first.
+// TestArmorAssertion_ACompoundSiblingsClaimIsArmor pins clause 1's family
+// rule: a dispatched leg whose bin its sibling holds is armored, since each leg
+// claims in its hand and the last to claim holds (store.ClaimCompoundLegBinTx).
+// The fixture is a parent and two legs: leg A dispatched toward the bin, leg B
+// claiming it after.
 //
-// A multi-step reshuffle deliberately overlaps bin claims — the same bin is
-// claimed once per step and the last write stands (ClaimCompoundLegBinTx says
-// so, and wiring_completion.go relies on it). So a dispatched leg whose bin is
-// held by a sibling IS armored: a robot is committed and no demand outside the
-// excavation can take that bin. Written without this, the clause reported the
-// design as a defect on four real tests.
+// Scar: the clause, first written to ask each leg for its own claim, reported
+// the design as a defect on four real tests, every one a legal re-claim inside
+// one compound.
 func TestArmorAssertion_ACompoundSiblingsClaimIsArmor(t *testing.T) {
 	t.Parallel()
-	// BEFORE Open, and that ordering is load-bearing: cleanups are LIFO, and
-	// DisableWedgeSweep registers one that clears the flag. Called after Open, its
-	// cleanup runs BEFORE the sweep and the opt-out silently does nothing.
+	// Before Open: DisableWedgeSweep says why.
 	testdb.DisableWedgeSweep(t, "this test MANUFACTURES the violating states so the assertions have something to catch")
 	db := testdb.Open(t)
 
@@ -132,9 +128,7 @@ func TestArmorAssertion_ACompoundSiblingsClaimIsArmor(t *testing.T) {
 // no vendor id, and older than one handover attempt.
 func TestArmorAssertion_CatchesTheOldCrashSliver(t *testing.T) {
 	t.Parallel()
-	// BEFORE Open, and that ordering is load-bearing: cleanups are LIFO, and
-	// DisableWedgeSweep registers one that clears the flag. Called after Open, its
-	// cleanup runs BEFORE the sweep and the opt-out silently does nothing.
+	// Before Open: DisableWedgeSweep says why.
 	testdb.DisableWedgeSweep(t, "this test MANUFACTURES the violating states so the assertions have something to catch")
 	db := testdb.Open(t)
 
@@ -155,15 +149,13 @@ func TestArmorAssertion_CatchesTheOldCrashSliver(t *testing.T) {
 }
 
 // TestArmorAssertion_AFreshSliverIsARaceNotAFinding is clause 2's selectivity:
-// the age bound. A fresh vendorless `dispatched` row is not reported. New writes
-// cannot make one since v183; the row stands for one from before it, and the
-// bound is what kept the old handover window, where the state was expected, from
-// reading as a wedge.
+// the age bound. A fresh vendorless `dispatched` row is not reported.
+// orders_dispatched_names_its_job refuses a new one, so the fixture drops the
+// rule (holdRowFromBeforeV181) to stand for a row written before it; the bound
+// keeps a row inside one handover attempt from reading as a wedge.
 func TestArmorAssertion_AFreshSliverIsARaceNotAFinding(t *testing.T) {
 	t.Parallel()
-	// BEFORE Open, and that ordering is load-bearing: cleanups are LIFO, and
-	// DisableWedgeSweep registers one that clears the flag. Called after Open, its
-	// cleanup runs BEFORE the sweep and the opt-out silently does nothing.
+	// Before Open: DisableWedgeSweep says why.
 	testdb.DisableWedgeSweep(t, "this test MANUFACTURES the violating states so the assertions have something to catch")
 	db := testdb.Open(t)
 
@@ -181,18 +173,19 @@ func TestArmorAssertion_AFreshSliverIsARaceNotAFinding(t *testing.T) {
 	}
 }
 
-// TestArmorAssertion_CatchesAHoldAtRest is the converse clause's proof
-// (holds-at-rest, C1.5): a waiting order holding a hard claim is reported
-// whether or not its own reservation stands behind the claim — the half-confirmed
-// park the narrower clause caught, and the papered claim it let through.
+// TestArmorAssertion_CatchesAHoldAtRest pins the converse clause: a waiting
+// order holding a hard claim is reported whether its own reservation has gone
+// from under the claim (paper-gone) or still stands behind it (papered).
+//
+// Scar: the clause before this one asked only that an acquiring order's bin
+// claim carry its own reservation, so a papered claim, a slot claim or a
+// confirmed row held by a waiting order went unreported.
 func TestArmorAssertion_CatchesAHoldAtRest(t *testing.T) {
 	t.Parallel()
 	for _, papered := range []bool{false, true} {
 		t.Run(map[bool]string{false: "paper-gone", true: "papered"}[papered], func(t *testing.T) {
 			t.Parallel()
-			// BEFORE Open, and that ordering is load-bearing: cleanups are LIFO, and
-			// DisableWedgeSweep registers one that clears the flag. Called after Open, its
-			// cleanup runs BEFORE the sweep and the opt-out silently does nothing.
+			// Before Open: DisableWedgeSweep says why.
 			testdb.DisableWedgeSweep(t, "this test MANUFACTURES the violating states so the assertions have something to catch")
 			db := testdb.Open(t)
 

@@ -1,29 +1,12 @@
-// Command deadident reports identifiers that Go comments cite but that no
-// code in the repo declares or uses.
-//
-// WHY. A comment that names a function which was later renamed sends the next
-// reader to grep for something that is not there, and nothing fails when it
-// happens. Every such citation so far was found by accident.
-//
-// WHAT COUNTS AS A CITATION. Only shapes that are plainly code: a call
-// `Foo(`, a selector `x.Foo`, or an identifier inside a code-like backtick
-// span; and, for the retired names below only, a bare word in prose. A name
-// must be at least 8 characters and mixed case, and may hold an
-// underscore only as a Test/Benchmark/Fuzz name; that drops package names, SQL
-// columns, PLC tag names, acronyms and ordinary words.
-//
-// WHAT COUNTS AS LIVE. Any identifier in the repo's Go ASTs (declared or
-// used, build tags ignored), any non-test Go string literal or struct tag value
-// that is itself an identifier (template funcs, JSON keys, event names), and any
-// identifier token in the repo's own .js and .html files. A selector on a
-// package the repo imports from outside itself (`http.ServeContent`) is not
-// read: the repo cannot vouch for another module's names.
-//
-// GRAVESTONES ARE EXEMPT. A comment line that says the thing is gone
-// ("removed", "deleted", "retired", "used to", "renamed", ...) cites a dead
-// name on purpose; it records history and is never a hit.
-//
-// With -docs the same rules read the in-scope markdown docs instead (docs.go).
+// Command deadident reports identifiers that Go comments cite but that no code
+// in the repo declares or uses. A citation is a code shape: a call `Foo(`, a
+// selector `x.Foo` or a name in a code-like backtick span, 8 or more characters
+// and mixed case; a bare prose word is read only for a retired name. A name is
+// live in the repo's Go ASTs, as a non-test string literal or struct tag, or as
+// a token of its .js and .html. A selector on an outside package is not read,
+// nor a gravestone line ("removed", "renamed", ...). With -docs the same rules
+// read the in-scope docs (docs.go).
+// PIN: TestCitations_Shapes
 //
 // Usage: go run ./scripts/deadident [-root DIR] [-docs]   (exit 1 on a hit)
 package main

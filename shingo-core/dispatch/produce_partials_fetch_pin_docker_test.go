@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -16,22 +17,16 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// WHICH CARRIER A PRODUCE REFILL TAKES, with a partial of the part waiting.
-//
-// A produce line's refill wants a carrier to fill. A partial of the same part
-// (payload X, 0 < count < capacity) is one: finishing it is the point of a
-// partial home. Each row stands a partial of X (held an hour) in the source
-// group or in a second group, and where the row says a fresh empty in the
-// source group; the claim making X names a partial home (the source group, the
-// second group) or none; the refill is sent the way its requester sends it,
-// and the row names the carrier Core claimed: "partial", "empty" or "waits".
-//
-// Rows carry today (the tree before produce partials) and after (under it);
-// the test asserts after, and a row whose after differs names its ruling.
-//
-// Not here, already pinned: a dedicated-loader pool as the source ranks a
-// partial of X first (binsource.Fill) —
-// TestPlanRetrieveEmpty_DedicatedLoaderPool_FillPrefersPartialOverEmpty.
+// Which carrier a produce refill takes, with a partial of the part waiting. A
+// produce line's refill wants a carrier to fill, and a partial of the same
+// part is one. Each row stands a partial of X (held an hour) in the source
+// group or a second group, and, where it says, a fresh empty in the source
+// group; the claim making X names a partial home (the source group, the second
+// group) or none; the refill is sent the way its requester sends it, and the
+// row names the carrier Core claimed: "partial", "empty" or "waits". `today`
+// is the answer before produce partials, `after` the asserted one. A dedicated
+// loader pool ranking a partial first is
+// TestPlanRetrieveEmpty_DedicatedLoaderPool_FillPrefersPartialOverEmpty's.
 
 type ppFetchRow struct {
 	name string
@@ -62,20 +57,14 @@ type ppFetchCell struct {
 func ppFetchGroups(t *testing.T, db *store.DB, prefix string, r ppFetchRow) ppFetchCell {
 	t.Helper()
 	ngrp, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NGRP type")
 	group := func(name string) (*nodes.Node, []*nodes.Node) {
 		g := &nodes.Node{Name: name, IsSynthetic: true, NodeTypeID: &ngrp.ID, Enabled: true}
-		if err := db.CreateNode(g); err != nil {
-			t.Fatalf("group: %v", err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(g), "group")
 		var slots []*nodes.Node
 		for i := 1; i <= 3; i++ {
 			s := &nodes.Node{Name: fmt.Sprintf("%s-S%d", name, i), ParentID: &g.ID, Enabled: true}
-			if err := db.CreateNode(s); err != nil {
-				t.Fatalf("slot: %v", err)
-			}
+			testutil.MustNoErr(t, db.CreateNode(s), "slot")
 			slots = append(slots, s)
 		}
 		return g, slots
@@ -94,13 +83,11 @@ func ppFetchGroups(t *testing.T, db *store.DB, prefix string, r ppFetchRow) ppFe
 		c.emptyID = makeEmptyBin(t, db, srcSlots[1].ID, prefix+"-EMPTY").ID
 	}
 	home := map[string]string{"source": c.src.Name, "elsewhere": c.other.Name}[r.home]
-	if err := db.ReplacePlantClaims(prefix+"-PROC",
+	testutil.MustNoErr(t, db.ReplacePlantClaims(prefix+"-PROC",
 		[]plantclaims.StyleRow{{ProcessID: prefix + "-PROC", StyleID: prefix + "-STY", ConfigGen: 1, IsActive: true}},
 		[]plantclaims.ClaimRow{{ProcessID: prefix + "-PROC", StyleID: prefix + "-STY", CoreNodeName: prefix + "-LINE",
 			Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PART-X",
-			InboundSource: c.src.Name, PartialDestination: home}}, 0); err != nil {
-		t.Fatalf("the claim mirror: %v", err)
-	}
+			InboundSource: c.src.Name, PartialDestination: home}}, 0), "the claim mirror")
 	return c
 }
 
@@ -128,9 +115,9 @@ func TestProducePartialsPin_Fetch(t *testing.T) {
 		{name: "retrieve_empty/no-home/partial-only", today: "waits", after: "waits"},
 		{name: "complex-empty-pickup/no-home/partial+empty", complex: true, empty: true, today: "empty", after: "empty"},
 		{name: "complex-empty-pickup/no-home/partial-only", complex: true, today: "waits", after: "waits"},
-		// A finish-later claim (ruling: the Fill preference reaches every
-		// empty-intent fetch): the oldest-held partial of X in X's home, or in
-		// the fetch's own source group, before a fresh empty.
+		// A finish-later claim (the Fill preference reaches every empty-intent
+		// fetch): the oldest-held partial of X in X's home, or in the fetch's own
+		// source group, before a fresh empty.
 		{name: "retrieve_empty/home=source/partial+empty", empty: true, home: "source", today: "empty", after: "partial"},
 		{name: "retrieve_empty/home=source/partial-only", home: "source", today: "waits", after: "partial"},
 		{name: "retrieve_empty/home-elsewhere/partial+empty", empty: true, home: "elsewhere", today: "empty", after: "partial"},
@@ -151,9 +138,7 @@ func TestProducePartialsPin_Fetch(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)
 			_, lineNode, _ := testdb.SetupTestData(t, db)
-			if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", UOPCapacity: 10}); err != nil {
-				t.Fatalf("PART-X payload: %v", err)
-			}
+			testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", UOPCapacity: 10}), "PART-X payload")
 			c := ppFetchGroups(t, db, prefix, r)
 			uuid := prefix + "-ORDER"
 			var o *orders.Order
@@ -173,14 +158,10 @@ func TestProducePartialsPin_Fetch(t *testing.T) {
 					},
 				})
 				got, err := db.GetOrderByUUID(uuid)
-				if err != nil {
-					t.Fatalf("complex order not created: %v", err)
-				}
+				testutil.MustNoErr(t, err, "complex order not created")
 				_ = d.DispatchPreparedComplex(got)
 				o, err = db.GetOrderByUUID(uuid)
-				if err != nil {
-					t.Fatalf("reload: %v", err)
-				}
+				testutil.MustNoErr(t, err, "reload")
 			} else {
 				d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 				d.HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{
@@ -206,14 +187,10 @@ func TestProducePartialsPin_OldestHeldComesBackFirst(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	_, lineNode, _ := testdb.SetupTestData(t, db)
-	if err := db.CreatePayload(&payloads.Payload{Code: "PART-X", UOPCapacity: 10}); err != nil {
-		t.Fatalf("PART-X payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", UOPCapacity: 10}), "PART-X payload")
 	c := ppFetchGroups(t, db, "PPH", ppFetchRow{home: "source"})
 	slot, err := db.GetNodeByName("PPH-SRC-S3")
-	if err != nil {
-		t.Fatalf("slot: %v", err)
-	}
+	testutil.MustNoErr(t, err, "slot")
 	// The first partial: loaded an hour ago, back in its home five minutes ago.
 	// The second: loaded ten minutes ago, held for half an hour.
 	second := makeLoaderBin(t, db, "PART-X", slot.ID, "PPH-PARTIAL-2", 3, time.Now().UTC().Add(-10*time.Minute))

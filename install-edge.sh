@@ -50,7 +50,7 @@ ASSUME_YES=no
 FORCE_REINSTALL=no
 # Seed timezone for a FRESH install's placeholder yaml. Default: the box's
 # own OS zone, which is a suggestion a human confirms at a plant whose OS
-# zone disagrees with the wall clock (Hopkinsville: OS Eastern, plant
+# zone disagrees with the wall clock (plant B: OS Eastern, plant
 # Central). --timezone overrides for unattended installs that know better.
 EDGE_TIMEZONE=$(timedatectl show -p Timezone --value 2>/dev/null || echo "America/Chicago")
 # Distinguishes a zone somebody TYPED from one that merely defaulted to the OS
@@ -103,6 +103,18 @@ REPO_ROOT="$(pwd)"
 # local edits and commits saved first (deploy/sync-checkout.sh).
 # shellcheck source=deploy/sync-checkout.sh
 . "$REPO_ROOT/deploy/sync-checkout.sh"
+# The rollback slot and the way back both installers print
+# (deploy/rollback-slot.sh: slot_fill, slot_keep_next, print_rollback). The
+# Edge's v60 has no down step (it deleted columns), so the way back stops above
+# it: SLOT_DOWN_FLOOR is TestEdgeMigrations_Shape's lastWithoutDown
+# (scripts/check-install-rollback.sh holds the two to one number).
+SLOT_BIN=shingoedge
+SLOT_UNIT=shingo-edge
+SLOT_WHO="the Edge"
+SLOT_DOWN_FLOOR=60
+SLOT_FLOOR_NOTE="v60 has no down step (it deleted columns, and a delete has no undo): the build in the slot runs on what v60 leaves, and what v60 dropped is in the backup the install that applied it made, under /var/backups/shingo-edge/."
+# shellcheck source=deploy/rollback-slot.sh
+. "$REPO_ROOT/deploy/rollback-slot.sh"
 
 if ! id -u shingo >/dev/null 2>&1; then
     echo "==> Creating 'shingo' system user..."
@@ -112,12 +124,12 @@ fi
 # Prerequisites:
 #   curl     — alert-on-stop.sh posts crash alerts to Teams via curl. A
 #              missing curl made the script silently log "WARN: webhook
-#              post failed" instead of anything actionable on Springfield
+#              post failed" instead of anything actionable on plant A
 #              2026-05-21, so we install it loudly here.
 #   sqlite3  — deploy/db-migration.sh shells out to the sqlite3 CLI for
 #              the WAL checkpoint before moving the DB into /var/lib.
 #              Without it the migration fails with "sqlite3: command not
-#              found" partway through (hit on Hopkinsville 2026-05-27).
+#              found" partway through (hit on plant B 2026-05-27).
 # apt-get is the only package manager we support; on anything else,
 # warn-and-continue — the service still works, only Teams alerts and
 # legacy-DB migration are degraded.
@@ -189,11 +201,11 @@ parse_config_flag() {
 # operator does before reinstalling. That is precisely when discovery fell
 # through to scanning the filesystem.
 #
-# Measured at Hopkinsville 2026-08-07: with the service stopped, the scan found
+# Measured at plant B 2026-08-07: with the service stopped, the scan found
 # three stray shingoedge.yaml files -- a copy inside the checkout, a `shingo-test`
 # tree pointing at localhost, and a pre-FHS relic under /opt -- so `--yes`
 # correctly refused to guess and the install aborted with the service already
-# down. Springfield had survived the same code path only because it happened to
+# down. Plant A had survived the same code path only because it happened to
 # carry exactly one stray file.
 #
 # The unit says what the operator DECLARED. It is present whether the process is
@@ -426,11 +438,11 @@ LEGACY_IS_FHS=no
 [ -n "$LEGACY_CONFIG" ] && [ "$LEGACY_CONFIG" = "/etc/shingo/shingoedge.yaml" ] && LEGACY_IS_FHS=yes
 
 # THE DESTINATION IS NEVER OVERWRITTEN. On 2026-07-29 this installer replaced
-# Springfield's live 37.7 MB Edge database with a stale 5.9 MB copy from
+# Plant A's live 37.7 MB Edge database with a stale 5.9 MB copy from
 # 2026-05-20 and reported "Migration verified" while doing it. The mechanism was
 # here: discovery keys on the YAML, and a legacy yaml left on disk routed to
 # MIGRATION even though FHS_DB_EXISTS was yes — computed just above, then never
-# consulted by the branch. Springfield only survived because someone had renamed
+# consulted by the branch. Plant A only survived because someone had renamed
 # the db file; the config was what the installer found.
 #
 # A populated /var/lib/shingo-edge/shingoedge.db means this box already lives on
@@ -453,7 +465,7 @@ config was also found. Refusing to migrate over the live database.
   legacy DB:      ${LEGACY_DB:-(not on disk)}   $legacy_db_size
 
 Migrating here would copy the legacy DB OVER the live one. That happened at
-Springfield on 2026-07-29 and cost a 37.7 MB production database.
+a plant on 2026-07-29 and cost a 37.7 MB production database.
 
 Decide which is real, then:
 
@@ -522,7 +534,7 @@ echo "==> Building binary..."
 # writes "dev" into a database column rather than into a log line.
 #
 # The dubious-ownership explanation for the observed dev/unknown is REFUTED —
-# see the same block in install-core.sh for the measurement. Springfield's git
+# see the same block in install-core.sh for the measurement. Plant A's git
 # does not refuse root, every link in the -X chain works, and the next install
 # through this path stamped correctly. safe.directory is kept as hardening for
 # a box configured differently; it is a no-op where git already works and it
@@ -544,7 +556,10 @@ echo "    stamping version=${BUILD_VERSION} commit=${BUILD_COMMIT}"
     -ldflags "-s -w -X main.Version=${BUILD_VERSION} -X main.Commit=${BUILD_COMMIT}" \
     -o /tmp/shingoedge ./cmd/shingoedge)
 chmod 755 /tmp/shingoedge
-echo "==> Build succeeded"
+# What this run built, by content: the rollback slot compares the live binary
+# with it (slot_fill).
+BUILD_SHA=$(sha256sum /tmp/shingoedge | cut -d' ' -f1)
+echo "==> Build succeeded (sha256 ${BUILD_SHA:0:16})"
 
 # ----------------------------------------------------------------------
 # Can the new build start on this database? Asked before anything stops.
@@ -556,10 +571,14 @@ echo "==> Build succeeded"
 # release wrote) is refused here, by name, while the old Edge still runs,
 # instead of by a crash loop after the stop. Exit 1 is that refusal; exit 2 is
 # a file the check could not read, which the new Edge could not start on
-# either (pinned by the TestMigrateCheck tests in cmd/shingoedge).
+# either (pinned by the TestMigrateCheck tests in cmd/shingoedge). On exit 0 it
+# prints `database v<cur> -> v<target>`, which the rollback recipe at the end is
+# built from, as Core's is.
 #
 # It runs as the user that owns what it reads, from the directory the Edge
 # reads a relative database_path against.
+DB_FROM=""
+DB_TO=""
 CHECK_CONFIG=""
 CHECK_CWD=/tmp
 CHECK_AS=shingo
@@ -590,18 +609,33 @@ else
     if [ -n "$CHECK_TMP" ]; then rm -rf "$CHECK_TMP"; fi
     if [ "$check_rc" -ne 0 ]; then
         case "$check_rc" in
-            1) echo "ERROR: the new build would not start on this database (migrate check refused it)."
+            1) echo "ERROR: the new build will not be installed on this database (migrate check refused it)."
                echo "       Do what the sentence above says, then rerun." ;;
             2) echo "ERROR: migrate check could not read the database, its config or a staged restore (exit 2; the reason is above)."
                echo "       Fix that, then rerun." ;;
             *) echo "ERROR: migrate check did not run (exit $check_rc): the reason is above, not the database."
                echo "       (126: /tmp/shingoedge could not be executed, e.g. a noexec /tmp; 127: runuser missing.)" ;;
         esac
-        echo "       Nothing was stopped: the service is as it was, on the previous build."
+        echo "       Nothing was stopped or changed: the service is as it was, on the previous build."
+        rm -f /tmp/shingoedge
+        exit 1
+    fi
+    DB_FROM=$(printf '%s\n' "$check_out" | sed -nE 's/^database v([0-9]+) -> v([0-9]+)$/\1/p' | tail -1)
+    DB_TO=$(printf '%s\n' "$check_out" | sed -nE 's/^database v([0-9]+) -> v([0-9]+)$/\2/p' | tail -1)
+    if [ -z "$DB_FROM" ] || [ -z "$DB_TO" ]; then
+        echo "ERROR: migrate check passed but did not say which versions it would take the database from and to."
+        echo "       Nothing was stopped or changed. Without them this run cannot print its rollback."
         rm -f /tmp/shingoedge
         exit 1
     fi
 fi
+
+# print_rollback (deploy/rollback-slot.sh) prints the way back to the build in
+# the rollback slot. It runs at the end of a good install, and from the EXIT
+# trap when the install fails after the binary swap (SWAPPED), with STARTED
+# saying whether the Edge has started on the new build.
+SWAPPED=no
+STARTED=no
 
 # ----------------------------------------------------------------------
 # FHS directories
@@ -634,7 +668,11 @@ fi
 # crash alerts while the install is restarting the service.
 DEPLOY_MARKER=/run/shingo-deploy-in-progress
 touch "$DEPLOY_MARKER"
-trap 'rm -f "$DEPLOY_MARKER"' EXIT
+# The trap also prints the way back when the install fails after the binary
+# swap (print_rollback, deploy/rollback-slot.sh). A rerun of the same build keeps the rollback slot,
+# but a run of another build would fill it with this one, so the recipe printed
+# here is the one to keep.
+trap 'rc=$?; rm -f "$DEPLOY_MARKER"; if [ "$rc" -ne 0 ] && [ "$SWAPPED" = yes ]; then echo ""; echo "The install stopped after the new binary went in (exit $rc). To go back to the previous build:"; print_rollback "$STARTED"; fi' EXIT
 
 # ----------------------------------------------------------------------
 # Stop existing edge
@@ -647,8 +685,9 @@ trap 'rm -f "$DEPLOY_MARKER"' EXIT
 # binary, because the swap happens further down this script. The relaunched
 # old process then satisfies the `systemctl start` and `is-active` checks at
 # the end, and the install reports success while the previous build runs.
-# That is exactly what happened at Springfield on 2026-07-20 (the auto-restart
-# beat the binary swap by ~1s); see INCIDENT-springfield-stale-binary-deploy.
+# That is exactly what happened at plant A on 2026-07-20 (the auto-restart
+# beat the binary swap by ~1s); see the 2026-07-20 stale-binary deploy
+# incident (library/plant-ops).
 #
 # `systemctl stop` is an INTENTIONAL exit, so the restart policy does not fire.
 # Order matters: stop the unit before touching the binary, and only raw-kill a
@@ -659,8 +698,12 @@ if [ "$UNIT_EXISTS" = "yes" ]; then
             echo "==> Stopping shingo-edge.service..."
             systemctl stop shingo-edge || true
             # Edge can be slow to shut down (the HTTP server has hit
-            # "shutdown: context deadline exceeded"), so give systemd room to
-            # finish; it escalates to SIGKILL itself per the unit's TimeoutStopSec.
+            # "shutdown: context deadline exceeded"). systemctl stop returns
+            # only once systemd has stopped the unit or killed it, and the unit
+            # sets no TimeoutStopSec (shingo-edge/deploy/shingo-edge.service),
+            # so the kill comes at systemd's default stop timeout
+            # (DefaultTimeoutStopSec, 90 s unless the host sets another); the
+            # wait below should find it stopped.
             for i in $(seq 1 45); do
                 systemctl is-active --quiet shingo-edge || break
                 sleep 1
@@ -719,18 +762,18 @@ fi
 # then -shm as three separate files with writes landing between them. That
 # is not a backup of any state the database was ever in:
 #
-#   * WAL mode (Springfield, and any edge on f34d5cad or later): the main
+#   * WAL mode (plant A, and any edge on f34d5cad or later): the main
 #     .db is stable only BETWEEN checkpoints. A checkpoint concurrent with
 #     the copy rewrites .db pages in place while tar is reading them and
 #     resets the -wal underneath it. Edge runs an hourly
 #     wal_checkpoint(TRUNCATE), so this is a scheduled collision, not a
 #     freak one.
-#   * Rollback-journal mode (Hopkinsville, and any edge predating f34d5cad
+#   * Rollback-journal mode (plant B, and any edge predating f34d5cad
 #     where the mattn-style DSN meant WAL never actually engaged): the main
 #     .db is modified IN PLACE during every transaction and the original
 #     pages live in shingoedge.db-journal — which this list never collected.
 #
-# MEASURED on a restored copy of the Springfield dump (20 MB,
+# MEASURED on a restored copy of plant A's dump (20 MB,
 # modernc.org/sqlite, writer running), not asserted from the docs:
 #
 #   WAL, ~750ms three-file copy under load
@@ -797,10 +840,14 @@ done
 if [ ${#BACKUP_FILES[@]} -gt 0 ]; then
     # No `|| true`. A backup that failed silently is indistinguishable from
     # one that succeeded right up until you need it, and everything below
-    # this line mutates the DB or the binary.
-    if ! (umask 077; tar czf "$BACKUP_PATH" "${BACKUP_FILES[@]}"); then
-        echo "ERROR: backup failed; aborting before touching the DB or binary."
-        echo "       files: ${BACKUP_FILES[*]}"
+    # this line mutates the DB or the binary. tar's stderr is shown only then,
+    # as Core's is (on success it is the notice that it stored the paths
+    # without their leading slash).
+    if ! tar_err=$( (umask 077; tar czf "$BACKUP_PATH" "${BACKUP_FILES[@]}") 2>&1); then
+        rm -f "$BACKUP_PATH"
+        echo "ERROR: could not back up ${BACKUP_FILES[*]} to ${BACKUP_PATH}:"
+        printf '%s\n' "$tar_err" | sed 's/^/       /'
+        echo "       Nothing was installed: the Edge was stopped for this backup and is still stopped, on the previous build."
         exit 1
     fi
     echo "    backup contains: ${BACKUP_FILES[*]}"
@@ -838,39 +885,24 @@ done
 # Install binary
 # ----------------------------------------------------------------------
 
-# THE ROLLBACK SLOT: /opt/shingo/shingoedge.previous, the build this install
-# replaced. Operator rollback recipe:
-#   sudo systemctl stop shingo-edge
-#   sudo mv /opt/shingo/shingoedge.previous /opt/shingo/shingoedge
-#   sudo systemctl start shingo-edge
-# When the live binary is this build (sha256 equal), a rerun, the slot is left as
-# it is: copying the live binary into it on every run made a second run of the
-# same build lose the release it replaced (the slot became the new build, and
-# the mv above put the new build back). Otherwise the live binary goes into the
-# slot, copied to a temp name and renamed, so a failed copy leaves the old slot.
-# A fresh install (no live binary) writes none. The Edge has no down step, so,
-# unlike Core's, the slot needs no record: each Edge migration leaves the
-# release before it able to run. For a release older than the slot's: the
+# THE ROLLBACK SLOT: /opt/shingo/shingoedge.previous and its record
+# (deploy/rollback-slot.sh, slot_fill), as Core's. A start refuses a database
+# newer than its build (shingo-edge/store/boot_check.go, checkFile), so the way
+# back runs `migrate down` with shingoedge.next before the mv, and the recipe
+# printed at the end says so. v60 has no down step (a delete has no undo): the
+# release before it, v0.19.0, runs on what v60 leaves
+# (TestRetiredChainReleaseRunsOnThisSchema), and what v60 dropped is in the
 # backup in /var/backups/shingo-edge/shingo-pre-install-*.tar.gz (config + DB,
-# root's alone) plus a checkout of that release's tag and a reinstall.
-if [ -f /opt/shingo/shingoedge ]; then
-    NEW_SHA=$(sha256sum /tmp/shingoedge 2>/dev/null | cut -d' ' -f1 || true)
-    LIVE_SHA=$(sha256sum /opt/shingo/shingoedge 2>/dev/null | cut -d' ' -f1 || true)
-    if [ -n "$LIVE_SHA" ] && [ "$LIVE_SHA" = "$NEW_SHA" ]; then
-        echo "==> The live binary is this build (sha256 ${LIVE_SHA:0:16}): /opt/shingo/shingoedge.previous is kept as it is"
-    elif cp -p /opt/shingo/shingoedge /opt/shingo/shingoedge.previous.tmp \
-        && mv -f /opt/shingo/shingoedge.previous.tmp /opt/shingo/shingoedge.previous; then
-        echo "==> Saved previous binary to /opt/shingo/shingoedge.previous"
-    else
-        rm -f /opt/shingo/shingoedge.previous.tmp
-        echo "    WARNING: failed to snapshot previous binary; install will continue"
-    fi
-fi
+# root's alone). For a release older than the slot's: that backup plus a
+# checkout of that release's tag and a reinstall.
+slot_fill
 
 echo "==> Installing binary to /opt/shingo/shingoedge..."
 mv /tmp/shingoedge /opt/shingo/shingoedge
+SWAPPED=yes
 chown shingo:shingo /opt/shingo/shingoedge
 chmod 755 /opt/shingo/shingoedge
+slot_keep_next
 
 echo "==> Installing alert-on-stop.sh to /opt/shingo/..."
 cp "$REPO_ROOT/scripts/alert-on-stop.sh" /opt/shingo/alert-on-stop.sh
@@ -912,7 +944,7 @@ if [ ! -f /etc/shingo/shingoedge.yaml ]; then
         #
         # The timezone knob follows the same principle as station_uid: NEVER
         # INVENT ONE. Seeding the box's OS zone produces a plausible wrong
-        # number rather than a visible blank — at Hopkinsville the Pi reports
+        # number rather than a visible blank — at plant B the Pi reports
         # America/Indiana/Indianapolis while the plant runs Central. Empty is
         # honest: display falls back to UTC (visibly wrong, diagnosable) and
         # Core tells the edge the plant zone once it registers.
@@ -922,7 +954,7 @@ if [ ! -f /etc/shingo/shingoedge.yaml ]; then
         elif [ "$ASSUME_YES" != "yes" ]; then
             echo "    Plant timezone is UNSET. The OS zone is $EDGE_TIMEZONE,"
             echo "    which is a suggestion, not the plant clock — confirm it."
-            if confirm "Set timezone: to $EDGE_TIMEZONE?"; then
+            if confirm "Record timezone: $EDGE_TIMEZONE in the config?"; then
                 SEED_TZ="$EDGE_TIMEZONE"
             fi
         else
@@ -957,7 +989,7 @@ else
     echo "==> /etc/shingo/shingoedge.yaml already exists"
     # Narrow exception to "leave in place": a config whose timezone: is absent
     # or empty is an UNCONFIGURED clock — display falls back to UTC and
-    # hourly counts bucket in the box's OS zone (which at Hopkinsville is an
+    # hourly counts bucket in the box's OS zone (which at plant B is an
     # hour off the plant). Both live plants shipped with the key present but
     # empty, so "absent" alone would have matched neither.
     #
@@ -975,8 +1007,8 @@ else
         [ -z "$suggested_tz" ] && suggested_tz="America/Chicago"
         echo "    timezone: is unset in the existing config"
         echo "    OS zone suggests: $suggested_tz"
-        echo "    CAUTION: the OS zone is a default, not truth. Hopkinsville's boxes"
-        echo "    report Eastern-family zones while the plant clock is Central."
+        echo "    CAUTION: the OS zone is a default, not the plant clock: a box can report"
+        echo "    an Eastern zone at a Central plant."
         write_tz=""
         if [ "$EDGE_TIMEZONE_EXPLICIT" = "yes" ]; then
             # Typed, not guessed. Honour it with or without --yes.
@@ -984,7 +1016,7 @@ else
         elif [ "$ASSUME_YES" = "yes" ]; then
             echo "    --yes: leaving timezone unset (set it in the web UI or yaml)"
             echo "    pass --timezone IANA_ZONE to set it unattended"
-        elif confirm "Set timezone: to $suggested_tz?"; then
+        elif confirm "Record timezone: $suggested_tz in the config?"; then
             write_tz="$suggested_tz"
         fi
         if [ -n "$write_tz" ]; then
@@ -993,7 +1025,7 @@ else
             else
                 echo "timezone: $write_tz" >> /etc/shingo/shingoedge.yaml
             fi
-            echo "    timezone set to $write_tz"
+            echo "    timezone recorded: $write_tz"
         fi
     fi
 fi
@@ -1067,22 +1099,18 @@ fi
 # Start service
 # ----------------------------------------------------------------------
 echo "==> Starting shingo-edge..."
+STARTED=yes
 systemctl start shingo-edge
 # The restart counter is read AFTER the start: a manual start resets NRestarts
 # to 0. Only a rise from here is a crash loop.
 RESTARTS_BEFORE=$(systemctl show shingo-edge -p NRestarts --value 2>/dev/null || echo 0)
 
-# install_failed says why the install did not take and prints the way back.
+# install_failed says why the install did not take; the EXIT trap then prints
+# the way back (print_rollback).
 install_failed() {
     echo "ERROR: $1"
     echo "The install FAILED. Recent journal:"
     journalctl -u shingo-edge -n 50 --no-pager || true
-    if [ -f /opt/shingo/shingoedge.previous ]; then
-        echo "To go back to the build this install replaced:"
-        echo "  sudo systemctl stop shingo-edge"
-        echo "  sudo mv /opt/shingo/shingoedge.previous /opt/shingo/shingoedge"
-        echo "  sudo systemctl start shingo-edge"
-    fi
     echo "Backup: $BACKUP_PATH"
     exit 1
 }
@@ -1113,6 +1141,7 @@ echo "==> Waiting up to ${STATUS_WAIT_S}s for the Edge to answer ${STATUS_URL}"
 echo "    (a release that migrates the database answers only when the migration is done)"
 ANSWERED=no
 wait_start=$SECONDS
+next_note=$((SECONDS + 30))
 while [ $((SECONDS - wait_start)) -lt "$STATUS_WAIT_S" ]; do
     status_code=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "$STATUS_URL" 2>/dev/null || true)
     if [ "$status_code" = "200" ]; then
@@ -1122,6 +1151,10 @@ while [ $((SECONDS - wait_start)) -lt "$STATUS_WAIT_S" ]; do
     restarts_now=$(systemctl show shingo-edge -p NRestarts --value 2>/dev/null || echo 0)
     if [ "${restarts_now:-0}" -gt "${RESTARTS_BEFORE:-0}" ]; then
         install_failed "shingo-edge restarted while starting (NRestarts ${RESTARTS_BEFORE} -> ${restarts_now}): it is crash-looping."
+    fi
+    if [ "$SECONDS" -ge "$next_note" ]; then
+        echo "    still starting after $((SECONDS - wait_start))s: $(journalctl -u shingo-edge -n 1 --no-pager -o cat 2>/dev/null || true)"
+        next_note=$((SECONDS + 30))
     fi
     sleep 1
 done
@@ -1221,12 +1254,16 @@ echo "============================================================"
 echo " shingo-edge install complete"
 echo "============================================================"
 echo " Service status: answering ${STATUS_URL}"
-echo " Binary:  /opt/shingo/shingoedge"
+echo " Binary:  /opt/shingo/shingoedge (also kept as shingoedge.next)"
 echo " Config:  /etc/shingo/shingoedge.yaml"
 echo " DB:      /var/lib/shingo-edge/shingoedge.db"
 echo " Backup:  $BACKUP_PATH"
+echo " Version: ${BUILD_VERSION} (${BUILD_COMMIT})"
 sync_checkout_source_line
 echo " Logs:    sudo journalctl -u shingo-edge -f"
+if [ -n "$DB_FROM" ]; then
+    print_rollback yes
+fi
 if [ "$MODE" = "FRESH" ]; then
     echo ""
     echo " Open http://<host-ip>:8081 to configure connections via the web UI."

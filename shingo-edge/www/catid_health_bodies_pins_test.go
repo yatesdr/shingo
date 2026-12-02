@@ -24,24 +24,10 @@ import (
 var updateCatidHealthGolden = flag.Bool("update-catid-health-golden", false,
 	"rewrite testdata/catid-health/*.txt from the two health routes as they serve today")
 
-// TestCatidHealthBodiesPins characterises the part-identity health strip's two
-// read routes as they serve today, before S4 moves the strip off the
-// Processes list: GET /api/catid-health (the summary, one row per process with
-// any item) and GET /api/processes/{id}/catid-health (a process's items),
-// through the real handlers (apiCatidHealthSummary, apiCatidHealth) over a
-// REAL engine's CatidHealth and CatidHealthSummary on a synthetic store.
-//
-// The engine is built and not started, so it has no CATID monitor: every item
-// that reads the PLC's live part (wrong part, changeover waiting, assumed,
-// identity unreadable, the MES slots) or the station counters' read health is
-// out of reach here, and a process with an identity tag reads "Part identity
-// not monitored". Those kinds are the engine's own tests'
-// (engine/catid_health_test.go). What this pins is every kind a stored row
-// raises, the summary's rows over them, and the bodies the Processes page
-// pins (testdata/catid-health-harness) are fed.
-//
-// The store grows in three stages, so the summary is pinned with 0, 1 and 3
-// processes the list shows (a red or amber worst item):
+// TestCatidHealthBodiesPins characterises the part-identity health routes
+// (apiCatidHealthSummary, apiCatidHealth) on a real, unstarted engine: every
+// kind a stored row raises and the summary, at 0, 1 and 3 listed rows (the
+// CATID monitor's live-part kinds are engine/catid_health_test.go's):
 //
 //	n0  CELL-QUIET (no items: no row) and CELL-HELD (two info items: a row
 //	    the list leaves out, worst "info")
@@ -51,25 +37,11 @@ var updateCatidHealthGolden = flag.Bool("update-catid-health-golden", false,
 //	    running and an incoming style with no CATIDs, identity not
 //	    monitored) and CELL-PAIR (amber: a one-way A/B pair)
 //
-// item5-*.txt answers brief S4 item 5 (the shared-CATID item printing one
-// style name twice, engine/catid_health.go sharedItems): two live styles of a
-// process cannot carry byte-identical names (idx_styles_process_name_live,
-// store/schema/baseline.sql), and the style routes store a name
-// untrimmed (handlers_styles.go apiCreateStyle, apiUpdateStyle), so the item
-// names two styles whose names differ only by a trailing space. It is pinned
-// as served; nothing here fixes it.
-//
-// TIMES ARE NOT PINNED where the store stamps them: an observation's
-// last_seen (datetime('now')) reads <now>, and a hold's age in its detail
-// reads <age>. A hold's first stroke is a fixed instant, so its "since" is
-// pinned as is.
-//
-// Regenerate with
+// item5-*.txt pins, as served, a shared-CATID item naming two styles whose
+// names differ by a trailing space. Store-stamped times read <now> and <age>.
+// Regenerate this, then TestCatidHealthPagePins:
 //
 //	go test ./www -run TestCatidHealthBodiesPins -update-catid-health-golden
-//
-// and read the diff. Then regenerate TestCatidHealthPagePins, which reads
-// these bodies as the page's answers.
 func TestCatidHealthBodiesPins(t *testing.T) {
 	t.Parallel()
 	got := map[string]string{}
@@ -146,8 +118,8 @@ func newCatidHealthRig(t *testing.T) *catidHealthRig {
 	return &catidHealthRig{db: db, mux: r, ids: map[string]int64{}}
 }
 
-// catidHealthFirstStroke is every seeded hold's first stroke: fixed, so the
-// item's since is pinned.
+// catidHealthFirstStroke is every seeded hold's first stroke, fixed so the
+// item's since reads the same on every run.
 var catidHealthFirstStroke = time.Date(2026, 11, 2, 6, 0, 0, 0, time.UTC)
 
 var (
@@ -156,8 +128,8 @@ var (
 )
 
 // get serves path and returns it as a golden: what it is, the request, the
-// status and content type, and the body indented (the body as served is the
-// same JSON on one line; the routes' own test pins that byte shape).
+// status and content type, and the body indented (as served, the body is the
+// same JSON on one line).
 func (r *catidHealthRig) get(t *testing.T, path, what string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)

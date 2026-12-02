@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared"
 )
 
@@ -41,9 +42,7 @@ func realTrees(t *testing.T) map[string]*Handler {
 func source(t *testing.T, f *file) []byte {
 	t.Helper()
 	b, err := fs.ReadFile(f.fsys, f.name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return b
 }
 

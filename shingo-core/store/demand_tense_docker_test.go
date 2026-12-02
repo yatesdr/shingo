@@ -15,7 +15,7 @@ import (
 	"shingocore/store/internal/helpers"
 )
 
-// demand_tense_docker_test.go — the demand record's tense, pinned on a
+// demand_tense_docker_test.go — the demand record's tense, tested on a
 // synthetic forecast row.
 //
 // A forecast is a demand_origins row with opened_at NULL and closed_at NULL:
@@ -89,9 +89,7 @@ func TestOpenReaders_AForecastIsNotOpen(t *testing.T) {
 	}
 
 	states, err := db.ListOpenEpisodeStates()
-	if err != nil {
-		t.Fatalf("ListOpenEpisodeStates failed on a forecast row: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListOpenEpisodeStates failed on a forecast row")
 	for _, s := range states {
 		if s.OriginID == thr || s.OriginID == mnt {
 			t.Errorf("ListOpenEpisodeStates lists the forecast %s", s.OriginID)
@@ -117,9 +115,7 @@ func TestListDemandEpisodes_AForecastIsNotListed(t *testing.T) {
 	fc := insertForecast(t, db, "cell|SNF1|PANEL-LS2|consume", protocol.EpisodeKindCell, "PLANT.LINE1")
 
 	eps, truncated, err := db.ListDemandEpisodes(now.Add(-time.Hour), 50)
-	if err != nil {
-		t.Fatalf("ListDemandEpisodes failed on a forecast row: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListDemandEpisodes failed on a forecast row")
 	if truncated {
 		t.Error("truncated with two rows under a limit of 50")
 	}
@@ -140,9 +136,7 @@ func TestGetDemandOrigin_ReadsAForecast(t *testing.T) {
 	db := testdb.Open(t)
 	id := insertForecast(t, db, "cell|SNF1|PANEL-GD|consume", protocol.EpisodeKindCell, "PLANT.LINE1")
 	got, err := db.GetDemandOrigin(id)
-	if err != nil {
-		t.Fatalf("GetDemandOrigin failed on a forecast row: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetDemandOrigin failed on a forecast row")
 	if got == nil {
 		t.Fatal("GetDemandOrigin returned nil for a forecast that exists")
 	}

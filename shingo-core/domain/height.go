@@ -9,7 +9,4 @@ import "shingo/protocol"
 // ladder (bins preferredEmptyOrder, and its Go twin for the loader pool,
 // binsource rank): the exact height first, then the shortest taller, then the
 // tallest shorter; at 0, tops & bottoms first, else the shortest stack.
-//
-// It replaces the *int that every empty finder, the finder's want and the
-// set-down read carried, where nil was none.
 type Height = protocol.Height

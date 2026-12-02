@@ -6,11 +6,14 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
+	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -160,12 +163,11 @@ func TestThrowAway_ACarrierComingNoLongerGrowsThePile(t *testing.T) {
 		PayloadCode: "WIDGET-A", Node: "PRODUCE-NODE", CalledBy: "edge:tick"})
 }
 
-// TestThrowAway_AfterLiftTicksPastOnePack — the ticks counted after a late-heard
-// lift join the seat's hold for the next cart (Lane H R4) only while the pile
-// stays within one pack: 130 held and 4 more would pass 132, so the pile of 130
-// is thrown away (hold_cap) in its own transaction before the leave, the seat
-// stops, and the 4 join the no-cart stretch. On a stopped seat they join it
-// directly.
+// TestThrowAway_AfterLiftTicksPastOnePack: the ticks counted after a late-heard
+// lift join the seat's hold for the next cart only while the pile stays within
+// one pack: 130 held and 4 more would pass 132, so the pile of 130 is thrown
+// away (hold_cap) in its own transaction before the leave, the seat stops, and
+// the 4 join the no-cart stretch. On a stopped seat they join it directly.
 func TestThrowAway_AfterLiftTicksPastOnePack(t *testing.T) {
 	t.Parallel()
 	for _, stopped := range []bool{false, true} {
@@ -470,12 +472,10 @@ func TestBetweenBins_TheSweepKeepsADepartedSeatsPileWithinThePack(t *testing.T) 
 	}
 }
 
-// TestThrowAway_TheSweepLeavesAStoppedSeatsStretchOpen — D6: one row per
-// stretch. A full strict cart is thrown away past one pack and the seat
-// stops; the strokes beside the cart join the stretch, and a scan finding
-// the seat bound does not send it (it used to end a stretch at every scan of
-// a bound seat, which beside a stopped full cart is a row per scan). The
-// next cart's landing ends it as one row of all of them.
+// TestThrowAway_TheSweepLeavesAStoppedSeatsStretchOpen: one row per stretch. A
+// full strict cart is thrown away past one pack and the seat stops; the strokes
+// beside the cart join the stretch, and a scan finding the seat bound does not
+// send it. The next cart's landing ends it as one row of all of them.
 func TestThrowAway_TheSweepLeavesAStoppedSeatsStretchOpen(t *testing.T) {
 	t.Parallel()
 	eng, _, processID, nodeID, styleID := strictSeat(t, strictPack, strictPack, "WIDGET-A")
@@ -726,12 +726,12 @@ func TestLanding_ALateRequestIsAProperty(t *testing.T) {
 
 // ── D5: a person's count wins ──
 
-// TestRecount_APersonsCountClearsTheHold — a full strict cart (132) with 40
-// set aside beside it. A person's count of 67, fenced by Core or not, writes
-// 67 and clears the hold in the same write, with one no_carrier row by
-// edge:recount; the next stroke makes it 68, not 132 (SPR ALN_011,
-// 2026-11-12: the recount of 67 was undone 4 s later by the replay). A Core
-// lifecycle announcement of the same cart never touches the hold.
+// TestRecount_APersonsCountClearsTheHold: a full strict cart (132) with 40 set
+// aside beside it. A person's count of 67, fenced by Core or not, writes 67 and
+// clears the hold in the same write, with one no_carrier row by edge:recount;
+// the next stroke makes it 68, not 132 (at SPR ALN_011 a recount of 67 was
+// undone 4 s later by the replay). A Core lifecycle announcement of the same
+// cart never touches the hold.
 func TestRecount_APersonsCountClearsTheHold(t *testing.T) {
 	t.Parallel()
 	const held = 40
@@ -780,15 +780,19 @@ func TestRecount_APersonsCountClearsTheHold(t *testing.T) {
 	}
 }
 
-// TestRecount_APersonsCountBindsOverAPile — U2: a person's count of 12 for
-// the cart staged at an unbound seat holding a pile of 40 (and stopped) binds
-// the cart at 12 and, in the bind's transaction, drops the pile with one
-// no_carrier row of 40 by edge:recount and lifts the stop. It used to be
-// refused, "not binding over them", and never landed. Controls: Core's own
-// lifecycle announcement of the same cart is still refused and keeps the pile
-// (as TestProduceFinalizeAnnouncement_DoesNotBindADepartedCarrierOverHeldTicks
-// pins), and a late count for the cart that left at a newer generation binds
-// nothing and writes no row.
+// TestRecount_APersonsCountBindsOverAPile: a person's count of 12 for the cart
+// staged at an unbound seat holding a pile of 40 (and stopped) binds the cart
+// at 12 and, in the bind's transaction, drops the pile with one no_carrier row
+// of 40 by edge:recount and lifts the stop. Controls: Core's own lifecycle
+// announcement of the same cart is still refused and keeps the pile
+// (TestProduceFinalizeAnnouncement_DoesNotBindADepartedCarrierOverHeldTicks),
+// and a late count for the cart that left at a newer generation binds nothing
+// and writes no row.
+//
+// Scar: the bind once refused while a pile was held ("not binding over them"),
+// so a person's count on a staged cart never landed. Core's admin Load Payload
+// and Clear were treated as lifecycle announcements and refused at an empty
+// slot, leaving the carrier unbound and not counting (Springfield).
 func TestRecount_APersonsCountBindsOverAPile(t *testing.T) {
 	t.Parallel()
 	const pile = 40
@@ -845,6 +849,10 @@ func TestRecount_APersonsCountBindsOverAPile(t *testing.T) {
 // nothing coming open a no-cart stretch, which lives in memory until a write
 // ends it. Stop writes it: exactly one no_bin row of the stretch's 7 strokes,
 // by edge:shutdown; a second Stop writes nothing more.
+//
+// Scar: a no-cart stretch lived only in memory, so a restart lost it whole: two
+// deploys at a plant lost 1,262 and 970 strokes that way. Stop writes each open
+// stretch as its one no_bin row.
 func TestShutdown_AnOpenNoCartStretchIsWritten(t *testing.T) {
 	t.Parallel()
 	eng, _, processID, _, styleID, _ := p2Seat(t, 0, "")
@@ -859,6 +867,83 @@ func TestShutdown_AnOpenNoCartStretchIsWritten(t *testing.T) {
 	assertDrops(t, eng.db, shutdown)
 	eng.Stop()
 	assertDrops(t, eng.db, shutdown)
+}
+
+// TestShutdown_TheStretchIsWrittenAfterThePollJoins — on a started engine
+// Stop writes the open no-cart stretch only after the PLC poll has joined: a
+// stroke the poll's last pass is counting as Stop begins joins the row (5, by
+// edge:shutdown), and does not open a stretch Stop has already passed, which
+// nothing would write. The poll's pass is held, by a subscriber delivered ahead
+// of the engine's own, before the engine counts its 2. A characterisation of
+// what the stop's join must keep.
+func TestShutdown_TheStretchIsWrittenAfterThePollJoins(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, nodeID, _, claimID := seedProduceNode(t, db, protocol.SwapModeTwoRobot)
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, nil, 0), "empty the seat")
+	testutil.MustNoErr(t, db.SetProcessCounter(processID, "plc", "COUNTER", true, "", true), "the counter")
+	poll := clock.NewManual(time.Now())
+	eng := New(Config{AppConfig: &config.Config{StationUID: "edge.a"}, DB: db, PollClock: poll})
+	held, release := make(chan struct{}), make(chan struct{})
+	var hold atomic.Bool
+	eng.Events.Subscribe(func(ev Event) { // before Start: delivered first
+		if ev.Type == EventCounterDelta && hold.CompareAndSwap(true, false) {
+			close(held)
+			<-release
+		}
+	})
+	eng.Start()
+	t.Cleanup(eng.Stop)
+	testutil.MustNoErr(t, eng.syncPrimaryPoint(processID, "", ""), "the counter's point")
+	open := func() int64 {
+		eng.countMu.Lock()
+		defer eng.countMu.Unlock()
+		var n int64
+		for _, r := range eng.noBinStrokes[nodeID] {
+			n += r.Qty
+		}
+		return n
+	}
+	// pass reads v off the PLC on the poll's next pass, a poll period at a
+	// time until done (the poll takes its ticker as its loop starts).
+	pass := func(what string, v float64, done func() bool) {
+		t.Helper()
+		eng.PLCManager().SetTagValueForTest("plc", "COUNTER", v)
+		for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the poll's pass did not come in 10 s", what)
+			}
+			poll.Advance(config.DefaultPollRate)
+		}
+	}
+	pass("the first read", 100, func() bool {
+		rp, err := db.GetReportingPointByTag("plc", "COUNTER")
+		return err == nil && rp.LastPollAt != nil
+	})
+	pass("three strokes", 103, func() bool { return open() == 3 })
+	hold.Store(true)
+	pass("the last pass", 105, func() bool {
+		select {
+		case <-held:
+			return true
+		default:
+			return false
+		}
+	})
+	stopped := make(chan struct{})
+	go func() {
+		eng.Stop()
+		close(stopped)
+	}()
+	time.Sleep(50 * time.Millisecond) // a Stop that wrote before the poll joined would have written by now
+	close(release)
+	select {
+	case <-stopped:
+	case <-time.After(20 * time.Second):
+		t.Fatal("Stop did not return once the poll's last pass was let go")
+	}
+	assertDrops(t, db, protocol.HoldDropped{Reason: protocol.HoldDropNoBin, Qty: 5, PayloadCode: "WIDGET-A",
+		Node: "PRODUCE-NODE", CalledBy: "edge:shutdown"})
 }
 
 // ── E7: a departure only when a carrier left ──
@@ -904,22 +989,18 @@ func landSeatBound(t *testing.T, bound bool) (eng *Engine, processID, styleID, n
 
 // ── E9.1: the ALN_011 night, replayed ──
 
-// TestALN011_TheNightReplayed drives SPR ALN_011's night of 2026-11-11/12
-// through the engine at delta 1, from the counter readings in the incident's
-// EVIDENCE-plant-checks.md §P5: a strict produce seat, pack 132, part 74575.
-// CARRIER-0011 (bin 23) is full at 528 (23:33:03), the hold beside it reaches
-// 132 at 660 (00:27:50), RELEASE comes at 665 (00:29:52), the line runs to
-// 1327 (06:50:14) behind a supply leg that stays live until it is cancelled
-// at 07:00:31, runs again to 1459 (08:12:47), and makes 1460 at 09:33:47 on
-// bin 23, recorded at the line by hand as empty.
+// TestALN011_TheNightReplayed drives SPR ALN_011's night through the engine
+// at delta 1: a strict produce seat, pack 132. Bin 23 is full at 528, the hold
+// beside it reaches 132 at 660, RELEASE at 665, the line runs to 1327 behind a
+// supply leg live until it is cancelled, runs again to 1459, and makes 1460 on
+// bin 23, recorded at the line by hand as empty. Exactly two rows: one hold_cap
+// of 132 at the stroke that would take the pile past one pack (661), and one
+// no_bin of 799 closed at bin 35's hand landing, together the 931 strokes made
+// after the cart filled. The hold never passes 132, bin 23 reads 1 and asks for
+// no swap, and a person's count of 67 stays: the next stroke makes 68.
 //
-// Exactly two rows: one hold_cap of 132 at the stroke that would take the
-// pile past one pack (661, 00:28:12), and one no_bin of 799 closed at bin 35's
-// hand landing; together the 931 strokes made after the cart filled. The hold
-// never passes 132, bin 23 reads 1 after 09:33:47 and asks for no swap, and a
-// person's count of 67 stays: the next stroke makes 68. On the night the sweep
-// dropped 794, bin 23 read 132 and fired a swap, and the recount was undone 4
-// s later.
+// Scar: on the night the sweep dropped 794, bin 23 read 132 and fired a swap,
+// and the recount was undone 4 s later.
 func TestALN011_TheNightReplayed(t *testing.T) {
 	t.Parallel()
 	const pack = 132

@@ -1,18 +1,12 @@
-// robot_lidar.go — lidar hours: one laser frame per parked robot per hour,
+// robot_lidar.go: lidar hours, one laser frame per parked robot per hour,
 // through RDS's relay, reduced to a few numbers per lidar and kept 90 days.
-//
-// DATA COLLECTION, NOT A SIGNAL. The gauge is unproven on window film (the
-// wipe tests in DATA-laser-frame-gauge.md were clean-on-clean and moved
-// nothing); the record is kept so the daily wipe cycle can answer it over
-// weeks. Nothing in the UI or the cleaning loop reads these rows as dirt, and
-// nothing compares one robot with another: a single frame is dominated by what
-// the robot is parked facing (DATA §3), so the only readable comparison is a
-// robot against itself at the same station. Before/after a cleaning is a time
-// join on robot_lidar_hours for the same (vehicle, station), not a probe.
-//
-// ITS OWN GOROUTINE, NEVER THE POLL'S. A relayed frame is 50-700 ms; a dozen
-// in sequence on robotRefreshLoop would stall the 2-second cadence the
-// confidence sampler and the carried-bin sweep depend on.
+// Data collection, not a signal: the gauge is unproven on window film, so
+// nothing in the UI or the cleaning loop reads these rows as dirt, and nothing
+// compares robots, since a frame is dominated by what the robot faces; the
+// readable comparison is a robot against itself at one station (a time join
+// on robot_lidar_hours for the same vehicle and station). Its own goroutine,
+// never the poll's: a relayed frame takes 50-700 ms, and a dozen in sequence
+// would stall robotRefreshLoop's cadence.
 
 package engine
 
@@ -42,7 +36,7 @@ const lidarRoundOffset = 5 * time.Minute
 const lidarRobotGap = 200 * time.Millisecond
 
 // lidarParkedMetres is how far a robot may move across the probe and still
-// count as parked: 5 cm, the limit DATA §6 used because the scene seen by the
+// count as parked: 5 cm, because the scene seen by the
 // lidar moves under a larger shift. It is deliberately NOT the confidence write
 // rule's 0.25 m dead band, which belongs to a different instrument.
 const lidarParkedMetres = 0.05

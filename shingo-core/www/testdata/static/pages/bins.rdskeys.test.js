@@ -1,6 +1,6 @@
 // Unit tests for bins-rdskeys.js, the RDS keys adapter a family tab's key strip
-// draws its Lift and Wait pickers through. Run under plain Node via
-// the Go wrapper bins_rdskeys_view_test.go. Exit 0 on pass, 1 on any failure.
+// draws its Lift and Wait pickers through. Run under plain Node by
+// TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any failure.
 //
 // What they hold: each field opens on its own view (Lift keys, Wait keys),
 // which keeps a key by the operation RDS gives it, never by its name; All

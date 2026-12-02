@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // zLayerOrder is the intended stacking order, weakest first. It is declared
@@ -101,9 +103,7 @@ func TestNoRawZIndexInSharedAssets(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk shared assets: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk shared assets")
 	if scanned == 0 {
 		t.Fatal("scanned no shared CSS/JS at all — the walk has drifted and this test is a no-op")
 	}

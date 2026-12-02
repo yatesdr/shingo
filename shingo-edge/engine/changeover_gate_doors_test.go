@@ -79,8 +79,7 @@ type door struct {
 //   - the loader the process shares is admitted at every door (the
 //     Springfield regression);
 //   - the indexed-over position, which owns no task and no claim, is refused
-//     at every door (the owner's ruling: REQUEST refuses it too; before the
-//     fold the request doors asked nothing of a position with no claim);
+//     at every door, REQUEST's included;
 //   - the incoming style's request at the position whose part changes (a
 //     keep-staged refill for B) is admitted by the request doors; the sweep,
 //     which asks no claim, refuses the participant;

@@ -10,21 +10,16 @@ import (
 	"shingoedge/orders"
 )
 
-// idle_cancel_core_release_test.go — what the Edge's row reads after Core
+// idle_cancel_core_release_test.go: what the Edge's row reads after Core
 // releases a robot itself, and that the idle rule never sends that robot back.
-//
-// Core tells the Edge nothing at a release: every append ends in
-// lifecycle.Release with no send (shingo-core dispatch.appendSegment), and the
-// fleet's RUNNING after it is the same status. So after a Core-side release the
-// row reads what Core's last order.staged left: staged, with that wait's kind.
-// Core releases only a wait it owns (dispatch.coreOwnsWait): its hard release
-// refuses a station's wait (TestHardReleaseIsScopedToCoreOwnedWaits), and the
-// lane gate, the vacate release and the table turn advance only their own. Its
-// order.staged names that owner (dispatch.stationPoint; TestStationPoint,
-// TestStationPoint_VacateIsCoreOwned): lane at a lane wait, and vacate or turn
-// when it takes the station's RELEASE and holds it (vacate_hold.go holdRelease).
-// A staged notice at a Core wait carries no station ordinal, so it leaves the
-// station's sent intent standing (release.Intent.OnStaged).
+// Core tells the Edge nothing at a release (every append ends in
+// lifecycle.Release with no send, dispatch.appendSegment), so the row reads
+// what Core's last order.staged left: staged, with that wait's kind. Core
+// releases only a wait it owns (dispatch.coreOwnsWait,
+// TestHardReleaseIsScopedToCoreOwnedWaits), and its order.staged names that
+// owner (dispatch.stationPoint, TestStationPoint). A staged notice at a Core
+// wait carries no station ordinal, so it leaves the station's sent intent
+// standing (release.Intent.OnStaged).
 
 // coreStaged is Core's order.staged as messaging.EdgeHandler.HandleOrderStaged
 // applies it: the staged reply, then the wait point.

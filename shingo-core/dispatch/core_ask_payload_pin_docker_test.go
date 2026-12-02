@@ -29,11 +29,11 @@ func (e *rowReadingEmitter) ProjectOrder(stationID string, p protocol.OrderProje
 	e.payload[p.OrderUUID] = o.PayloadCode
 }
 
-// TestPinCoreAsk_TheLoaderAskIsBornWithItsPart — D34's second window. The
-// loader's empty pull names the part it is for (the lead-time readers select
-// on it, and the finder's carrier set comes from it). Its row must carry the
-// part from the INSERT: a scanner pass that reads the order between its birth
-// and a later payload write sees a payload-less ask.
+// TestPinCoreAsk_TheLoaderAskIsBornWithItsPart: the loader's empty pull names
+// the part it is for (the lead-time readers select on it, and the finder's
+// carrier set comes from it), and its row carries the part from the INSERT, so
+// a scanner pass that reads the order between its birth and a later payload
+// write never sees a payload-less ask.
 func TestPinCoreAsk_TheLoaderAskIsBornWithItsPart(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

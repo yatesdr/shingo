@@ -15,11 +15,11 @@ import (
 	"shingocore/store/orders"
 )
 
-// person_takes_a_window_docker_test.go — ground rule 3 for a position as for a
-// cart: a station's move is a person's act, so another order's PENDING hold on
-// the drop it declares (Need.Window) is taken out loud at its issue, the holder
-// told slot-taken as a dig's ranked take tells it, and a CONFIRMED hold, a
-// robot's, refuses the move, naming its holder.
+// Ground rule 3 (docs/ground-rules.md, "The order layer") for a position as for
+// a cart: a station's move is a person's act, so another order's pending hold
+// on the drop it declares (Need.Window) is taken out loud at its issue, the
+// holder told slot-taken as a dig's ranked take tells it, and a confirmed hold,
+// a robot's, refuses the move, naming its holder.
 
 // windowHeldBy issues a station's move of one cart onto a storage drop another
 // order holds: a Core ask, queued, holding it from its issue; or, confirmed, a

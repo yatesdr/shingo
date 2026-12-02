@@ -1,7 +1,7 @@
--- The Edge's schema at v61: GENERATED, never edited by hand.
+-- The Edge's schema at v65: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
--- Regenerate: make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot.
+-- Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
 -- store.migrate applies it, in one transaction, to a file with no tables.
 
 CREATE TABLE admin_users (
@@ -48,7 +48,14 @@ CREATE TABLE processes (
     -- until an engineer allows it in Processes. After created_at, where the
     -- v53 ALTER puts it.
     auto_reorder_switch_hmi INTEGER NOT NULL DEFAULT 0
-);
+, deleted_at TEXT /* Edge v64 tombstone: the delete sets it instead of removing the row
+       because history names the row. History is kept on purpose: orders
+       order_history process_changeovers changeover_node_tasks
+       changeover_station_tasks changeover_participants hourly_counts
+       hourly_counts_local_legacy and counter_snapshots. No config delete
+       reaches them and the v64 sweep writes none. counter_snapshots keeps
+       its own age retention. Lists leave a tombstone out and a read by id
+       sees it. */);
 
 CREATE TABLE styles (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -227,7 +234,7 @@ CREATE TABLE orders (
     want            TEXT NOT NULL DEFAULT '',
     created_at      TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
-, payload_desc TEXT NOT NULL DEFAULT '', origin_id TEXT NOT NULL DEFAULT '', origin_class TEXT NOT NULL DEFAULT '');
+, payload_desc TEXT NOT NULL DEFAULT '', origin_id TEXT NOT NULL DEFAULT '', origin_class TEXT NOT NULL DEFAULT '', cancel_intent TEXT NOT NULL DEFAULT '');
 
 CREATE INDEX idx_orders_status ON orders(status);
 
@@ -317,7 +324,14 @@ CREATE TABLE operator_stations (
     updated_at         TEXT NOT NULL DEFAULT (datetime('now')),
     -- The Core loader this screen was made or taken for (Edge v57), its
     -- loader_key; '' = none. Written by the Edge, never by a screen's edit.
-    core_loader_key    TEXT NOT NULL DEFAULT '',
+    core_loader_key    TEXT NOT NULL DEFAULT '', deleted_at TEXT /* Edge v64 tombstone: the delete sets it instead of removing the row
+       because history names the row. History is kept on purpose: orders
+       order_history process_changeovers changeover_node_tasks
+       changeover_station_tasks changeover_participants hourly_counts
+       hourly_counts_local_legacy and counter_snapshots. No config delete
+       reaches them and the v64 sweep writes none. counter_snapshots keeps
+       its own age retention. Lists leave a tombstone out and a read by id
+       sees it. */,
     UNIQUE(process_id, code)
 );
 
@@ -694,7 +708,7 @@ CREATE TABLE style_node_claims (
     -- oracle — drift is computed from the rows themselves.
     source_preset_id        INTEGER,
     source_preset_version   INTEGER,
-    created_at              TEXT NOT NULL DEFAULT (datetime('now')), second_paired_core_node TEXT NOT NULL DEFAULT '',
+    created_at              TEXT NOT NULL DEFAULT (datetime('now')), changeover_paired_staging TEXT NOT NULL DEFAULT '',
     UNIQUE(style_id, core_node_name)
 );
 
@@ -1046,8 +1060,7 @@ CREATE TABLE style_node_claims_quarantine(
   outbound_source_node_group TEXT,
   outbound_source TEXT,
   mode TEXT,
-  second_paired_core_node TEXT
-, quarantined_at TEXT NOT NULL DEFAULT '', quarantined_reason TEXT NOT NULL DEFAULT '', quarantined_sync_loader_count INTEGER NOT NULL DEFAULT 0, quarantined_sync_loader_keys TEXT NOT NULL DEFAULT '');
+  quarantined_at TEXT NOT NULL DEFAULT '', quarantined_reason TEXT NOT NULL DEFAULT '', quarantined_sync_loader_count INTEGER NOT NULL DEFAULT 0, quarantined_sync_loader_keys TEXT NOT NULL DEFAULT '', changeover_paired_staging TEXT);
 
 CREATE TABLE release_paperwork (
 		order_id     INTEGER NOT NULL,
@@ -1130,4 +1143,4 @@ INSERT INTO schema_migrations (version) VALUES
     (31), (32), (33), (34), (35), (36), (37), (38), (39), (40),
     (41), (42), (43), (44), (45), (46), (47), (48), (49), (50),
     (51), (52), (53), (54), (55), (56), (57), (58), (59), (60),
-    (61);
+    (61), (62), (63), (64), (65);

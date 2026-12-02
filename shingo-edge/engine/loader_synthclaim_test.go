@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -20,15 +21,11 @@ func TestCoreLoaderNode_NoEdgeClaim_ResolvesAsManualSwap(t *testing.T) {
 
 	// A process node for the unloader window — deliberately with NO style_node_claim.
 	procID, err := db.CreateProcess("UNLOADER-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: procID, CoreNodeName: "SMN-U1", Code: "SMN-U1", Name: "SMN-U1", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 
 	// Core owns the unloader (consume, shared_window) with SMN-U1 as a window.
 	seedCoreLoader(t, eng, protocol.LoaderInfo{
@@ -40,9 +37,7 @@ func TestCoreLoaderNode_NoEdgeClaim_ResolvesAsManualSwap(t *testing.T) {
 
 	// loadActiveNode synthesizes a manual_swap consume claim despite no edge claim.
 	_, _, claim, err := eng.loadActiveNode(nodeID)
-	if err != nil {
-		t.Fatalf("loadActiveNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "loadActiveNode")
 	if claim == nil {
 		t.Fatal("no claim synthesized for a Core-loader node with no edge claim")
 	}
@@ -68,9 +63,7 @@ func TestCoreLoaderNode_NoEdgeClaim_ResolvesAsManualSwap(t *testing.T) {
 	other, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: procID, CoreNodeName: "PLAIN-1", Code: "PLAIN-1", Name: "PLAIN-1", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create plain node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create plain node")
 	if _, _, c, _ := eng.loadActiveNode(other); c != nil {
 		t.Errorf("loadActiveNode for a non-loader node = %+v, want nil claim", c)
 	}

@@ -11,11 +11,10 @@ import (
 	"shingocore/store"
 )
 
-// TestC2bPin_ADemandCancelledMidDigLeavesNoSoftHold is the soft hold's lifetime
-// (C2b A.1b, the orc's condition 4). A coordinated demand's dig soft-reserves the
-// bin it uncovers at birth; a demand cancelled while the dig runs must leave that
-// row behind it no more than any other hold, and its legs end as they always
-// have, through the cancel's cascade.
+// TestC2bPin_ADemandCancelledMidDigLeavesNoSoftHold holds the soft hold's
+// lifetime: a coordinated demand's dig soft-reserves the bin it uncovers at
+// birth, and a demand cancelled while the dig runs leaves that row behind no
+// more than any other hold; its legs end through the cancel's cascade.
 //
 // MUTATION: make TerminalizeOrder skip the order's bin reservations; the row
 // assertion fires.
@@ -64,12 +63,11 @@ func TestC2bPin_ADemandCancelledMidDigLeavesNoSoftHold(t *testing.T) {
 	}
 }
 
-// TestC2bPin_APlainBuriedRetrievesDigKeepsItsLineClosed pins the arm A.1 added
-// to orders.InFlightForDropoffSQL, which was caught by reading and not by a
-// test. A plain buried retrieve's last leg delivers to the parent's line. Its
-// legs are born holding nothing now, so while the dig runs the leg bound for the
-// line holds no claim; it still counts as inbound there, and a second order must
-// not pass the line's dropoff gate in that window.
+// TestC2bPin_APlainBuriedRetrievesDigKeepsItsLineClosed pins the dig-leg arm of
+// orders.InFlightForDropoffSQL. A plain buried retrieve's last leg delivers to
+// the parent's line and is born holding no claim, so while the dig runs it
+// still counts as inbound there, and a second order does not pass the line's
+// dropoff gate in that window.
 //
 // MUTATION: drop the dig-leg arm from InFlightForDropoffSQL; the gate opens and
 // this fires.

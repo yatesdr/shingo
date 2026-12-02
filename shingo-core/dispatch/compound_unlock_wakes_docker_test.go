@@ -11,58 +11,27 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne — a dig that held two
-// lanes must free BOTH, and every lane it frees is a lane-clearing event.
+// TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne: a dig that held
+// two lanes frees both and evaluates each. The lanes it holds are its
+// reservation rows (digLanesHeld), snapshotted before terminalization deletes
+// them. A dropped dig lock is the one lane-clearing event the gate's triggers
+// cannot produce for themselves, so the assertion is a tail on the second lane.
 //
-// ── WHAT WAS WRONG ────────────────────────────────────────────────────────
+// MUTATION: release only the first child's source lane; (a) and (c) fail.
+// MUTATION: drop the EvaluateLaneReleases loop after the release; (c) fails.
 //
-// unlockLaneForCompound resolved "which lane does this dig hold" by walking the
-// parent's children and taking the FIRST one's source lane. Three faults in one
-// derivation:
-//
-//   - it `return`ed inside the loop, so a parent holding locks on more than one
-//     lane released one and leaked the rest (F-19 measured order 1 holding three
-//     at once);
-//   - after a re-plan the first child belongs to a superseded generation and
-//     names a lane the dig no longer holds;
-//   - and the release-by-owner FALLBACK underneath it — the path taken when the
-//     walk failed — dropped the locks and evaluated nothing at all, so every
-//     dweller behind them lost its only releaser.
-//
-// The lane a dig holds is the reservation row. Asking the owner answers all three.
-//
-// ── WHY THE DWELLER IS THE ASSERTION ──────────────────────────────────────
-//
-// "Both locks are gone" alone is green while the robots behind them stand there
-// forever: a dropped dig lock is the one lane-clearing event the gate's trigger
-// set cannot produce for itself, because every other trigger fires from a bin or
-// an order changing and all of those have already fired by the time a dig
-// releases. So the test asserts a tail append on the SECOND lane — the one the
-// old walk never reached.
-//
-// ── MUTATIONS RUN (all three fire) ────────────────────────────────────────
-//
-//  1. restore the children-walk + `return` (release only the first child's lane)
-//     → (a) lane B still locked and (c) the dweller never gets its tail.
-//  2. keep the owner-scoped release but drop the EvaluateLaneReleases loop
-//     → (c) alone: both lanes free, dweller still dwelling. This is the fallback
-//     arm's old behaviour exactly, and it is the half that is invisible from the
-//     lock table. It also fires TestWindow3_UnclaimedMouthBinIsDugOutWithNobodyAsking.
-//  3. ignore the snapshot and read the lanes inside unlockLaneForCompound instead
-//     → this test still passes (nothing terminalizes the parent here), and
-//     TestWindow3_… plus TestMultiGate_SecondGateGetsWindow3sRescue both fail.
-//     That asymmetry is the point and is why the snapshot is a separate call: on
-//     the real completion path the parent is terminalized FIRST, which deletes
-//     its reservations, so a lane read afterwards finds nothing and wakes nobody.
-//     This test cannot catch that alone; the two that drive the full teardown can.
+// Scar: unlockLaneForCompound once took the first child's source lane: it
+// leaked every other lane a dig held, named a superseded lane after a re-plan,
+// and its fallback dropped the locks without evaluating, so every dweller
+// behind them lost its only releaser.
 func TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	backend := testdb.NewSuccessBackend()
 	d, _ := newTestDispatcher(t, db, backend)
 
-	// Two MARKED lanes in one group. laneA is where the dig's children work;
-	// laneB is the second lane the same dig locked — invisible to a children walk.
+	// Two marked lanes in one group: laneA is where the dig's children work;
+	// laneB is the second lane the same dig locked, which no children walk sees.
 	laneA, laneB, a, b, _ := clearLaneFixture(t, db, "TWOLANE")
 	testutil.MustNoErr(t,
 		db.SetNodeProperty(laneB.ID, PropLaneGatePoint, "TWOLANE-PARK-WAIT"), "mark laneB")
@@ -83,7 +52,7 @@ func TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne(t *testing.T) {
 	})
 	_ = child
 
-	// It holds BOTH lanes. That is the state the walk cannot describe.
+	// It holds both lanes.
 	if !d.laneLock.TryLock(laneA.ID, parent.ID) {
 		t.Fatal("precondition: the dig must hold laneA")
 	}
@@ -91,8 +60,8 @@ func TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne(t *testing.T) {
 		t.Fatal("precondition: the dig must hold laneB")
 	}
 
-	// A robot dwelling at laneB's mark, aimed at an empty slot, refused by nothing
-	// but the dig lock above it.
+	// A robot dwelling at laneB's mark, aimed at an empty slot, refused by
+	// nothing but the dig lock above it.
 	dweller := stageGatedStore(t, db, d, line, b[1], nil)
 	if !IsGateStaged(dweller) {
 		t.Fatalf("the dweller is not gate-staged (wait_index=%d vendor=%q) — the fixture is not "+
@@ -103,8 +72,8 @@ func TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne(t *testing.T) {
 		t.Fatalf("the dweller already has %d tail append(s) — it is not actually dwelling", n)
 	}
 
-	// ── THE DIG ENDS. The pair every teardown path uses: snapshot the lanes
-	// while the rows still exist, then release and wake. ──
+	// The dig ends: snapshot the lanes while the rows still exist, then release
+	// and wake, as every teardown path does.
 	heldLanes := d.digLanesHeld(parent.ID)
 	if len(heldLanes) != 2 {
 		t.Fatalf("the snapshot saw %d lane(s), want 2 — the teardown cannot wake a lane it never "+
@@ -112,7 +81,7 @@ func TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne(t *testing.T) {
 	}
 	d.unlockLaneForCompound(parent.ID, heldLanes)
 
-	// (a) EVERY LANE IT HELD IS FREE, not just the first child's.
+	// (a) Every lane it held is free, not just the first child's.
 	if d.laneLock.IsLocked(laneB.ID) {
 		t.Error("laneB is still dig-locked after the compound was unlocked. The dig held two lanes " +
 			"and the release found one of them — the second is held by an order that no longer " +
@@ -122,7 +91,7 @@ func TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne(t *testing.T) {
 		t.Error("laneA is still dig-locked after the compound was unlocked")
 	}
 
-	// (b) NOTHING IS LEFT BEHIND. The owner-scoped release is the whole cleanup.
+	// (b) Nothing is left behind: the owner-scoped release is the whole cleanup.
 	if n := gateMouthRows(t, db, laneA.ID); n != 0 {
 		t.Errorf("laneA still carries %d mouth row(s) owned by the finished dig", n)
 	}
@@ -130,9 +99,8 @@ func TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne(t *testing.T) {
 		t.Errorf("laneB still carries %d mouth row(s) owned by the finished dig", n)
 	}
 
-	// (c) THE DWELLER BEHIND THE SECOND LANE WAS WOKEN. This is the assertion the
-	// lock table cannot make: releasing a lock frees the lane, and only an
-	// evaluation turns that into a robot moving.
+	// (c) The dweller behind the second lane was woken: releasing a lock frees
+	// the lane, and only an evaluation turns that into a robot moving.
 	if n := appendsTo(backend, dweller.VendorOrderID); n == 0 {
 		after, err := db.GetOrder(dweller.ID)
 		testutil.MustNoErr(t, err, "db.GetOrder(dweller.ID)")
@@ -144,50 +112,19 @@ func TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne(t *testing.T) {
 	}
 }
 
-// TestCancelDoor_WakesLanesWhenAnOperatorCancelsADig is the mutation the test
-// above cannot run, driven through the path that actually terminalizes.
+// TestCancelDoor_WakesLanesWhenAnOperatorCancelsADig: the operator cancel
+// (CancelOrderWithCascade) snapshots the dig's lanes (digLanesHeld) before
+// lifecycle.CancelOrder deletes the parent's reservations, so the dweller
+// behind the second lane gets its tail. The fixture is the second lane: one
+// lane would pass under a snapshot that returned a partial answer.
 //
-// ── THE GAP THIS CLOSES ───────────────────────────────────────────────────
+// MUTATION: take the snapshot after lifecycle.CancelOrder; the dweller never
+// gets its tail.
 //
-// Read mutation 3 in the header above: "ignore the snapshot and read the lanes
-// inside unlockLaneForCompound instead → THIS TEST STILL PASSES (nothing
-// terminalizes the parent here)." That asymmetry was noted and left, because the
-// two window-3 tests drive the full completion teardown and do catch it.
-//
-// The OPERATOR CANCEL path does not go through completion. It went:
-//
-//	lifecycle.CancelOrder(parent)      ← terminalizes; deletes the parent's
-//	                                     reservations in the same transaction
-//	cancelCompoundChildren(parent)     ← took its lane snapshot HERE, as its
-//	                                     first line — after the delete
-//
-// The rows ARE the lane lock, so that snapshot read an already-emptied set every
-// time. unlockLaneForCompound then iterated nothing, and every dweller behind
-// every lane the dig held waited out the 60-second floor. Invisible from the
-// lock table, because the locks really were released — what was lost is the
-// evaluation, which is the half that turns a freed lane into a robot moving.
-//
-// ── THE FIXTURE IS THE SECOND LANE, DELIBERATELY ──────────────────────────
-//
-// One lane would pass under a snapshot bug that returned a partial answer. The
-// dweller waits behind laneB — the lane no children walk reaches and the one a
-// late snapshot loses along with the first.
-//
-// MUTATION (verified): move the snapshot back inside cancelCompoundChildren —
-// i.e. take it after lifecycle.CancelOrder — and the dweller never gets its
-// tail, naming the lane and the dweller's status.
-//
-// A MUTATION THAT DOES NOT FIRE, AND IS WORTH KNOWING: reversing the other
-// ordering — cancelling the CHILDREN before the parent — passes this test, and
-// passes the ENTIRE dispatch docker suite. That ordering is documented at length
-// at CancelOrderWithCascade and at HandleOrderCancel, with a measured failure
-// behind it (the redrive admits the next leg, hits a reachability refusal,
-// DISSOLVES the dig, and the terminal arm races the parent's own cancel to a
-// `failed` finish — an operator asked for cancelled and got failed). Nothing
-// enforces it. Reproducing it needs the redrive machinery to fire against a real
-// dig with a next leg and a reachability refusal, which is a fixture of its own
-// and is NOT built here. Recorded rather than claimed: the snapshot ordering is
-// pinned, the cancel ordering is documented-only.
+// Scar: cancelCompoundChildren once took the snapshot after the cancel had
+// emptied the rows, so every dweller waited out the floor's interval.
+// Cancelling the children before the parent passes every test here; that
+// ordering's rule is CancelOrderWithCascade's doc, and no test holds it.
 func TestCancelDoor_WakesLanesWhenAnOperatorCancelsADig(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -229,12 +166,12 @@ func TestCancelDoor_WakesLanesWhenAnOperatorCancelsADig(t *testing.T) {
 		t.Fatalf("the dweller already has %d tail append(s) — it is not actually dwelling", n)
 	}
 
-	// ── THE OPERATOR CANCELS THE DIG, through the one cancel door. ──
+	// The operator cancels the dig, through the one cancel door.
 	d.CancelOrderWithCascade(parent, parent.StationUID, "cancelled by operator",
 		CancelCause{Code: protocol.TermOperatorCancelled, Actor: "operator"})
 
-	// (a) THE CHILD WAS CASCADED. Without it the leg keeps its vendor order and
-	// its bin claim while the parent is gone — the orphan the UI door produced.
+	// (a) The child was cascaded: without it the leg keeps its vendor order and
+	// its bin claim while the parent is gone.
 	gotChild, err := db.GetOrder(child.ID)
 	testutil.MustNoErr(t, err, "reload the child")
 	if !protocol.IsTerminal(gotChild.Status) {
@@ -242,15 +179,14 @@ func TestCancelDoor_WakesLanesWhenAnOperatorCancelsADig(t *testing.T) {
 			"still has a live vendor order driving a robot and a bin still claimed", gotChild.Status)
 	}
 
-	// (b) BOTH LANES ARE FREE.
+	// (b) Both lanes are free.
 	if d.laneLock.IsLocked(laneA.ID) || d.laneLock.IsLocked(laneB.ID) {
 		t.Errorf("lanes still dig-locked after the cancel (A=%v B=%v) — held by an order that no "+
 			"longer exists", d.laneLock.IsLocked(laneA.ID), d.laneLock.IsLocked(laneB.ID))
 	}
 
-	// (c) AND THE DWELLER BEHIND THE SECOND LANE WAS WOKEN. This is the one the
-	// late snapshot lost: the locks were released either way, and only the
-	// evaluation turns that into a robot moving.
+	// (c) And the dweller behind the second lane was woken: the locks were
+	// released either way, and only the evaluation moves a robot.
 	if n := appendsTo(backend, dweller.VendorOrderID); n == 0 {
 		after, err := db.GetOrder(dweller.ID)
 		testutil.MustNoErr(t, err, "db.GetOrder(dweller.ID)")

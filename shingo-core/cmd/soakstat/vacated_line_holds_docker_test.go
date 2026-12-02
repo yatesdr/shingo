@@ -21,6 +21,10 @@ import (
 // history row). A bin on the dependent position, a vacant press with its
 // dependent position held, a leg with no sibling, or a younger wait is not
 // counted.
+//
+// Scar: keyed on the press's own line, the count missed a pair at a held
+// press with a vacant on-deck and counted one at a vacant press with its
+// on-deck held.
 func TestVacatedLineHolds_APairAtAVacantDependentPosition(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

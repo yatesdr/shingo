@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite testdata golden files")
@@ -69,22 +71,18 @@ func primaryOnly(evs []PartEvent) []PartEvent {
 	return out
 }
 
-// TestHeartbeatMath_Golden (P3) pins every pure heartbeat output over a fixed
+// TestHeartbeatMath_Golden pins every pure heartbeat output over a fixed
 // stream, byte for byte: ComputeCellState, ComputeStops, ComputeMetrics,
-// ComputeResolvedCellState and ComputeCellHeartbeat, as JSON.
-//
-// It pins the two things the stream is ambiguous about:
+// ComputeResolvedCellState and ComputeCellHeartbeat, as JSON. It pins the two
+// things the stream is ambiguous about:
 //   - Parts and PartsLastHour are ΣDelta over fires — the delta = 3 tick is
 //     three parts — and CurrentCycleMS and EstimateTarget divide a fire's gap
 //     by its delta.
 //   - A jump is parts: its delta counts toward Parts and PartsLastHour, and
-//     the gap that ends in it is counter offline — not a stop, a cycle or a
-//     target sample (close-out 2b: the PLC is the truth).
+//     the gap that ends in it is counter offline, not a stop, a cycle or a
+//     target sample (the PLC is the truth).
 //
-// INVERTED twice. "Count by delta, not by row" replaced Parts = len(events);
-// close-out 2b replaced "a jump is not a fire", under which the jump counted
-// toward nothing. Each golden diff is the change. Regenerate with -update and
-// read the diff.
+// A rule change shows as a golden diff: regenerate with -update and read it.
 func TestHeartbeatMath_Golden(t *testing.T) {
 	t.Parallel()
 	evs := goldenEvents()
@@ -108,24 +106,16 @@ func TestHeartbeatMath_Golden(t *testing.T) {
 		"cell_heartbeat":          ComputeCellHeartbeat(evs, cfg, since, until, th),
 	}
 	b, err := json.MarshalIndent(got, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	b = append(b, '\n')
 	path := filepath.Join("testdata", "heartbeat_math_golden.json")
 	if *updateGolden {
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, b, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll("testdata", 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(path, b, 0o644), "")
 		return
 	}
 	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read golden (run with -update to create): %v", err)
-	}
+	testutil.MustNoErr(t, err, "read golden (run with -update to create)")
 	if !bytes.Equal(bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n")), b) {
 		t.Errorf("heartbeat math changed. got:\n%s", b)
 	}

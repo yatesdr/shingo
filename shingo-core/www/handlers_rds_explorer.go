@@ -78,22 +78,11 @@ func (h *Handlers) apiFleetProxy(w http.ResponseWriter, r *http.Request) {
 	elapsed := time.Since(start)
 
 	if err != nil {
-		// The proxy could not do its job, so this is not a success.
-		//
-		// The distinction this handler has to keep is between "the vendor
-		// answered and I am showing you what it said" and "I never got an
-		// answer". The first is the whole point of an explorer — a 404 or a 400
-		// from the vendor is a legitimate thing to go looking for, and it is
-		// relayed below at 200 with the vendor's own code in the body. This is
-		// the second: client.Do fails only for DNS, refused connections, TLS,
-		// or the timeout, never for an HTTP error status. There is no vendor
-		// response to show, which is what the status_code of 0 was already
-		// admitting.
-		//
-		// 502 rather than 500: Core is the gateway here and the thing that
-		// failed is upstream of it. The envelope is unchanged so the page
-		// renders exactly as before — it reads these fields and never checks
-		// the status.
+		// No answer: client.Do fails only for DNS, refused connections, TLS or
+		// the timeout, never for an HTTP status, so there is no vendor response
+		// to show (status_code 0). A vendor 404 or 400 is relayed below at 200
+		// with its own code; this is a 502, Core being the gateway, in the same
+		// envelope the page reads.
 		h.fleetProxyFailed(w, http.StatusBadGateway, map[string]any{
 			"error":       err.Error(),
 			"url":         fullURL,
@@ -107,12 +96,10 @@ func (h *Handlers) apiFleetProxy(w http.ResponseWriter, r *http.Request) {
 
 	respBody, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
-		// Reached the vendor, could not read what it said — the connection
-		// dropped mid-body, or the timeout fired during the read. This error
-		// used to be discarded, which sent a TRUNCATED body out under the
-		// vendor's own status code: a proxy failure wearing a vendor success,
-		// and the one an operator would most reasonably misread as a vendor
-		// bug.
+		// Reached the vendor, could not read what it said (the connection
+		// dropped mid-body, or the timeout fired during the read): a 502, not
+		// a TRUNCATED body under the vendor's own status, a proxy failure an
+		// operator would misread as a vendor bug.
 		h.fleetProxyFailed(w, http.StatusBadGateway, map[string]any{
 			"error":       "could not read the vendor's response: " + readErr.Error(),
 			"url":         fullURL,

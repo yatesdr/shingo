@@ -5,57 +5,34 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
 
-// lineside_levels_test.go — the lineside report's three gates, one test each.
-//
-// SPRINGFIELD, 2026-09-02 TO 2026-09-05. Core's audit line printed once a
-// minute for three days: "payload=SYN-PART09D.06 … ledger total=0 would FIRE,
-// edge-adjusted total=7032 would hold; DECIDING OFF edge_reports". The carrier
-// at ALN_007 held SYN-PART01E.06. Of SYN-PART09D.06 there were zero plant-wide.
-// Replenishment of the part that was actually running had been suppressed for
-// three days by a report naming a part that was not there. (The report decided
-// replenishment then; since the 2026-09-23 seat-count ruling it is a checksum
-// Core compares, and a wrong name now points that comparison at the wrong part.)
-//
-// Everything the report said came off one mutable pointer — active_claim_id —
-// which eighteen paths write and most of them fill from the process's active
-// style. WHETHER a node reported, WHAT it said was there, and the consume role
-// filter all hung off it, so one stale pointer moved all three at once.
-//
-// These tests hold the three apart.
+// lineside_levels_test.go: ListLinesideLevels's gates, one test each. Whether
+// a seat reports, what part it names and which piles it sums each read their
+// own fact rather than the claim pointer (active_claim_id).
 
 // linesideFixture builds one process running one style that consumes at one
 // node, plus the node's runtime row. Returns the ids the tests steer with.
 func linesideFixture(t *testing.T, db *DB, coreNode string) (processID, styleID, nodeID, claimID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess("LS-"+coreNode, "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: coreNode, Code: "C-" + coreNode,
 		Name: coreNode, Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	styleID, err = db.CreateStyle("LS-STYLE-"+coreNode, "", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
-	if err := db.SetActiveStyle(processID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
+	testutil.MustNoErr(t, db.SetActiveStyle(processID, &styleID), "set active style")
 	claimID, err = upsertClaimRetiredMode(t, db, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: coreNode, Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeManualSwap, PayloadCode: "REQUESTED-PART", UOPCapacity: 500, OutboundDestination: "OUT",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
@@ -66,17 +43,13 @@ func linesideFixture(t *testing.T, db *DB, coreNode string) (processID, styleID,
 // is — the identity is the thing under test and each case sets it explicitly.
 func bindCarrier(t *testing.T, db *DB, nodeID, claimID, binID int64, uop int) {
 	t.Helper()
-	if err := db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &binID, 1, uop); err != nil {
-		t.Fatalf("bind carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &binID, 1, uop), "bind carrier")
 }
 
 func levelFor(t *testing.T, db *DB, coreNode string) *LinesideLevel {
 	t.Helper()
 	levels, err := db.ListLinesideLevels()
-	if err != nil {
-		t.Fatalf("list lineside levels: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list lineside levels")
 	for i := range levels {
 		if levels[i].CoreNodeName == coreNode {
 			return &levels[i]
@@ -85,16 +58,20 @@ func levelFor(t *testing.T, db *DB, coreNode string) *LinesideLevel {
 	return nil
 }
 
-// THE INCIDENT ITSELF. The pointer names the requested part; the carrier is
-// something else; the report must name the carrier.
+// TestListLinesideLevels_ReportsTheCarrierNotTheClaim pins that the row names
+// the carrier's part when the claim names another.
+//
+// Scar: at Springfield the row took its part from the claim pointer, which a
+// changeover moves whether or not a carrier moves. For three days a seat
+// reported a part of which none existed plant-wide, against a carrier of
+// another part; with the part as Core's join key, that suppressed the running
+// part's replenishment and dropped it from the correction the feed then made.
 func TestListLinesideLevels_ReportsTheCarrierNotTheClaim(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "ALN_007")
 	bindCarrier(t, db, nodeID, claimID, 15, 7032)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "SYN-PART01E.06", true, "delivery"); err != nil {
-		t.Fatalf("record carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "SYN-PART01E.06", true, "delivery"), "record carrier")
 
 	got := levelFor(t, db, "ALN_007")
 	if got == nil {
@@ -114,9 +91,9 @@ func TestListLinesideLevels_ReportsTheCarrierNotTheClaim(t *testing.T) {
 	}
 }
 
-// A carrier nobody could identify is not an empty one and is not a report. The
-// row still comes back so the reporter can name what it is withholding; the
-// flag is what stops it going on the wire.
+// TestListLinesideLevels_UnknownIdentityIsFlagged pins that a carrier nobody
+// identified comes back flagged unknown, with no fallback to the claim's part.
+// The row still comes back so the reporter can name what it withholds.
 func TestListLinesideLevels_UnknownIdentityIsFlagged(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -136,17 +113,15 @@ func TestListLinesideLevels_UnknownIdentityIsFlagged(t *testing.T) {
 	}
 }
 
-// A KNOWN EMPTY carrier is an answer, and it is a different answer. It has no
-// part number to report under, so it carries the known bit and an empty code —
-// the reporter drops it rather than reporting zero of the requested part.
+// TestListLinesideLevels_KnownEmptyCarrierIsNotTheRequestedPart pins that a
+// carrier known to be empty comes back known with no part, not as zero of the
+// claim's part; the reporter ships it bound with no part.
 func TestListLinesideLevels_KnownEmptyCarrierIsNotTheRequestedPart(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "ALN_004")
 	bindCarrier(t, db, nodeID, claimID, 22, 0)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "", true, "operator"); err != nil {
-		t.Fatalf("record empty carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "", true, "operator"), "record empty carrier")
 
 	got := levelFor(t, db, "ALN_004")
 	if got == nil {
@@ -162,33 +137,25 @@ func TestListLinesideLevels_KnownEmptyCarrierIsNotTheRequestedPart(t *testing.T)
 	}
 }
 
-// WHETHER a node reports is configuration, not a pointer. Aim active_claim_id
-// at a claim from a style nobody is running: the row must still describe the
-// node the way the RUNNING style configures it.
+// TestListLinesideLevels_ExistenceFollowsConfigNotThePointer pins that whether
+// a seat reports follows the running style's claim. The fixture aims
+// active_claim_id at a produce claim of a style nobody runs; the row still
+// describes the seat as the running style configures it.
 func TestListLinesideLevels_ExistenceFollowsConfigNotThePointer(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	processID, _, nodeID, claimID := linesideFixture(t, db, "ALN_009")
 	otherStyle, err := db.CreateStyle("LS-RETIRED", "", processID)
-	if err != nil {
-		t.Fatalf("create other style: %v", err)
-	}
-	// A produce claim on a style the process is NOT running. Under the old
-	// query this decided both the role filter and the payload.
+	testutil.MustNoErr(t, err, "create other style")
+	// A produce claim on a style the process is not running, for the pointer.
 	otherClaim, err := upsertClaimRetiredMode(t, db, processes.NodeClaimInput{
 		StyleID: otherStyle, CoreNodeName: "ALN_009", Role: protocol.ClaimRoleProduce,
 		SwapMode: protocol.SwapModeManualSwap, PayloadCode: "STALE-PART", UOPCapacity: 500, OutboundDestination: "OUT",
 	})
-	if err != nil {
-		t.Fatalf("upsert other claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert other claim")
 	bindCarrier(t, db, nodeID, claimID, 30, 120)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"); err != nil {
-		t.Fatalf("record carrier: %v", err)
-	}
-	if err := db.SetProcessNodeRuntime(nodeID, &otherClaim, 120); err != nil {
-		t.Fatalf("aim the pointer at the stale claim: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"), "record carrier")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, &otherClaim, 120), "aim the pointer at the stale claim")
 
 	got := levelFor(t, db, "ALN_009")
 	if got == nil {
@@ -200,18 +167,16 @@ func TestListLinesideLevels_ExistenceFollowsConfigNotThePointer(t *testing.T) {
 	}
 }
 
-// NOTHING BOUND AND NO BUCKET IS STILL A SEAT THE EDGE RUNS, and the row says
-// so: no carrier, 0 in it, 0 in the bucket. The count the departed carrier
-// left on the runtime row does not come with it. It used to be left out, which
-// made an empty seat indistinguishable from one the Edge does not run.
+// TestListLinesideLevels_EmptySlotIsListedEmpty pins that a seat with nothing
+// bound and no pile is a row: no carrier, 0 in it, 0 in the pile, and not the
+// count the departed carrier left on the runtime row. Leaving it out would
+// make an empty seat read as one the Edge does not run.
 func TestListLinesideLevels_EmptySlotIsListedEmpty(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "ALN_011")
 	bindCarrier(t, db, nodeID, claimID, 44, 250)
-	if err := db.SetProcessNodeActiveBinID(nodeID, nil); err != nil {
-		t.Fatalf("clear bin pointer: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, nil), "clear bin pointer")
 
 	got := levelFor(t, db, "ALN_011")
 	if got == nil {
@@ -222,24 +187,21 @@ func TestListLinesideLevels_EmptySlotIsListedEmpty(t *testing.T) {
 	}
 }
 
-// A bucket keeps the node in the report after the carrier leaves, and the count
-// must not come along: remaining_uop_cached is the departed carrier's number
-// until the next delivery overwrites it.
+// TestListLinesideLevels_BucketWithoutBinReportsZeroBinUOP pins that a seat
+// whose carrier left reports its pile and a bin count of 0:
+// remaining_uop_cached is the departed carrier's number until the next
+// delivery overwrites it.
 func TestListLinesideLevels_BucketWithoutBinReportsZeroBinUOP(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "ALN_013")
 	bindCarrier(t, db, nodeID, claimID, 41, 640)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"); err != nil {
-		t.Fatalf("record carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"), "record carrier")
 	if _, err := db.CaptureLinesideBucket(nodeID, "REAL-PART", 90); err != nil {
 		t.Fatalf("capture bucket: %v", err)
 	}
 	// The carrier goes. The count it left behind stays on the row.
-	if err := db.SetProcessNodeActiveBinID(nodeID, nil); err != nil {
-		t.Fatalf("clear bin pointer: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, nil), "clear bin pointer")
 
 	got := levelFor(t, db, "ALN_013")
 	if got == nil {
@@ -257,17 +219,15 @@ func TestListLinesideLevels_BucketWithoutBinReportsZeroBinUOP(t *testing.T) {
 	}
 }
 
-// The bucket term is attributed to the carrier's part, not summed node-wide.
-// Another part's bucket showing up under this part's name is the same defect
-// as the claim fallback, one table over.
+// TestListLinesideLevels_BucketOfAnotherPartIsNotSummedIn pins that the pile
+// term sums the carrier's part only, and that another part's pile adds no
+// second row for the seat.
 func TestListLinesideLevels_BucketOfAnotherPartIsNotSummedIn(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "ALN_015")
 	bindCarrier(t, db, nodeID, claimID, 51, 300)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"); err != nil {
-		t.Fatalf("record carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"), "record carrier")
 	if _, err := db.CaptureLinesideBucket(nodeID, "REAL-PART", 25); err != nil {
 		t.Fatalf("capture matching bucket: %v", err)
 	}
@@ -275,13 +235,10 @@ func TestListLinesideLevels_BucketOfAnotherPartIsNotSummedIn(t *testing.T) {
 		t.Fatalf("capture foreign bucket: %v", err)
 	}
 
-	// One node, one row. A bucket for another part must not multiply the node
-	// into two rows either -- Core keys on (node, payload), so a second row
-	// would mint an authoritative on-hand for a part this carrier is not.
+	// One node, one row: Core keys on (node, payload), so a second row would
+	// report an on-hand for a part this carrier is not.
 	levels, err := db.ListLinesideLevels()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	var rows []LinesideLevel
 	for _, l := range levels {
 		if l.CoreNodeName == "ALN_015" {
@@ -298,18 +255,14 @@ func TestListLinesideLevels_BucketOfAnotherPartIsNotSummedIn(t *testing.T) {
 	}
 }
 
-// The bucket term sums ACTIVE piles of the carrier's part only: a stranded pile
-// of that same part at the seat is not in the report.
-// Stays (the report sums active rows only); the excluded row is the stranded
-// one now, where it was an inactive one before change #2.
+// TestListLinesideLevels_StrandedPileIsNotSummedIn pins that the pile term sums
+// active piles: a stranded pile of the carrier's part at the seat is left out.
 func TestListLinesideLevels_StrandedPileIsNotSummedIn(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	_, _, nodeID, claimID := linesideFixture(t, db, "SYN-SEAT-16")
 	bindCarrier(t, db, nodeID, claimID, 61, 300)
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"); err != nil {
-		t.Fatalf("record carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "REAL-PART", true, "delivery"), "record carrier")
 	if _, err := db.CaptureLinesideBucket(nodeID, "REAL-PART", 25); err != nil {
 		t.Fatalf("capture active pile: %v", err)
 	}
@@ -329,17 +282,12 @@ func TestListLinesideLevels_StrandedPileIsNotSummedIn(t *testing.T) {
 	}
 }
 
-// upsertClaimRetiredMode upserts a claim carrying a swap mode the allowlist no
-// longer accepts, by upserting with a configurable placeholder and rewriting the
-// column — the pre-lockdown row shape the read paths still tolerate.
-//
-// manual_swap is retired as a PERSISTED value: Core owns loader configuration
-// and SynthClaim serves it, so a stored loader claim is a second authority and
-// SetCoreLoaders quarantines any that appear. The lineside READ path still has
-// to handle one — a legacy row survives until its Edge takes the sync — which is
-// what the fixtures above are for. The engine package carries the same seam for
-// the same reason; store cannot borrow it (internal/testdb imports store, so
-// this package cannot import back).
+// upsertClaimRetiredMode upserts a claim with a swap mode the allowlist
+// refuses (manual_swap), by upserting a placeholder and rewriting the column:
+// the legacy row shape the read paths still meet until the Edge takes Core's
+// loader sync, which quarantines it (Engine.SetCoreLoaders). The engine's
+// tests carry the same helper (shingo-edge/engine/legacy_claim_seed_test.go);
+// store cannot import it.
 func upsertClaimRetiredMode(t *testing.T, db *DB, in processes.NodeClaimInput) (int64, error) {
 	t.Helper()
 	want := in.SwapMode
@@ -352,25 +300,19 @@ func upsertClaimRetiredMode(t *testing.T, db *DB, in processes.NodeClaimInput) (
 	return id, err
 }
 
-// THE REPORT COSTS ONE STATEMENT, WHATEVER THE SEAT COUNT. PIN, green before
-// and after lane A of the memory build: lane A puts the carrier's bin id, epoch
-// and flushed seq on each row as columns of this same SELECT (the flushed seq by
-// a JOIN to inventory_delta_seq), so the count must stay 1. A second statement
-// per seat would be one per row per minute on a Pi whose store is a single
-// SQLite connection.
+// TestListLinesideLevels_OneStatementForEverySeat pins the read at one
+// statement for three seats, each with a carrier, an identity and a pile, so
+// every joined term is in play. A statement per seat would be one per row per
+// report on a Pi whose store is a single SQLite connection.
 func TestListLinesideLevels_OneStatementForEverySeat(t *testing.T) {
 	t.Parallel()
 	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "levels.db"))
-	if err != nil {
-		t.Fatalf("open counting db: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting db")
 	t.Cleanup(func() { db.Close() })
 	for i, node := range []string{"ALN_020", "ALN_021", "ALN_022"} {
 		_, _, nodeID, claimID := linesideFixture(t, db, node)
 		bindCarrier(t, db, nodeID, claimID, int64(60+i), 100+i)
-		if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-A", true, "delivery"); err != nil {
-			t.Fatalf("record carrier: %v", err)
-		}
+		testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-A", true, "delivery"), "record carrier")
 		if _, err := db.CaptureLinesideBucket(nodeID, "PART-A", 5); err != nil {
 			t.Fatalf("capture bucket: %v", err)
 		}
@@ -378,9 +320,7 @@ func TestListLinesideLevels_OneStatementForEverySeat(t *testing.T) {
 
 	counter.Reset()
 	levels, err := db.ListLinesideLevels()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(levels) != 3 {
 		t.Fatalf("got %d rows, want 3: %+v", len(levels), levels)
 	}
@@ -389,11 +329,9 @@ func TestListLinesideLevels_OneStatementForEverySeat(t *testing.T) {
 	}
 }
 
-// A RETIRED NODE'S PILES GO WITH IT, AND NOTHING READS THEM AFTER. The retire
-// deletes the bucket rows (DeleteNode), so a level Core still mirrors for the
-// retired cell's core name has no place to land — ListKeys does not name the
-// tombstoned node's rows, and Level does not sum them. This is the parity the
-// process delete already has; the node retire gains it here.
+// TestRetireNode_TakesThePilesWithIt pins that no pile read names a retired
+// node: lineside.ListKeys leaves out its rows and lineside.Level does not sum
+// them, so the boot resend asks Core to mirror no level for the retired cell.
 func TestRetireNode_TakesThePilesWithIt(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -402,14 +340,10 @@ func TestRetireNode_TakesThePilesWithIt(t *testing.T) {
 		t.Fatalf("capture bucket: %v", err)
 	}
 
-	if err := db.DeleteProcessNode(nodeID); err != nil {
-		t.Fatalf("retire node: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteProcessNode(nodeID), "retire node")
 
 	keys, err := db.ListLinesidePileKeys()
-	if err != nil {
-		t.Fatalf("list pile keys: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pile keys")
 	for _, k := range keys {
 		if k.NodeID == nodeID {
 			t.Errorf("key %+v still names the retired node — the boot resend would ask Core to "+
@@ -417,10 +351,40 @@ func TestRetireNode_TakesThePilesWithIt(t *testing.T) {
 		}
 	}
 	level, err := db.LinesidePileLevel("ALN_RETIRE", "REAL-PART", "active")
-	if err != nil {
-		t.Fatalf("read level: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read level")
 	if level != 0 {
 		t.Errorf("level = %d, want 0 — the retired node's stock is not stock at the core name", level)
+	}
+}
+
+// TestRetireNode_DeletesThePileRowsAndKeepsTheNode pins the two writes of
+// processes.DeleteNode no reader shows. It deletes the node's
+// node_lineside_bucket rows: the retire is an UPDATE, so the table's ON DELETE
+// CASCADE never fires, and the pile reads already skip a retired node, so
+// TestRetireNode_TakesThePilesWithIt stays green without the delete. And it
+// keeps the process_nodes row, retired, for the changeover history that names it.
+//
+// Scar: a removed position was once hard-deleted. Springfield's Edge then held
+// changeover node tasks whose node row was gone, under changeovers that all
+// survived: a past changeover opened with the part that said what each node was
+// to do missing.
+func TestRetireNode_DeletesThePileRowsAndKeepsTheNode(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	_, _, nodeID, _ := linesideFixture(t, db, "ALN_RETIRE_ROWS")
+	if _, err := db.CaptureLinesideBucket(nodeID, "REAL-PART", 70); err != nil {
+		t.Fatalf("capture bucket: %v", err)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM node_lineside_bucket WHERE node_id=?`, nodeID); n == 0 {
+		t.Fatalf("fixture: no pile row for the node")
+	}
+
+	testutil.MustNoErr(t, db.DeleteProcessNode(nodeID), "retire node")
+
+	if n := count(t, db, `SELECT COUNT(*) FROM node_lineside_bucket WHERE node_id=?`, nodeID); n != 0 {
+		t.Errorf("%d pile rows survive the retire: DeleteNode deletes them in its transaction, no cascade does", n)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM process_nodes WHERE id=? AND deleted_at IS NOT NULL`, nodeID); n != 1 {
+		t.Errorf("the node row is not kept retired: changeover history names it, so DeleteNode sets deleted_at")
 	}
 }

@@ -1,12 +1,10 @@
-// Unit tests for the loader board's all-parts setting: cardParts
-// (operator-board-model.js) reads loader.board_shows_all_parts. It used to be
-// read off the loader's replenishment, so a station could not list every part
-// without being operator-ordered. The other setting, board_hides_idle, has no
-// reader on this board: it draws a card only for work, so nothing is idle.
-//
-// Runs under plain Node (no npm): the model runs as it ships in a vm with its
-// `export`s and imports dropped. Exit 0 = pass, 1 = any failure. Run via
-// operator_board_settings_test.go.
+// operator-board-settings.test.js, a case of TestJSUnits: the loader board's
+// all-parts setting. cardParts (operator-board-model.js) reads
+// loader.board_shows_all_parts, not the loader's replenishment, so a station
+// lists every part without being operator-ordered. The other setting,
+// board_hides_idle, has no reader on this board: it draws a card only for
+// work, so nothing is idle. The model runs as it ships in a vm, its
+// `export`s and imports dropped.
 
 'use strict';
 

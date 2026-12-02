@@ -41,10 +41,9 @@ func TestStage1_RetrievePlanDifferential_Dispatch(t *testing.T) {
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 
-	// Intake planning — emits the shadow plan and hands a found pick to the door's
-	// one acquire (the claim-move to the scanner: the scanner is the single
-	// claimer, so intake resolves but does not claim). A found pick is not a wait,
-	// so it is not parked (C1).
+	// Intake planning resolves but does not claim (the scanner is the single
+	// claimer) and hands a found pick to the door's one acquire; a found pick is
+	// not a wait, so it is not parked.
 	result, perr := d.planner.planTransport(order, testEnvelope(), bp.Code)
 	if perr != nil {
 		t.Fatalf("planTransport: %s", perr.Detail)
@@ -136,11 +135,9 @@ func TestStage1_RetrievePlanDifferential_GatedNoPlan(t *testing.T) {
 	}
 }
 
-// shadowPlan is the plan planTransport used to emit on PlanningResult.Plan — a
-// field nothing but these tests read, deleted with Stage A's dead outputs. The
-// differential it served is unchanged: the transport plan built from the
-// planner's own source and destination is fleet-equivalent to what the scanner
-// dispatches. Built the way dispatchToFleetCore builds it.
+// shadowPlan is the transport plan built from the planner's own source and
+// destination, the way dispatchToFleetCore builds it, for the differential:
+// it is fleet-equivalent to what the scanner dispatches.
 func shadowPlan(result *PlanningResult, order *orders.Order) []resolvedStep {
 	return buildTransportPlan(result.SourceNode.Name, result.DestNode.Name, order.SourceIntent == SourceIntentEmpty)
 }

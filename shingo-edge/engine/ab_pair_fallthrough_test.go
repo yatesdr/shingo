@@ -1,7 +1,7 @@
-// ab_pair_fallthrough_test.go — the A/B fallthrough per pair, reciprocal only
-// (SYNTH-round3 finding 8): one lit side charged per pair per tick, a dark
-// side the safety net only when its partner names it back, and a press-index
-// front never touching a pair.
+// ab_pair_fallthrough_test.go — the A/B fallthrough per pair, reciprocal
+// only: one lit side charged per pair per tick, a dark side the safety net
+// only when its partner names it back, and a press-index front never touching
+// a pair.
 package engine
 
 import (
@@ -133,8 +133,8 @@ func TestFallthrough_OneWayPairNeverDoubleCharges(t *testing.T) {
 // of a pair hold a cart of the tick's part and neither is lit. The stroke
 // charges the side the walk meets first, the process's node order (sequence,
 // then name), and leaves the other cart alone, whichever was created first.
-// The same choice as before decision 55; only what happens at that side moved
-// (its cart of the part charged, else the ledger).
+// At that side the consume rule holds: its cart of the part is charged, else
+// the ledger takes the stroke.
 func TestFallthrough_NeitherLitChargesTheFirstSideInTheProcessOrder(t *testing.T) {
 	t.Parallel()
 	r := newPairRig(t)

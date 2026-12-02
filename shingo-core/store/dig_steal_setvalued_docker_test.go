@@ -12,35 +12,21 @@ import (
 	"shingocore/store/orders"
 )
 
-// dig_steal_setvalued_docker_test.go — the steal repairs EVERY holder, and it
-// never repairs a person's order by breaking it.
-//
-// The steal read one victim with an unordered QueryRow and cleared one pointer.
-// That was exactly right while uq_reservations_bin_active made one active row
-// per bin structural, and it is a coin flip the moment more than one row can
-// exist: N-1 holders keep a bin_id pointing at a bin the dig has taken, their
-// reservations are deleted by supersedeBinLedger a statement later, and every
-// one of them re-enters through dispatchHeldBin — which never re-acquires — and
-// wedges on claim-failed forever.
-//
-// The other half is who may be repaired that way at all. An order whose caller
-// is a PERSON at a Core door is never silently re-aimed: un-pointing it hands it
-// back to the finder, which is Core choosing a different bin than the one
-// somebody named. Those keep their pointer and end loudly.
+// dig_steal_setvalued_docker_test.go pins that the steal repairs every holder,
+// and that a person's order is not repaired by re-aiming it. A steal that
+// repaired one holder of several would leave the rest pointing at a bin the
+// dig took, with no reservation, wedged on claim-failed (dispatchHeldBin does
+// not re-acquire). Un-pointing a person's order would have Core choose a
+// different bin than the one named, so it keeps its pointer and ends loudly.
 
 // dropBinUniqueIndex removes uq_reservations_bin_active for the life of one
 // test's database.
 //
-// THIS IS THE PIN THAT GOES LIVE AT THE NARROWING, and it is written this way
-// deliberately rather than skipped. Under today's index a bin cannot carry two
-// active rows, so the multi-victim path is unreachable through the ordinary
-// primitives and the set-valued code would ship untested — which is how the
-// one-victim read came to be correct-by-accident in the first place. The
-// narrowing is the change that makes this arrangement ordinary; until then the
-// test manufactures the state the narrowing will produce.
-//
-// testdb.Open gives each test its own database, so dropping an index here
-// reaches nothing else.
+// Under that index a bin cannot carry two active rows, so the multi-victim path
+// is unreachable through the ordinary primitives; the test manufactures the
+// state a narrower index would allow rather than leave the set-valued code
+// untested. testdb.Open gives each test its own database, so the drop reaches
+// nothing else.
 func dropBinUniqueIndex(t *testing.T, db *store.DB) {
 	t.Helper()
 	if _, err := db.DB.Exec(`DROP INDEX IF EXISTS uq_reservations_bin_active`); err != nil {
@@ -64,8 +50,7 @@ func reserveBinNoIndex(t *testing.T, db *store.DB, orderID, binID int64, state s
 //
 // MUTATION (verified): put the victim scan back on QueryRow. Two of the three
 // holders keep a bin_id pointing at a bin the dig owns, with no reservation
-// behind it — the claim-failed-forever shape, and the exact state contract-v2
-// clause (iii) exists to detect.
+// behind it: the claim-failed-forever shape.
 func TestDigSteal_RepairsEveryHolderNotOne(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -88,7 +73,7 @@ func TestDigSteal_RepairsEveryHolderNotOne(t *testing.T) {
 	displaced, err := testdb.CreateCompoundChildren(t, db, []store.CompoundChild{kid}, nil)
 	testutil.MustNoErr(t, err, "the dig must win a soft-held blocker")
 	// The steal releases every victim's row at birth; the leg's own row comes
-	// with its handover (C2b A.1).
+	// with its handover.
 	if rows := activeBinReservations(t, db, bin.ID); len(rows) != 0 {
 		t.Errorf("bin has %d active reservation(s) after the steal, want 0 — every victim's row goes "+
 			"with its pointer, and the leg holds nothing until its handover", len(rows))
@@ -120,20 +105,14 @@ func TestDigSteal_RepairsEveryHolderNotOne(t *testing.T) {
 	}
 }
 
-// TestDigSteal_LeavesAHandPlacedOrderPointedAndReportsIt is the demand-by-hand
-// half.
+// TestDigSteal_LeavesAHandPlacedOrderPointedAndReportsIt pins the by-hand half:
+// a person's bin move keeps its pointer and comes back as DisplacedForCart, for
+// the dispatch caller to fail loudly with its own code, rather than being sent
+// to the finder to pick whatever bin stands at that node now.
 //
-// A bin move is a person saying "put THAT bin over there". Un-pointing it sends
-// it back to the finder, which for a node-local source means Core picks whatever
-// bin is standing at that node now — a different bin, moved on somebody's
-// instruction, with nothing anywhere saying the instruction was changed. The
-// order keeps its pointer here and its disposition belongs to the dispatch
-// caller, which fails it loudly with a code of its own.
-//
-// AND IT MUST NEVER REACH THE STRUCTURAL ARM. That is what happened before: the
-// door stamped no source intent, so the scanner's own move exemption could not
-// see the order and killed it with "order has empty payload_code" — a
-// construction-bug sentence for an order nobody constructed wrongly.
+// Scar: the door once stamped no source intent, so the scanner's move exemption
+// could not see the order and killed it with "order has empty payload_code", a
+// construction-bug sentence for an order nobody built wrongly.
 func TestDigSteal_LeavesAHandPlacedOrderPointedAndReportsIt(t *testing.T) {
 	t.Parallel()
 	// The store's half of the answer is deliberately half: it leaves the order

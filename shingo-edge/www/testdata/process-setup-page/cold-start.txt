@@ -1,14 +1,17 @@
 # The cold start (brief U2): the U2 bugs, then the Setup tab, the tabs, the rail, New style and
 # Add a position. "ok" is what must hold; "BUG" is a bug back.
 
-## F7: + Add a position on a recipe draft, a mode that needs inbound staging
+## F7: + Add a position on a recipe draft, a 1-Robot Swap: its stagings from the routing set
 ok   the row is added with the mode picked
 ok   its inbound source and destination come from the routing set
 ok   its inbound staging comes from the routing set too (STG_1, the first staging row)
+ok   and its outbound staging from the next one (STG_2)
 
 ## F5/F33: the recipe draft's bar, on a routing set with no staging row
 ok   an untouched draft says "No unsaved changes"
-ok   a required cell left empty is "1 to fix" on the bar
+ok   with no staging row, the 1-Robot Swap is added at No staging: neither staging, nothing to fix
+#    inbound staging picked as POS_B3, a back
+ok   the required cells left empty (1) are "1 to fix" on the bar
 ok   the bar never says "Preview OK" over a recipe draft
 ok   Save recipe… is disabled while it is
 ok   and the bar says "Unsaved changes" now
@@ -47,7 +50,7 @@ ok   Discard leaves the draft and lands there
 ## F4: a rename from the rail's ⋯ on a changed recipe draft
 ok   the rename lands and the draft stays, its row with it
 
-## F3: the required inbound staging chip, with no staging row and no back position
+## F3: a 1-Robot Swap's inbound staging chip, with no staging row and no back position
 #    the popover: "Add and use · Staging GRP_A group SRC_A1 SRC_A2 LANE_1 a lane — a flow names its group, or the spot itself, never a lane DST_1 DST_2 DST_9 NEW_1 NEW_2 NEW_3 OTH"
 ok   the popover offers places from the plant to add and use
 #    picked STG_9: POST /api/processes/1/routing-nodes {"core_node_name":"STG_9","role":"staging","label":"STG_9","enabled":true,"sequence":1}
@@ -189,12 +192,15 @@ ok   no "Your line so far" on this step: the checklist is the line so far
   top: "12 positions to go" · Save style disabled
 ok   Save style waits for every position
 ok   the open position's robot work lists are drawn beside it
-ok   Index Swap offers no inbound or outbound staging pick
+ok   1-Robot Swap offers its staging picks staging,parkOld
+ok   2-Robot Swap offers its staging picks staging
+ok   Index Swap offers no staging pick
+ok   Sequential A/B offers no staging pick
 # POS_A1 on another swap, produce: POST …/flow/preview?steps=1, POST …/flow/preview?steps=1
   checklist: POS_A1 now · POS_A2 todo · POS_A3 todo · POS_A4 todo · POS_A5 todo · POS_A6 todo · POS_A7 todo · POS_A8 todo · POS_A9 todo · POS_A10 todo · POS_A11 todo · ULD_1 todo
   open: POS_A1 · Part=PART-1 · Comes from=GRP_A · Inbound staging=STG_1 · Goes to=DST_1 · role produce · swap two_robot
   top: "12 positions to go" · Save style disabled
-# POS_A1's Inbound staging offers: STG_1, STG_2, STG_3
+# POS_A1's Inbound staging offers: -, STG_1, STG_2, STG_3
 ok   the draft holds the pick
 # Done · next position: POST …/flow/preview?steps=1
   checklist: POS_A1 done (PART-1 · 2‑Robot Swap) · POS_A2 now · POS_A3 todo · POS_A4 todo · POS_A5 todo · POS_A6 todo · POS_A7 todo · POS_A8 todo · POS_A9 todo · POS_A10 todo · POS_A11 todo · ULD_1 todo
@@ -234,12 +240,12 @@ ok   a row picked as the press's partner is its back, off the checklist
 ok   the back's part is said on the pick, in one line, naming it
 ok   the back's part stays for the next position: on a position, not dropped
 ok   another swap gives the back its row again
-  Sequential A/B, POS_A2 kept: POS_A2 runs Sequential A/B paired with POS_A1 · its part PART-10 · line ""
+  Sequential A/B, POS_A2 kept: POS_A2 runs Sequential A/B paired with POS_A1 · its part PART-10 · line "Partner POS_A2: the line runs from one position while the other is swapped."
 ok   a partner kept through the change to Sequential A/B is paired back, as if picked
-ok   the back given its row again has its part again
+ok   the back given its row again has its part again, and the line under the pick no longer names it
   Sequential A/B, POS_A3 picked: Part=PART-1 · Paired core node=POS_A3 · Comes from=GRP_A · Goes to=DST_1 · POS_A3 runs Sequential A/B paired with POS_A1
 ok   a Sequential partner is paired back
-  POS_A4 opened: Part=PART-2 · Paired core node=POS_B2 · Comes from=GRP_A · Goes to=DST_1
+  POS_A4 opened: Part=PART-2 · Paired core node=No partner (one node) · Comes from=GRP_A · Goes to=DST_1
 ok   the next position opened does not take the partner of the one before it
   every other position with a part, POS_A2 picked: line "POS_A2’s part, PART-10, is on no position now: pick it in a position’s Part field."
 ok   with no position free, the line says the back's part is on none
@@ -261,6 +267,50 @@ ok   and is a row of its own again, with the swap it had before it was paired (2
   then 1-Robot Swap: POS_A1 runs 1‑Robot Swap · POS_A3 names none, runs none of its own
 ok   a swap with no partner unpairs both: POS_A3 no longer names POS_A1
 ok   Sequential A/B again pairs the kept pick both ways, as if picked
+
+## Setup › First style on Press A: a 2-Robot Swap with no staging
+  from GRP_A, Inbound staging reads "STG_1" · "Staging STG_1: the new bin is carried to STG_1 and waits there."
+ok   from a group, the pick is shown and defaults to the Staging box's first, STG_1
+  Inbound staging offers: -=No staging · STG_1=STG_1 · STG_2=STG_2 · STG_3=STG_3
+ok   NO_STAGING comes first, storing blank
+  from SRC_1, Inbound staging reads "No staging" · "No staging: the robot waits under the new bin at SRC_1. At RELEASE one robot takes the old bin away and the other brings the new one."
+ok   from SRC_1, one node, it defaults to No staging, blank, and the line under it says the robot waits at SRC_1
+ok   the source moved to SRC_2: still blank, and the line names SRC_2
+  picked STG_1: "Staging STG_1: the new bin is carried to STG_1 and waits there."
+ok   a staging picked as STG_1 says where the cart waits
+ok   and stays when the source moves to SRC_1
+ok   No staging picked again: blank, the pick reads "No staging"
+
+## Setup › First style on Press A: a 1-Robot Swap with No staging
+  as it opens: Inbound staging="STG_1" · Outbound staging="STG_2" · under the picks [] · bar "Ready: 11 positions." · Done on
+ok   a new 1-Robot line opens with both stagings, the Staging box's first and next
+  Inbound staging offers: -=No staging · STG_1=STG_1 · STG_2=STG_2 · STG_3=STG_3 · Outbound staging offers: -=No staging · STG_1=STG_1 · STG_2=STG_2 · STG_3=STG_3
+ok   both picks offer No staging first
+  No staging picked from Outbound staging: Inbound staging="No staging" · Outbound staging="No staging" · under the picks ["No staging: one robot takes the old bin out first, then brings the new one from GRP_A, so the line stands empty longer."] · bar "Ready: 11 positions, 4 orders." · Done on
+ok   No staging from one pick blanks both, and both picks read it
+ok   the line under the picks names the direct trip, once
+  the preview's warning: the ready line "Ready: 11 positions, 4 orders." · the Styles bar's note "· note: POS_A1 has no staging: one robot takes the old bin out first, then brings the new one, so the line stands bare longer"
+ok   the save's No staging warning is said once on First style, under the picks, not on the ready line; the Styles bar's note keeps it
+  then STG_3 picked as Inbound staging: Inbound staging="STG_3" · Outbound staging="pick one" · under the picks ["1‑Robot Swap requires outbound staging, or neither staging (No staging)"] · bar "11 to fix · showing the first 1‑Robot Swap requires outbound staging, or neither staging (No staging) · note: STG_3 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11)" · Done off
+ok   a staging picked beside a blank is the save's refusal: on the bar, under the blank pick, and Done is off
+ok   No staging picked again blanks both
+  no Inbound box, No staging: Inbound staging="No staging" · Outbound staging="No staging" · under the picks ["1‑Robot Swap requires an inbound source with No staging: one robot takes the old bin out, then fetches the new one from it"] · bar "11 to fix · showing the first 1‑Robot Swap requires an inbound source with No staging: one robot takes the old bin out, then fetches the new one from it" · Done off
+ok   No staging with no inbound source is the save's refusal by name, on the bar and under the picks, Done off
+
+## Setup › First style on Press A: a ready flow's warnings on its bar
+  as it opens: "Ready: 11 positions." · the Styles bar's note: "· note: STG_1 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11); STG_2 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11)"
+ok   as it opens, the ready line has no note: the staging spots the draft shares are the Styles bar's note only
+  the preview's warning: "Ready: 11 positions, 4 orders. POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no buffer and no second home for PART-1. Each swap waits until someone frees a spot" · in the warning style: "POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no buffer and no second home for PART-1. Each swap waits until someone frees a spot"
+ok   the setup check's note is on the ready line in the bar's warning style, not in a note line; the Styles bar takes it from setupNotes, not its note line
+ok   the green dot is on the Ready line: the bar holds one box, the dot first in it, then "Ready:"
+  open: POS_A1 · under its picks: ["No partner (one node): the line stands empty from each lift until the next bin is set down."]
+ok   the no-partner warning is said once on First style: under POS_A1's partner pick, not on the ready line; the Styles bar's note keeps it
+
+## Styles › Save: an error only START refuses is on the bar and blocks no save
+  the validator's error: bar "1 to fix", Save disabled
+ok   the validator's error, which the save refuses, disables Save
+  an error only START refuses: bar "1 to fix", Save enabled
+ok   an error only START refuses stays on the bar and leaves Save enabled
 
 ## Setup › Change… (Edit process): Save writes only what moved, through Settings' doors
   the sheet: "Edit process" · boxes hold positions 16, source 2, staging 3, destination 2 · name "Press A" · screens "Operator screens each set on Settings Screen A · Unloader A "

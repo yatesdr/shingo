@@ -18,12 +18,10 @@ import (
 	"shingoedge/store/processes"
 )
 
-// A KEEP-STAGED SPOT THROUGH A CHANGEOVER, EVERY SHAPE: what Start, Preview,
-// Cancel and the cutover do at the spot, for every configurable swap mode, both
-// roles, the four things Core can say about the spot, the spot as the inbound
-// staging node or not, and a line that is swapped or added.
-//
-// Each row is one observation string:
+// A keep-staged spot through a changeover: what Start, Preview, Cancel and the
+// cutover do at the spot, for every configurable swap mode, both roles, the four
+// things Core can say about the spot, the spot as inbound staging or not, and a
+// line swapped or added. Each row is one observation string:
 //
 //	legs=   the changeover's legs at the line, at the spot: lift, drop or -
 //	ret/ref the spot orders the start made: returns off it, refills to it
@@ -33,17 +31,9 @@ import (
 //	paused  whether the keeper reads paused after the start and after cutover
 //
 // The legs are named by tokens (pinLegs): S takes the spare, D sets down on the
-// spot, R collects again what it set down there, M fetches from the market.
-//
-// Each row is the tree's answer with the keeper the spot's one refill owner
-// (requestClaim the one leg door, an unknown spot read refused at START) and a
-// single-robot changeover one order, as "fix(edge): the keeper is a keep-staged
-// spot's only refill owner, through a changeover too" and "fix(edge): a
-// single-robot changeover collects the carrier it parked, never a stray" made
-// them (2026-10-16). The rows were written as predictions before those changes;
-// what the tree answered before them is in this file's history ("test(edge):
-// pin what a changeover does at a keep-staged spot, every shape"), and 89 of
-// the 101 rows differ from it. KS_PIN_PRINT=1 prints what the tree answers.
+// spot, R collects what it set down there, M fetches from the market. The keeper
+// is the spot's one refill owner (requestClaim the one leg door, an unknown spot
+// read refused at START). KS_PIN_PRINT=1 prints what the tree answers.
 
 const pinSpot = "SPOT"
 
@@ -411,10 +401,9 @@ func TestKeepStagedChangeover_EveryShapePin(t *testing.T) {
 func pinExtraCases() []pinCase {
 	empty := protocol.NodeBinInfo{Occupied: true, BinID: 137}
 	out := []pinCase{
-		// SPR ALN_011, 2026-10-15 08:31: a consume incoming claim, an unstamped
-		// empty on the spot, which is the inbound staging. The spare is wrong for
-		// the claim: the start sends it back and the swap stages its own carrier
-		// on the spot (D+R+M). The tree of that morning lifted it anyway (S).
+		// SPR ALN_011: a consume incoming claim, an unstamped empty on the spot,
+		// which is the inbound staging. The spare is wrong for the claim: the start
+		// sends it back and the swap stages its own carrier on the spot (D+R+M).
 		{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, read: "empty-0831", staging: true, spotRow: &empty},
 	}
 	// A START that aborts the keeper's queued refill, every mode: is the keeper
@@ -472,7 +461,7 @@ var keepStagedChangeoverPin = map[string]string{
 	"consume/two_robot_press_index/bare/spot!=staging/add":                "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
 	"consume/two_robot_press_index/bare/spot!=staging/swap":               "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
 	"consume/two_robot_press_index/right/spot!=staging/add":               "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot_press_index/right/spot!=staging/swap":              "legs=S ret=0 ref=0 exp=2 n=2 | prev S | cancel ret=1 ref=0 | paused start=n cut=n",
+	"consume/two_robot_press_index/right/spot!=staging/swap":              "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
 	"consume/two_robot_press_index/unknown/spot!=staging/add":             "start refused | prev refused",
 	"consume/two_robot_press_index/unknown/spot!=staging/swap":            "start refused | prev refused",
 	"consume/two_robot_press_index/wrong/spot!=staging/add":               "legs=M ret=1 ref=0 exp=3 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",

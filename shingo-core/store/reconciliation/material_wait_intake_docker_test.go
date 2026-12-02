@@ -5,6 +5,7 @@ package reconciliation_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -12,27 +13,22 @@ import (
 )
 
 // TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound: the
-// NGRP resolver parks a complex order on material under its OWN causes —
-// intake-resolve at intake, ngrp-resolve on replay — and both carry the
-// waiting_for_material code. They are the same shortage the finder tiers report,
-// found one layer earlier, so they get the same two hours.
+// NGRP resolver parks a complex order on material under its own causes
+// (intake-resolve at intake, ngrp-resolve on replay) with the
+// waiting_for_material code: the shortage the finder tiers report, found one
+// layer earlier, so it gets the same two hours. A slot-kind resolver park (the
+// group has no free child) writes the same causes under waiting_for_slot, a
+// throughput wait that keeps the 30-minute alarm: the code separates them.
 //
-// A SLOT-kind resolver park (the group has no free child) writes the same two
-// causes under waiting_for_slot. That is a throughput wait, like every other
-// slot cause, and keeps the 30-minute alarm — the code is what separates them.
-//
-// DEFECT PIN. Fails at bcbde0d2: materialWaitCauseLiterals lists only the finder
-// tiers and reserve-holding, so an hour-old material wait parked by the resolver
-// is flagged at 30 minutes — and before the birth-rung move, when that order sat
-// `queued`, it got two hours (verdigris-otter F4, ochre-marten F7).
+// Scar: materialWaitCauseLiterals once listed only the finder tiers and
+// reserve-holding, so an hour-old material wait parked by the resolver was
+// flagged at 30 minutes.
 func TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 
 	node := &nodes.Node{Name: "RESOLVE-LINE", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 
 	mk := func(uuid, code, cause string, ageSeconds int) int64 {
 		o := &orders.Order{EdgeUUID: uuid, StationUID: "edge.1", OrderType: "complex",
@@ -62,9 +58,7 @@ func TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound(t *te
 	oldIntake := mk("ir-old", "waiting_for_material", "intake-resolve", 10800)
 
 	anomalies, err := reconciliation.ListAnomalies(db.DB)
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	flagged := map[int64]bool{}
 	for _, a := range anomalies {
 		if a.Issue == "active_order_stuck" && a.OrderID != nil {

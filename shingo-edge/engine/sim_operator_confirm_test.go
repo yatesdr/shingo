@@ -10,38 +10,22 @@ import (
 	edgeorders "shingoedge/orders"
 )
 
-// TestSimOperator_LegServesNode_ReadsStepsNotDeliveryNode pins the confirm scope.
-//
-// The sim is the operator: a leg that is not auto-confirmed sits `delivered`
-// until something signs for it, and while it does, CanAcceptOrders reports
-// "active/staged order in progress" and blocks the next relief until the cell
-// overfills (PLN_003).
-//
-// The old guard asked `order.DeliveryNode == node.CoreNodeName`, which skipped
-// exactly the legs whose work at a node its delivery_node does not name:
-//
-//   - press-index R1 serves the press by CLEARING it. It leaves no bin there, and
-//     its delivery_node names the index node it stages at.
-//   - single-robot A swaps the press bin out and a fresh one in, but ENDS at the
-//     outbound destination, so its delivery_node names the supermarket.
-//
-// "Does this leg touch this node?" is the question — weaker than "does it leave a
-// bin here" on purpose, because clearing the press is serving it.
-//
-// WHICH OF THEM ACTUALLY NEEDS A SIGNATURE is a separate question, and this test
-// used to conflate the two: it asserted AutoConfirmA == false for press-index R1
-// on the reasoning that "neither auto-confirms, both would hang". Since the
-// derived confirm policy (2026-09-03) a leg auto-confirms iff it leaves no bin on
-// claim.CoreNodeName — so unflipped R1, which is the pure evac, auto-confirms and
-// closes itself. Scope and receipt are decided by different predicates
-// (legTouchesNode here, protocol.PlacesBinAt there) and the fixture guard below now
-// says so instead of pinning the old coincidence.
+// TestSimOperator_LegServesNode_ReadsStepsNotDeliveryNode pins the confirm
+// scope. The sim is the operator: a leg that is not auto-confirmed sits
+// delivered until something signs for it, and CanAcceptOrders meanwhile blocks
+// the next relief until the cell overfills. legServesNode asks "does this leg
+// touch this node?" (legTouchesNode), not its delivery_node: press-index R1
+// serves the press by clearing it and names the index node it stages at;
+// single-robot A ends at the outbound destination. Which leg needs a signature
+// is a separate predicate (protocol.PlacesBinAt): a leg auto-confirms when it
+// leaves no bin on claim.CoreNodeName, so unflipped R1, the pure evac, closes
+// itself.
 func TestSimOperator_LegServesNode_ReadsStepsNotDeliveryNode(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
 	op := &simOperator{e: eng}
 
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	press := node.CoreNodeName
 
 	disp, err := BuildSwapDispatch(node, claim)
@@ -49,11 +33,11 @@ func TestSimOperator_LegServesNode_ReadsStepsNotDeliveryNode(t *testing.T) {
 
 	// R1: its delivery_node is the INDEX node — the very value the old guard
 	// compared against the press and rejected.
-	r1 := mkSwapLeg(t, db, nodeID, "sim-r1", disp.StepsA, disp.DeliveryNodeA)
+	r1 := mkSwapLeg(t, db, nodeID, "sim-r1", disp.steps(0), disp.Orders[0].DeliveryNode)
 	if r1.DeliveryNode == press {
 		t.Fatal("fixture is not exercising the bug: R1's delivery_node must NOT be the press")
 	}
-	if protocol.PlacesBinAt(disp.StepsA, press) || !disp.AutoConfirmA {
+	if protocol.PlacesBinAt(disp.steps(0), press) || !disp.Orders[0].AutoConfirm {
 		t.Fatal("fixture drift: unflipped press-index R1 is the pure evac — it leaves no bin on the " +
 			"press, so the derived confirm policy auto-confirms it. If that changed, the receipt " +
 			"question moved and this case's subject (SCOPE, not receipt) needs re-stating")
@@ -63,11 +47,10 @@ func TestSimOperator_LegServesNode_ReadsStepsNotDeliveryNode(t *testing.T) {
 			"and a scope read off delivery_node would hand it to the index node instead")
 	}
 
-	// R2 is the leg that PLACES the fresh carrier on the press, so since the
-	// derived confirm policy (2026-09-03) it is the leg the operator signs for
-	// — it no longer auto-confirms. legServesNode must recognise it, and for
-	// the plainest possible reason: the bin it left is sitting on the press.
-	r2 := mkSwapLeg(t, db, nodeID, "sim-r2", disp.StepsB, "")
+	// R2 places the fresh carrier on the press, so it is the leg the operator
+	// signs for; legServesNode recognises it because the bin it left is on the
+	// press.
+	r2 := mkSwapLeg(t, db, nodeID, "sim-r2", disp.steps(1), "")
 	if !op.legServesNode(r2, press) {
 		t.Error("press-index R2 places the bin ON the press — it plainly serves it")
 	}
@@ -90,7 +73,7 @@ func TestSimOperator_LegServesNode_SimpleOrderUsesDeliveryNode(t *testing.T) {
 	eng := testEngine(t, db)
 	op := &simOperator{e: eng}
 
-	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobot, "")
+	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobot)
 	press := node.CoreNodeName
 
 	id, err := db.CreateOrder("sim-simple", edgeorders.TypeRetrieve, &nodeID, false, 1, press, "", "", protocol.Height{}, false, "WIDGET-A", "", "")

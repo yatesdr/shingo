@@ -7,74 +7,15 @@ import (
 	"testing"
 )
 
-// The chip contrast floors.
-//
-// `TestSignalBadgeTextClearsAA` holds every Signal badge to a text floor. The
-// `.chip-*` family in components.css is a SECOND, separate pill vocabulary —
-// derived-health verdicts rather than order lifecycle — and nothing measured
-// it at all until this file. That is the gap both invisible-chip incidents
-// came out of: `.chip-err` shipped at 1.2:1, and `.chip-warn` shipped with no
-// rule whatsoever for two releases, rendering as bare `.chip` — pill-shaped
-// and the colour of the page behind it. `chip_drift_test.go` closes the
-// missing-rule half. A presence check cannot see 1.2:1.
-//
-// Chips are harder to measure than badges, which is why they went unmeasured.
-// A badge is a literal hex pair. A chip is
-// `color-mix(in srgb, var(--viz-green) 16%, transparent)` over whatever
-// surface it lands on, so the background its text is read against is not any
-// declared token — it is the composite. `CompositeOver` exists for that.
-//
-// ─── WHAT 4.4 CHANGED, AND WHY THE SECOND FLOOR IS GONE ──────────────────
-//
-// The first run of this file found fifteen of twenty-eight combinations below
-// AA on text and reported the cause as structural: a chip's fill was a wash of
-// its own LABEL colour, so lowering the mix percentage moved the fill toward
-// the surface (text contrast up, boundary contrast down) and raising it did
-// the reverse. No percentage satisfied both floors. That diagnosis was right.
-// The prescription recorded beside it — "an ink colour per chip, seven new
-// values" — was measured in 4.4 and was wrong in three ways:
-//
-//  1. INK CANNOT MOVE THE BOUNDARY FLOOR AT ALL. The boundary ratio is
-//     fill-vs-surface; no text term appears in it. Giving every chip its own
-//     ink closes 15 text failures and leaves all 24 boundary failures exactly
-//     where they were. The two floors were never one fix.
-//
-//  2. IT WAS NEVER SEVEN VALUES. `.chip-drift` had no use site anywhere and
-//     was deleted rather than derived. `.chip-near` and `.chip-warn` are both
-//     amber two percentage points apart and share one ink. Every DARK
-//     combination already cleared the floor. What remained was four light
-//     hues plus one dark pin — and `--chip-ink-err` is white, which is not a
-//     new colour. The count came from counting rules, not from measuring.
-//
-//  3. THE SECOND FLOOR DOES NOT APPLY TO THESE CHIPS. WCAG 2.2 SC 1.4.11 is
-//     about user-interface components and about graphics "required to
-//     understand the content". A health chip is neither: it is not
-//     interactive, and its content is the word printed inside it — "OK",
-//     "Near threshold", "Below — order due". The pill is redundant encoding
-//     around a text label that carries the meaning on its own. The floor was
-//     borrowed from the --viz-* MARK tokens, where it does apply because a
-//     chart mark IS the information and has no text alternative. Holding a
-//     labelled pill to it produced 24 unfixable failures and a ratchet pinned
-//     at 1.19 that guarded nothing.
-//
-//     Chasing it would also have cost the vocabulary its reason to exist. The
-//     only way to lift a 15%-wash fill to 3:1 against the surface is to stop
-//     it being a wash: TestChipBoundaryNeedsNearOpacity measures what that
-//     would actually take — 69% to 89% opacity — which is the Signal badge,
-//     the loud vocabulary these chips were deliberately built quiet against.
-//
-//     So the boundary floor is now asserted for OPAQUE chips only, where the
-//     pill genuinely is the object being seen. `.chip-err` is the one such
-//     chip and it passes at 4.34:1, so this is a real gate that is green, not
-//     a ratchet parked under reality.
-//
-// PRECONDITION, and the thing to re-open this ruling over: every chip prints a
-// label. An icon-only chip would put the meaning back into the shape, and the
-// boundary floor would apply to it again.
-//
-// The text floor is now a HARD GATE at 4.5:1 rather than a ratchet, because
-// every chip clears it. Ratchets were the right instrument while the family
-// was structurally unable to pass; they are the wrong one once it can.
+// The chip contrast floors, for the `.chip-*` family in components.css: a
+// second pill vocabulary beside the Signal badges, whose fill is a
+// color-mix wash composited over the surface it lands on (CompositeOver).
+// The text floor is a hard 4.5:1. The boundary floor (SC 1.4.11) holds opaque
+// chips only: a translucent chip is a non-interactive pill around a label that
+// carries the meaning, and lifting its wash to 3:1 would make it a badge
+// (TestChipBoundaryNeedsNearOpacity). That rests on every chip printing a
+// label; an icon-only chip puts the meaning back in the shape and the floor
+// back on it.
 
 type chipSpec struct {
 	class   string
@@ -95,7 +36,7 @@ var chipSpecs = []chipSpec{
 	{class: "chip-near", fillTok: "--viz-amber", alpha: 0.18, inkTok: "--chip-ink-near"},
 	{class: "chip-below", fillTok: "--viz-coral", alpha: 0.18, inkTok: "--chip-ink-below"},
 	{class: "chip-muted", fillTok: "--text-muted", alpha: 0.15, inkTok: "--chip-ink-muted"},
-	// The only opaque chip, and the one that was 1.2:1 before d01156b1.
+	// The only opaque chip, held to the boundary floor too.
 	{class: "chip-err", fillTok: "--viz-coral", alpha: 1.0, inkTok: "--chip-ink-err"},
 	// Shares .chip-near's ink on purpose; see components.css.
 	{class: "chip-warn", fillTok: "--viz-amber", alpha: 0.20, inkTok: "--chip-ink-near"},
@@ -107,7 +48,7 @@ const (
 	// SC 1.4.3, AA, normal text. Chip labels are 0.74rem/600 — under the
 	// large-text cut-off, so 4.5 applies, not 3.0.
 	chipTextFloor = AANormalText
-	// SC 1.4.11, asserted for OPAQUE chips only. See the header.
+	// SC 1.4.11, asserted for opaque chips only (see the header).
 	chipBoundaryFloor = AANonText
 )
 
@@ -202,17 +143,14 @@ func TestChipContrast(t *testing.T) {
 	t.Logf("chips measured: %d | text: worst %.2f:1 at %s (floor %.2f)", measured, worstText, worstTextAt, chipTextFloor)
 }
 
-// TestChipInkIsNotItsFill is the structural rule the 4.4 derivation rests on,
-// asserted directly rather than left to be re-discovered from a table of bad
-// numbers.
+// TestChipInkIsNotItsFill asserts the structural rule directly: a chip whose
+// ink token is its fill token cannot be tuned into compliance, since the fill
+// is a wash of the ink and the gap between them is capped by the mix.
+// TestChipContrast would catch a re-collapse only where the ratio lands under
+// 4.5, which on a dark surface with a bright mark it might not.
 //
-// A chip whose ink token IS its fill token cannot be tuned into compliance:
-// the fill is a wash of the ink, so the two move together and the gap between
-// them is capped by the mix percentage. That was true of five of the six chips
-// before 4.4 and it is what put every light-theme combination below the floor.
-// TestChipContrast would catch a re-collapse only if the resulting ratio
-// happened to land under 4.5 — on a dark surface with a bright mark token it
-// might not — so the invariant is worth asserting on its own.
+// Scar: five of the six chips once drew ink and fill from one token, which put
+// every light-theme combination below the text floor.
 func TestChipInkIsNotItsFill(t *testing.T) {
 	for _, c := range chipSpecs {
 		if c.inkTok == c.fillTok {
@@ -228,16 +166,11 @@ func TestChipInkIsNotItsFill(t *testing.T) {
 	}
 }
 
-// TestChipBoundaryNeedsNearOpacity records the measurement the boundary ruling
-// rests on, so the ruling can be checked rather than taken on faith.
-//
-// The header argues SC 1.4.11 does not reach a labelled translucent pill. The
-// supporting fact is that satisfying it would cost the vocabulary its calm:
-// this test fails if any translucent chip could reach 3:1 against the surface
-// at an opacity that still reads as a wash (<= 50%). Today every one of them
-// needs 69% or more. If a token change ever makes a chip's fill reach the
-// boundary floor cheaply, this fails and the ruling should be revisited for
-// that chip rather than silently inherited.
+// TestChipBoundaryNeedsNearOpacity holds the fact the header's boundary rule
+// rests on: no translucent chip could reach 3:1 against the surface at an
+// opacity that still reads as a wash (50% or less). If a token change lets one
+// reach it cheaply, this fails, and the boundary floor should be weighed for
+// that chip rather than inherited.
 func TestChipBoundaryNeedsNearOpacity(t *testing.T) {
 	const washCeiling = 0.50
 	themes := tokenThemes(t, readShared(t, "tokens.css"))

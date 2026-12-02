@@ -1,9 +1,8 @@
 package messaging
 
-// feed_station_removed.go — the in-memory half of Remove station
-// (store.RemoveStaleStation), run after its commit: what this Core holds of the
-// station's feeds. A station that comes back is compared, sent and watched as
-// one Core has never heard from.
+// The in-memory half of Remove station (store.RemoveStaleStation), run after
+// its commit: what this Core holds of the station's feeds. A station that
+// comes back is compared, sent and watched as one Core has never heard from.
 
 // StationRemoved forgets a removed station's builds, send records, flags and
 // quotes, and its bins watch list, and re-derives every station's loader rows:

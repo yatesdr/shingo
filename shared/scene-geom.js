@@ -1,76 +1,30 @@
-// scene-geom.js — the drawing substrate under a scene view: the world→screen
-// projection, the cubic-Bezier arithmetic that makes a drawn aisle the DRIVEN
+// scene-geom.js is the drawing substrate under a scene view: the world→screen
+// projection, the cubic-Bezier arithmetic that makes a drawn aisle the driven
 // aisle, the orientation rule, the key that decides what counts as one
-// physical lane, and the shape a lane is drawn as.
-//
-// Pure geometry. Numbers in, numbers, an SVG path string or an element's tag
-// and attributes out — no DOM, no fetch, no module state. Extracted from Core's pages/dashboard-map.js. The
-// shared scene modules are built on it: scene-net.js (a scene's network and
-// the route model), scene-path.js (a robot's path drawn along the rows),
-// scene-view.js (the retained drawing) and comet-layer.js (the comets). The
-// robot map keeps its viewport easing, pan/zoom, minimap and SSE feeds.
-//
-// SHARED, under docs/shared-layer-promotion.md. Every surface that draws the
-// scene (Core's robot map and its localization board; the Edge's desktop
-// process map did until its drawing was removed, 2026-11-14) projects the same
-// plant from the same rows with this file, and the Edge's key-route picker
-// weighs rows with it (scene-net.js). A disagreement reaches the floor: an
-// operator and an engineer looking at the same aisle from two surfaces would
-// see two different floors. (The Edge's station cell picture, operator-flow.js,
-// imports none of this: it draws a schematic from point coordinates.) Routes
-// are not this file's: the route model is scene-net.js and a driving robot's
-// route is RDS's path drawn by scene-path.js, and both weigh or draw a curved
-// row with the cubic arithmetic here, so a route lies on the aisle drawn under
-// it. The cubic arithmetic travels with the projection because the file is
-// one unit and a seam down the middle of it is the seam this promotion
-// removes. Dependencies: none. Lockstep: a change to any of these is a change
-// every surface wants at once.
-//
-// THE AGREEMENT TEST is scene-geom.vectors.json beside this file: the output
-// of the Core copy this was promoted from, recorded at the promoting commit
-// over real Springfield segments and the synthetic cases that matter, and
-// re-checked by scene-geom.test.js on every run. A change here that moves a
-// vector is a behaviour change to both surfaces and has to be made on
-// purpose — the same posture as shared/loadervectors.
-//
-// NO MODULE STATE, and the projection is where that rule earns its keep. The
-// orientation flag used to be a `var rotate90` living beside the code that
-// framed the kiosk's view. A module-level flag shared by two pages is one
-// orientation shared by two pages: whichever page computed a frame last would
-// silently reorient the other. So orientation is a PARAMETER — makeProjector()
-// hands back a configured projector and the caller keeps the decision.
+// physical lane, and the shape a lane is drawn as. Pure geometry: numbers in;
+// numbers, an SVG path string or an element's tag and attributes out; no DOM,
+// no fetch, no module state, so two pages never share an orientation (the
+// caller keeps it: makeProjector). Every surface that draws a scene projects
+// with it (docs/ui-style-guide/17-javascript-primitives.md, "The scene
+// modules"), so a change that moves a recorded vector changes them all.
+// PIN: TestSceneGeomAgreesWithTheRecordedVectors
 
-// makeProjector returns one page's world→screen projection.
-//
-// Y is negated (world Y is up, screen Y is down) so the plant isn't drawn
-// upside-down. rotate90 additionally turns that base image 90° CW so a plant
-// whose long axis runs across the world Y axis fills a landscape monitor
-// instead of letterboxing into a thin central strip.
-//
-// THE ROTATED BRANCH IS THE LIVE ONE, which is why it is worth stating twice.
-// Springfield's drivable network measures 55.5 m across (x −52.6…2.85) by
-// 83.2 m deep (y −22.38…60.85) — taller than wide, so the kiosk on that floor
-// runs [y, x], not [x, −y]. A fixture that happens to be landscape exercises
-// only the other branch.
-//
-// The caller owns the decision and it is one line:
-//   rotate90 = (maxWorldY - minWorldY) > (maxWorldX - minWorldX)
-// measured over the FULL plant, never over a zoomed-in region — an ROI that
-// happens to be tall must not flip the whole map under the operator.
+// makeProjector returns one page's world→screen projection. Y is negated
+// (world Y is up, screen Y down) so the plant is not drawn upside down;
+// rotate90 also turns that image 90° clockwise, so a plant taller than it is
+// wide fills a landscape monitor instead of a thin central strip. The caller
+// owns the decision (rotate90For, over the full plant). A fixture that is
+// landscape reaches only the unrotated branch.
 export function makeProjector(rotate90) {
     if (rotate90) return function (x, y) { return [y, x]; }; // 90° CW of the (x, −y) base image
     return function (x, y) { return [x, -y]; };
 }
 
-// rotate90For is the orientation decision itself: a plant taller than it is
-// wide is turned so its long axis runs along screen X.
-//
-// MEASURED OVER THE FULL PLANT, NEVER OVER A SUBGRAPH. The bounds handed in
-// are the whole scene's — every point, every segment endpoint — and the
-// caller passes them once. A zoomed-in region that happens to be tall, or a
-// single cell's six positions, must not flip the map under the operator; the
-// cell picture on the station is drawn unrotated for exactly that reason
-// (both plants are portrait, and their press rows run along world X).
+// rotate90For is the orientation decision: a plant taller than it is wide is
+// turned so its long axis runs along screen X. The bounds are the whole
+// scene's, every point and segment end, passed once: a zoomed-in region that
+// happens to be tall, or one cell's positions, must not flip the map under the
+// operator.
 export function rotate90For(minX, maxX, minY, maxY) {
     return (maxY - minY) > (maxX - minX);
 }
@@ -109,10 +63,9 @@ export function dist2(p, q) { var dx = p.x - q.x, dy = p.y - q.y; return dx * dx
 // the all-zero sentinel exists to prevent, arriving one layer later.
 export function isCoord(v) { return typeof v === 'number' && isFinite(v); }
 
-// CUBIC_SAMPLES is the polyline resolution used to measure a curved segment.
-// 24 is well past the point where more samples change a Springfield lane
-// length in the third decimal, and this runs once per edge per graph rebuild,
-// not per frame.
+// CUBIC_SAMPLES is the polyline resolution of a curved segment, measured
+// (cubicLength) or drawn (scene-path.js): past the point where more samples
+// change a lane's length in the third decimal.
 export var CUBIC_SAMPLES = 24;
 
 // cubicPoint evaluates the cubic Bezier p0 → (c[0],c[1]) → (c[2],c[3]) → p3
@@ -126,10 +79,9 @@ export function cubicPoint(p0, c, p3, t) {
     };
 }
 
-// cubicLength is the driven distance along a curved segment. The chord is what
-// the travel graph used to weigh, and on Springfield's bowed lanes it is up to
-// 24% short — which makes the shortest path prefer a route the robot does not
-// actually find shorter.
+// cubicLength is the driven distance along a curved segment. On a bowed lane
+// the chord is up to 24% short, and a shortest path weighed by chords prefers
+// a route the robot does not find shorter.
 export function cubicLength(p0, c, p3) {
     var total = 0, prev = p0;
     for (var i = 1; i <= CUBIC_SAMPLES; i++) {
@@ -165,18 +117,14 @@ export function laneSpec(lane, proj) {
     return { tag: 'line', attrs: { x1: pa[0], y1: pa[1], x2: pb[0], y2: pb[1] } };
 }
 
-// laneKey collapses the directed rows of one physical lane onto one key.
-//
-// A scene stores one row per direction a robot may drive a lane: most lanes
-// both ways, so two rows, and some one way only (a robot may not drive those
-// back). A walk of the rows straight through visits a two-way lane twice;
-// drawing both double-strokes the aisle, and any per-lane tally built the same
-// way double-counts the network.
-//
-// The key is symmetric — laneKey(a, b) === laneKey(b, a) — so it says only
-// which rows are one lane. Which row of a lane survives a dedup is whichever
-// the caller reaches first, and the caller turns that row's handles to run the
-// way it draws the lane (scene-net.js laneList).
+// laneKey collapses the directed rows of one physical lane onto one key. A
+// scene stores one row per direction a robot may drive a lane (two for most
+// lanes, one for a one-way lane), so a walk of the rows straight through
+// meets a two-way lane twice: drawn twice it double-strokes the aisle, and a
+// per-lane tally double-counts the network. The key is symmetric,
+// laneKey(a, b) === laneKey(b, a), so it says only which rows are one lane;
+// which row survives a dedup is the caller's first, its handles turned to run
+// the way the caller draws the lane (scene-net.js laneList).
 export function laneKey(a, b) {
     return a < b ? a + '_' + b : b + '_' + a;
 }

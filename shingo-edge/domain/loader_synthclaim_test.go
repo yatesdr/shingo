@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestLoader_SynthClaim pins the Core-owned-loader stand-in claim: a loader can
@@ -16,9 +17,7 @@ func TestLoader_SynthClaim(t *testing.T) {
 	l, err := NewSharedWindowLoader("loader:UNLD", RoleConsume, ReplenishmentOperator,
 		[]Window{{Node: "SMN_01"}, {Node: "SMN_02"}}, []PayloadCode{"P-A", "P-B"},
 		WithInboundSource("Supermarket Area"), WithOutboundDest("Supermarket Empty Totes"))
-	if err != nil {
-		t.Fatalf("build loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build loader")
 
 	c := l.SynthClaim("SMN_01")
 	if c == nil {
@@ -44,9 +43,7 @@ func TestLoader_SynthClaim(t *testing.T) {
 	}
 	ap, err := NewSharedWindowLoader("loader:UNLD-AP", RoleConsume, ReplenishmentOperator,
 		[]Window{{Node: "SMN_03"}}, []PayloadCode{"P-A"}, WithAutoPush(true))
-	if err != nil {
-		t.Fatalf("build auto-push loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build auto-push loader")
 	if !ap.SynthClaim("SMN_03").AutoPush {
 		t.Error("AutoPush = false on a WithAutoPush(true) loader; want true (the loader carries it)")
 	}

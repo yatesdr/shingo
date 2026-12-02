@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 )
 
@@ -41,13 +42,9 @@ func TestKanbanLineState_TheCardsJSON(t *testing.T) {
 	raw, err := json.Marshal(KanbanLineState{GroupNode: "K", BinTypeCode: "T", Want: 9, Base: 1, Created: 3,
 		OriginID: "o", OpenedAt: time.Now(), HeldBy: "why", RunningProcesses: []string{"P"},
 		NothingProcesses: []string{"N"}, FallbackProcesses: []string{"F"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var got map[string]any
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &got), "")
 	for _, gone := range []string{"created", "origin_id", "opened_at", "Created", "OriginID", "OpenedAt"} {
 		if _, ok := got[gone]; ok {
 			t.Errorf("%s is on the wire: %s", gone, raw)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
@@ -130,12 +131,8 @@ func TestServedRows_SumsAcrossProcesses(t *testing.T) {
 	db := testdb.Open(t)
 	_, _, nodeA := linesideProcess(t, db, "CELL-A", "ALN_001", protocol.ClaimRoleConsume, []string{"PART-X"})
 	_, _, nodeB := linesideProcess(t, db, "CELL-B", "ALN_002", protocol.ClaimRoleConsume, []string{"PART-X", "PART-Z"})
-	if err := db.SetProcessNodeRuntime(nodeA, nil, 25); err != nil {
-		t.Fatalf("set runtime A: %v", err)
-	}
-	if err := db.SetProcessNodeRuntime(nodeB, nil, 7); err != nil {
-		t.Fatalf("set runtime B: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeA, nil, 25), "set runtime A")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeB, nil, 7), "set runtime B")
 
 	rows := NewStationService(db).servedRows(board(loaderBoard, "PART-X", "PART-Z"))
 
@@ -155,9 +152,7 @@ func TestServedRows_SumsRuntimeAndBuckets(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	_, _, nodeA := linesideProcess(t, db, "CELL-A", "ALN_001", protocol.ClaimRoleConsume, []string{"PART-X"})
-	if err := db.SetProcessNodeRuntime(nodeA, nil, 25); err != nil {
-		t.Fatalf("set runtime: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeA, nil, 25), "set runtime")
 	if _, err := db.CaptureLinesideBucket(nodeA, "PART-X", 15); err != nil {
 		t.Fatalf("capture bucket: %v", err)
 	}
@@ -175,9 +170,7 @@ func TestServedRows_CreditsByPayload(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	_, _, nodeA := linesideProcess(t, db, "CELL-A", "ALN_001", protocol.ClaimRoleConsume, []string{"PART-X", "PART-Y"})
-	if err := db.SetProcessNodeRuntime(nodeA, nil, 40); err != nil {
-		t.Fatalf("set runtime: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeA, nil, 40), "set runtime")
 	if _, err := db.CaptureLinesideBucket(nodeA, "PART-Y", 5); err != nil {
 		t.Fatalf("capture Y: %v", err)
 	}
@@ -192,18 +185,14 @@ func TestServedRows_CreditsByPayload(t *testing.T) {
 		t.Errorf("no identity: X=%d Y=%d, want 43 (bin by the running claim's part + its pile) and 5 (its pile)", x, y)
 	}
 
-	if err := processes.SetRuntimeLinesidePayload(db.DB, nodeA, "PART-Y", true, "test"); err != nil {
-		t.Fatalf("set identity: %v", err)
-	}
+	testutil.MustNoErr(t, processes.SetRuntimeLinesidePayload(db.DB, nodeA, "PART-Y", true, "test"), "set identity")
 	rows = svc.servedRows(tiles)
 	if x, y := have(t, rows, "CELL-A", "PART-X"), have(t, rows, "CELL-A", "PART-Y"); x != 3 || y != 45 {
 		t.Errorf("bin known to hold PART-Y: X=%d Y=%d, want 3 and 45", x, y)
 	}
 
 	// A carrier known to be empty credits nobody.
-	if err := processes.SetRuntimeLinesidePayload(db.DB, nodeA, "", true, "test"); err != nil {
-		t.Fatalf("set identity: %v", err)
-	}
+	testutil.MustNoErr(t, processes.SetRuntimeLinesidePayload(db.DB, nodeA, "", true, "test"), "set identity")
 	rows = svc.servedRows(tiles)
 	if x, y := have(t, rows, "CELL-A", "PART-X"), have(t, rows, "CELL-A", "PART-Y"); x != 3 || y != 5 {
 		t.Errorf("bin known empty: X=%d Y=%d, want the piles alone, 3 and 5", x, y)
@@ -309,9 +298,7 @@ func TestServedRows_LoaderClaimsAreNotRows(t *testing.T) {
 	cellNode(t, db, procID, "SMN_W1")
 	loader, err := domain.NewSharedWindowLoader("loader:9", domain.RoleProduce, domain.ReplenishmentOperator,
 		[]domain.Window{{Node: "SMN_W1"}}, []domain.PayloadCode{"PART-X"})
-	if err != nil {
-		t.Fatalf("loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "loader")
 	svc := NewStationService(db)
 	svc.SetLoaderResolver(stubLoaderResolver{loader: loader})
 
@@ -342,9 +329,7 @@ func TestServedRows_Waiting(t *testing.T) {
 
 	queue := func(uuid string, node int64, part, reason string) {
 		id, err := db.CreateOrder(uuid, protocol.OrderTypeRetrieve, &node, false, 1, "X", "", "", protocol.Height{}, false, part, "", "")
-		if err != nil {
-			t.Fatalf("create order: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create order")
 		if _, err := db.Exec(`UPDATE orders SET status='queued', queue_reason=? WHERE id=?`, reason, id); err != nil {
 			t.Fatalf("queue order: %v", err)
 		}
@@ -352,14 +337,12 @@ func TestServedRows_Waiting(t *testing.T) {
 	queue("o-ask", askNode, "PART-A", "no full in the market")
 	queue("o-make", makeNode, "PART-M", "no empty in the market")
 	queue("o-quiet", quietNode, "PART-Q", "")
-	if err := db.ReplaceSourcingState([]protocol.SourcingState{
+	testutil.MustNoErr(t, db.ReplaceSourcingState([]protocol.SourcingState{
 		{ProcessID: "CELL-USE", StyleID: "STYLE-CELL-USE", Status: "red", Missing: []string{"PART-X"}},
 		{ProcessID: "CELL-MAKE", StyleID: "STYLE-CELL-MAKE", Status: "red", Missing: []string{"PART-M"}},
 		{ProcessID: "CELL-QUIET", StyleID: "STYLE-CELL-QUIET", Status: "red", Missing: []string{"PART-Q"}},
 		{ProcessID: "CELL-USE", StyleID: "CELL-USE-NEXT", Status: "red", Missing: []string{"PART-Y"}},
-	}); err != nil {
-		t.Fatalf("sourcing state: %v", err)
-	}
+	}), "sourcing state")
 	check := func(phase string, want map[string]bool) {
 		t.Helper()
 		got := map[string]bool{}
@@ -433,9 +416,7 @@ func TestCarriersFor(t *testing.T) {
 func countingDB(t *testing.T) (*store.DB, *store.QueryCounter) {
 	t.Helper()
 	db, counter, err := store.OpenCounting(filepath.Join(t.TempDir(), "serves-count.db"))
-	if err != nil {
-		t.Fatalf("open counting store: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting store")
 	t.Cleanup(func() { _ = db.Close() })
 	return db, counter
 }
@@ -462,16 +443,12 @@ func TestFamiliesForBoard(t *testing.T) {
 		t.Errorf("a board with carriers: %v, want the families", got)
 	}
 	raw, err := json.Marshal(domain.OperatorStationView{Family: got})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if !strings.Contains(string(raw), `"family":{"TOTE-1":"45x48"}`) {
 		t.Errorf("view JSON %s has no family key", raw)
 	}
 	raw, err = json.Marshal(domain.OperatorStationView{})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if strings.Contains(string(raw), `"family"`) {
 		t.Errorf("a view with no families sends the key: %s", raw)
 	}
@@ -510,9 +487,7 @@ func TestLoadTemplatesForBoard(t *testing.T) {
 	build := func() (string, int64) {
 		counter.Reset()
 		raw, err := json.Marshal(domain.OperatorStationView{LoadTemplates: svc.loadTemplatesForBoard(tiles)})
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal")
 		return string(raw), counter.Count()
 	}
 	want := `"load_templates":{` +
@@ -525,9 +500,7 @@ func TestLoadTemplatesForBoard(t *testing.T) {
 	if got, n := build(); !strings.Contains(got, want) || n != 0 {
 		t.Errorf("second build = %s in %d statements, want the same in 0", got, n)
 	}
-	if err := db.UpsertPayloadCatalog(&catalog.CatalogEntry{ID: 3, Name: "PART-P", Code: "PART-P", UOPCapacity: 12}); err != nil {
-		t.Fatalf("rewrite PART-P: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertPayloadCatalog(&catalog.CatalogEntry{ID: 3, Name: "PART-P", Code: "PART-P", UOPCapacity: 12}), "rewrite PART-P")
 	if got, n := build(); !strings.Contains(got, `"PART-P":{"uop_capacity":12,"items":[{"part_number":"PART-P"`) || n != 1 {
 		t.Errorf("after a catalog write = %s in %d statements, want PART-P's new row in 1", got, n)
 	}
@@ -537,9 +510,7 @@ func TestLoadTemplatesForBoard(t *testing.T) {
 		t.Errorf("a board with no loader tile: %v in %d statements, want none in 0", got, counter.Count())
 	}
 	raw, err := json.Marshal(domain.OperatorStationView{})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if strings.Contains(string(raw), `"load_templates"`) {
 		t.Errorf("a view with no templates sends the key: %s", raw)
 	}

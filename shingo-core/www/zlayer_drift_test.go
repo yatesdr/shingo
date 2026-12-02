@@ -10,18 +10,15 @@ import (
 )
 
 // TestNoRawZIndexInCoreAssets holds every stylesheet, page script and template
-// this surface ships to the layer scale in shared/tokens.css.
+// this surface ships to the layer scale in shared/tokens.css. Templates are
+// scanned as well as CSS and JS: a <style> block inside a template is a
+// stylesheet no CSS-only scan can see, and it is where a value gets added by
+// somebody not thinking about the app's layering.
 //
-// Core is where the ratchet was worst: style.css alone carried eleven raw
-// values across seven distinct numbers, including a 2000 field tip and a 9999
-// toast that had to keep outbidding each other, and app.js reached for 10000
-// to get above both. Nothing connected them, so each was correct in isolation
-// and the set was incoherent.
-//
-// Templates are scanned as well as CSS and JS. A <style> block inside a
-// template is a stylesheet that no CSS-only scan can see — demand.html carried
-// one — and it is exactly where a value gets added by somebody who is not
-// thinking about the app's layering at all.
+// Scar: style.css carried eleven raw values across seven distinct numbers,
+// including a 2000 field tip and a 9999 toast that kept outbidding each other,
+// and app.js reached for 10000 to get above both: each right alone, the set
+// incoherent.
 func TestNoRawZIndexInCoreAssets(t *testing.T) {
 	var scanned int
 

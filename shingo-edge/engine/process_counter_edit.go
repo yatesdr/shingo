@@ -67,7 +67,7 @@ func (e *Engine) EditProcessCounter(processID int64, edit domain.ProcessCounterE
 	// (TestCounterEdit_AHungWarLinkNeverHoldsTheDoor). The refusals run first,
 	// so a refused save makes no call, and again under the lock, beside the
 	// writes, since a changeover may have opened meanwhile.
-	pre, err := e.db.GetProcess(processID)
+	pre, err := e.db.GetLiveProcess(processID)
 	if err != nil {
 		return err
 	}

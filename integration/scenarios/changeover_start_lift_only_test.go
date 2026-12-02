@@ -85,7 +85,7 @@ func (c *ksrCell) emptyByRelease(label string, nodeID int64, coreNode string) {
 		c.notReached(label + ": the release has no pickup block at " + coreNode)
 	}
 	c.drive(c.coreOf(rel), "FINISHED")
-	c.eventually(label+": the release done at both ends", func() bool {
+	c.driveUntil(label+": the release done at both ends", func() bool {
 		if c.edgeRow(rel.ID).Status == protocol.StatusDelivered {
 			mustNil(c.t, c.edge.Engine.OrderManager().ConfirmDelivery(rel.ID, 1), "confirm the release")
 		}
@@ -110,7 +110,7 @@ func (c *ksrCell) runningCell(label string) {
 	mustNil(c.t, err, "bins")
 	for _, b := range bins {
 		if c.nodeName(b.NodeID) == ksrSpot {
-			mustNil(c.t, coreDB.MoveBinClearingStaging(b.ID, free.ID, true), label+": "+b.Label+" off the spot")
+			c.moveByHand(b, free.ID, label+": "+b.Label+" off the spot")
 		}
 	}
 	if c.mode != protocol.SwapModeTwoRobotPressIndex {
@@ -142,7 +142,7 @@ func (c *ksrCell) runChangeover(label string, after int64, positions ...string) 
 func (c *ksrCell) runChangeoverTo(label string, after, to int64, bt *corebins.BinType, positions ...string) {
 	c.t.Helper()
 	disp := edgeengine.ReleaseDisposition{CalledBy: "ksr-operator"}
-	c.eventually(label+": the changeover's legs done and its gate open", func() bool {
+	c.driveUntil(label+": the changeover's legs done and its gate open", func() bool {
 		c.fleetStep()
 		done := true
 		for _, o := range c.newRows(after) {
@@ -223,12 +223,15 @@ func (c *ksrCell) runChangeoverTo(label string, after, to int64, bt *corebins.Bi
 	}
 }
 
-// The standby position's removal is with the fleet, on its way to wait at its
+// TestScenario_ChangeoverStart_CancelsALiftOnlyOrderAtAChangingNode: the
+// standby position's removal is with the fleet, on its way to wait at its
 // position, or waiting there, when the operator presses START. Its lift is
 // still ahead and not released: START cancels it at both ends, the bin stays
 // for the changeover's own swap at KSR-PAIR, and the changeover runs to
-// CUTOVER (edge2 run post-edge2c-c8a8cc21: PRS_010B's removal passed START
-// and the changeover's swap waited for its bin for good).
+// CUTOVER.
+//
+// Scar: in one sim run a standby position's removal passed START, and the
+// changeover's swap waited for its bin for good.
 func TestScenario_ChangeoverStart_CancelsALiftOnlyOrderAtAChangingNode(t *testing.T) {
 	t.Parallel()
 	for _, m := range []struct {
@@ -264,10 +267,12 @@ func TestScenario_ChangeoverStart_CancelsALiftOnlyOrderAtAChangingNode(t *testin
 	}
 }
 
-// A changeover started with a changing position already empty, one case per
-// swap type: the bin was released off the position from the Material page and
-// lifted before START. The position needs the new style's bin and has nothing
-// to take away, and the changeover runs to CUTOVER with a B bin on it.
+// TestScenario_ChangeoverStart_WithAChangingPositionAlreadyEmpty: the bin was
+// released off a changing position from the Material page and lifted before
+// START. The position needs the new style's bin and has nothing to take away,
+// and the changeover runs to CUTOVER with a B bin on it. One case per position
+// shape; single_robot plans the same Add as two_robot (ApplyNodeState's empty
+// rule, per mode in TestApplyNodeState) and is not run here.
 func TestScenario_ChangeoverStart_WithAChangingPositionAlreadyEmpty(t *testing.T) {
 	t.Parallel()
 	for _, m := range []struct {
@@ -275,7 +280,6 @@ func TestScenario_ChangeoverStart_WithAChangingPositionAlreadyEmpty(t *testing.T
 		opts ksrOpts
 	}{
 		{"sequential, the standby position", ksrOpts{mode: protocol.SwapModeSequential, pair: true}},
-		{"single_robot", ksrOpts{mode: protocol.SwapModeSingleRobot}},
 		{"two_robot", ksrOpts{mode: protocol.SwapModeTwoRobot}},
 		{"two_robot_press_index", ksrOpts{mode: protocol.SwapModeTwoRobotPressIndex}},
 	} {

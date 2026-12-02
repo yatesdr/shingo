@@ -1,5 +1,5 @@
-// S3, the early cutover (decisions 23-24): "Mark as running" at the landing
-// while the PLC still runs RUN's part.
+// S3, the early cutover: "Mark as running" at the landing while the PLC still
+// runs RUN's part.
 //
 //go:build docker
 
@@ -8,6 +8,8 @@ package scenarios
 import (
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // TestCatid4x2_S3_EarlyCutover: a changeover to ALT starts; the mirror carts
@@ -38,9 +40,7 @@ func TestCatid4x2_S3_EarlyCutover(t *testing.T) {
 			for _, i := range []int{3, 4} {
 				pre[i] = c.loggedAt(c.holds(), i)
 			}
-			if err := c.edge.Engine.SetProcessActiveStyle(c.processID, &c.alt); err != nil {
-				t.Fatalf("Mark as running: %v", err)
-			}
+			testutil.MustNoErr(t, c.edge.Engine.SetProcessActiveStyle(c.processID, &c.alt), "Mark as running")
 			c.cycle(w6Depth) // the run-out: RUN's part, ALT running
 			if it := c.wrongPart("S3 " + v.name + " run-out"); it.Action != nil {
 				t.Errorf("during the run-out the wrong-part item offers %+v (%q), want nothing: RUN's part stood from "+
@@ -59,7 +59,7 @@ func TestCatid4x2_S3_EarlyCutover(t *testing.T) {
 				// The run-out is RUN's part, and so are the counts the cell made
 				// before the monitor confirmed 1002 (the tag still read 1001): at
 				// the mirror positions, where ALT's carts stand, they are logged,
-				// and ALT's carts draw ALT's counts alone (decision 55).
+				// and ALT's carts draw ALT's counts alone.
 				h := c.holds()
 				for _, i := range []int{3, 4} {
 					tn := c.cart(i)

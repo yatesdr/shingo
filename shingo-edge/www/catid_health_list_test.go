@@ -7,10 +7,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestCatidHealthListJS runs the health strip's renderer test under node.
 func TestCatidHealthListJS(t *testing.T) {
+	t.Parallel()
 	nodePath, err := exec.LookPath("node")
 	if err != nil {
 		t.Skipf("node not on PATH; skipping the catid-health renderer test")
@@ -23,16 +26,15 @@ func TestCatidHealthListJS(t *testing.T) {
 }
 
 // TestCatidHealthStrip_ToneIsTokens: the strip's rules (.pd-ch*) name no
-// literal colour. They carried light-theme hex backgrounds, so on the dark
-// page an info item was a white box with grey text; each tone is now its
-// status token's rule and wash (docs/ui-style-guide/04-design-tokens.md
-// rule 1).
+// literal colour; each tone is its status token's rule and wash
+// (docs/ui-style-guide/04-design-tokens.md rule 1).
+//
+// Scar: light-theme hex backgrounds once made an info item a white box with
+// grey text on the dark page.
 func TestCatidHealthStrip_ToneIsTokens(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("static", "css", "processes-desktop.css"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	literal := regexp.MustCompile(`#[0-9A-Fa-f]{3,8}\b|\brgba?\(|\bhsla?\(`)
 	rules := 0
 	for _, line := range strings.Split(string(b), "\n") {

@@ -1,7 +1,7 @@
 // scene-path.test.js — a robot's route drawn as RDS planned it (shared/scene-path.js)
 // on the synthetic route scene (route-scene.json, beside this file).
 //
-// Lead decisions D6 and D10: a driving robot's route is RDS's path, each hop
+// A driving robot's route is RDS's path, each hop
 // a->b along the stored a->b row with that row's own handles, starting at the
 // robot's projection onto the first hop. A hop with no stored row is no route
 // at all, counted; an empty path is no route; a one-name path is a robot at its

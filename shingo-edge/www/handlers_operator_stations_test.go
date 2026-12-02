@@ -11,6 +11,8 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/config"
+	"shingoedge/domain"
 	"shingoedge/engine"
 	"shingoedge/engine/changeover"
 	"shingoedge/store"
@@ -23,8 +25,7 @@ import (
 // Test router — mirrors the routes from router.go for the operator-
 // station family of handlers (station CRUD, process-node CRUD, operator
 // actions, bin ops, changeover actions, station claims). Routes
-// unrelated to that family are deliberately omitted. Tests use this
-// router exclusively.
+// unrelated to that family are omitted.
 // ═══════════════════════════════════════════════════════════════════════
 
 func newOperatorStationsRouter(t *testing.T) (*Handlers, *chi.Mux) {
@@ -60,9 +61,6 @@ func newOperatorStationsRouter(t *testing.T) (*Handlers, *chi.Mux) {
 		r.Post("/processes/{id}/flow/save", h.apiSaveFlow)
 		r.Post("/processes/{id}/changeover/cutover", h.apiCompleteProcessProductionCutover)
 		r.Post("/processes/{id}/changeover/cancel", h.apiCancelProcessChangeover)
-		r.Post("/processes/{id}/changeover/stage-node/{nodeID}", h.apiStageNodeChangeoverMaterial)
-		r.Post("/processes/{id}/changeover/evacuate-node/{nodeID}", h.apiEvacuateNode)
-		r.Post("/processes/{id}/changeover/deliver-material/{nodeID}", h.apiDeliverNewMaterialForChangeover)
 		r.Post("/processes/{id}/changeover/switch-station/{stationID}", h.apiSwitchOperatorStationToTarget)
 		r.Post("/processes/{id}/changeover/switch-node/{nodeID}", h.apiSwitchNodeToTarget)
 
@@ -95,9 +93,6 @@ func newOperatorStationsRouter(t *testing.T) (*Handlers, *chi.Mux) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Operator Stations — List, Create, Update, Delete, Move
-// DB call sites: ListOperatorStations, CreateOperatorStation,
-//                UpdateOperatorStation, DeleteOperatorStation,
-//                MoveOperatorStation (+ GetOperatorStation internally)
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestOperatorStations_ListStations_Success(t *testing.T) {
@@ -152,9 +147,7 @@ func TestOperatorStations_CreateStation_Success(t *testing.T) {
 
 	// Verify DB state
 	station, err := db.GetOperatorStation(stationID)
-	if err != nil {
-		t.Fatalf("GetOperatorStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOperatorStation")
 	if station.Code != "OS-CREATE-1" {
 		t.Errorf("station code: got %q, want %q", station.Code, "OS-CREATE-1")
 	}
@@ -201,9 +194,7 @@ func TestOperatorStations_UpdateStation_Success(t *testing.T) {
 
 	// Verify DB state
 	station, err := db.GetOperatorStation(sid)
-	if err != nil {
-		t.Fatalf("GetOperatorStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOperatorStation")
 	if station.Name != "UpdatedName" {
 		t.Errorf("station name after update: got %q, want %q", station.Name, "UpdatedName")
 	}
@@ -236,9 +227,36 @@ func TestOperatorStations_DeleteStation_Success(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
 
-	// Verify DB state: station is gone
-	if _, err := db.GetOperatorStation(sid); err == nil {
+	// Verify DB state: a tombstone stays (Edge v64), and no screen door reads it.
+	if _, err := db.GetLiveOperatorStation(sid); err == nil {
 		t.Error("expected error getting deleted station")
+	}
+	// The screen's board is gone, as it was when the row went.
+	assertStatus(t, doRequest(t, router, "GET", "/api/operator-stations/"+itoa(sid)+"/view", nil, nil), http.StatusNotFound)
+	if sts, err := db.ListOperatorStationsByProcess(pid); err != nil || len(sts) != 0 {
+		t.Errorf("the deleted screen is still listed: %v %v", sts, err)
+	}
+}
+
+// Deleting a screen leaves its positions as the process's positions on no
+// screen: the delete clears their pointer to it, as the column's declared SET
+// NULL would.
+func TestOperatorStations_DeleteStation_LeavesItsPositionsOnNoScreen(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	cookie := authCookie(t, h)
+
+	pid := seedProcess(t, db, "SYN-DEL-SCREEN-LINE")
+	sid := seedOperatorStation(t, db, pid, "OS-DEL-2", "SYN-DOOMED-SCREEN")
+	nid := seedProcessNode(t, db, pid, sid, "SYN-DEL-SCREEN-POS")
+
+	assertStatus(t, doRequest(t, router, "DELETE", "/api/operator-stations/"+itoa(sid), nil, cookie), http.StatusOK)
+
+	n, err := db.GetProcessNode(nid)
+	testutil.MustNoErr(t, err, "read the position")
+	if n.OperatorStationID != nil || n.DeletedAt != nil {
+		t.Errorf("the position reads station %v, retired %v: want live and on no screen", n.OperatorStationID, n.DeletedAt)
 	}
 }
 
@@ -259,13 +277,9 @@ func TestOperatorStations_MoveStation_Up(t *testing.T) {
 
 	// Verify DB state: sequences swapped
 	firstStation, err := db.GetOperatorStation(first)
-	if err != nil {
-		t.Fatalf("GetOperatorStation(first): %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOperatorStation(first)")
 	secondStation, err := db.GetOperatorStation(second)
-	if err != nil {
-		t.Fatalf("GetOperatorStation(second): %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOperatorStation(second)")
 	if secondStation.Sequence >= firstStation.Sequence {
 		t.Errorf("after move-up: second.sequence=%d, first.sequence=%d (expected second<first)",
 			secondStation.Sequence, firstStation.Sequence)
@@ -299,8 +313,6 @@ func TestOperatorStations_MoveStation_InvalidID(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Operator Station View — GET /api/operator-stations/{id}/view
-// DB call sites: BuildOperatorStationView (→ GetOperatorStation etc),
-//                TouchOperatorStation
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestOperatorStations_GetOperatorStationView_Success(t *testing.T) {
@@ -330,9 +342,7 @@ func TestOperatorStations_GetOperatorStationView_Success(t *testing.T) {
 	// (EventHub touches on connect and heartbeat), since an idle board makes
 	// no view request.
 	station, err := db.GetOperatorStation(sid)
-	if err != nil {
-		t.Fatalf("GetOperatorStation after view: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOperatorStation after view")
 	if station.LastSeenAt != nil {
 		t.Errorf("last_seen_at set by a view request (%v): the stream touches, not the view", station.LastSeenAt)
 	}
@@ -358,16 +368,13 @@ func TestOperatorStations_GetOperatorStationView_NotFound(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Cell picture — GET /api/operator-stations/{id}/cell
-// DB call sites: CellPictureForStation (→ GetOperatorStation, GetProcess,
-//                the live claims)
 // ═══════════════════════════════════════════════════════════════════════
 
 // TestOperatorStations_CellPicture_NoSuchStationIs404: a station that is not
-// there is 404, as on /view and /scene beside it, not 500. It answered 500:
-// CellPictureForStation passed the store's sql.ErrNoRows up as an error, so
-// the door's "no such station" branch was never reached (flat bug, found by
-// U9's read, 2026-11-14). A real station still gets its picture, and an id
-// that is not one is 400.
+// there is 404, as on /view and /scene beside it, not 500:
+// CellPictureForStation answers no picture for it rather than the store's
+// sql.ErrNoRows, so the door reaches its "no such station" branch. A real
+// station still gets its picture, and an id that is not one is 400.
 func TestOperatorStations_CellPicture_NoSuchStationIs404(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
@@ -392,17 +399,15 @@ func TestOperatorStations_CellPicture_NoSuchStationIs404(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Station composer — GET /api/operator-stations/{id}/composer
-// DB call sites: ComposerForStation (→ GetOperatorStation, GetProcess, ...)
 // ═══════════════════════════════════════════════════════════════════════
 
 // TestOperatorStations_Composer_NoSuchStationIs404: a station that is not
-// there is 404, as on /view, /cell and /scene beside it, not 500. It answered
-// 500: ComposerForStation passed the store's sql.ErrNoRows up as an error, so
-// the door's 404 branch was never reached (flat bug, found by U13's read,
-// 2026-11-14; the same shape /cell had). A station whose process row is gone
-// (the Edge runs SQLite with foreign_keys OFF, so deleting a process leaves its
-// stations behind) is 404 the same way. A real station still gets its
-// composer, and an id that is not one is 400.
+// there is 404, as on /view, /cell and /scene beside it, not 500:
+// ComposerForStation answers no composer for it rather than the store's
+// sql.ErrNoRows. A station whose process row is gone (the Edge runs SQLite
+// with foreign_keys OFF, so deleting a process leaves its stations behind) is
+// 404 the same way. A real station still gets its composer, and an id that is
+// not one is 400.
 func TestOperatorStations_Composer_NoSuchStationIs404(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
@@ -452,7 +457,6 @@ func TestOperatorStations_Display_NotFound(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Active Orders — GET /api/orders/active
-// DB call site: ListActiveOrders
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestOperatorStations_ListActiveOrders_Success(t *testing.T) {
@@ -469,7 +473,6 @@ func TestOperatorStations_ListActiveOrders_Success(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Station claimed nodes — Get, Set
-// DB call sites: GetStationNodeNames, SetStationNodes
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestOperatorStations_GetStationClaimedNodes_Success(t *testing.T) {
@@ -518,9 +521,7 @@ func TestOperatorStations_SetStationClaimedNodes_Success(t *testing.T) {
 
 	// Verify DB state: three process nodes created
 	names, err := db.GetStationNodeNames(sid)
-	if err != nil {
-		t.Fatalf("GetStationNodeNames: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetStationNodeNames")
 	if len(names) != 3 {
 		t.Errorf("expected 3 nodes after set, got %d (%v)", len(names), names)
 	}
@@ -546,9 +547,7 @@ func TestOperatorStations_StationRemovalImpact_WritesNothing(t *testing.T) {
 	assertJSONPath(t, resp, "warning", "")
 
 	names, err := db.GetStationNodeNames(sid)
-	if err != nil {
-		t.Fatalf("GetStationNodeNames: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetStationNodeNames")
 	if len(names) != 2 {
 		t.Errorf("the impact read changed the station's positions: %v", names)
 	}
@@ -662,6 +661,35 @@ func TestOperatorStations_SetStationClaimedNodes_OtherProcessPositionIsBadReques
 	decodeJSON(t, resp, &reply)
 	if !strings.Contains(reply.Error, "CrossProcessOwnerLine") {
 		t.Errorf("error does not name the other process: %q", reply.Error)
+	}
+}
+
+// A live node of a process whose row is gone (a process deleted before the
+// delete retired its nodes) is retired, not another process's position:
+// saving its name as a position of a live process is accepted, not refused
+// naming a blank process nobody can open.
+func TestOperatorStations_SetStationClaimedNodes_ANodeOfAGoneProcessDoesNotRefuse(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	cookie := authCookie(t, h)
+
+	gone := seedProcess(t, db, "SYN-GONE-LINE")
+	goneStation := seedOperatorStation(t, db, gone, "OS-GONE-1", "SYN-GONE-SCREEN")
+	seedProcessNode(t, db, gone, goneStation, "SYN-SLN-01")
+	if _, err := db.Exec(`DELETE FROM processes WHERE id = ?`, gone); err != nil {
+		t.Fatalf("the old door's hard delete: %v", err)
+	}
+	pid := seedProcess(t, db, "SYN-LIVE-LINE")
+	sid := seedOperatorStation(t, db, pid, "OS-LIVE-1", "SYN-LIVE-SCREEN")
+
+	body := map[string]any{"nodes": []string{"SYN-SLN-01"}}
+	resp := doRequest(t, router, "PUT", "/api/operator-stations/"+itoa(sid)+"/claimed-nodes", body, cookie)
+	assertStatus(t, resp, http.StatusOK)
+	var reply positionsReply
+	decodeJSON(t, resp, &reply)
+	if len(reply.Nodes) != 1 || reply.Nodes[0] != "SYN-SLN-01" {
+		t.Errorf("the live screen's positions after the save are %v, want [SYN-SLN-01]", reply.Nodes)
 	}
 }
 
@@ -842,10 +870,6 @@ func TestOperatorStations_SetStationClaimedNodes_InvalidID(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Process Nodes — List, Create, Update, Delete, Clear Orders
-// DB call sites: ListProcessNodes, ListProcessNodesByStation,
-//                CreateProcessNode, EnsureProcessNodeRuntime,
-//                UpdateProcessNode, DeleteProcessNode,
-//                UpdateProcessNodeRuntimeOrders
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestOperatorStations_ListProcessNodes_Success(t *testing.T) {
@@ -933,18 +957,14 @@ func TestOperatorStations_CreateProcessNode_Success(t *testing.T) {
 
 	// Verify DB state: node exists
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("GetProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcessNode")
 	if node.CoreNodeName != "pn-create-alpha" {
 		t.Errorf("core_node_name: got %q, want %q", node.CoreNodeName, "pn-create-alpha")
 	}
 
 	// Verify DB state: runtime row was ensured
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("GetProcessNodeRuntime after create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcessNodeRuntime after create")
 	if rt.ProcessNodeID != nodeID {
 		t.Errorf("runtime process_node_id: got %d, want %d", rt.ProcessNodeID, nodeID)
 	}
@@ -959,6 +979,32 @@ func TestOperatorStations_CreateProcessNode_InvalidJSON(t *testing.T) {
 	body := map[string]any{"process_id": "nope"}
 	resp := doRequest(t, router, "POST", "/api/process-nodes", body, cookie)
 	assertStatus(t, resp, http.StatusBadRequest)
+}
+
+// TestProcessNodeWrite_ACoreNodeMappedTwiceIsAConflict pins writeNodeWriteError's
+// 409: a Core node is one process node per process (the unique index
+// idx_process_nodes_process_core_name), so a second mapping is the caller's
+// mistake, answered with a sentence an admin can act on, not a 500 with raw
+// SQLite.
+//
+// Scar: at Hopkinsville one Core node collected three process_nodes rows on
+// one process, and every press stroke was counted three times.
+func TestProcessNodeWrite_ACoreNodeMappedTwiceIsAConflict(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	cookie := authCookie(t, h)
+	pid := seedProcess(t, dbOf(h), "DUP-NODE-PROC")
+	body := func(code string) map[string]any {
+		return map[string]any{"process_id": pid, "core_node_name": "DUP-NODE", "code": code, "name": code, "enabled": true}
+	}
+
+	assertStatus(t, doRequest(t, router, "POST", "/api/process-nodes", body("dup-a"), cookie), http.StatusOK)
+
+	resp := doRequest(t, router, "POST", "/api/process-nodes", body("dup-b"), cookie)
+	assertStatus(t, resp, http.StatusConflict)
+	if msg, _ := decodeBody(t, resp)["error"].(string); !strings.Contains(msg, "already mapped") {
+		t.Errorf("the second mapping's refusal reads %q; want the sentence naming the node as already mapped", msg)
+	}
 }
 
 func TestOperatorStations_UpdateProcessNode_Success(t *testing.T) {
@@ -984,9 +1030,7 @@ func TestOperatorStations_UpdateProcessNode_Success(t *testing.T) {
 
 	// Verify DB state
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("GetProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcessNode")
 	if node.CoreNodeName != "pn-upd-new" {
 		t.Errorf("core_node_name after update: got %q, want %q", node.CoreNodeName, "pn-upd-new")
 	}
@@ -1031,9 +1075,7 @@ func TestOperatorStations_ClearNodeOrders_Success(t *testing.T) {
 
 	// Verify DB state: active_order_id is cleared
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("GetProcessNodeRuntime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcessNodeRuntime")
 	if rt.ActiveOrderID != nil {
 		t.Errorf("expected active_order_id=nil after clear, got %v", *rt.ActiveOrderID)
 	}
@@ -1072,11 +1114,11 @@ func TestOperatorStations_RequestNodeMaterial_InvalidID(t *testing.T) {
 	assertJSONPath(t, resp, "error", "invalid node id")
 }
 
-// TestOperatorStations_RequestProduceSwap_ArmedChangeoverOffersExit proves the
+// TestOperatorStations_RequestProduceSwap_ArmedChangeoverOffersExit: the
 // handler turns an armed-changeover refusal into an actionable response: the
-// body carries the operator sentence plus an inline "abandon changeover" exit
-// with the process's cancel URL and a labelled button, so the station can offer
-// recovery instead of a dead-end toast (2026-07-24).
+// body carries the operator sentence plus an inline cancel_changeover exit
+// with the process's cancel URL and a label naming the target style, so the
+// station can offer recovery instead of a dead-end toast.
 func TestOperatorStations_RequestProduceSwap_ArmedChangeoverOffersExit(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
@@ -1159,9 +1201,9 @@ func TestOperatorStations_ReleaseStagedOrders_InvalidID(t *testing.T) {
 	assertJSONPath(t, resp, "error", "invalid node id")
 }
 
-// Phase 7 (lineside): the release-staged endpoint accepts qty_by_part in the
-// body so the two-robot HMI button can forward lineside captures like the
-// single-order path does. A well-formed body should decode and succeed.
+// The release-staged endpoint accepts qty_by_part in the body, so the
+// two-robot release forwards lineside captures as the single-order path
+// does. A well-formed body decodes and succeeds.
 func TestOperatorStations_ReleaseStagedOrders_AcceptsQtyByPart(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
@@ -1205,9 +1247,9 @@ func TestOperatorStations_ReleaseStagedOrders_BadBody(t *testing.T) {
 	assertStatus(t, resp, http.StatusBadRequest)
 }
 
-// Post-2026-04-27 guard: a release-staged POST with no body is rejected
-// (ContentLength == 0). Empty called_by is now defaulted to
-// "operator_station" (2026-04-29 hotfix) rather than rejected.
+// A release-staged POST with no body is rejected (parseReleaseRequest:
+// ContentLength == 0); an empty called_by in a body is defaulted to
+// "operator_station", not rejected.
 func TestOperatorStations_ReleaseStagedOrders_RejectsBareBody(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
@@ -1338,47 +1380,122 @@ func TestOperatorStations_CancelChangeover_AsRedirect(t *testing.T) {
 	assertJSONPath(t, resp, "action", "redirected")
 }
 
-func TestOperatorStations_CompleteProductionCutover_Success(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
+// The CUTOVER door's three answers, on the real engine behind the HTTP door:
+// the engine's CUTOVER is a logged no-op with nothing to cut over
+// (engine/changeover_door_test.go), so only the door can say so to the caller.
 
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/cutover", nil, nil)
+// TestOperatorStations_CompleteProductionCutover_NothingOpenIsRefused: a
+// CUTOVER on a process with no changeover open answers 400 with the sentence,
+// and broadcasts no cutover-complete.
+func TestOperatorStations_CompleteProductionCutover_NothingOpenIsRefused(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	h.orchestration = engine.New(engine.Config{AppConfig: config.Defaults(), DB: db, LogFunc: t.Logf})
+	pid := seedProcess(t, db, "CutoverNothingOpen")
+
+	resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cutover", nil, nil)
+	assertStatus(t, resp, http.StatusBadRequest)
+	assertJSONPath(t, resp, "error", "no changeover is open on this process: nothing to cut over")
+	if n := len(h.eventHub.broadcast); n != 0 {
+		t.Errorf("broadcasts = %d, want none: nothing was cut over", n)
+	}
+}
+
+// TestOperatorStations_CompleteProductionCutover_OpenChangeoverCutsOver: with
+// a changeover open and its gate green, CUTOVER answers 200 "ok", the row is
+// completed by the operator's CUTOVER, the style flipped, and the stations are
+// told.
+func TestOperatorStations_CompleteProductionCutover_OpenChangeoverCutsOver(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	eng := engine.New(engine.Config{AppConfig: config.Defaults(), DB: db, LogFunc: t.Logf})
+	h.orchestration = eng
+	pid := seedProcess(t, db, "CutoverOpen")
+	from := seedStyle(t, db, "CutoverOpen-From", pid)
+	to := seedStyle(t, db, "CutoverOpen-To", pid)
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &from), "SetActiveStyle")
+	coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil, nil)
+	testutil.MustNoErr(t, err, "create changeover")
+
+	resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cutover", nil, nil)
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
+	co, err := db.GetProcessChangeoverByID(coID)
+	testutil.MustNoErr(t, err, "read changeover")
+	if co == nil || co.State != domain.ChangeoverCompleted || co.TriggeredBy != "manual" {
+		t.Fatalf("changeover after CUTOVER = %+v, want completed by manual", co)
+	}
+	p, err := db.GetProcess(pid)
+	testutil.MustNoErr(t, err, "read process")
+	if p.ActiveStyleID == nil || *p.ActiveStyleID != to {
+		t.Errorf("active style = %v, want %d", p.ActiveStyleID, to)
+	}
+	select {
+	case evt := <-h.eventHub.broadcast:
+		data, ok := evt.Data.(map[string]any)
+		if !ok || evt.Type != "changeover-update" || data["action"] != "cutover-complete" {
+			t.Errorf("broadcast %q %v, want changeover-update cutover-complete", evt.Type, evt.Data)
+		}
+	default:
+		t.Error("no cutover-complete broadcast")
+	}
 }
 
-func TestOperatorStations_StageNodeChangeoverMaterial_Success(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/stage-node/2", nil, nil)
-	assertStatus(t, resp, http.StatusOK)
+// cutoverRaceEngine is the real engine with the open changeover ended by
+// another writer (end) after the door's read and before the engine's CUTOVER,
+// which finds nothing open and returns nil.
+type cutoverRaceEngine struct {
+	*engine.Engine
+	end func(processID int64) error
 }
 
-func TestOperatorStations_StageNodeChangeoverMaterial_InvalidNodeID(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/stage-node/bad", nil, nil)
-	assertStatus(t, resp, http.StatusBadRequest)
-	assertJSONPath(t, resp, "error", "invalid node id")
+func (e cutoverRaceEngine) CompleteProcessProductionCutover(processID int64) error {
+	if err := e.end(processID); err != nil {
+		return err
+	}
+	return e.Engine.CompleteProcessProductionCutover(processID)
 }
 
-func TestOperatorStations_EvacuateNode_Success(t *testing.T) {
+// TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused:
+// the changeover the door read ends before the engine reaches it, cancelled or
+// completed by another door. The engine returns nil having cut nothing over;
+// the door answers 400 naming how the changeover ended, and broadcasts no
+// cutover-complete.
+func TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused(t *testing.T) {
 	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
+	for _, tc := range []struct {
+		name  string
+		end   func(eng *engine.Engine, processID, toStyleID int64) error
+		ended string
+	}{
+		{"cancelled", func(eng *engine.Engine, pid, _ int64) error { return eng.CancelProcessChangeover(pid) },
+			"was cancelled before this CUTOVER reached it: nothing to cut over"},
+		{"marked as running", func(eng *engine.Engine, pid, to int64) error { return eng.SetProcessActiveStyle(pid, &to) },
+			"was completed (Mark as running) before this CUTOVER reached it: nothing to cut over"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, router := newOperatorStationsRouter(t)
+			db := dbOf(h)
+			eng := engine.New(engine.Config{AppConfig: config.Defaults(), DB: db, LogFunc: t.Logf})
+			pid := seedProcess(t, db, "CutoverEnded")
+			from := seedStyle(t, db, "CutoverEnded-From", pid)
+			to := seedStyle(t, db, "CutoverEnded-To", pid)
+			testutil.MustNoErr(t, db.SetActiveStyle(pid, &from), "SetActiveStyle")
+			coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil, nil)
+			testutil.MustNoErr(t, err, "create changeover")
+			h.orchestration = cutoverRaceEngine{eng, func(pid int64) error { return tc.end(eng, pid, to) }}
 
-	body := map[string]int64{"qty": 3}
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/evacuate-node/2", body, nil)
-	assertStatus(t, resp, http.StatusOK)
-}
-
-func TestOperatorStations_DeliverNewMaterialForChangeover_Success(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/deliver-material/2", nil, nil)
-	assertStatus(t, resp, http.StatusOK)
+			resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cutover", nil, nil)
+			assertStatus(t, resp, http.StatusBadRequest)
+			assertJSONPath(t, resp, "error", "changeover "+itoa(coID)+" "+tc.ended)
+			if n := len(h.eventHub.broadcast); n != 0 {
+				t.Errorf("broadcasts = %d, want none: this CUTOVER cut nothing over", n)
+			}
+		})
+	}
 }
 
 func TestOperatorStations_SwitchNodeToTarget_Success(t *testing.T) {
@@ -1466,9 +1583,7 @@ func TestOperatorStations_PreviewChangeover_ActionsCarryCoreNodeName(t *testing.
 	var body struct {
 		Actions []map[string]any `json:"actions"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&body), "decode")
 	if len(body.Actions) != 1 {
 		t.Fatalf("actions = %v, want one", body.Actions)
 	}

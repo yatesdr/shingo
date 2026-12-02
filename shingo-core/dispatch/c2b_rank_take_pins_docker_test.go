@@ -15,17 +15,13 @@ import (
 	"shingocore/store/orders"
 )
 
-// c2b_rank_take_pins_docker_test.go — C2b A.3: what a shuffle may take.
-//
-// Source: SYNTH round 1 Fork 2 (Rule 2 ⚖: FCFS within demand, older wins, the
-// loser never steals back; a reshuffle inherits its demand's rank; changeover
-// pinned top; the loser drops the hold and records who took it); RULINGS-C2b-P0
-// §3 Q2 (the holder on the 0b read, a slot-kind take beside TakeSoftHolds
-// writing `slot-taken` naming the taker, DemandRank.Outranks in the walk).
-//
-// The fixture is C2a pin 2's: one blocker in front of the target, and the only
-// free parking slot in the group held by a stranger's waiting order on a
-// PENDING slot reservation.
+// c2b_rank_take_pins_docker_test.go — what a shuffle may take. First come first
+// served within a demand rank: older wins and the loser never steals back; a
+// reshuffle inherits its demand's rank; a changeover is pinned top; the loser
+// drops the hold and records who took it (`slot-taken`, naming the taker), beside
+// TakeSoftHolds, with DemandRank.Outranks in the walk. The fixture: one blocker
+// in front of the target, and the group's only free parking slot held by a
+// stranger's waiting order on a pending slot reservation.
 
 // c2bRankTake builds the fixture and returns the holder and the demand, the
 // demand ranked by priority against the holder.
@@ -67,17 +63,14 @@ func c2bSlotRows(t *testing.T, db *store.DB, orderID int64) int {
 	return n
 }
 
-// A changeover's dig outranks a waiting order and the group's only parking slot
-// is that order's pending reservation: the dig takes it, explicitly. The holder's
-// row is deleted and its wait says who took the slot (`slot-taken`, naming the
-// dig), in the same transaction as the leg's claim.
+// TestC2bPin_AChangeoversDigTakesAPendingSlot_TheWaiterIsTold pins that a
+// changeover's dig, which outranks a waiting order whose pending reservation is
+// the group's only parking slot, takes it explicitly: the walk offers it
+// (shuffleSlotsFrom), the leg's claim takes it (store.TakeSlotByRank), the holder's
+// row is deleted and its wait says `slot-taken` naming the dig, in the leg's
+// claim transaction.
 //
-// At the base the pool offered no stranger's pending slot whatever the rank (0b,
-// owner-blind), so the dig parked under no-shuffle-slot and the holder was
-// untouched. Now the walk offers it to a dig that outranks the holder
-// (shuffleSlotsFrom), and the leg's claim takes it (store.TakeSlotByRank).
-//
-// MUTATION: make the walk's offer ignore the holder (Holder == 0 only); the dig
+// MUTATION: make the walk's offer ignore the holder (Holder == 0 only): the dig
 // does not start and the assertions fire.
 func TestC2bPin_AChangeoversDigTakesAPendingSlot_TheWaiterIsTold(t *testing.T) {
 	t.Parallel()
@@ -108,10 +101,9 @@ func TestC2bPin_AChangeoversDigTakesAPendingSlot_TheWaiterIsTold(t *testing.T) {
 	}
 }
 
-// The same shape with the ranks the other way: the waiter is older and the dig
-// has no priority over it. Younger never takes from older (Rule 2 ⚖): the dig
-// waits under no-shuffle-slot and the waiter keeps its slot. Green today (the
-// pool takes nothing pending) and green after (the rank refuses).
+// TestC2bPin_AYoungerDigNeverTakesAnOlderWaitersSlot: the same shape with the ranks
+// the other way. The waiter is older and the dig has no priority over it, so the
+// dig waits under no-shuffle-slot and the waiter keeps its slot.
 func TestC2bPin_AYoungerDigNeverTakesAnOlderWaitersSlot(t *testing.T) {
 	t.Parallel()
 	_, db, holder, demand, dig := c2bRankTake(t, "C2BR2", 0)
@@ -167,20 +159,14 @@ func askRankTake(t *testing.T, prefix string, demandPriority int, flat bool) (*D
 	return d, db, ask, demand, window, dig
 }
 
-// TestDig_TakesAnAsksWindowOnlyByRank is the asks' window check as the owner restated it
-// (2026-10-25, "rank is the rule"): an ask's held window is a pending slot row
-// like every other, so a dig that outranks the ask takes it out loud (the ask's
-// row deleted, the ask told slot-taken naming the dig, as every pending slot
-// row's holder is: store.takeSlotTx, nodes.TakeableSlotsInGroup), and a dig that
-// does not outrank it does not. Then the ask's next pass (its acquire's
-// destination step, ReserveStorageDropoff), what "the ask re-chooses at its next
-// pass" comes to in the tree: on a lane slot of a group it waits on the slot and
-// is aimed back at its group (plainGroupDrop's back-to-group), so the pass after
-// chooses again; on a flat child of a group nothing re-aims it, and it waits at
-// its window.
-//
-// At the base the ask held nothing, so its window was free to every dig, no
-// rank asked: the dig parked on it and the ask was never told.
+// TestDig_TakesAnAsksWindowOnlyByRank pins that an ask's held window is a pending
+// slot row like every other: a dig that outranks the ask takes it out loud (the
+// ask's row deleted, the ask told slot-taken naming the dig: store.takeSlotTx,
+// nodes.TakeableSlotsInGroup), and one that does not outrank it does not. On the
+// ask's next pass (its acquire's destination step, ReserveStorageDropoff), on a
+// lane slot of a group it waits on the slot and is aimed back at its group
+// (plainGroupDrop) so the pass after chooses again; on a flat child of a group
+// nothing re-aims it, and it waits at its window.
 func TestDig_TakesAnAsksWindowOnlyByRank(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

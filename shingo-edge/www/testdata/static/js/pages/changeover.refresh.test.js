@@ -1,7 +1,6 @@
-// changeover.refresh.test.js — the Changeover page's live refresh.
-//
-// Two things, both about what the page does when #changeover-content is
-// re-fetched (lane F and LC4):
+// changeover.refresh.test.js, a case of TestJSUnits: the Changeover page's
+// live refresh. Two things, both about what the page does when
+// #changeover-content is re-fetched:
 //   - an action's burst of triggers (its own refreshChangeover plus the SSE
 //     events it causes) costs ONE reload, and order traffic keeps 2 s spacing;
 //   - a reload keeps the chosen target style and its open preview.
@@ -163,7 +162,7 @@ function makeContext() {
 }
 
 // --- a reload keeps the chosen style and its preview ------------------------
-// swapWith models one htmx 2 swap of the partial as the live check saw it:
+// swapWith models one htmx 2 swap of the partial as a browser runs it:
 //   - the partial is replaced: fresh elements, nothing chosen, preview empty;
 //   - an element whose id was on the old page first carries the OLD element's
 //     attributes (htmx's settle transition), so at afterSwap the panel's
@@ -194,8 +193,8 @@ function swapWith(t, newSelect) {
     check('the preview keeps its plan', t.elements['changeover-preview-body'].innerHTML === '<table>plan for 5</table>',
         'plan for 5', t.elements['changeover-preview-body'].innerHTML);
 
-    // The live check's failure: the second refresh found the panel hidden by
-    // the first one's settle, saved nothing, and emptied the preview.
+    // A second refresh finds the panel hidden by the first one's settle, and
+    // still saves the choice and keeps the preview.
     swapWith(t, makeSelect([makeOption(''), makeOption('3'), makeOption('5')]));
     check('a second reload keeps the style', t.elements['co-to-style'].value === '5', '5', t.elements['co-to-style'].value);
     check('a second reload keeps the preview open', t.elements['changeover-preview'].style.display === '', "''",

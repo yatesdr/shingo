@@ -30,7 +30,7 @@ func stableTicks(mon *catidMonitor, processID int64, st *catidState, v string) {
 // different consume parts) is no declaration of a change. Characterization:
 // decideAutoArm returns early whenever the value is in the active set, so this
 // is green before the predicate is written down; it guards the fixed form
-// against the round-1 form (out≠∅ ∧ v∉out) ∨ v∈in, which would fire here.
+// against the form (out≠∅ ∧ v∉out) ∨ v∈in, which would fire here.
 func TestPredicate_SharedCATIDNeverFires(t *testing.T) {
 	t.Parallel()
 	mon, st, processID, _, calls := setupAutoCutover(t, "auto", "1001", "1001", true)

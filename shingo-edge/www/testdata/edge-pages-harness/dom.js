@@ -1,26 +1,21 @@
-// dom.js — the smallest DOM the Manual order, Production and Kafka Direct
-// pages run on: elements parsed from the markup their handlers rendered, and
-// from the markup the page scripts write into innerHTML.
-//
-// WHAT IT MODELS, because the pins read it:
+// dom.js is the smallest DOM the Manual order, Production and Kafka Direct
+// pages run on in pins.js: elements parsed from the markup their handlers
+// rendered and from what the page scripts write into innerHTML. It models what
+// the pins read:
 //   - <select>: options in document order (optgroups looked through), value
-//     and selectedIndex as a browser answers them — the first option when none
+//     and selectedIndex as a browser answers them: the first option when none
 //     is selected, -1 (value '') after value is set to one no option has,
-//     until an option is added or removed (the selectedness algorithm runs
-//     again and the first option is taken).
-//   - <input>: value (the attribute until written), defaultValue, type,
-//     checked.
-//   - style (display, cssText, any property), classList, dataset (data-*
-//     attributes, camel-cased), textContent, innerHTML (the string as written,
-//     until a child is added or removed; serialised after).
-//   - getElementById over the document's tree, querySelector(All) for
-//     comma-separated compound selectors: tag, #id, .class, [attr], [attr="v"].
-//
-//   - focus(), contains(), isConnected and document.activeElement, for
-//     shared/layer.js's modals.
-//
-// WHAT IT DOES NOT: events (the pins call the page's functions themselves),
-// layout, scripts in markup, descendant combinators.
+//     until an option is added or removed and the first is taken again;
+//   - <input>: value (the attribute until written), defaultValue, type, checked;
+//   - style (display, cssText, any property), classList, dataset, textContent,
+//     innerHTML (the string as written until a child is added or removed,
+//     serialised after);
+//   - getElementById, and querySelector(All) over comma-separated compound
+//     selectors: tag, #id, .class, [attr], [attr="v"];
+//   - focus(), contains(), isConnected and activeElement, as shared/layer.js's
+//     modals read them.
+// It has no events (the pins call the page's functions), layout, scripts in
+// markup or descendant combinators.
 
 'use strict';
 
@@ -167,7 +162,7 @@ class Element {
         return this._none || opts.length === 0 ? -1 : 0;
     }
     // selectedOptions as a single <select> answers it: the selected option,
-    // or none (manual-order.js reads it since v0.4.0).
+    // or none.
     get selectedOptions() {
         const i = this.selectedIndex;
         return i >= 0 ? [this.options[i]] : [];
@@ -242,8 +237,7 @@ function serialise(n) {
 // An end tag closes the nearest open element of its name; one with none open
 // is dropped, as a browser drops it. A quote opens a value only straight after
 // `=`, as a browser's tokenizer reads it, so an unescaped quote inside a value
-// ends that value and the tag ends at the next `>` (manual-message.js
-// renderField's markup, census bug 9).
+// ends that value and the tag ends at the next `>`.
 function parseInto(parent, html, doc) {
     html = html.replace(/<!--[\s\S]*?-->/g, '');
     const stack = [parent];

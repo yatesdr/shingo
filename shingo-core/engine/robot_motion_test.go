@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/store/scene"
 )
@@ -120,13 +121,9 @@ func TestMedianRowLength_IsTheMapsScale(t *testing.T) {
 		fixtures = append(fixtures, c.edges)
 	}
 	rows, err := json.Marshal(fixtures)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	file := filepath.Join(t.TempDir(), "fixtures.json")
-	if err := os.WriteFile(file, rows, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(file, rows, 0o600), "")
 	out, err := exec.Command(nodePath, filepath.Join("testdata", "row-scale.js"), file).CombinedOutput()
 	if err != nil {
 		t.Fatalf("row-scale.js: %v\n%s", err, out)

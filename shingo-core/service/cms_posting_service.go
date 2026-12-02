@@ -118,14 +118,10 @@ func (h *FeedHealth) Verdict() {
 	h.Healthy, h.Why = verdict(h)
 }
 
-// verdict names the first thing that is wrong, or says what the evidence for
-// working is.
-//
-// ORDERED WORST FIRST, because a page that reports the mildest of several
-// problems sends someone to fix the wrong one. A muted poster with a growing
-// backlog should say "muted", not "backlog". The order below is the whole
-// ranking and it is deliberate at every step; TestVerdict_RankingIsPinnedInOrder
-// pins it, so changing one of these cases means changing that test on purpose.
+// verdict names the first thing that is wrong, or what the evidence for
+// working is, worst first, since a page reporting the mildest of several
+// problems sends someone to fix the wrong one (a muted poster with a growing
+// backlog says "muted"). The order is the ranking:
 //
 //	BuildFailures        a move that reached no table at all. Invisible
 //	                     everywhere else, so nothing may rank above it.
@@ -142,10 +138,9 @@ func (h *FeedHealth) Verdict() {
 //	                     not settling.
 //	Never posted         configured but unproven. Not a failure.
 //
-// Failed and Rejected are read through their WINDOWED counts. Everything above
-// them is a live condition that clears itself when the cause is fixed; those
-// two are permanent marks on a row, and ranked on the lifetime totals they
-// would hold the verdict red forever. See cms.Health.RejectedRecent.
+// Failed and Rejected read their windowed counts (cms.Health.RejectedRecent):
+// on lifetime totals those permanent marks would hold the verdict red.
+// PIN: TestVerdict_RankingIsPinnedInOrder
 func verdict(h *FeedHealth) (bool, string) {
 	switch {
 	case h.BuildFailures > 0:

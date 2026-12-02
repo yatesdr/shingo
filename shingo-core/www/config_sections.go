@@ -16,11 +16,11 @@ import (
 // the sections that are dirty (PUT /api/config, {section: {...}}). Each
 // section decodes into its own struct and is applied to a DRAFT copy of the
 // live config; a value that does not parse is a field error, keyed by the
-// page's data-field name, and nothing is saved (C2).
+// page's data-field name, and nothing is saved.
 //
 // A field left out of a posted section is its zero value: a blank string is
-// stored blank, as the form door did (ruling L1). The page always sends the
-// whole section, so this only matters to a hand-built post.
+// stored blank. The page always sends the whole section, so this only matters
+// to a hand-built post.
 
 // configSectionOrder is the canonical order: the page's, top to bottom. A
 // save applies, reconfigures and reports its sections in this order.
@@ -39,7 +39,7 @@ func knownConfigSection(name string) bool {
 type fieldErrs map[string]string
 
 // first returns one message, from the first field in sorted order, for the
-// answer's top-level `error` (L2/L5: a failure always carries one).
+// answer's top-level `error`, which a failure carries.
 func (e fieldErrs) first() string {
 	best := ""
 	for k := range e {
@@ -120,7 +120,7 @@ type plantWire struct {
 }
 
 // apply stores the zone as typed (blank stays blank: unset, Core shows UTC and
-// tells its Edges nothing). time.LoadLocation checks it before the save (C9).
+// tells its Edges nothing). time.LoadLocation checks it before the save.
 func (w plantWire) apply(c *config.Config, errs fieldErrs) {
 	tz := strings.TrimSpace(w.Timezone)
 	if tz != "" {
@@ -141,8 +141,8 @@ type fleetWire struct {
 	FaultGrace   flexString `json:"fault_grace"`
 }
 
-// apply: a zero poll interval or timeout is stored as 0s, as the form door did
-// (L1); the grace period must be above zero, as it always had to be.
+// apply: a zero poll interval or timeout is stored as 0s; the grace period
+// must be above zero.
 func (w fleetWire) apply(c *config.Config, errs fieldErrs) {
 	poll := duration(w.PollInterval, "fleet_poll_interval", 0, errs)
 	timeout := duration(w.Timeout, "fleet_timeout", 0, errs)
@@ -162,9 +162,9 @@ type messagingWire struct {
 	DispatchTopic string   `json:"dispatch_topic"`
 }
 
-// apply: brokers are one host:port string each, in the order sent (C1: a list
-// on the wire, so removing the first row keeps the rest). A broker with no
-// port, or a port that is not a number, is a field error on its row (C2).
+// apply: brokers are one host:port string each, in the order sent (a list on
+// the wire, so removing the first row keeps the rest). A broker with no port,
+// or a port that is not a number, is a field error on its row.
 func (w messagingWire) apply(c *config.Config, errs fieldErrs) {
 	var brokers []string
 	for i, b := range w.Brokers {
@@ -202,7 +202,7 @@ type notificationsWire struct {
 }
 
 // apply: a blank password keeps the saved one and clear_smtp_password removes
-// it (C4; the form door erased it on blank). Blank recipient rows are dropped.
+// it. Blank recipient rows are dropped.
 func (w notificationsWire) apply(n *config.NotificationsConfig, errs fieldErrs) {
 	port := portNumber(w.SMTPPort, "notif_smtp_port", errs)
 	throttle := positiveInt(w.ThrottleMinutes, "notif_throttle_minutes", "The wait between alerts (in minutes)", errs)
@@ -257,8 +257,8 @@ type databaseWire struct {
 
 var sslModes = []string{"disable", "require", "verify-ca", "verify-full"}
 
-// apply: SSL mode is one of the four libpq modes (C2); a blank password keeps
-// the saved one (C4), clear_password removes it.
+// apply: SSL mode is one of the four libpq modes; a blank password keeps the
+// saved one, clear_password removes it.
 func (w databaseWire) apply(pg *config.PostgresConfig, errs fieldErrs) {
 	port := portNumber(w.Port, "pg_port", errs)
 	open := positiveInt(w.MaxOpenConns, "pg_max_open_conns", "Open connections", errs)
@@ -366,13 +366,13 @@ type restartField struct {
 
 // coreRestartFields: the plant timezone (www applies it to plantLocation at
 // router construction; Edges are offered the boot value, main.go
-// SetPlantTimezone); the robot status poll (the poller is not rewired, C7);
+// SetPlantTimezone); the robot status poll (the poller is not rewired);
 // the orders topic (subscribed once at boot); the dispatch topic (read at boot
 // by the handler and dispatcher, live by the outbox, so split until the
 // restart); the fault grace (live for the fleet, but Edges are offered the boot
 // value, main.go SetFaultWindow); every database setting (the pool is opened
-// once at boot and never swapped, R27: the lane lock and the ETA cache hold
-// the *sql.DB they were built with).
+// once at boot and never swapped: the lane lock and the ETA cache hold the
+// *sql.DB they were built with).
 var coreRestartFields = []restartField{
 	{"Plant timezone", func(c *config.Config) string { return c.Timezone }},
 	{"Ask for robot status every", func(c *config.Config) string { return c.RDS.PollInterval.String() }},

@@ -11,27 +11,22 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/clockglobals"
 )
 
 // TestEveryClockPageCarriesGlobals is Core's half of the shared rule: a full
 // page whose scripts reach a clock function in shared/clock.js must carry
-// window.PLANT_TZ and window.SHINGO_CLOCK.
+// window.PLANT_TZ and window.SHINGO_CLOCK. The audit lives in
+// shingo/shared/clockglobals, beside clock.js, so both trees run one rule.
 //
-// The audit lives in shingo/shared/clockglobals because the contract does —
-// clock.js is shipped from that module and read by both trees, and one rule
-// implemented twice is how the halves drift apart. See that package for what
-// this catches and why nothing failed while it was broken.
-//
-// Core had four pages in that state: dashboard-display, dashboard-map,
-// dashboard-node-report and heartbeat are standalone full pages that do not
-// render through layout.html, so they never picked up the inlines that lived
-// in it — the big display board included.
+// Scar: dashboard-display, dashboard-map, dashboard-node-report and heartbeat
+// are standalone full pages that do not render through layout.html, so they
+// never picked up the globals that lived in it, the big display board
+// included.
 func TestEveryClockPageCarriesGlobals(t *testing.T) {
 	static, err := fs.Sub(staticFS, "static")
-	if err != nil {
-		t.Fatalf("sub static: %v", err)
-	}
+	testutil.MustNoErr(t, err, "sub static")
 
 	// Core's full pages are layout.html and the standalone dashboards; all of
 	// them now pull the partial, so the partial (or a literal inline) is the
@@ -42,9 +37,7 @@ func TestEveryClockPageCarriesGlobals(t *testing.T) {
 	}
 
 	findings, subject, err := clockglobals.Audit(templateFS, static, carriers)
-	if err != nil {
-		t.Fatalf("audit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "audit")
 	for _, f := range findings {
 		t.Error(clockglobals.Explain(f))
 	}
@@ -83,19 +76,19 @@ func pageJS(t *testing.T) map[string]string {
 		out[path] = string(b)
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk static: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk static")
 	if len(out) < 20 {
 		t.Fatalf("found only %d page modules under static — the walk is broken, not the pages", len(out))
 	}
 	return out
 }
 
-// stripLineComments drops // comments so a guard reads code, not the prose
-// that explains why the code no longer does the thing.
+// lineComment is a // comment to the end of its line, unless a colon, a quote
+// or a backslash stands just before it (a URL, a string).
 var lineComment = regexp.MustCompile(`(?m)(^|[^:'"\\])//.*$`)
 
+// stripLineComments drops // comments so a guard reads code, not the prose
+// that explains why the code no longer does the thing.
 func stripLineComments(src string) string { return lineComment.ReplaceAllString(src, "$1") }
 
 // TestNoPageModuleReadsTheBrowserCalendar: a page module may not take a date
@@ -150,34 +143,29 @@ func TestNoPageModuleDefinesADurationFormatter(t *testing.T) {
 }
 
 // TestEscapeHtmlDefinedOnce: the HTML escape is defined in one file across
-// shared/ and Core's static tree — shared/dom.js, the copy that escapes
-// quotes (pin: shared/testdata/js/utils.escape.test.js). Core had app.js's copy and five
-// page-local ones (dashboard, dashboard-node-report, dashboard-map, missions'
-// escapeText/escapeAttr), all but one leaving `"` and `'` alone, so the h template could
-// be broken out of from inside an attribute. A page-local escaper under
-// another name is caught by its shape: `&` replaced by hand, or a text node
-// read back through innerHTML. Edge's own copies (shingoedge.js,
-// operator-util.js) and shared/esc.js are outside this tree's say and listed
-// in the round-2 report, not here; one name defined once across all three
+// shared/ and Core's static tree — shared/dom.js, the copy that escapes quotes
+// (held by shared/testdata/js/utils.escape.test.js). A page-local escaper under
+// another name is caught by its shape: `&` replaced by hand, or a text node read
+// back through innerHTML. Edge's own copies (shingoedge.js, operator-util.js) and
+// shared/esc.js are outside this tree; one name defined once across all three
 // trees, by name only, is shared's TestSharedHelpersDefinedOnce.
+//
+// Scar: Core had app.js's copy and five page-local ones, all but one leaving `"`
+// and `'` alone, so the h template could be broken out of from an attribute.
 func TestEscapeHtmlDefinedOnce(t *testing.T) {
 	def := regexp.MustCompile(`function\s+escapeHtml\s*\(|\bescapeHtml\s*=\s*(?:function|\()`)
 	shape := regexp.MustCompile(`replace\(/&/g|textContent\s*=[^;]*;\s*return\s+\w+\.innerHTML|createTextNode\([^)]*\)\);\s*return\s+\w+\.innerHTML`)
 	files := pageJS(t)
 	sharedDir := filepath.Join("..", "..", "shared")
 	entries, err := os.ReadDir(sharedDir)
-	if err != nil {
-		t.Fatalf("read shared/: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read shared/")
 	for _, e := range entries {
 		n := e.Name()
 		if !strings.HasSuffix(n, ".js") {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(sharedDir, n))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		files["shared/"+n] = string(b)
 	}
 	var defs, shapes []string
@@ -213,18 +201,14 @@ func TestPlantTZReadInTwoFiles(t *testing.T) {
 	}
 	sharedDir := filepath.Join("..", "..", "shared")
 	entries, err := os.ReadDir(sharedDir)
-	if err != nil {
-		t.Fatalf("read shared/: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read shared/")
 	for _, e := range entries {
 		n := e.Name()
 		if !strings.HasSuffix(n, ".js") {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(sharedDir, n))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		if strings.Contains(stripLineComments(string(b)), "PLANT_TZ") {
 			readers["shared/"+n] = true
 		}

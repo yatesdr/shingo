@@ -7,18 +7,13 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
-// §R.98 stage A1. A map miss in ReleaseOrder carries two different facts and
-// they must not share an answer:
-//
-//   - the order settled and the eviction sweep reaped it — moot, idempotent nil;
-//   - this backend never issued the mission at all — an error, because there is
-//     no mission to append to and Core's durable witness must not advance.
-//
-// The second case is what a Core restart produces against an in-process fleet,
-// and returning nil for it is what made a whole measured window unreadable.
+// TestReleaseOrderNeverIssuedIsAnError: a release for an ID this backend never
+// issued is an error naming it, unlike a settled order's (moot, nil): there is
+// no mission to append to, and Core must not record the append.
 func TestReleaseOrderNeverIssuedIsAnError(t *testing.T) {
 	s := New()
 
@@ -52,11 +47,9 @@ func TestReleaseOrderSettledAndEvictedStaysIdempotent(t *testing.T) {
 		t.Fatalf("%s should have been evicted", id)
 	}
 
-	if err := s.ReleaseOrder(id, []fleet.OrderBlock{
+	testutil.MustNoErr(t, s.ReleaseOrder(id, []fleet.OrderBlock{
 		{BlockID: "late", Location: "B", BinTask: "JackUnload", Action: protocol.ActionDropoff},
-	}, true); err != nil {
-		t.Fatalf("release of a settled-and-evicted order must stay idempotent: %v", err)
-	}
+	}, true), "release of a settled-and-evicted order must stay idempotent")
 }
 
 // A terminal order still in the map is the same moot case one step earlier, and
@@ -67,16 +60,20 @@ func TestReleaseOrderTerminalButUnevictedStaysIdempotent(t *testing.T) {
 	id := mkTransport(t, s, "terminal")
 	s.DriveState(id, "FINISHED")
 
-	if err := s.ReleaseOrder(id, []fleet.OrderBlock{
+	testutil.MustNoErr(t, s.ReleaseOrder(id, []fleet.OrderBlock{
 		{BlockID: "late", Location: "B", BinTask: "JackUnload", Action: protocol.ActionDropoff},
-	}, true); err != nil {
-		t.Fatalf("release of a terminal order must stay idempotent: %v", err)
-	}
+	}, true), "release of a terminal order must stay idempotent")
 }
 
-// The restart shape, end to end: a live staged mission is released fine; the
-// same mission after the backend has forgotten it (a fresh process, which is
-// exactly what a Core restart hands the in-process fleet) refuses.
+// TestReleaseOrderRefusesAfterTheBackendForgets: a live staged mission takes
+// its release; a fresh backend, which is what a Core restart hands the
+// in-process fleet, refuses the same release.
+//
+// Scar: when the simulator answered nil to every miss, Core restarted
+// mid-run, the fleet forgot its three in-flight missions, and every later
+// append to them was acknowledged. Core's error arm for a failed append
+// (dispatch's dig dwell keeps the source-lane hold) never fired, and a whole
+// measured window was unreadable.
 func TestReleaseOrderRefusesAfterTheBackendForgets(t *testing.T) {
 	s := New()
 	res, err := s.CreateOrder(fleet.CreateOrderRequest{
@@ -84,18 +81,12 @@ func TestReleaseOrderRefusesAfterTheBackendForgets(t *testing.T) {
 		Blocks:     []fleet.OrderBlock{{BlockID: "head", Location: "A", BinTask: "JackLoad", Action: protocol.ActionPickup}},
 		Complete:   false,
 	})
-	if err != nil {
-		t.Fatalf("CreateOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOrder")
 	tail := []fleet.OrderBlock{{BlockID: "tail", Location: "B", BinTask: "JackUnload", Action: protocol.ActionDropoff}}
-	if err := s.ReleaseOrder(res.VendorOrderID, tail, true); err != nil {
-		t.Fatalf("release against a live mission must succeed: %v", err)
-	}
+	testutil.MustNoErr(t, s.ReleaseOrder(res.VendorOrderID, tail, true), "release against a live mission must succeed")
 
 	restarted := New() // the fleet a restarted Core wakes up next to
-	if err := s.ReleaseOrder(res.VendorOrderID, tail, true); err != nil {
-		t.Fatalf("sanity: the original backend still holds the mission: %v", err)
-	}
+	testutil.MustNoErr(t, s.ReleaseOrder(res.VendorOrderID, tail, true), "sanity: the original backend still holds the mission")
 	if err := restarted.ReleaseOrder(res.VendorOrderID, tail, true); err == nil {
 		t.Fatal("a backend that never issued the mission must refuse the append")
 	}

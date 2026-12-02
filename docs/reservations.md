@@ -1,6 +1,6 @@
 # Bin & Slot Reservations
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 **Source of truth:** `shingo-core/store/reservations/` (`reservations.go` for the
 bin/slot lifecycle, `mouth.go` for lane holds and occupancy, `blocking.go` and
@@ -160,8 +160,9 @@ shopping — they:
 1. **Reserve at plan time** — when the plan is built, `reserveComplexPlan` /
    `reserveComplexSlots` Acquire a pending row for each distinct source and
    destination the plan needs.
-2. **Confirm at dispatch** — when the order actually ships to the fleet,
-   `confirmComplexPlan` flips each row pending→confirmed and writes the claims.
+2. **Confirm at dispatch** — when the order actually ships to the fleet, its
+   hand (`handFromComplexPlan`, taken by `acquireHand`, both legs of a pair in
+   one transaction) flips each row pending→confirmed and writes the claims.
    The scanner drives this via `DispatchPreparedComplex`.
 
 Between reserve and confirm the order sits in `pending` or `queued`, holding its sources as
@@ -219,6 +220,42 @@ tests), and the asker/exemption types (`DigAsker`, `StagedOutside`). `Acquire`
 takes a `RowExecer` rather than the `Execer` below — it writes and reads back
 in one statement, because the dig arm must be evaluated against the insert's
 own snapshot.
+
+### The owner test and lock order
+
+`reservations.OwnerLiveSQL` is the liveness test every reservation INSERT makes
+inside its own statement: the owning order exists and is not terminal, read
+`FOR SHARE`. `TerminalizeOrder` writes the status and deletes the order's
+reservations in one transaction; under READ COMMITTED an insert that only read
+the order row while that transaction was open would see the old status, insert,
+and leave a row the terminalize's DELETE could not see. The share lock makes the
+insert wait for the terminalize, re-check the committed row and insert nothing
+(`TestReservations_NoneWrittenAlongsideAnOpenTerminalize`).
+
+In every transaction that uses it, the owner test is in the first statement that
+takes a row lock. A terminalize takes the order row, then the order's bins,
+nodes, order_bins and reservations; a transaction that locked any of those first
+and then waited on the order row would close a cycle with it. So a writer whose
+transaction starts with a DELETE or UPDATE puts the test in that statement
+(`ReplaceOrderBins`, the mouth promote and upgrade), and a single-statement
+writer carries it in its one statement. `OwnerLiveSQL`'s doc lists each writer's
+statements in order.
+
+No transaction holds an order row for update while taking this share lock on a
+different, existing order's row: a dig's issue's second order is its own new
+leg, a pair's hand takes its second leg's row with that leg's own CAS before
+that leg's statements test it, and every other writer tests only the order it
+writes for.
+
+The share lock is on the owner's own order row, taken after any lane advisory
+lock the caller holds; every transaction that takes both takes the lane's lock
+first. It can wait on a transaction updating that order row (a terminalize, a
+status transition). Those take the row and touch only that order's rows, take
+no lane advisory lock, and wait on nothing the inserter holds, since the
+inserter's uncommitted rows are invisible to their deletes.
+`HandOffLaneToPicker` takes the lane's advisory lock, deletes the dig owner's
+mouth row, then waits on the picker's order row; the picker's terminalize holds
+that row and waits on nothing the hand-off holds. No cycle.
 
 ## The claim seatbelt
 

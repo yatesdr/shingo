@@ -10,18 +10,12 @@ import (
 	"shingoedge/store/messaging"
 )
 
-// supply_refusals.go — a loader operator's standing statement that they cannot
-// fill a call, and the cell's answer to it.
-//
-// OPEN-STATE ONLY. A row exists while a refusal stands and is DELETED when it
-// resolves — the same shape as demand_origins_open, for the reason that file
-// states: the history belongs on Core, and a second local copy of the same facts
-// starts drifting from what it summarises.
-//
-// Keyed on the CARD: (loader_node, payload_code). That is the whole surface the
-// reach-truck operator is standing at, and both board layouts reduce to it — a
-// shared window renders one card per payload, a dedicated home one card per
-// position. No layout branch reaches this file.
+// supply_refusals.go: a loader operator's standing statement that they cannot
+// fill a call, and the cell's answer to it. A row exists while a refusal stands
+// and is deleted when it resolves, as demand_origins_open is: the history is
+// Core's. Keyed on the card, (loader_node, payload_code), which both board
+// layouts reduce to (a shared window draws one card per payload, a dedicated
+// home one per position), so no layout branch reaches this file.
 
 // SupplyRefusal is one open refusal, in full.
 type SupplyRefusal struct {
@@ -29,14 +23,12 @@ type SupplyRefusal struct {
 	PayloadCode string
 
 	RefusedAt time.Time
-	// RefusedBy is STATION-level. The loader board carries no operator identity,
-	// so this is the station name, not a person. Named honestly rather than
-	// dressed up as attribution it cannot make.
+	// RefusedBy is the station name, not a person: the loader board carries no
+	// operator identity.
 	RefusedBy string
 
-	// AckAt is nil until the cell answers. THAT NIL IS A REAL STATE — "told, not
-	// answered" — and it is the state the whole project started from: the
-	// information was on a screen and nobody had looked at it.
+	// AckAt is nil until the cell answers. That nil is a real state, told and
+	// not answered, and the one the board surfaces.
 	AckAt        *time.Time
 	AckChoice    string // "" | "wait" | "changeover"
 	AckProcessID string // the process NAME of the cell that ANSWERED
@@ -70,13 +62,10 @@ func scanSupplyRefusal(sc interface{ Scan(...any) error }) (*SupplyRefusal, erro
 	return &r, nil
 }
 
-// OpenSupplyRefusal records a refusal for one card.
-//
-// IDEMPOTENT ON THE CARD KEY, and that is a floor requirement rather than
-// defensive habit: a second press must not mint a second row or restart the
-// clock on the first. The operator pressing again is the same statement said
-// twice, and the refusal they already made is the one that stands — so the
-// insert leaves an existing row completely alone, including its ack.
+// OpenSupplyRefusal records a refusal for one card, idempotent on the card: a
+// second press is the same statement said twice, so the insert leaves an
+// existing row alone, its clock and its ack included.
+// PIN: TestSupplyRefusal_OpenIsIdempotentOnTheCard
 func (db *DB) OpenSupplyRefusal(loaderNode, payloadCode, refusedBy string) error {
 	_, err := db.Exec(
 		`INSERT INTO supply_refusals_open (`+supplyRefusalCols+`)
@@ -106,12 +95,9 @@ func (db *DB) GetSupplyRefusal(loaderNode, payloadCode string) (*SupplyRefusal, 
 	return r, nil
 }
 
-// ListOpenSupplyRefusals returns every open refusal.
-//
-// The board reads this ONCE PER POLL and indexes it in memory. The table holds
-// only what is open — one row per card actually refused right now, which on a
-// real plant is a handful — so a whole-table read is cheaper than a query per
-// card, and the board render path is the one place that difference is felt.
+// ListOpenSupplyRefusals returns every open refusal. The board reads it once
+// per poll and indexes it in memory: the table holds one row per card refused
+// right now, so a whole-table read is cheaper than a query per card.
 func (db *DB) ListOpenSupplyRefusals() ([]SupplyRefusal, error) {
 	return listOpenSupplyRefusals(db)
 }
@@ -135,13 +121,11 @@ func listOpenSupplyRefusals(q interface {
 	return out, rows.Err()
 }
 
-// AckSupplyRefusal records the customer's answer.
-//
-// FIRST ANSWER WINS — the UPDATE is guarded on ack_at IS NULL. The modal fires
-// on "refused and not yet answered", so a second write could only come from a
-// double-tap or two tabs on the same board, and the operator's first answer is
-// the real one. Returns whether a row was actually updated so the caller can
-// tell "recorded" from "already answered" rather than reporting both as success.
+// AckSupplyRefusal records the cell's answer. The first answer wins (the UPDATE
+// is guarded on ack_at IS NULL): a second can only be a double-tap or a second
+// tab. It reports whether a row was updated, so the caller can tell
+// "recorded" from "already answered".
+// PIN: TestSupplyRefusal_AckRecordsFirstAnswerOnly
 func (db *DB) AckSupplyRefusal(loaderNode, payloadCode, choice, processID string) (bool, error) {
 	res, err := db.Exec(
 		`UPDATE supply_refusals_open
@@ -155,19 +139,13 @@ func (db *DB) AckSupplyRefusal(loaderNode, payloadCode, choice, processID string
 	return n > 0, nil
 }
 
-// DeleteSupplyRefusal removes the open refusal for one card.
-//
-// THE ANSWER GOES WITH IT, and that is deliberate. The refusal and the reply to
-// it are one episode; a row left behind carrying ack_choice='wait' after its
-// refusal was withdrawn would make the NEXT refusal look already-answered, and
-// the modal would never fire for it.
-//
-// Two callers, both ending the same episode: a LOAD at that window for that
-// payload (the normal path — the parts arrived, the operator loads them, the
-// card goes back to normal) and UNDO (the mis-tap path).
-//
-// Returns whether a row was deleted, so clear-on-LOAD tells the plant only
-// when there was a refusal to end rather than on every LOAD.
+// DeleteSupplyRefusal removes the open refusal for one card, its answer with
+// it: an answer left behind would make the next refusal read as answered, and
+// the cell's modal would not fire for it. Its callers each end the episode: a
+// LOAD at the window (Engine.clearRefusalOnLoad), an UNDO, and a Closed from
+// another Edge. It reports whether a row went, so a LOAD tells the plant only
+// when there was a refusal to end.
+// PIN: TestSupplyRefusal_DeleteTakesTheAckWithIt
 func (db *DB) DeleteSupplyRefusal(loaderNode, payloadCode string) (bool, error) {
 	res, err := db.Exec(
 		`DELETE FROM supply_refusals_open WHERE loader_node = ? AND payload_code = ?`,
@@ -222,8 +200,8 @@ func (db *DB) ReconcileSupplyRefusals(merge SupplyRefusalMerge) error {
 }
 
 // replaceSupplyRefusals rewrites the open table as rows. The table holds a
-// handful of rows, one per card refused right now, and it is rewritten only
-// when Core's digest differed from this Edge's, so a whole rewrite costs less
+// handful of rows, one per card refused right now, and it is rewritten when
+// Core's digest differed from this Edge's, so a whole rewrite costs less
 // than working out which rows moved.
 func replaceSupplyRefusals(tx *sql.Tx, rows []SupplyRefusal) error {
 	if _, err := tx.Exec(`DELETE FROM supply_refusals_open`); err != nil {

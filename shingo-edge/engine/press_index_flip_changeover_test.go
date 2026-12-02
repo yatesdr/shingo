@@ -10,8 +10,8 @@ import (
 // THE FLIP STOPPED AT THE CHANGEOVER BOUNDARY.
 //
 // RefillBy (Robot 2) moves the supermarket trip between the two robots, and
-// BuildTwoRobotPressIndexSwapSteps reads it. buildPressIndexChangeoverSwap never
-// did. So a press configured with the flip ran R2-supplies all shift and then
+// BuildTwoRobotPressIndexSwapSteps reads it. The changeover's builder never
+// did (it is one builder now, swap.pressIndex). So a press configured with the flip ran R2-supplies all shift and then
 // inverted the two robots' roles the moment a changeover started — same cell,
 // same hardware, opposite choreography, decided by which builder happened to be
 // running.
@@ -19,11 +19,9 @@ func TestPressIndexChangeover_HonoursTheFlip(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name         string
-		secondPaired string
 		backPosition string
 	}{
-		{"two position", "", "INDEX-B"},
-		{"three position", "INDEX-C", "INDEX-C"},
+		{"two position", "INDEX-B"},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -34,9 +32,9 @@ func TestPressIndexChangeover_HonoursTheFlip(t *testing.T) {
 				PayloadCode:   "PART-B",
 			}
 
-			flipped := buildPressIndexChangeoverSwap(flipClaim("consume", tc.secondPaired, true), to)
-			r1 := legTrace(flipped.Roles.evac.steps)
-			r2 := legTrace(flipped.Roles.supply.steps)
+			flipped := BuildSwapChangeoverSteps(flipClaim("consume", true), to, "", "")
+			r1 := legTrace(flipped.EvacSteps())
+			r2 := legTrace(flipped.SupplySteps())
 
 			if strings.Contains(r1, "pickup@MARKET-EMPTIES") {
 				t.Errorf("flipped: R1 still fetches from the supermarket.\nR1: %s", r1)
@@ -50,9 +48,9 @@ func TestPressIndexChangeover_HonoursTheFlip(t *testing.T) {
 					tc.backPosition, r2)
 			}
 
-			unflipped := buildPressIndexChangeoverSwap(flipClaim("consume", tc.secondPaired, false), to)
-			u1 := legTrace(unflipped.Roles.evac.steps)
-			u2 := legTrace(unflipped.Roles.supply.steps)
+			unflipped := BuildSwapChangeoverSteps(flipClaim("consume", false), to, "", "")
+			u1 := legTrace(unflipped.EvacSteps())
+			u2 := legTrace(unflipped.SupplySteps())
 			if !strings.Contains(u1, "pickup@MARKET-EMPTIES") {
 				t.Errorf("unflipped: R1 owns the supermarket trip.\nR1: %s", u1)
 			}

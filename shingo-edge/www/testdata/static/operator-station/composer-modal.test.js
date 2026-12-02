@@ -1,26 +1,13 @@
-// composer-modal.test.js — the station's changeover modal's decisions.
-//
-// WHAT IS PINNED: which screen each tap leads to — HMI setup off lists the
-// styles and nothing else; on, the styles lead the part list, a
-// part asks how the press runs it only when the recipes offer more than one
-// way, parts that already run in a style ask Use or Set up new, setting
-// up always passes the spots screen, the second part's list leads with the
-// matching half — and the bodies Go previews, and what Go says. On a recipe
-// with groups: what each recipe screen asks the picture to draw full, tag and
-// hold still, the on-deck spot following its spot, and the part list asking
-// by the groups' names. The New part door: drawn where the composer read says,
-// the body its form posts, and the page's three outcomes (done goes on with
-// the part, sent and waiting takes no second tap, refused says why).
-//
-// WHAT IS REAL: composer-render.js and composer-model.js. WHAT IS STUBBED: the
-// DOM (screens are asserted as the markup the module wrote), the picture
-// renderer (it records the options each picture was asked for, and reports
-// PICW as the picture's width when a test sets it), and fetch (the composer
-// read answers from FLOW; a preview answers PREVIEW when a test sets it and
-// nothing otherwise, so Go stays on "Checking…"; the new-part door answers
-// PARTS when a test sets it, and never otherwise).
-//
-// Run by www/composer_modal_test.go.
+// composer-modal.test.js, run by TestComposerModalJS: the station's
+// changeover modal's decisions, which screen each tap leads to (HMI setup off
+// lists the styles alone; on, the styles lead the part list; a part asks how
+// the press runs it only when the recipes offer more than one way; setting up
+// passes the spots screen), the bodies Go previews and what Go says, a
+// grouped recipe's picture and part list, and the New part door's body and
+// three outcomes. Real: composer-render.js and composer-model.js. Stubbed: the
+// DOM (screens are the markup written), the picture renderer (it records its
+// options; PICW is its width), and fetch (FLOW, and PREVIEW and PARTS where a
+// test sets them, else no answer, so Go stays on "Checking…").
 
 'use strict';
 
@@ -81,7 +68,7 @@ const win = {
     ComposerModel: ComposerModel,
 };
 // The station loads flowspec-data.js before this module (composer-boot.js), so
-// the field words the screens print are flowspec's (F3).
+// the field words the screens print are flowspec's.
 {
     const sandbox = { window: {} };
     vm.runInNewContext(fs.readFileSync(path.join(SRC_DIR, 'flowspec-data.js'), 'utf8'), sandbox,
@@ -403,7 +390,7 @@ test('setup on: the styles lead, then the parts with Core\'s word', async () => 
 test('a part asks how the press runs it only when the recipes offer more than one way', async () => {
     await open({ part_rows: ROWS, presets: [ONE] });
     tap('part', { part: 'PART-C' });
-    expectOut('one way only', 'how does the press run it');
+    expectOut('one way only', 'how does the line run it');
     await open({ part_rows: ROWS, presets: [ONE, TWO] });
     tap('part', { part: 'PART-C' });
     for (const w of ['One Part, One Spot', 'Two Parts, Two Spots', 'One Part, Two Spots']) expectIn('three ways', w);
@@ -488,11 +475,10 @@ test('One Part, Two Spots mints the one part with split', async () => {
 
 // ── spots: Press 6, on the server's own card ─────────────────────────────────
 //
-// The owner's rule (2026-10-22): the floor may pick pairings, but only the
-// ones the engineer set up in recipes, and an on-deck spot never feeds the
-// other side. The card is the station's composer read of the Press 6 fixture
-// (www/handlers_flow_spots_test.go), written by the Go wrapper; a tap looks
-// its targets up there and restates nothing.
+// The floor may pick pairings, but only the ones the engineer set up in
+// recipes, and an on-deck spot does not feed the other side. The card is the
+// station's composer read of the Press 6 fixture (www/handlers_flow_spots_test.go),
+// written by the Go wrapper; a tap looks its targets up there.
 const PRESS6 = process.argv[2] ? JSON.parse(fs.readFileSync(process.argv[2], 'utf8')) : null;
 function tapPos(node) {
     root().handlers.click({
@@ -590,8 +576,14 @@ spotsTest('a press spot moves to a lit spot and back, its ✕ is the undo, and G
         throw new Error('body ' + JSON.stringify(lastPreview()));
     }
 });
+// A LANE PLACE IS ONE A SWAP READS: a 1‑ or
+// 2‑Robot Swap's staging, not an Index Swap's hold pick, so the server's
+// card for this Index Swap recipe carries none (domain
+// TestRecipeSpots_ALaneNothingReadsIsNoPlace). The card's places are all the
+// screen reads, so the lane is laid on here as such a recipe's would be.
 spotsTest('a lane moves only to a lane, and its chip names its job', async () => {
-    await oneOff(press6());
+    await oneOff(press6(f => card(f, 'One spot press index').spots.push(
+        { node: 'STG_TOOL_1', job: 'lane', of: 'PLN_009', targets: ['STG_TOOL_1', 'STG_TOOL_2'] })));
     tapLane('STG_TOOL_1');
     if (JSON.stringify(lit()) !== '["STG_TOOL_2"]') throw new Error('lit: ' + JSON.stringify(lit()));
     tapPos('PLN_011');
@@ -681,9 +673,9 @@ groupedTest('grouped: nothing selected, the press spots in play are full, each h
     if (sorted(PIC.active) !== '["PLN_010","PLN_012"]') throw new Error('active: ' + sorted(PIC.active));
     if (tagsOf() !== 'PLN_010:L1 PLN_012:R2') throw new Error('tags: ' + tagsOf());
     if (pairsOf() !== 'PLN_005<PLN_006,PLN_010,PLN_013 PLN_008<PLN_007,PLN_012') throw new Error('pairs: ' + pairsOf());
-    // No on-deck spot here can move, so the hint names the press spots only.
-    expectIn('hint', 'Where this cell last ran the recipe. Tap a press spot to change it · as it is? Next', hint());
-    expectIn('hint, bold', 'Tap a <b>press spot</b> to change it');
+    // No on-deck spot here can move, so the hint names the line spots only.
+    expectIn('hint', 'Where this cell last ran the recipe. Tap a line spot to change it · as it is? Next', hint());
+    expectIn('hint, bold', 'Tap a <b>line spot</b> to change it');
 });
 groupedTest('grouped: PLN_010 lights only Left Hand\'s other spots, tagged, and the hint names the group', async () => {
     await twoOff(grouped());
@@ -701,7 +693,7 @@ groupedTest('grouped: PLN_005, with nowhere to go at PLN_010, is not selected', 
     await twoOff(grouped());
     tapPos('PLN_005');
     if (PIC.selected || lit().length) throw new Error('deck: ' + PIC.selected + ' lit ' + JSON.stringify(lit()));
-    expectIn('hint', 'Where this cell last ran the recipe. Tap a press spot to change it', hint());
+    expectIn('hint', 'Where this cell last ran the recipe. Tap a line spot to change it', hint());
 });
 groupedTest('grouped: a spot moved to PLN_013 carries its deck, and one chip says so', async () => {
     await twoOff(grouped());
@@ -933,6 +925,63 @@ test('Go says what comes off, what comes on, and Core\'s word, and draws the pre
     }
     expectOut('go', '<details');
     expectOut('go', 'trips and wait');
+    // Who waits for Release, in the line's general words: a line is not
+    // always a press.
+    expectIn('go', 'Each robot waits at the line until you press Release.');
+    expectOut('go', 'at the press');
+});
+
+// ── Go on a tool change: where each held bin waits (sixth answers, item 7) ───
+// The preview's hold (changeover.PreviewSpec.Hold) says where the new bin
+// waits until Tooling done, where it comes from and where the old bin went.
+const GO_CELLS = [{ core_node_name: 'LINE_1', role: 'consume', swap_mode: 'two_robot', payload_code: 'PART-B' }];
+async function goWith(actions, count) {
+    await open({ part_rows: ROWS, presets: [ONE] }, true);
+    PREVIEW = { order_count: count, actions: actions, mint: { style_id: 2, style_name: 'B-RUN', cells: GO_CELLS } };
+    tap('saved', { style: '2' });
+    await settle(); await settle();
+}
+test('Go on a tool change says where each new bin waits until Tooling done, and where it comes from', async () => {
+    await goWith([
+        { core_node_name: 'LINE_1', supply_order: { from: 'LINE_1', to: 'LINE_1',
+            hold: { at: 'STAGE_1', from: 'MARKET', cleared_to: 'OUT' } } },
+        { core_node_name: 'LINE_2', supply_order: { from: 'LINE_2', to: 'LINE_2',
+            hold: { at: 'MARKET', at_source: true, from: 'MARKET', cleared_to: 'OUT' } } },
+        { core_node_name: 'LINE_3', supply_order: { from: 'LINE_3', to: 'LINE_3',
+            hold: { at: 'MARKET', at_source: true, from: 'MARKET', cleared_to: 'OUT' } } },
+        { core_node_name: 'LINE_4', supply_order: { from: 'LINE_4', to: 'LINE_4', hold: { at: 'OUT_STAGE_4', from: 'LINE_4' } } },
+    ], 4);
+    for (const want of [
+        'Takes the bins off LINE_1, LINE_2 and LINE_3 to OUT.',
+        'Brings a bin to LINE_1, LINE_2 and LINE_3 from MARKET.',
+        'The new bin for LINE_1 waits at STAGE_1 until Tooling done.',
+        'The new bins for LINE_2 and LINE_3 wait at their source, MARKET, until Tooling done.',
+        'The bin on LINE_4 steps out to OUT_STAGE_4 and comes back after Tooling done.',
+        'LINE_1 → OUT', 'MARKET → LINE_1', 'LINE_4 → OUT_STAGE_4 → LINE_4']) {
+        expectIn('go', want);
+    }
+    // No trip from a position to itself, and no Release a tool change does
+    // not wait for.
+    for (const not of ['from LINE_1', 'LINE_1 → LINE_1', 'until you press Release', 'at the press']) {
+        expectOut('go', not);
+    }
+});
+test('Go beside a tool change says the other robots wait for Release', async () => {
+    await goWith([
+        { core_node_name: 'LINE_1', supply_order: { from: 'LINE_1', to: 'LINE_1',
+            hold: { at: 'STAGE_1', from: 'MARKET', cleared_to: 'OUT' } } },
+        { core_node_name: 'LINE_2', evac_order: { from: 'LINE_2', to: 'OUT' },
+            supply_order: { from: 'MARKET', to: 'LINE_2', payload_code: 'PART-B' } },
+    ], 3);
+    for (const want of [
+        'Takes the bins off LINE_1 and LINE_2 to OUT.',
+        'Brings a bin to LINE_1 from MARKET.',
+        'Brings PART-B to LINE_2 from MARKET.',
+        'The new bin for LINE_1 waits at STAGE_1 until Tooling done.',
+        'Every other robot waits at the line until you press Release.']) {
+        expectIn('go', want);
+    }
+    expectOut('go', 'Each robot waits');
 });
 
 // ── the New part door: a part Core does not have ───────────────────────────
@@ -1014,7 +1063,7 @@ test('Add part, done: the picker opens again on the new part and asks how the pr
     if (urls().join() !== '/api/processes/1/parts,/api/operator-stations/5/composer') {
         throw new Error('done: ' + urls().join() + '; want the post, then the composer read again');
     }
-    expectIn('done', 'how does the press run it?');
+    expectIn('done', 'how does the line run it?');
     expectIn('done', '<h2>' + ComposerModel.shortPart('SYN-NEW-1') + '</h2>');
 });
 // A yes: the door's 200 with Core's answer, the part listed in the read after it.
@@ -1042,13 +1091,13 @@ test('Add part, a yes after the wait: the form carries on to the new part, with 
     PARTS = Object.assign({ held: true }, YES);
     tap('npsend');
     await settle(); await settle();
-    expectOut('still waiting', 'how does the press run it?');
+    expectOut('still waiting', 'how does the line run it?');
     PARTS.release();
     await settle(); await settle(); await settle();
     if (urls().join() !== '/api/processes/1/parts,/api/operator-stations/5/composer') {
         throw new Error('a late yes: ' + urls().join() + '; want the one post, then the composer read again');
     }
-    expectIn('carried on', 'how does the press run it?');
+    expectIn('carried on', 'how does the line run it?');
     expectIn('carried on', '<h2>' + ComposerModel.shortPart('SYN-NEW-1') + '</h2>');
 });
 test("Add part, a no after the wait: Core's sentence, and the form can be changed and sent", async () => {
@@ -1076,7 +1125,7 @@ test("Add part, no answer in the ask's life: the sentence, and Add part sends it
     tap('npsend');
     await settle(); await settle(); await settle();
     if (partPosts() !== 2) throw new Error(partPosts() + ' posts after the resend; want 2');
-    expectIn('the resend carried on', 'how does the press run it?');
+    expectIn('the resend carried on', 'how does the line run it?');
 });
 test('Add part, the sheet closed while it waits, then a yes: nothing reopens, and the part is listed next time', async () => {
     await fillNewPart();
@@ -1086,7 +1135,7 @@ test('Add part, the sheet closed while it waits, then a yes: nothing reopens, an
     UI.close();
     PARTS.release();
     await settle(); await settle(); await settle();
-    expectOut('closed', 'how does the press run it?');
+    expectOut('closed', 'how does the line run it?');
     expectOut('closed', '<h2>New part</h2>');
     UI.openPicker(viewWith(true));
     await settle(); await settle();

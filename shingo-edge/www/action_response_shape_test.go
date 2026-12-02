@@ -11,47 +11,29 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/engine"
 )
 
-// A RESPONSE BODY NOBODY READS IS STILL A CONTRACT.
+// TestOperatorActionsAnswerWithAnAcknowledgement pins that the operator
+// actions below answer {"status":"ok"} and the HX-Trigger (writeActionOK),
+// never the order they made: the station re-renders from the orders list, and
+// a body nobody reads is still a contract a future reader comes to depend on.
+// Nothing else sees the difference: the order put back compiles and passes
+// every other test.
 //
-// Seven operator-action endpoints used to serialise the whole 37-field
-// domain.Order they had just created. Nothing read any of it: the station is
-// event-driven — the response carries an HX-Trigger and the client re-renders
-// from the orders list — and every caller either awaited the promise and threw
-// it away or went through postAction, which reads the body only on failure.
-//
-// Unread is not free. Every field in a shipped body is something a future
-// reader can come to depend on and something this service then has to keep
-// shaped that way; the round-3 audit found `cycle_mode` had already become the
-// bad version of that — unread, and ambiguous for the one question anyone
-// would have used it for.
-//
-// So these seven answer {"status":"ok"} plus the trigger. This test is what
-// stops the next hand reaching for the order again, because nothing else can
-// see the difference: putting it back compiles, passes every other test, and
-// silently re-establishes the contract.
-//
-// ── WHAT IS DELIBERATELY NOT LISTED ───────────────────────────────────────
-//
-// /request and /finalize return NodeOrderResult: the orders the request made
-// (its chain, prime_orders, and its swap, order_a and order_b), for the API's
-// callers. The station read prime_orders for the "press again when it lands"
-// notice until W6 queued the swap behind the chain and retired it. The
-// changeover /start and /preview bodies are read by changeover.js. None of
-// those are acknowledgements and none belong here.
+// Not listed: /request and /finalize answer NodeOrderResult (the chain's
+// prime_orders, the swap's order_a and order_b) for the API's callers, and
+// changeover.js reads the changeover /start and /preview bodies.
 func TestOperatorActionsAnswerWithAnAcknowledgement(t *testing.T) {
 	t.Parallel()
 	// handler name -> the file it lives in.
 	handlers := map[string]string{
-		"apiReleaseNodeEmpty":                "handlers_operator_actions.go",
-		"apiReleaseNodePartial":              "handlers_operator_actions.go",
-		"apiRequestEmptyBin":                 "handlers_operator_bins.go",
-		"apiRequestFullBin":                  "handlers_operator_bins.go",
-		"apiStageNodeChangeoverMaterial":     "handlers_operator_changeover.go",
-		"apiEvacuateNode":                    "handlers_operator_changeover.go",
-		"apiDeliverNewMaterialForChangeover": "handlers_operator_changeover.go",
+		"apiReleaseNodeEmpty":     "handlers_operator_actions.go",
+		"apiReleaseNodePartial":   "handlers_operator_actions.go",
+		"apiRequestEmptyBin":      "handlers_operator_bins.go",
+		"apiRequestFullBin":       "handlers_operator_bins.go",
+		"apiReplanChangeoverNode": "handlers_operator_changeover.go",
 	}
 
 	bodies := map[string]string{}
@@ -104,9 +86,7 @@ func TestOperatorActionsAnswerWithAnAcknowledgement(t *testing.T) {
 func TestNodeOrderResultHasNoCycleMode(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile("../engine/operator_stations.go")
-	if err != nil {
-		t.Fatalf("read operator_stations.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read operator_stations.go")
 	if strings.Contains(string(b), `json:"cycle_mode"`) {
 		t.Error(`cycle_mode is back on NodeOrderResult. It has no reader, and it cannot serve the ` +
 			`one it would attract: a round with no swap and a consume downgrade both report "simple". ` +

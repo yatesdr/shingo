@@ -7,33 +7,16 @@ import (
 	"shingocore/store/scene"
 )
 
-// sceneSlices reads the vendor scene and projects it for one Edge's node
-// list: every name every time, the geometry only when the Edge's revision
-// does not match, and the revision the rows were cut at.
-//
-// NAMES EVERY TIME. The key-route validator asks "is this a real map point"
-// against the full name set on every sync, and the "absence is never a
-// finding" guards depend on the set being whole — so the revision
-// short-circuit strips coordinates, never rows.
-//
-// GEOMETRY ON MISMATCH, which covers three Edges that look the same on the
-// wire: one with nothing cached, one whose cache is stale, and an older binary
-// that does not send the field. All three quote a revision that is not this
-// one (or none) and all three get the full scene.
-//
-// DEGRADE ON ERROR, KEEP THE NODE LIST. A scene read that fails must not abort
-// the node list — that is the posture this replaces and it stands. What
-// changes is that a partial read mints NO revision: the Edge replaces its
-// durable cache only on a complete response with a revision, so a revision
-// on half a scene would let it believe it holds the whole one. Names that
-// could be read are still sent, and no geometry is (it would be dropped
-// unrevisioned on the far side anyway).
-//
-// ONE ROW PER NAME. Instance names are unique per AREA in the vendor's model,
-// so a plant with two mapped areas can legitimately name the same point in
-// both. The consumer keys on the name, so the first row in (area, class,
-// name) order wins — deterministic, and the same answer the DISTINCT in the
-// old name-only queries gave for the name set. Edges likewise, by endpoints.
+// sceneSlices reads the vendor scene and projects it for one Edge's node list:
+// every name every time (the key-route validator and the guards that read
+// absence need the whole name set), the geometry only when the Edge's revision
+// is not this one (nothing cached, a stale cache and an older binary look the
+// same), and the revision the rows were cut at. A failed read keeps the node
+// list and mints no revision, as the Edge replaces its durable cache only on a
+// complete response with one; the names it could read still go, with no
+// geometry. One row per name: instance names are unique per area, so the first
+// row in (area, class, name) order wins; edges likewise, by endpoints.
+// PIN: TestNodeListResponse_SceneGeometryFollowsTheRevision, TestNodeListResponse_SceneReadFailureKeepsTheNodeList
 func (s *CoreDataService) sceneSlices(edgeRevision, station string) ([]protocol.ScenePointInfo, []protocol.SceneEdgeInfo, string) {
 	points, perr := s.db.ListScenePoints()
 	if perr != nil {
@@ -69,10 +52,10 @@ func projectScenePoints(points []*scene.Point, withGeometry bool) []protocol.Sce
 	return out
 }
 
-// projectSceneEdges carries the handles ALL FOUR OR NONE. A NULL column is
-// nil on the wire; a partial pair describes no cubic (domain.SceneEdge.Curved
-// is the same rule) and goes across as the chord rather than with three
-// numbers and an invented fourth.
+// projectSceneEdges carries the handles all four or none: a NULL column is nil
+// on the wire, and a partial pair describes no cubic (domain.SceneEdge.Curved)
+// and goes across as the chord rather than with three numbers and an invented
+// fourth.
 func projectSceneEdges(edges []*scene.Edge, withGeometry bool) []protocol.SceneEdgeInfo {
 	var out []protocol.SceneEdgeInfo
 	seen := make(map[[2]string]bool, len(edges))

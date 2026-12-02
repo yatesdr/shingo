@@ -185,17 +185,13 @@ func TestVerdict_VerbAgreesWithTheCount(t *testing.T) {
 	}
 }
 
-// TestVerdict_TerminalFindingsAreWindowed is the fix for a verdict that could
-// never return to green.
+// TestVerdict_TerminalFindingsAreWindowed pins that old terminal rows do not
+// hold the verdict, and do not vanish either: `rejected` and `failed` are
+// permanent marks on a row with no acknowledge path.
 //
-// `rejected` and `failed` are permanent marks on a row: nothing clears them and
-// there is no acknowledge path. Ranked on the lifetime totals, one refusal ever
-// held the card at "attention" forever — and a health surface that cannot go
-// green stops being read, which costs more than the silence it was built to
-// prevent.
-//
-// The two halves below are the whole contract: OLD terminal rows do not hold
-// the verdict, and they do not vanish either.
+// Scar: ranked on the lifetime totals, one refusal ever held the card at
+// "attention" forever, and a health surface that cannot go green stops being
+// read.
 func TestVerdict_TerminalFindingsAreWindowed(t *testing.T) {
 	t.Parallel()
 

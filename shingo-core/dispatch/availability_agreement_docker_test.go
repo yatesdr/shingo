@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store"
@@ -23,44 +24,16 @@ import (
 	"shingocore/store/sourceability"
 )
 
-// availability_agreement_docker_test.go — ground rule 6 as a test: every
+// Ground rule 6 (docs/ground-rules.md, "The order layer") as a test: every
 // availability reader composes the one fragment (helpers.BinSourceableSQL, its
 // owner-aware form BinSourceableSQLFor, or the stock half
-// BinCarriesSourceableStockSQL) or its Go twin, and they agree. One fixture set,
-// every reader, one table. A reader that omits an arm names it in availOmits.
-//
-// It is not the eligibility photograph (binresolver's golden pair), which
-// records what each predicate answers and asserts nothing. This asserts: the
-// expected answer of every cell is the one rule — a carrier is sourceable as
-// stock of its part only when it is the plain good full — and a cell that
-// disagrees is a failure. The table is all assertions: phase F closed its
-// predicted cells and decided out loud the six no phase named (both digs × the
-// foreign and the bare carrier compose the carrier rule, PayloadBinTypeRuleArm,
-// so a dig is not spent exposing a carrier nobody can take; tier 4's named full
-// asks the stock fragment's attestation; tier 2's pool passes over a bin on a
-// switched-off position), and the group scan's slot child × the foreign and the
-// bare carrier went green when it read the part's rule (Store.LoadBinTypeRule).
-//
-// EVERY READER IS ASKED THROUGH ITS PRODUCTION DOOR. The SQL readers are called
-// as they are; the Go twins are reached through the caller that runs them
-// (isBinAvailableForRetrieve through the group scan, tier 4's named full and
-// tier 2's loader pool through Finder.Pick, the allocator's two arms through
-// findAvailableForNeed), so a cell answers for the reader as the plant runs it,
-// arms its caller asks included. Nothing here re-spells a predicate.
-//
-// EACH FIXTURE IS ONE ARM AWAY FROM THE GOOD FULL, with its own part and its
-// own nodes, so a plant-wide reader's answer for one part is about one fixture.
-// Every part declares one carrier type (payload_bin_types), so the carrier rule
-// is live for all of them: the foreign carrier is another type, and the bare
-// carrier is the bare marker of the declared type — never in a rule, which is
-// how the SQL refuses it. Every fixture stands in five places, identical but
-// for the node: a plain node (the plant-wide readers, tier 4, the allocator),
-// the mouth of a lane, behind a blocker in a second lane (the digs), the one
-// slot child of a node group (the group scan), and a dedicated loader's pinned
-// home (tier 2). The disabled fixture's every position is switched off.
-//
-// The good full is the table's own guard: a reader that errors or reads
-// nothing refuses the good full and fails, so no refusal below is vacuous.
+// BinCarriesSourceableStockSQL) or its Go twin, and they agree. Every cell
+// asserts the one rule: a carrier is sourceable as stock of its part only when
+// it is the plain good full. A reader that omits an arm names it in availOmits.
+// Each reader is asked through its production door: SQL readers directly, Go
+// twins through their callers (the group scan, Finder.Pick, findAvailableForNeed),
+// so a cell answers with the arms its caller asks. The good full is the table's
+// own guard: a reader that errors or reads nothing refuses it and fails.
 
 // availFx is one carrier the table asks every reader about.
 type availFx struct {
@@ -123,10 +96,9 @@ type availReader struct {
 // availOmits are the arms a reader does not ask, BY DESIGN: the cell's expected
 // answer is "takes it", and the reason is the design. Keyed reader, then fixture.
 var availOmits = map[string]map[string]string{
-	// THE CONCRETE-NODE PICKUP FOR A REMOVAL: what stands where somebody named
-	// (DECISIONS U.1, "left alone, by design"). A removal lifts whatever is
-	// resident at the order's own line position, so the part-and-stock arms are
-	// not its question (SPR ALN_006, isRemovalPickup).
+	// The concrete-node pickup for a removal lifts whatever is resident at the
+	// order's own line position, so the part-and-stock arms are not its question
+	// (isRemovalPickup).
 	"allocator_removal": {
 		"held":            "a removal clears the line whatever its hold; the hold keeps a carrier out of sourcing, not on a line it must leave",
 		"foreign_carrier": "a removal names no part (claimPayload \"\"), so no carrier rule applies to what it lifts",
@@ -205,21 +177,22 @@ func checkAvailTableNames(t *testing.T, readers []availReader) {
 func availCarrierTypes(t *testing.T, db *store.DB) availTypes {
 	t.Helper()
 	cart := &bins.BinType{Code: "R6-CART"}
-	if err := db.CreateBinType(cart); err != nil {
-		t.Fatalf("create R6-CART: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(cart), "create R6-CART")
 	foreign := &bins.BinType{Code: "R6-FOREIGN"}
-	if err := db.CreateBinType(foreign); err != nil {
-		t.Fatalf("create R6-FOREIGN: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(foreign), "create R6-FOREIGN")
 	marker, err := db.EnsureBareMarker(cart.ID)
-	if err != nil {
-		t.Fatalf("bare marker of R6-CART: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bare marker of R6-CART")
 	return availTypes{cart: cart.ID, foreign: foreign.ID, marker: marker}
 }
 
-// availBuild lays one fixture down in its five places.
+// availBuild lays one fixture down in its five places, identical but for the
+// node: a plain node (the plant-wide readers, tier 4, the allocator), a lane's
+// mouth, behind a blocker in a second lane (the digs), the one slot child of a
+// node group (the group scan), and a dedicated loader's pinned home (tier 2).
+// Each fixture is one arm away from the good full, with its own part and nodes,
+// so a plant-wide reader's answer for one part is about one fixture. Every part
+// declares one carrier type, so the carrier rule is live: the foreign carrier is
+// another type, the bare carrier the declared type's bare marker.
 func availBuild(t *testing.T, db *store.DB, types availTypes, i int, fx availFx) availCopies {
 	t.Helper()
 	c := availCopies{fx: fx, payload: fmt.Sprintf("R6-P%02d", i)}
@@ -327,21 +300,15 @@ func availBin(t *testing.T, db *store.DB, fx availFx, typeID int64, part string,
 func availReaders(t *testing.T, db *store.DB, copies []availCopies) []availReader {
 	t.Helper()
 	inputs, err := sourceability.BuildInputs(db.DB, time.Hour)
-	if err != nil {
-		t.Fatalf("sourceability inputs: %v", err)
-	}
+	testutil.MustNoErr(t, err, "sourceability inputs")
 	breakdown, err := sourceability.PoolBreakdownByPayload(db.DB)
-	if err != nil {
-		t.Fatalf("pool breakdown: %v", err)
-	}
+	testutil.MustNoErr(t, err, "pool breakdown")
 	codes := make([]string, 0, len(copies))
 	for _, c := range copies {
 		codes = append(codes, c.payload)
 	}
 	pre, err := service.NewInventoryService(db).PreflightAvailability(context.Background(), codes)
-	if err != nil {
-		t.Fatalf("changeover preflight: %v", err)
-	}
+	testutil.MustNoErr(t, err, "changeover preflight")
 	finder := NewSourceFinder(db, &DefaultResolver{DB: db}, nil)
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 
@@ -419,7 +386,7 @@ func availAllocated(t *testing.T, d *Dispatcher, c availCopies, processNode stri
 	if (processNode != "") != (pk.kind == pickupRemoval) {
 		t.Fatalf("%s: fixture drift — the pickup at %s is kind %v", c.fx.name, c.flat.Name, pk.kind)
 	}
-	got, hadBins, err := d.allocator.findAvailableForNeed(pk, resolvedStepPayload(step, c.payload))
+	got, hadBins, err := d.allocator.findAvailableForNeed(pk, resolvedStepPayload(step, c.payload), d.db)
 	if err != nil {
 		t.Fatalf("%s: findAvailableForNeed: %v", c.fx.name, err)
 	}

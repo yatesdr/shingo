@@ -12,6 +12,13 @@ import (
 
 var faultBase = time.Date(2026, 8, 22, 14, 0, 0, 0, time.UTC)
 
+// TestFormatFaultSentence pins each phase's sentence, case by case, including
+// the fleet's own text kept as received.
+//
+// Scar: vendorReason once lower-cased the fleet's text, and RDS text carries
+// node names: "... block target [PLN_05]" rendered "[pln_05]", which a
+// case-sensitive search for the node missed and which disagreed with Core's
+// stop reason for the same text.
 func TestFormatFaultSentence(t *testing.T) {
 	vendor := TermRef{Node: "ALN_003", VendorCode: 60011, VendorDesc: "cannot replan"}
 	bare := TermRef{Node: "ALN_003"}
@@ -103,7 +110,7 @@ func TestFormatFaultSentence(t *testing.T) {
 			want: "Fault · Robot Suspended (60011)",
 		},
 		{
-			// Node names keep the map's spelling (HK 2026-11-04's 60009 text).
+			// Node names keep the map's spelling (a Hopkinsville 60009 text).
 			name:  "fleet text keeps its node names' case",
 			phase: FaultPhaseGaveUp, ref: TermRef{VendorCode: 60009, VendorDesc: "Cannot find path to new block target [PLN_05]"},
 			since: faultBase, now: faultBase.Add(45 * time.Minute), notice: true,
@@ -127,18 +134,12 @@ func TestFormatFaultSentence(t *testing.T) {
 	}
 }
 
-// TestFormatFaultSentence_NeverSaysFailAboutALiveOrder is the wording rule, and
-// it is a rule rather than a preference.
-//
-// A faulted order is still live: the robot can recover it (706 of 730 did, with
-// a median of 20 seconds), an operator can finish or cancel it. "Failing"
-// printed on all 730 is how a floor learns to ignore the word by the time it
-// appears on one of the 24 that mattered. The word belongs to the `failed`
-// badge of an order that is actually terminal.
-//
-// Recovered is live-adjacent and covered too — an order that recovered did the
-// opposite of failing. Only FaultPhaseGaveUp describes an order that has ended,
-// and it says "gave up", which is what Core did, not what the robot did.
+// TestFormatFaultSentence_NeverSaysFailAboutALiveOrder pins the wording rule:
+// no live or recovered sentence contains "fail" in any form, whatever the
+// fleet's text. A faulted order is still live (706 of 730 recovered, at a
+// median of 20 seconds), and "failing" on all 730 teaches a floor to ignore
+// the word before the 24 that mattered; it belongs to the failed badge. Only
+// FaultPhaseGaveUp describes an ended order, and it says "gave up".
 func TestFormatFaultSentence_NeverSaysFailAboutALiveOrder(t *testing.T) {
 	refs := []TermRef{
 		{},

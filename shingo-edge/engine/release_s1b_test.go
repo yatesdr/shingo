@@ -1,16 +1,13 @@
 package engine
 
-// release_s1b_test.go — the produce count splits at the operator's RELEASE
-// (owner, 2026-09-30). Parts made before RELEASE, including after the call for
-// parts, belong to the departing bin; parts made after it belong to the next
-// bin. Each cell drives a whole cycle through the real doors — the request, the
-// PLC ticks through the counter path, the release, Core's lift and the next
-// bin's delivery — and prints every ingest the cycle shipped and where the
-// count stands.
-//
-// A held count (pending_uop_delta) replays onto the next bin on its first tick
-// after the bind, so a delivered bin reads "uop=0 pending=N": N is what it will
-// carry.
+// release_s1b_test.go: the produce count splits at the operator's RELEASE.
+// Parts made before RELEASE, including after the call for parts, belong to the
+// departing bin; parts made after it belong to the next bin. Each cell drives a
+// whole cycle through the real doors (the request, the PLC ticks through the
+// counter path, the release, Core's lift and the next bin's delivery) and
+// prints every ingest the cycle shipped and where the count stands. A held
+// count (pending_uop_delta) replays onto the next bin on its first tick after
+// the bind, so a delivered bin reads "uop=0 pending=N": N is what it carries.
 
 import (
 	"encoding/json"
@@ -66,15 +63,14 @@ func liftedAt(leg, node string, bin int64) func(h *relHarness) error {
 }
 
 // delivered binds a new bin at a node the way Core's placement does, through
-// the landing verb (uop.Mutator.Land, which replaced the delivery handler's
-// OnDelivered, Lane H, H.5): the bin, epoch 1, Core's count 0 for an empty;
-// stamped, so it displaces as a landing does.
+// the landing verb (uop.Mutator.Land): the bin, epoch 1, Core's count 0 for
+// an empty; stamped, so it displaces as a landing does.
 func delivered(nodeID func(h *relHarness) int64, bin int64) func(h *relHarness) error {
 	return func(h *relHarness) error {
 		h.t.Helper()
 		id := nodeID(h)
 		seq := testPlacedSeq.Add(1)
-		_, _, err := h.eng.inventoryDelta.Land(h.eng.db.DB, id, processes.LandingBind{BinID: bin, Epoch: 1, Count: 0, PlacedSeq: &seq})
+		_, _, err := h.eng.deltaSink().Land(h.eng.db.DB, id, processes.LandingBind{BinID: bin, Epoch: 1, Count: 0, PlacedSeq: &seq})
 		testutil.MustNoErr(h.t, err, "bind delivered bin")
 		return nil
 	}
@@ -156,7 +152,7 @@ func TestReleaseS1bProduceSplit(t *testing.T) {
 				ticks(3), delivered(back, fxBin+2)),
 			probe: probes(pIngests, pSlot("A", front), pSlot("B", back))},
 
-		// A changeover evac of a produce node ships no manifest today (R4-1).
+		// A changeover evac of a produce node ships no manifest.
 		{name: "S1b/changeover evac produce→produce, node click",
 			want:  "ok | evac=in_transit supply=staged | rel=evac | ingest=1 capred=0 | ingests=[qty=42 bin=9001 payload=PART-X] | A uop=0 pending=0 bin=nil",
 			build: coAt(coSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", S),

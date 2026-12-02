@@ -5,19 +5,14 @@ package cms_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/cms"
 	"shingocore/store/nodes"
 )
 
-// create_in_tx_docker_test.go — CreateInTx, and the ordering rule it exists for.
-//
-// The clear door writes its departure rows and clears the bin in ONE transaction.
-// Rows written after the clear cannot be reconstructed if their write fails,
-// because the clear destroyed the uop_remaining and the manifest they were derived
-// from; rows committed before it become a departure the plant never made if the
-// clear then fails. One transaction is the only arrangement with neither failure,
-// and CreateInTx is what makes it reachable — cms.Create owns its own.
+// CreateInTx against Postgres: the caller owns the commit, for the ordering rule
+// CreateInTx's doc states; cms.Create owns its own.
 
 // TestCreateInTx_TheCallerOwnsTheCommit: rows written through CreateInTx are not
 // there until the caller commits. A primitive that committed on its own would put
@@ -26,32 +21,22 @@ func TestCreateInTx_TheCallerOwnsTheCommit(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	node := &nodes.Node{Name: "CIT-NODE-ROLLBACK", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin")
 	rows := []*cms.Transaction{
 		{NodeID: node.ID, NodeName: node.Name, CatID: "CAT-1", Delta: -240,
 			SourceType: cms.SourceTypeClear, Storeroom: "ASTEST"},
 	}
-	if err := cms.CreateInTx(tx, rows); err != nil {
-		t.Fatalf("CreateInTx: %v", err)
-	}
+	testutil.MustNoErr(t, cms.CreateInTx(tx, rows), "CreateInTx")
 	if rows[0].ID == 0 {
 		t.Error("CreateInTx did not stamp the row id — the wire's EntryNumber is that id")
 	}
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback: %v", err)
-	}
+	testutil.MustNoErr(t, tx.Rollback(), "rollback")
 
 	got, err := cms.ListByNode(db.DB, node.ID, 50, 0)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(got) != 0 {
 		t.Errorf("a rolled-back CreateInTx left %d rows behind: %+v — the primitive must not "+
 			"commit on its own, or a departure lands in the ledger for a clear that failed",
@@ -71,9 +56,7 @@ func TestCreateInTx_AFailedRowTakesTheCallersWorkWithIt(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	node := &nodes.Node{Name: "CIT-NODE-ATOMIC", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 	// A row of plant state standing in for the bin the clear would empty.
 	if _, err := db.Exec(`INSERT INTO node_properties (node_id, key, value)
 		VALUES ($1, 'cit_standin', 'BEFORE')`, node.ID); err != nil {
@@ -81,9 +64,7 @@ func TestCreateInTx_AFailedRowTakesTheCallersWorkWithIt(t *testing.T) {
 	}
 
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin")
 	// The caller's irreversible act goes FIRST inside the transaction, exactly as
 	// the clear does not: this is the arrangement being tested, and the point is
 	// that the order inside one transaction does not matter because a failure
@@ -104,15 +85,11 @@ func TestCreateInTx_AFailedRowTakesTheCallersWorkWithIt(t *testing.T) {
 			"foreign key is what makes this failure reachable in a test")
 	}
 	// What the caller does on the error: unwind everything.
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback: %v", err)
-	}
+	testutil.MustNoErr(t, tx.Rollback(), "rollback")
 
 	var value string
-	if err := db.QueryRow(`SELECT value FROM node_properties
-		WHERE node_id=$1 AND key='cit_standin'`, node.ID).Scan(&value); err != nil {
-		t.Fatalf("read stand-in state: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT value FROM node_properties
+		WHERE node_id=$1 AND key='cit_standin'`, node.ID).Scan(&value), "read stand-in state")
 	if value != "BEFORE" {
 		t.Errorf("the stand-in state is %q, want BEFORE — the caller's act survived a failed "+
 			"row write, which for the real door is a bin cleared with nothing recording "+
@@ -130,9 +107,7 @@ func TestCreateInTx_AndCreateAgreeOnWhatTheyWrite(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	node := &nodes.Node{Name: "CIT-NODE-AGREE", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 	row := func(cat string) *cms.Transaction {
 		return &cms.Transaction{
 			NodeID: node.ID, NodeName: node.Name, CatID: cat, Delta: -12,
@@ -140,24 +115,14 @@ func TestCreateInTx_AndCreateAgreeOnWhatTheyWrite(t *testing.T) {
 			BinLabel: "BIN-AGREE", PayloadCode: "P-AGREE", RobotID: "",
 		}
 	}
-	if err := cms.Create(db.DB, []*cms.Transaction{row("VIA-CREATE")}); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	testutil.MustNoErr(t, cms.Create(db.DB, []*cms.Transaction{row("VIA-CREATE")}), "Create")
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	if err := cms.CreateInTx(tx, []*cms.Transaction{row("VIA-CREATEINTX")}); err != nil {
-		t.Fatalf("CreateInTx: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin")
+	testutil.MustNoErr(t, cms.CreateInTx(tx, []*cms.Transaction{row("VIA-CREATEINTX")}), "CreateInTx")
+	testutil.MustNoErr(t, tx.Commit(), "commit")
 
 	got, err := cms.ListByNode(db.DB, node.ID, 50, 0)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(got) != 2 {
 		t.Fatalf("wrote %d rows, want 2", len(got))
 	}
@@ -178,23 +143,21 @@ func TestCreateInTx_AndCreateAgreeOnWhatTheyWrite(t *testing.T) {
 	}
 }
 
-// TestCreateInTx_ASecondReportOfTheSameMovementIsNotBooked pins v112.
+// TestCreateInTx_ASecondReportOfTheSameMovementIsNotBooked pins
+// idx_cms_txn_one_movement: a second row for the same order, bin, node, part and
+// delta is skipped without an error. A check-then-insert would race between two
+// emitters, so it asserts the constraint.
 //
-// Hopkinsville 2026-09-08: order 2039 booked +2913 for CARRIER-0004 at SMN_04
-// twice — once at the intermediate dropoff and again when the order completed.
-// Both are genuine engine events and neither is a replay, so nothing upstream
-// can tell the second one is a repeat. The ledger has to refuse it, because a
-// second increase at an inventory boundary is a transfer the plant never made.
-//
-// A check-then-insert would race between two emitters; this asserts the
-// CONSTRAINT holds, which is the only version that does.
+// Scar: at Hopkinsville one order booked the same increase for one carrier at
+// one boundary twice, at the intermediate dropoff and again at completion. Both
+// were genuine engine events and neither a replay, so nothing upstream can tell
+// the second is a repeat; the ledger refuses it, since a second increase at a
+// boundary is a transfer the plant never made.
 func TestCreateInTx_ASecondReportOfTheSameMovementIsNotBooked(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	node := &nodes.Node{Name: "CIT-DUP-BOUNDARY", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 	order := testdb.CreateOrder(t, db)
 	orderID := order.ID
 
@@ -210,27 +173,21 @@ func TestCreateInTx_ASecondReportOfTheSameMovementIsNotBooked(t *testing.T) {
 	}
 
 	first := row()
-	if err := cms.Create(db.DB, []*cms.Transaction{first}); err != nil {
-		t.Fatalf("first booking: %v", err)
-	}
+	testutil.MustNoErr(t, cms.Create(db.DB, []*cms.Transaction{first}), "first booking")
 	if first.ID == 0 {
 		t.Fatal("the first report of a movement must be recorded")
 	}
 
 	second := row()
-	if err := cms.Create(db.DB, []*cms.Transaction{second}); err != nil {
-		t.Fatalf("a duplicate must not be an error — it is the normal outcome of a second emitter: %v", err)
-	}
+	testutil.MustNoErr(t, cms.Create(db.DB, []*cms.Transaction{second}), "a duplicate must not be an error — it is the normal outcome of a second emitter")
 	if second.ID != 0 {
 		t.Errorf("the second report got id %d — it was booked, which double-counts the transfer", second.ID)
 	}
 
 	var n int
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`SELECT count(*) FROM cms_transactions WHERE order_id = $1`,
-		orderID).Scan(&n); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+		orderID).Scan(&n), "count")
 	if n != 1 {
 		t.Errorf("%d rows for one arrival, want 1", n)
 	}
@@ -244,9 +201,7 @@ func TestCreateInTx_TwoClearsOfTheSameBinAreBothBooked(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	node := &nodes.Node{Name: "CIT-CLEAR-BOUNDARY", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 	clear := func() *cms.Transaction {
 		return &cms.Transaction{
 			NodeID: node.ID, NodeName: node.Name,
@@ -259,12 +214,8 @@ func TestCreateInTx_TwoClearsOfTheSameBinAreBothBooked(t *testing.T) {
 	}
 
 	a, b := clear(), clear()
-	if err := cms.Create(db.DB, []*cms.Transaction{a}); err != nil {
-		t.Fatalf("first clear: %v", err)
-	}
-	if err := cms.Create(db.DB, []*cms.Transaction{b}); err != nil {
-		t.Fatalf("second clear: %v", err)
-	}
+	testutil.MustNoErr(t, cms.Create(db.DB, []*cms.Transaction{a}), "first clear")
+	testutil.MustNoErr(t, cms.Create(db.DB, []*cms.Transaction{b}), "second clear")
 	if a.ID == 0 || b.ID == 0 || a.ID == b.ID {
 		t.Errorf("both clears must be booked separately (got %d and %d)", a.ID, b.ID)
 	}

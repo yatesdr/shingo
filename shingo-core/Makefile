@@ -14,7 +14,7 @@ COMMIT?=$(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 # Build flags
 LDFLAGS=-ldflags "-s -w -X main.Version=$(VERSION) -X main.Commit=$(COMMIT)"
 
-.PHONY: all clean linux windows macos build run test test-explain schema-snapshot schema-baseline defaults-snapshot
+.PHONY: all clean linux windows macos build run test test-explain schema-baseline defaults-snapshot
 
 # Default target
 all: clean linux windows macos
@@ -74,28 +74,11 @@ clean-testcontainers:
 test-all:
 	bash ../scripts/gate.sh docker ; rc=$$? ; $(MAKE) -s clean-testcontainers ; test $$rc -eq 0
 
-# Regenerate the committed schema snapshot: boot an empty Postgres, run this
-# build's store.Open (born on the embedded baseline, then the migrations above
-# the retired chain), pg_dump --schema-only, write
-# store/schema/schema.snapshot.sql. Run schema-baseline first when the baseline
-# is stale.
-#
-# The snapshot exists so a shape change is a readable diff: the baseline
-# carries rows and comments, and a migration above it says what it changes, not
-# what the schema is.
-#
-# Requires Docker. pg_dump runs inside the container, so no Postgres client
-# tools are needed on the host. TestSchemaSnapshotIsCurrent fails with this
-# command's name when the file goes stale.
-schema-snapshot:
-	go run ./cmd/schemasnapshot ; rc=$$? ; $(MAKE) -s clean-testcontainers ; test $$rc -eq 0
-
 # Regenerate the committed baseline, store/schema/baseline.sql: boot an empty
 # Postgres with the retired chain's release (store.RetiredChainRelease, built
 # from git), run this tree's migrations above it, apply
-# store/schema/comments.sql, pg_dump --inserts, write the cleaned dump. Run
-# schema-snapshot after it: the snapshot is a fresh boot of a build that embeds
-# the new baseline. Requires Docker and the release's tag in this clone.
+# store/schema/comments.sql, pg_dump --inserts, write the cleaned dump.
+# Requires Docker and the release's tag in this clone.
 # TestBaselineIsCurrent fails with this command's name when the file goes stale.
 # No reap after it: the command terminates the container it started, and a
 # label reap would take other worktrees' containers with it.
@@ -121,13 +104,6 @@ defaults-snapshot:
 # to catch index-removal regressions at production scale.
 test-explain:
 	go test -tags=explain -count=1 ./store/bins/...
-
-# Generate a coverage profile and print a per-package summary table.
-# Requires Docker (for //go:build docker tests) and runs sequentially
-# (-p 1) to avoid container contention.
-cover:
-	go test -tags=docker -count=1 -p 1 -coverprofile=build/coverage ./... ; rc=$$? ; $(MAKE) -s clean-testcontainers ; test $$rc -eq 0
-	go run scripts/cover_summary.go build/coverage
 
 # Linux builds
 linux: linux-amd64 linux-arm64
@@ -196,5 +172,4 @@ help:
 	@echo "  make deps      - Update dependencies"
 	@echo "  make fmt       - Format code"
 	@echo "  make vet       - Vet code"
-	@echo "  make cover     - Generate coverage report by package"
 	@echo "  make test-explain - Run EXPLAIN-plan regression harness for bins store"

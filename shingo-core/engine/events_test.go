@@ -319,25 +319,14 @@ func TestEvent_TimestampAutofill(t *testing.T) {
 
 // TestBinAction_FieldContract pins the per-value contract stated next to the
 // BinAction type: which placement fields (FromNodeID / ToNodeID / NodeID) and
-// attribution fields (RobotID / OrderID) each action MUST and MUST NOT carry.
+// attribution fields (RobotID / OrderID) each action must and must not carry,
+// on one canonical emit-site shape per action walked through a rules table. The
+// wire-bytes row holds the constants' strings, so the SSE `bin-update` frame
+// and the audit journal keep their bytes.
 //
-// The field rules are asserted on VALID emit-site shapes — one canonical
-// emitter per action, fields filled per the contract — by walking every value
-// in the vocabulary through a rules table. An emitter that starts filling a
-// "must not" field (the shape that let a subscriber guess a zeroed field's
-// meaning and guess wrong, 2026-09) breaks the table only if this test is
-// taught the emitter, so the canonical shapes here double as documentation of
-// what each emitter sends.
-//
-// The wire-bytes row is separate and load-bearing: the constants are
-// string-valued precisely so the SSE `bin-update` frame and the audit journal
-// stay byte-identical to the untyped era, and that property is asserted, not
-// assumed.
-//
-// MUTATION: rename a constant's string (e.g. BinActionMoved = "mooved") and
-// the wire-bytes row fails. Add a tenth value and the closed-set row fails
-// until the vocabulary table here is updated — which is the point: a new
-// action must argue its field contract in the same edit.
+// MUTATION: rename a constant's string (BinActionMoved = "mooved") and the
+// wire-bytes row fails; add a value and the closed-set row fails until the
+// table here argues its field contract.
 func TestBinAction_FieldContract(t *testing.T) {
 	t.Parallel()
 

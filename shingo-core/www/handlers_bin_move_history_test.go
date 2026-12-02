@@ -6,25 +6,21 @@ import (
 	"net/http"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 )
 
-// TestBinMove_OperatorDoorRecordsItsOwnCreation pins that an operator's bin-move
-// has a first entry in its own history.
+// TestBinMove_OperatorDoorRecordsItsOwnCreation pins that an operator's
+// bin-move has a first entry in its own history. Order history is written by
+// status transitions and the INSERT is not one, so orders.Create writes the
+// birth row in the order's own transaction, whatever the door.
 //
-// Order history is written by status TRANSITIONS, and the INSERT is not one — so
-// an order created directly at pending had the right status and no entry saying
-// it ever started, and its timeline began at whatever happened next. The
-// engineer's door worked around that with a redundant pending→pending write
-// whose only product was the row; the operator's door did not, so the one order
-// class a person creates by hand was the class whose record did not say when it
-// was created or by which door.
-//
-// orders.Create writes the birth row now, in the order's own transaction, so
-// this holds structurally rather than per door. The assertion is unchanged and
-// still the one that matters: the operator's door records its own creation.
+// Scar: an order created directly at pending had no entry saying it ever
+// started; the engineer's door wrote a redundant pending→pending row and the
+// operator's did not, so the one order class a person creates by hand had no
+// record of when, or by which door, it was created.
 func TestBinMove_OperatorDoorRecordsItsOwnCreation(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()
@@ -32,9 +28,7 @@ func TestBinMove_OperatorDoorRecordsItsOwnCreation(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 
 	free := &nodes.Node{Name: "LINE-FREE-FOR-HISTORY", Enabled: true}
-	if err := db.CreateNode(free); err != nil {
-		t.Fatalf("create free node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(free), "create free node")
 	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-HISTORY")
 
 	resp, status := submitRetrieveSpecific(t, h, bin.Label, free.Name)
@@ -43,9 +37,7 @@ func TestBinMove_OperatorDoorRecordsItsOwnCreation(t *testing.T) {
 	}
 
 	history, err := db.ListOrderHistory(resp.OrderID)
-	if err != nil {
-		t.Fatalf("list order history: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list order history")
 	if len(history) == 0 {
 		t.Fatal("order has no history at all")
 	}

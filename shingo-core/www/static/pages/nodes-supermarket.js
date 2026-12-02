@@ -5,13 +5,9 @@ import { send } from '/static/shared/http.js';
 import { apiPost, enterSubmits } from '/static/app.js';
 import { openNodeModal } from '/static/pages/nodes-detail.js';
 
-// Supermarket / node-group hierarchy: NGRP and Lane modals, layout
-// preview, drag-and-drop reparenting, and the buildHierarchy pass that
-// converts the flat tile grid into nested smkt-group sections.
-//
-// Each per-page module reads isAuth from #page-data directly — the
-// previous "Requires isAuth from nodes-overview.js" comment described
-// pre-module behavior that no longer works under ES module scoping.
+// Supermarket / node-group hierarchy: NGRP and Lane modals, drag-and-drop
+// reparenting, and the buildHierarchy pass that converts the flat tile grid
+// into nested smkt-group sections. It reads isAuth from #page-data itself.
 
 var isAuth = document.getElementById('page-data').dataset.authenticated === 'true';
 
@@ -39,8 +35,9 @@ function createNodeGroup() {
 }
 
 /* --- Lane modal --- */
-// One state object (style guide, Forms): the group the lane goes into and the
-// name typed. The group is never a hidden input — the modal is opened for one.
+// One state object (docs/ui-style-guide/13-forms.md): the group the lane goes
+// into and the name typed. The group is not a hidden input: the modal is
+// opened for one.
 var laneForm = { groupId: 0, name: '' };
 
 function laneErrors(errors) {
@@ -135,9 +132,9 @@ function initDragAndDrop() {
 
   // Group headers are a drag source of their own: a station's place slots
   // ("Fulls come from", "Empties go to", ...) take a whole group. They carry
-  // ONLY application/x-node-group, never text/plain, so no drop target here
-  // can mistake one for a node to reparent — a group tile was skipped above
-  // for exactly that reason, since the reparent API refuses synthetic nodes.
+  // application/x-node-group alone, no text/plain, so no drop target here
+  // takes one for a node to reparent (a group tile is skipped above too: the
+  // reparent API refuses synthetic nodes).
   document.querySelectorAll('.smkt-group > .smkt-header').forEach(function(hdr) {
     hdr.setAttribute('draggable', 'true');
     hdr.addEventListener('dragstart', onGroupDragStart);
@@ -255,13 +252,12 @@ function onDropGrid(e) {
   reparentNode(nodeID, null, 0);
 }
 
-// After a successful move the authoritative parent/order lives in the DB.
-// buildHierarchy() rewrites the DOM destructively from the flat tile grid and
-// is not safely re-runnable, and the old optimistic DOM patching could leave
-// the moved node rendered in BOTH the source and destination lane until a
-// manual refresh. Reload so the view is rebuilt from server state — correct
-// and drift-free. A refusal for live orders (409) names them: they are what
-// the engineer has to finish or cancel before the move.
+// reparentNode moves a node and reloads the page: the parent and order live in
+// the DB, and buildHierarchy() rewrites the DOM destructively from the flat
+// tile grid and is not safely re-runnable, so the view is rebuilt from server
+// state rather than patched (a patch could draw the node in both lanes). A
+// refusal for live orders (409) names them: what the engineer has to finish
+// or cancel before the move.
 function reparentNode(nodeID, parentID, position) {
   send('POST', '/api/nodes/reparent', { node_id: nodeID, parent_id: parentID, position: position }, { notice: false })
   .then(function(res) {
@@ -284,7 +280,7 @@ function reorderLane(laneID, orderedIDs) {
 }
 
 // groupSummary is the count on a group's header, in plant words, naming only
-// what the group has: "11 nodes", "4 lanes · 12 slots", never "0 lanes, 0
+// what the group has: "11 nodes", "4 lanes · 12 slots", not "0 lanes, 0
 // slots". An empty group returns '' and its body says so instead.
 function groupSummary(laneCount, slotCount, nodeCount) {
   function n(count, word) { return count + ' ' + word + (count === 1 ? '' : 's'); }
@@ -366,10 +362,8 @@ function buildHierarchy() {
       return slots;
     }
 
-    // Lanes in name order, numbers counted as numbers: Lane_01, 02 … 15, 16.
-    // They were collected through Object.keys of an id-keyed map, which is id
-    // order, so a lane added later sat wherever its id fell (01, 02, 03, 15,
-    // 16, 04 …).
+    // Lanes in name order, numbers counted as numbers (Lane_01, 02 … 15, 16),
+    // not the id order an id-keyed map's keys would give.
     lanes.sort(byLaneName);
 
     var totalSlots = 0;
@@ -475,10 +469,10 @@ function buildHierarchy() {
       body.appendChild(section);
     });
 
-    // A LANE IS NEVER WITHOUT A MARK: a group with no waiting spot cannot take a
-    // lane, so it offers the one place its waiting spots are set instead. The
-    // line is the control (style guide, the bar's problem line): it opens the
-    // group with its waiting spots in view, and no button guesses a spot.
+    // A group with no waiting spot cannot take a lane (the server refuses
+    // one), so it offers the one place its waiting spots are set instead: the
+    // line is the control, opening the group with its waiting spots in view,
+    // and no button guesses a spot.
     if (isAuth) {
       var addLane = document.createElement('div');
       if (hasWaitingSpots) {
@@ -513,12 +507,9 @@ function buildHierarchy() {
 }
 
 // ─── delegated event handlers ─────────────────────────
-// All page-level data-action verbs route through delegateActions
-// on document.body. Multiple event types share the same handler
-// map — most handlers are click-only but a few (e.g. updatePreview)
-// are referenced via data-action-change / data-action-input too,
-// so binding the map across every event type keeps the page wiring
-// single-source.
+// The page's data-action verbs route through one delegateActions map on
+// document.body, bound across every event type its attributes use
+// (data-action-change, data-action-input, ...), so the wiring is one list.
 delegateActions(document.body, {
     closeLaneModal,
     closeNgrpModal,

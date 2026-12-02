@@ -4,19 +4,6 @@ import "encoding/json"
 
 // --- Order requests ---
 
-type SetJoinOrderRequest struct {
-	ID               string      `json:"id"`
-	ExternalID       string      `json:"externalId,omitempty"`
-	FromLoc          string      `json:"fromLoc"`
-	ToLoc            string      `json:"toLoc"`
-	Vehicle          string      `json:"vehicle,omitempty"`
-	Group            string      `json:"group,omitempty"`
-	GoodsID          string      `json:"goodsId,omitempty"`
-	Priority         int         `json:"priority,omitempty"`
-	LoadPostAction   *PostAction `json:"loadPostAction,omitempty"`
-	UnloadPostAction *PostAction `json:"unloadPostAction,omitempty"`
-}
-
 type SetOrderRequest struct {
 	ID         string   `json:"id"`
 	ExternalID string   `json:"externalId,omitempty"`
@@ -57,15 +44,6 @@ type TerminateRequest struct {
 type SetPriorityRequest struct {
 	ID       string `json:"id"`
 	Priority int    `json:"priority"`
-}
-
-type MarkCompleteRequest struct {
-	ID string `json:"id"`
-}
-
-type SetLabelRequest struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
 }
 
 type AddBlocksRequest struct {
@@ -126,19 +104,6 @@ type OrderMessage struct {
 	Timestamp int64  `json:"timestamp"`
 }
 
-// BlockDetailsResponse handles the Seer RDS response for block detail endpoints.
-type BlockDetailsResponse struct {
-	Response
-	Detail BlockDetail
-}
-
-func (r *BlockDetailsResponse) UnmarshalJSON(data []byte) error {
-	if err := json.Unmarshal(data, &r.Response); err != nil {
-		return err
-	}
-	return json.Unmarshal(data, &r.Detail)
-}
-
 type BlockDetail struct {
 	BlockID       string         `json:"blockId"`
 	Location      string         `json:"location"`
@@ -151,26 +116,13 @@ type BlockDetail struct {
 	ScriptArgs    map[string]any `json:"script_args"`
 	ScriptName    string         `json:"script_name"`
 
-	// Per-block timing, epoch SECONDS, the same unit as the order-level
-	// createTime/terminalTime on OrderDetail (the vendor's RDSCore HTTP API
-	// examples are ten-digit seconds, e.g. "createTime": 1648553468).
-	// 0 means the vendor did not report it.
-	//
-	// These are what makes leg decomposition possible: without them a nine-
-	// minute mission is one number, and travel-to-source, load, travel-to-dest
-	// and unload are indistinguishable. They have been on the wire the whole
-	// time — verified on a live Springfield /orderDetails, 2026-07-25 — and
-	// this struct simply had no fields to park them in, which is why the work
-	// was recorded as blocked on a vendor limitation for two years.
-	//
-	// CAVEAT: the live sample was a SINGLE-block order. Whether every block of
-	// a MULTI-block order carries times is unverified; if they don't, capture
-	// still works and the leg maths just has fewer legs to work with.
+	// Per-block timing, epoch seconds, the unit of the order-level
+	// createTime/terminalTime on OrderDetail; 0 means the vendor did not
+	// report it. They make leg decomposition possible: without them a mission
+	// is one number, its travel and its load and unload indistinguishable.
+	// Whether every block of a multi-block order carries them is unverified
+	// (the live sample was a single-block order); a block without them gives
+	// the leg maths one leg fewer.
 	StartTime     int64 `json:"startTime"`
 	TerminateTime int64 `json:"terminateTime"`
-}
-
-type OrderListResponse struct {
-	Response
-	Data []OrderDetail `json:"data,omitempty"`
 }

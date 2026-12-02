@@ -8,8 +8,9 @@ import "shingocore/domain"
 // the two (v185's CHECKs), so for any r but the blank `<RequesterColumn(r)> = r`
 // matches exactly the rows `station_id = r` matched before v185 split the
 // actors out. The blank is not exact: a Core actor's orders have a blank
-// station_uid too, so matching the blank would take them in. Every caller treats a blank requester as unscoped and never
-// filters by it (the filters' `!= ""` guards; unlistedFor returns early).
+// station_uid too, so matching the blank would take them in. Callers treat a
+// blank requester as unscoped and do not filter by it (the filters' `!= ""`
+// guards; unlistedFor returns early).
 func RequesterColumn(r string) string {
 	if domain.IsCoreActor(r) {
 		return "requested_by"

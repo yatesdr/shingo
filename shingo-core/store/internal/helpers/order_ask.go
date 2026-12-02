@@ -6,9 +6,8 @@ import (
 	"shingo/protocol"
 )
 
-// ── WHERE AN ORDER STANDS AGAINST THE FLEET: ONE SPELLING PER QUESTION ──────
-//
-// An order's status says where it rests; orders.asked_vendor_order_id says
+// Where an order stands against the fleet, one spelling per question. An
+// order's status says where it rests; orders.asked_vendor_order_id says
 // whether Core is asking the fleet for it right now. An order with an open ask
 // has taken its holds and is waiting on the fleet's answer, whatever its status
 // reads, so it is spoken for: no reader may treat it as resting, and no door may
@@ -28,16 +27,17 @@ func aliasDot(alias string) string {
 	return alias + "."
 }
 
-// AcquiringSQL: Core may ask the fleet for the order now. Born and not yet
-// tried, or tried and waiting, and not being asked for already. The fulfillment
-// scanner's population and every sweep of orders that may still be tried.
+// AcquiringSQL is true when Core may ask the fleet for the order now: born and
+// not yet tried, or tried and waiting, and not being asked for already. It is
+// the fulfillment scanner's population and every sweep of orders that may
+// still be tried.
 func AcquiringSQL(alias string) string {
 	q := aliasDot(alias)
 	return fmt.Sprintf("(%sstatus IN (%s) AND %s%s = '')", q, protocol.AcquiringStatusSQLList(), q, AskedCol)
 }
 
-// PreDispatchSQL: the order rests before the fleet, holding nothing hard for a
-// job. pending or queued, with no ask open.
+// PreDispatchSQL is true when the order rests before the fleet, holding nothing
+// hard for a job: pending or queued, with no ask open.
 func PreDispatchSQL(alias string) string {
 	q := aliasDot(alias)
 	return fmt.Sprintf("(%sstatus IN (%s) AND %s%s = '')", q, protocol.PreDispatchStatusSQLList(), q, AskedCol)

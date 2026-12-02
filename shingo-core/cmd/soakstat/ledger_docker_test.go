@@ -67,17 +67,16 @@ func ledgerSlotByName(t *testing.T, l *ledgerRows, name string) ledgerSlot {
 	return ledgerSlot{}
 }
 
-// TestLedger_BooksAndClasses renders the brief's three fixtures and asserts
+// TestLedger_BooksAndClasses renders three orders, one per book, and asserts
 // each one's books and at-rest class, and the slot rows they make:
-//   - a pending order with a pending slot reservation: soft only, not at rest;
+//   - a queued order with a pending slot reservation: soft only, not at rest;
 //     the slot is spoken for (pending) and the two in front of it entomb it;
 //   - a dispatched order with a claimed bin and a fleet id: the claimed book;
 //   - a dig parent, still pending, holding a confirmed `lanelock` mouth: the
 //     committed book's dig lock, dig-lock-at-rest and not holds-at-rest.
 //
 // It also reads a lifted bin (in _TRANSIT, last set down in the middle slot).
-// The statement count is the ledger's cost: measured and recorded in the B0
-// report, not pinned here.
+// The statement count is not asserted here.
 func TestLedger_BooksAndClasses(t *testing.T) {
 	t.Parallel()
 	testdb.DisableWedgeSweep(t, "seeds orders holding at rest on purpose")
@@ -93,7 +92,7 @@ func TestLedger_BooksAndClasses(t *testing.T) {
 	_, err := db.Exec(`UPDATE bins SET claimed_by = $1 WHERE id = $2`, moving.ID, b.ID)
 	testutil.MustNoErr(t, err, "claim the bin")
 
-	// (C1: was sourcing; the planner locks the lane inside the acquire, from `pending`.)
+	// Pending: the planner locks the lane inside the acquire, from `pending`.
 	dig := testdb.CreateOrder(t, db, func(o *orders.Order) { o.Status = protocol.StatusPending })
 	seedRes(t, db, dig.ID, "mouth", "confirmed", orders.DigLockTags[0], lane)
 
@@ -164,7 +163,8 @@ func TestLedger_BooksAndClasses(t *testing.T) {
 // store.SlotsThatWouldEntombASpokenForSlot. The seeds cover every kind of hard
 // hold, the five exceptions (dispatched, an order Core is asking the fleet for,
 // compound leg, terminal, pending only) and the three spoken-for spellings
-// (claim, reservation, bare destination).
+// (claim, reservation, bare destination); the bare destination's order is
+// queued, which the SQL does not count, and LPA's claim entombs the same slots.
 func TestLedger_ReadingsEqualTheSQL(t *testing.T) {
 	t.Parallel()
 	testdb.DisableWedgeSweep(t, "seeds orders holding at rest on purpose")
@@ -182,7 +182,7 @@ func TestLedger_ReadingsEqualTheSQL(t *testing.T) {
 		testutil.MustNoErr(t, err, "claim a bin")
 	}
 
-	// (C1: the waiting holders rest in `queued`; `sourcing` is no longer a status.)
+	// The waiting holders rest in `queued`.
 	holdBin(order(protocol.StatusQueued, nil), "LP-WAIT-BIN")
 	claimer := order(protocol.StatusQueued, nil)
 	_, err := db.Exec(`UPDATE nodes SET claimed_by = $1 WHERE id = $2`, claimer, a[3])
@@ -266,8 +266,8 @@ func TestLedger_ReadingsEqualTheSQL(t *testing.T) {
 			got[s.Node] = true
 		}
 	}
-	// LPA: S3 claimed, S2 a bare destination, so S1 and S2 entomb. LPB: S3
-	// confirmed, S2 pending, so S1 and S2 entomb.
+	// LPA: S3 claimed, so S1 and S2 entomb (S2's bare destination is a queued
+	// order's). LPB: S3 confirmed, S2 pending, so S1 and S2 entomb.
 	if !reflect.DeepEqual(got, want) || len(want) != 4 {
 		t.Errorf("ledger entombing %v, SlotsThatWouldEntombASpokenForSlot %v; want the same four", keys(got), keys(want))
 	}

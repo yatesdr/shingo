@@ -27,8 +27,8 @@ var updateComingVectors = flag.Bool("update-coming-vectors", false,
 var comingVectorsPath = filepath.Join("..", "..", "shared", "comingvectors", "vectors.json")
 
 // buildComingVectors is every leg shape the builders write, steady state and
-// changeover, for every swap mode, both roles, flipped and unflipped, two and
-// three positions where the mode has them, plus the plain orders; each with
+// changeover, for every swap mode, both roles, flipped and unflipped, plus the
+// plain orders; each with
 // protocol.OrderPlacesBinAt's answer at every node it names. Then the two
 // stored shapes the type decides (a plain order carrying a plan, a complex row
 // with no steps stored).
@@ -63,42 +63,37 @@ func buildComingVectors(t *testing.T) []comingvectors.Case {
 		protocol.SwapModeTwoRobotPressIndex, protocol.SwapModeSequential} {
 		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
 			for _, flipped := range []bool{false, true} {
-				for _, second := range []string{"", "C"} {
-					press := mode == protocol.SwapModeTwoRobotPressIndex
-					if !press && (flipped || second != "") {
-						continue
-					}
-					claim := &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: mode, Role: role,
-						RefillBy: refillFor(flipped), InboundSource: "IN", InboundStaging: "IN-STG",
-						OutboundStaging: "OUT-STG", OutboundDestination: "OUT", PayloadCode: "PART"}
-					if mode != protocol.SwapModeSingleRobot {
-						claim.PairedCoreNode, claim.SecondPairedCoreNode = "B", second
-					}
-					to := *claim
-					to.PayloadCode = "NEXT"
-					name := string(mode) + "/" + string(role)
-					if flipped {
-						name += "/flipped"
-					}
-					if second != "" {
-						name += "/3-position"
-					}
-					d, err := buildSwapDispatch(node, claim)
-					if err != nil {
-						t.Fatalf("%s: %v", name, err)
-					}
-					if d != nil {
-						add(name+"/steady/A", protocol.OrderTypeComplex, d.StepsA, "")
-						add(name+"/steady/B", protocol.OrderTypeComplex, d.StepsB, "")
-					}
-					c := BuildSwapChangeoverSteps(claim, &to, "B", "LINE")
-					if c.Roles != nil {
-						add(name+"/changeover/evac", protocol.OrderTypeComplex, c.Roles.evac.steps, "")
-						add(name+"/changeover/supply", protocol.OrderTypeComplex, c.Roles.supply.steps, "")
-					} else {
-						add(name+"/changeover/A", protocol.OrderTypeComplex, c.StepsA, "")
-						add(name+"/changeover/B", protocol.OrderTypeComplex, c.StepsB, "")
-					}
+				press := mode == protocol.SwapModeTwoRobotPressIndex
+				if !press && flipped {
+					continue
+				}
+				claim := &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: mode, Role: role,
+					RefillBy: refillFor(flipped), InboundSource: "IN", InboundStaging: "IN-STG",
+					OutboundStaging: "OUT-STG", OutboundDestination: "OUT", PayloadCode: "PART"}
+				if mode != protocol.SwapModeSingleRobot {
+					claim.PairedCoreNode = "B"
+				}
+				to := *claim
+				to.PayloadCode = "NEXT"
+				name := string(mode) + "/" + string(role)
+				if flipped {
+					name += "/flipped"
+				}
+				d, err := BuildSwapDispatch(node, claim)
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				if d != nil {
+					add(name+"/steady/A", protocol.OrderTypeComplex, d.steps(0), "")
+					add(name+"/steady/B", protocol.OrderTypeComplex, d.steps(1), "")
+				}
+				c := BuildSwapChangeoverSteps(claim, &to, "B", "LINE")
+				if c.supply != nil && c.evac != nil {
+					add(name+"/changeover/evac", protocol.OrderTypeComplex, c.EvacSteps(), "")
+					add(name+"/changeover/supply", protocol.OrderTypeComplex, c.SupplySteps(), "")
+				} else {
+					add(name+"/changeover/A", protocol.OrderTypeComplex, c.SupplySteps(), "")
+					add(name+"/changeover/B", protocol.OrderTypeComplex, c.EvacSteps(), "")
 				}
 			}
 		}
@@ -107,13 +102,11 @@ func buildComingVectors(t *testing.T) []comingvectors.Case {
 	add("plain/retrieve_empty to the on-deck", protocol.OrderTypeRetrieveEmpty, nil, "B")
 	add("plain/move off the on-deck to the outbound", protocol.OrderTypeMove, nil, "OUT")
 	add("plain/store to the outbound", protocol.OrderTypeStore, nil, "OUT")
-	// The type decides, not whether steps are present. A plain order carrying
-	// the transport plan Core persists at dispatch still places at its delivery
-	// node alone; and a complex row whose steps were never stored (Core's
-	// reconcile projects an order down without them) is a leg whose shape
-	// cannot be established, so it reads as placing at every node asked, its
-	// display delivery node and a node it never names alike (the caller's
-	// rule, protocol/places_bin_at.go), not as a plain order at its delivery.
+	// The type decides, not whether steps are present: a plain order carrying
+	// Core's persisted transport plan places at its delivery node alone, and a
+	// complex row whose steps were never stored (a reconcile projection) reads
+	// as placing at every node asked (the caller's rule,
+	// protocol/places_bin_at.go), not as a plain order at its delivery.
 	add("plain/retrieve to the on-deck, carrying Core's plan", protocol.OrderTypeRetrieve,
 		[]protocol.ComplexOrderStep{{Action: protocol.ActionPickup, Node: "IN"}, {Action: protocol.ActionDropoff, Node: "B"}}, "B")
 	out = append(out, comingvectors.Case{Name: "complex/steps never stored (a row Core projected)",
@@ -128,14 +121,10 @@ func buildComingVectors(t *testing.T) []comingvectors.Case {
 func TestComingVectors_AreTheBuildersShapes(t *testing.T) {
 	t.Parallel()
 	got, err := json.MarshalIndent(buildComingVectors(t), "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got = append(got, '\n')
 	if *updateComingVectors {
-		if err := os.WriteFile(comingVectorsPath, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(comingVectorsPath, got, 0o644), "")
 		return
 	}
 	if !bytes.Equal(got, comingvectors.Raw()) {
