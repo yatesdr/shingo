@@ -200,7 +200,7 @@
       <div class="flex flex-wrap" style="gap: 10px; padding: 8px 14px 12px;">
         <select id="maintenance-robot" class="set-inp" style="min-width: 140px;" aria-label="Robot"></select>
         <select id="maintenance-point" class="set-inp" style="min-width: 140px;" aria-label="Move point"></select>
-        <button type="button" class="btn btn-primary" id="maintenance-call" data-action="callOver"{{if .Authenticated}} data-can-edit="1"{{end}}>CALL OVER</button>
+        <button type="button" class="btn btn-primary" id="maintenance-call" data-action="maintenanceCallOver"{{if .Authenticated}} data-can-edit="1"{{end}}>CALL OVER</button>
         <span class="text-muted text-sm" id="maintenance-call-words"></span>
       </div>
     </div>
