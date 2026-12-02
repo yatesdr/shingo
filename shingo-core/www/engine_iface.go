@@ -203,15 +203,19 @@ type EngineOrchestration interface {
 	// ── Messaging ──────────────────────────────────────────────────
 	SendDataToEdge(subject string, stationID string, payload any) error
 
-	// ── Air-knife cleaning ─────────────────────────────────────────
-	// CleanNow sends one robot through the saved cleaning points now: a pinned
-	// vendor order, refused with engine.CleanNowRefusal's words (the same the
-	// robot pop-up shows). SaveCleaningSetup validates the points against the
-	// scene and the lanes and saves the one mission; a refusal is an
-	// *engine.CleaningSetupRefusal keyed by field. Both write an audit row. The
-	// opt-out is a one-row write with no fleet call and is NodeService's.
-	CleanNow(vehicleID, actor string) error
-	SaveCleaningSetup(in engine.CleaningSetupInput, actor string) error
+	// ── Maintenance call-over ──────────────────────────────────────
+	// CallOver sends one robot to a saved move point and takes it out of
+	// service until released: a pinned vendor order, the call recorded with
+	// who called, then the fleet's out-of-service flag. Refused with
+	// engine.CallRefusal's words (the same the Maintenance tab shows).
+	// ReleaseMaintenance lifts the flag and closes the call.
+	// SaveMaintenanceSetup validates the points against the scene and the
+	// lanes and saves the pick list; a refusal is an
+	// *engine.MaintenanceSetupRefusal keyed by field. All three write an
+	// audit row.
+	CallOver(vehicleID, point, actor string) error
+	ReleaseMaintenance(vehicleID, actor string) error
+	SaveMaintenanceSetup(in engine.MaintenanceSetupInput, actor string) error
 
 	// ── Loaders ────────────────────────────────────────────────────
 	// SaveLoader is the loader update and its drain at the save: the service's

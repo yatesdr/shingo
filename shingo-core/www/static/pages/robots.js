@@ -8,7 +8,7 @@ import { onSSE } from '/static/shared/bus.js';
 import { createRobotTile, updateRobotTile } from '/static/components/RobotTile.js';
 import { createBoard } from '/static/components/localization-board.js';
 import { loadEMaintReport, loadRobotHours } from '/static/components/robot-fleet-tab.js';
-import { addCleaningPoint, loadCleaning, removeCleaningPoint, suggestPoints } from '/static/components/robot-cleaning-tab.js';
+import { addMaintenancePoint, loadMaintenance, removeMaintenancePoint, suggestPoints } from '/static/components/robot-maintenance-tab.js';
 import { loadDeviceConfig, pullFleetDeviceConfig, toggleDeviceConfigSection, toggleAllDeviceConfig, filterDeviceConfig } from '/static/components/robot-deviceconfig-tab.js';
 
 var currentRobotVehicle = '';
@@ -163,46 +163,47 @@ async function robotForceComplete() {
   robotControlPost('/api/robots/force-complete', {vehicle_id: currentRobotVehicle}, 'Force complete sent to ' + currentRobotVehicle);
 }
 
-// ── Air-knife cleaning, per robot (the Cleaning tab's table) ──────────────
+// ── Maintenance call-over, per robot (the Maintenance tab's table) ────────
 //
-// Each row has the robot's schedule switch and Clean. Clean sends the robot
-// through the knife now, with no confirmation (§11: nothing is deleted or
-// lost). It is disabled with the server's reason as its title, the same
-// sentence the POST refuses with (engine.CleanNowRefusal), so the button never
-// offers what the server refuses. The switch is the robot's opt-out, saved the
-// moment it is flipped; it decides what the interval sends, not what Clean may.
-function robotClean(btn) {
+// Each row has the robot's CALL OVER or RELEASE. A call-over sends the robot
+// to the chosen move point and takes it out of service, with no confirmation
+// (§11: nothing is deleted or lost). It is disabled with the server's reason
+// as its title, the same sentence the POST refuses with (engine.CallRefusal),
+// so the button never offers what the server refuses. Release lifts the
+// out-of-service flag and closes the call.
+function maintenanceCallOver(btn) {
   var vehicle = btn.dataset.vehicle;
+  var point = document.getElementById('maintenance-point');
   btn.disabled = true;
-  robotControlPost('/api/robots/cleaning/clean-now', {vehicle_id: vehicle}, vehicle + ' sent to the air knife')
-    .then(refreshCleaningTab);
+  robotControlPost('/api/robots/maintenance/call-over',
+    {vehicle_id: vehicle, point: point ? point.value : ''},
+    vehicle + ' called over — out of service until released')
+    .then(refreshMaintenanceTab);
 }
 
-function robotCleanOptIn(sw) {
-  var vehicle = sw.dataset.vehicle;
-  var on = !sw.classList.contains('on');
-  sw.classList.toggle('on', on);
-  sw.setAttribute('aria-checked', on ? 'true' : 'false');
-  robotControlPost('/api/robots/cleaning/opt-out', {vehicle_id: vehicle, out: !on},
-    vehicle + (on ? ' is on the cleaning schedule' : ' is off the cleaning schedule'))
-    .then(refreshCleaningTab);
+function maintenanceRelease(btn) {
+  var vehicle = btn.dataset.vehicle;
+  btn.disabled = true;
+  robotControlPost('/api/robots/maintenance/release', {vehicle_id: vehicle},
+    vehicle + ' released — dispatchable again')
+    .then(refreshMaintenanceTab);
 }
 
 // ── Tabs ──────────────────────────────────────────────────────────────────
 //
 // The shared switchTab (§22) shows the panel; this loads a panel the first
 // time it is shown, and again on every later visit since both are snapshots.
-var cleaningShown = false;
+var maintenanceShown = false;
 
 function switchTab(key, el) {
   showTab(key, el);
   if (key === 'fleet') { loadEMaintReport(); loadRobotHours(); }
-  if (key === 'cleaning') { cleaningShown = true; loadCleaning(); }
+  if (key === 'maintenance') { maintenanceShown = true; loadMaintenance(); }
   if (key === 'deviceconfig') { loadDeviceConfig(); }
 }
 
-function refreshCleaningTab() {
-  if (cleaningShown) loadCleaning();
+function refreshMaintenanceTab() {
+  if (maintenanceShown) loadMaintenance();
 }
 
 // Escape closes the pop-up through the layer (shared/layer.js), innermost
@@ -216,16 +217,16 @@ function refreshCleaningTab() {
 // so binding the map across every event type keeps the page wiring
 // single-source.
 delegateActions(document.body, {
-    addCleaningPoint,
+    addMaintenancePoint,
     closeRobotModal,
     filterDeviceConfig,
     filterRobots,
     loadEMaintReport,
+    maintenanceCallOver,
+    maintenanceRelease,
     openRobotModal,
     pullFleetDeviceConfig,
-    removeCleaningPoint,
-    robotClean,
-    robotCleanOptIn,
+    removeMaintenancePoint,
     robotControl,
     robotForceComplete,
     robotRetryFailed,

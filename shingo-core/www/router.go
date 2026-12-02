@@ -317,10 +317,10 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			// The change annotation for one lane, on demand -- most lanes have
 			// never been edited, so it is not folded into the board payload.
 			r.Get("/robots/lane-change", h.apiLaneChange)
-			// The Fleet tab's history and the Cleaning tab (setup, record,
-			// and each robot's Clean refusal for the pop-up).
+			// The Fleet tab's history and the Maintenance tab (setup, record,
+			// and each robot's call-over refusal).
 			r.Get("/robots/hours", h.apiRobotHours)
-			r.Get("/robots/cleaning", h.apiRobotCleaning)
+			r.Get("/robots/maintenance", h.apiRobotMaintenance)
 			// The Device Config tab: the fleet matrix over stored pulls.
 			r.Get("/robots/device-config", h.apiRobotDeviceConfig)
 
@@ -546,9 +546,9 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 				r.Post("/robots/force-complete", h.apiRobotForceComplete)
 				r.Post("/robots/control", h.apiRobotControl)
 				r.Post("/robots/move", h.apiRobotMoveTo)
-				r.Post("/robots/cleaning/setup", h.apiRobotCleaningSetup)
-				r.Post("/robots/cleaning/clean-now", h.apiRobotCleanNow)
-				r.Post("/robots/cleaning/opt-out", h.apiRobotCleaningOptOut)
+				r.Post("/robots/maintenance/setup", h.apiRobotMaintenanceSetup)
+				r.Post("/robots/maintenance/call-over", h.apiRobotCallOver)
+				r.Post("/robots/maintenance/release", h.apiRobotMaintenanceRelease)
 				// One robot's Device Config pull end-to-end: it drives real
 				// relay traffic, so it sits with the robot controls.
 				r.Post("/robots/device-config/pull", h.apiRobotDeviceConfigPull)

@@ -702,9 +702,8 @@ func TestBlockRecordPin_TheWireAndTheFinish(t *testing.T) {
 			"retrieve finish b2 PIN-LINE2 JackUnload -> none | steps_done 2 | A@_TRANSIT[retrieve]",
 			"retrieve finished -> delivered | steps_done 2 | A@PIN-LINE2",
 		)},
-		{name: "orderless door: the cleaning mission", run: pinCleaningDoor, want: pinLines(
-			"cleaning create b1 KNIFE-1 binTask=\"\" -> emitted false",
-			"cleaning create b2 KNIFE-2 binTask=\"\" -> emitted false",
+		{name: "orderless door: the maintenance call-over", run: pinMaintenanceDoor, want: pinLines(
+			"maintenance create b1 KNIFE-1 binTask=\"\" -> emitted false",
 		)},
 	})
 }
@@ -1214,20 +1213,21 @@ func pinRedirect(t *testing.T) *pinRig {
 	return r
 }
 
-func pinCleaningDoor(t *testing.T) *pinRig {
+func pinMaintenanceDoor(t *testing.T) *pinRig {
 	db := testDB(t)
 	r := newPinSim(t, db)
-	testutil.MustNoErr(t, r.eng.dispatchCleaning("AMR-C1", []string{"KNIFE-1", "KNIFE-2"}, "pin", time.Now()),
-		"send the cleaning order")
+	if _, err := r.eng.dispatchMaintenance("AMR-C1", "KNIFE-1", time.Now()); err != nil {
+		t.Fatalf("send the call-over order: %v", err)
+	}
 	ids := r.sim.VendorOrderIDs()
 	if len(ids) != 1 {
-		t.Fatalf("fixture: %d fleet orders, want the cleaning order alone", len(ids))
+		t.Fatalf("fixture: %d fleet orders, want the call-over order alone", len(ids))
 	}
 	vid := ids[0]
 	for _, b := range r.sim.BlocksForOrder(vid) {
 		name := strings.TrimPrefix(b.BlockID, vid+"-")
 		emitted := r.sim.CompleteBlock(vid, b.BlockID, b.Location, b.BinTask, 0, 0)
-		r.say("cleaning create %s %s binTask=%q -> emitted %v", name, b.Location, b.BinTask, emitted)
+		r.say("maintenance create %s %s binTask=%q -> emitted %v", name, b.Location, b.BinTask, emitted)
 	}
 	return r
 }

@@ -234,7 +234,7 @@ func TestCarrierKeysPin_EveryPinShapeKeyed(t *testing.T) {
 		{"carried-bin recovery", pinCarriedBinRecovery, nil},
 		{"cancel-return", pinCancelReturn, nil},
 		{"redirect", pinRedirect, []string{"retrieve b1 lift"}},
-		{"orderless door: the cleaning mission", pinCleaningDoor, nil},
+		{"orderless door: the maintenance call-over", pinMaintenanceDoor, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

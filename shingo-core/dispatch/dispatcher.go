@@ -1484,9 +1484,9 @@ func (d *Dispatcher) LaneLock() *LaneLock { return d.laneLock }
 // Exported for the callers that must answer this question WITHOUT admission,
 // because they create no Core order and so have nothing to park, nothing to
 // release, and nothing to wake: the manual robot-move command
-// (www/handlers_robots.go) and the cleaning mission's points check
-// (engine.CleaningPointProblems, at save, in the cleaning tick, and on the
-// Cleaning tab). Their rule is geometry rather than state — a lane point is
+// (www/handlers_robots.go) and the call-over points check
+// (engine.MaintenancePointProblems, at save and before the send, on the
+// Maintenance tab). Their rule is geometry rather than state — a lane point is
 // refused outright — and that rule needs the lane fact and nothing else. Any
 // caller that has an order should be asking admission instead.
 func (d *Dispatcher) LaneForNode(nodeID int64) (*nodes.Node, error) {

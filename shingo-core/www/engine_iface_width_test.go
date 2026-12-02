@@ -112,13 +112,17 @@ func TestServiceAccessWidth(t *testing.T) {
 	assertInterfaceWidth(t, "ServiceAccess", reflect.TypeOf(&iface).Elem(), want)
 }
 
-// TestEngineOrchestrationWidth pins Core's wide surface at 63 methods —
-// ServiceAccess's 47 embedded, plus 16 orchestration verbs of its own.
+// TestEngineOrchestrationWidth pins Core's wide surface at 64 methods —
+// ServiceAccess's 47 embedded, plus 17 orchestration verbs of its own.
 // (CleanNow and SaveCleaningSetup joined at v158: one sends a pinned vendor
 // order, the other checks the cleaning points against the scene and the lanes
 // before saving. The cleaning opt-out did not: it is a one-row write and went
 // on NodeService, so ServiceAccess stayed at 50. ClearLoaderHome joined with
 // the loader home's clear as a parent order.)
+// (Maintenance took their place at v192 and grew by one: CallOver sends a
+// pinned vendor order and takes the robot out of service, ReleaseMaintenance
+// lifts it, and SaveMaintenanceSetup checks the move points against the scene
+// and the lanes before saving. There is no loop and no opt-out any more.)
 // (ReplenishmentHealth and DeltaIntegrityDaily left both on 2026-10-29: the
 // /inventory page that read them became one table on InventoryService.Loop,
 // and the daily drop chart went with it.)
@@ -166,7 +170,7 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"CMSTransactionService",
 		"CalculatorService",
 		"CarrierBindings",
-		"CleanNow",
+		"CallOver",
 		"ClearForReuseStampAndBookDeparture",
 		"ClearLoaderHome",
 		"ConfigPath",
@@ -207,11 +211,12 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"ReconfigureMessaging",
 		"ReconfigureNotifications",
 		"Recovery",
+		"ReleaseMaintenance",
 		"ReplaceAndBookDeparture",
 		"RequestEdgeReregister",
 		"RobotGroups",
-		"SaveCleaningSetup",
 		"SaveLoader",
+		"SaveMaintenanceSetup",
 		"SceneSync",
 		"SendDataToEdge",
 		"SourceabilityEvents",
