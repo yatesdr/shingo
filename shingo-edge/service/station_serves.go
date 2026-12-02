@@ -250,20 +250,19 @@ func servedHave(rt *processes.RuntimeState, piles []lineside.Bucket, part, runni
 
 // stageTwoBannerRows is the running banner's chips (domain.StageTwoBannerRow):
 // the served produce claims whose inbound source names a stage-2 window of the
-// board — the lines this stage 2 feeds — one per line and the bin type the
-// claim's payload uses. The chips build from the CLAIMS, not the rows: a line
-// sourcing from this stage 2 can run a part the board's loader does not stage
-// (an incoming style's, mid-changeover), and that line must still show. The
-// rows give a running chip its Waiting (markWaiting's verdict, by cell and
-// part); an incoming chip carries none. A row of the incoming style rides as
-// an incoming chip, so the banner shows what is about to take over while the
-// running chips still show what feeds the lines now. The same relationship
-// StageTwoParts draws the bare-cart card from: the loader's windows, and every
-// group holding one. Deduped per line, type and side, a later waiting row
-// marking the chip. Nil when the board has no stage-2 tile or no claim
-// matches: no banner, not an empty bar. No Core read the served pass does not
-// already pay: the claims are the pass's, the groups come from the same node
-// list the tiles came from.
+// board — the lines this stage 2 feeds — ONE chip per line. The chips build
+// from the CLAIMS, not the rows: a line sourcing from this stage 2 can run a
+// part the board's loader does not stage (an incoming style's,
+// mid-changeover), and that line must still show. A changeover does not add a
+// second card: the line's chip becomes the incoming style's bin type and wears
+// the incoming tag, the running side's waiting verdict riding (the line still
+// waits while it changes over). The rows give the waiting (markWaiting's
+// verdict, by cell and part); an incoming claim carries none of its own. The
+// same relationship StageTwoParts draws the bare-cart card from: the loader's
+// windows, and every group holding one. Nil when the board has no stage-2
+// tile or no claim matches: no banner, not an empty bar. No Core read the
+// served pass does not already pay: the claims are the pass's, the groups come
+// from the same node list the tiles came from.
 func (s *StationService) stageTwoBannerRows(tiles []store.StationNodeView, rows []domain.ServedRow, served []processes.ServedClaim) []domain.StageTwoBannerRow {
 	if s.loaders == nil {
 		return nil
@@ -301,7 +300,8 @@ func (s *StationService) stageTwoBannerRows(tiles []store.StationNodeView, rows 
 		}
 	}
 	var out []domain.StageTwoBannerRow
-	seen := map[string]bool{}
+	byLine := map[string]*domain.StageTwoBannerRow{}
+	order := []string{}
 	for _, sc := range served {
 		c := sc.Claim
 		if c.IsLoaderNode() || c.Role != protocol.ClaimRoleProduce {
@@ -310,24 +310,36 @@ func (s *StationService) stageTwoBannerRows(tiles []store.StationNodeView, rows 
 		if !places[strings.TrimSpace(c.InboundSource)] {
 			continue
 		}
+		line := sc.ProcessName
 		for _, part := range c.AllowedPayloads() {
 			carrier := s.binTypeForPayload(part)
 			if carrier == "" {
 				continue
 			}
-			side := "run"
-			if sc.Incoming {
-				side = "in"
+			if chip := byLine[line]; chip != nil {
+				// One card per line. The incoming style takes it over; the
+				// running side's waiting rides either way.
+				if sc.Incoming && !chip.Incoming {
+					chip.Carrier = carrier
+					chip.Incoming = true
+				}
+				if waiting[line+"\x00"+part] {
+					chip.Waiting = true
+				}
+				break
 			}
-			key := sc.ProcessName + " " + carrier + " " + side
-			if seen[key] {
-				continue
+			byLine[line] = &domain.StageTwoBannerRow{
+				Line: line, Carrier: carrier, Waiting: waiting[line+"\x00"+part], Incoming: sc.Incoming,
 			}
-			seen[key] = true
-			out = append(out, domain.StageTwoBannerRow{
-				Line: sc.ProcessName, Carrier: carrier, Waiting: waiting[sc.ProcessName+"\x00"+part], Incoming: sc.Incoming,
-			})
+			order = append(order, line)
+			break
 		}
+	}
+	// The chips leave as copies, AFTER the pass: an incoming claim takes its
+	// line's chip over mid-loop, and a copy taken at creation would still read
+	// the running style's type.
+	for _, line := range order {
+		out = append(out, *byLine[line])
 	}
 	return out
 }

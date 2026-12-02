@@ -1159,7 +1159,7 @@ WIDTHS.forEach(function (w) {
     eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3'),
         { line: 'SNF3', carrier: 'SM', waiting: false, incoming: true }] }, mixed),
         [chip('SNF3'), { line: 'SNF3', carrier: 'SM', waiting: false, incoming: true }],
-        'banner: an incoming chip rides beside the running one for the changeover');
+        'banner: rows pass through as the server ships them (the server keeps one card per line)');
 }
 
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }
