@@ -225,6 +225,9 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 		// Production-heartbeat kiosk (Phase F): chromeless wall display of cell
 		// rhythm. Public, no nav — open full-screen on a floor monitor.
 		r.Get("/heartbeat", h.handleHeartbeatKiosk)
+		// The Maintenance tab's chromeless wall page: the same panel at its own
+		// URL for a shop-floor monitor, reads public like every kiosk.
+		r.Get("/maintenance-kiosk", h.handleMaintenanceKiosk)
 		r.Get("/board", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/dashboards", http.StatusMovedPermanently)
 		})
@@ -321,9 +324,6 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			// and each robot's call-over refusal).
 			r.Get("/robots/hours", h.apiRobotHours)
 			r.Get("/robots/maintenance", h.apiRobotMaintenance)
-			// The Maintenance tab's chromeless wall page: the same panel at its
-			// own URL for a shop-floor monitor, reads public like every kiosk.
-			r.Get("/maintenance-kiosk", h.handleMaintenanceKiosk)
 			// The Device Config tab: the fleet matrix over stored pulls.
 			r.Get("/robots/device-config", h.apiRobotDeviceConfig)
 
