@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Maintenance — Shingo</title>
+  {{template "clock-globals" .}}
+  <link rel="icon" type="image/svg+xml" href="{{assetURL "/static/favicon.svg"}}">
+  <link rel="stylesheet" href="{{assetURL "/static/shared/tokens.css"}}">
+  <link rel="stylesheet" href="{{assetURL "/static/shared/components.css"}}">
+  <link rel="stylesheet" href="{{assetURL "/static/style.css"}}">
+  <style>
+    /* Kiosk chrome — big, wall-readable, dark. The panel is the Robots page's
+       Maintenance tab, at its own URL for a shop-floor monitor. */
+    body.mk-kiosk { margin: 0; background: var(--bg); color: var(--text); font-size: 16px; }
+    .mk-header { display: flex; justify-content: space-between; align-items: center; padding: 0.9rem 1.5rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .mk-title { font-size: 1.5rem; font-weight: 700; margin: 0; }
+    .mk-meta { display: flex; align-items: center; gap: 1.25rem; font-variant-numeric: tabular-nums; }
+    .mk-clock { font-size: 1.3rem; }
+    .mk-since { color: var(--text-muted); font-size: 0.85rem; }
+    .mk-body { max-width: 1200px; margin: 0 auto; padding: 1rem 1.5rem 2rem; }
+    .mk-body .card { margin-bottom: 1rem; }
+    /* The maintenance state, wall-readable. */
+    .mk-maint { color: var(--warning); font-weight: 700; font-size: 0.8rem; letter-spacing: 1px; }
+  </style>
+  {{importMap "/static/pages/kiosk-maintenance.js"}}
+</head>
+<body class="mk-kiosk">
+  <header class="mk-header">
+    <h1 class="mk-title">Maintenance</h1>
+    <div class="mk-meta">
+      <span class="mk-since" id="maintenance-since"></span>
+      <span class="mk-clock" id="mk-clock"></span>
+    </div>
+  </header>
+
+  <main class="mk-body">
+    {{/* The same panel the Robots page's Maintenance tab draws — same ids, the
+         component (robot-maintenance-tab.js) serves both. The setup block is
+         the §33 one-draft-one-Save exception; the writes sit behind sign-in
+         (data-can-edit), and signed out the buttons render disabled. */}}
+    <div class="set-page set-ui card" id="maintenance-setup">
+      <div class="set-sect"><h2>Call-over points</h2></div>
+      <div class="set-fld">
+        <label>Move points<small>the APs a call-over can pick from · saved with the setup, sent as the mission's destination when called</small></label>
+        <div class="v col" id="maintenance-points">
+          <div class="v"><button type="button" class="set-btn" data-action="addMaintenancePoint">Add point</button></div>
+        </div>
+      </div>
+      <datalist id="scene-points"></datalist>
+      <div class="set-fld">
+        <label for="maintenance-battery">Minimum battery<small>percent · a robot below it is not called over</small></label>
+        <div class="v"><input class="set-inp" id="maintenance-battery" type="text" size="4" data-field="min_battery" placeholder="25"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="set-fld" style="padding: 12px 14px 0;">
+        <label>Call a robot over<small>the robot drives to the move point and stays out of service until released · recorded: who called, which robot, which point</small></label>
+      </div>
+      <div class="flex flex-wrap" style="gap: 10px; padding: 8px 14px 12px;">
+        <select id="maintenance-robot" class="set-inp" style="min-width: 140px;" aria-label="Robot"></select>
+        <select id="maintenance-point" class="set-inp" style="min-width: 140px;" aria-label="Move point"></select>
+        <button type="button" class="btn btn-primary" id="maintenance-call" data-action="callOver"{{if .Authenticated}} data-can-edit="1"{{end}}>CALL OVER</button>
+        <span class="text-muted text-sm" id="maintenance-call-words"></span>
+      </div>
+    </div>
+
+    <div class="card p-0">
+      <table class="table-compact">
+        <thead><tr><th>Robot</th><th>State</th><th>Battery</th><th>In maintenance</th><th></th></tr></thead>
+        <tbody id="maintenance-robots" class="set-ui"{{if .Authenticated}} data-can-edit="1"{{end}}><tr><td colspan="5" class="text-muted">Loading…</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="card p-0">
+      <div class="table-scroll-y">
+        <table class="table-compact">
+          <thead><tr><th>Called</th><th>Robot</th><th>Move point</th><th>Called by</th><th>Released by</th><th>Released</th></tr></thead>
+          <tbody id="maintenance-calls"><tr><td colspan="6" class="text-muted">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">import "/static/pages/kiosk-maintenance.js";</script>
+</body>
+</html>

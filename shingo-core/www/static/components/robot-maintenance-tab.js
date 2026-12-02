@@ -19,6 +19,7 @@ import { debounce, escapeHtml } from '/static/shared/dom.js';
 import { formatTime } from '/static/shared/clock.js';
 import { collectList, settingsPage } from '/static/shared/settings.js';
 import { send } from '/static/shared/http.js';
+import { toast } from '/static/shared/notice.js';
 
 const root = () => document.getElementById('maintenance-setup');
 const pointsBox = () => document.getElementById('maintenance-points');
@@ -132,6 +133,46 @@ function save(d) {
     if (r.ok && b.ok !== false) loadMaintenance();
     return { ok: r.ok && b.ok !== false, errors: b.errors, error: b.error || r.error };
   });
+}
+
+// ── the acts ──
+//
+// callOver is the CALL OVER act, form and row alike: the robot is the row's
+// data-vehicle, or the form's dropdown when the button carries none. It sends
+// the robot to the chosen move point and takes it out of service, with no
+// confirmation (§11: nothing is deleted or lost). A refusal goes on the notice
+// (the door's own words, the same sentence the disabled button's title
+// carries); a success toasts and redraws. release lifts the out-of-service
+// flag and closes the call.
+export function callOver(btn) {
+  const vehicle = btn.dataset.vehicle ||
+    (document.getElementById('maintenance-robot') || {}).value || '';
+  const pointSel = document.getElementById('maintenance-point');
+  btn.disabled = true;
+  return send('POST', '/api/robots/maintenance/call-over',
+    { vehicle_id: vehicle, point: pointSel ? pointSel.value : '' })
+    .then((r) => {
+      btn.disabled = false;
+      if (r.ok) {
+        toast(vehicle + ' called over — out of service until released', 'success');
+        loadMaintenance();
+      }
+      return r.ok;
+    });
+}
+
+export function release(btn) {
+  const vehicle = btn.dataset.vehicle;
+  btn.disabled = true;
+  return send('POST', '/api/robots/maintenance/release', { vehicle_id: vehicle })
+    .then((r) => {
+      btn.disabled = false;
+      if (r.ok) {
+        toast(vehicle + ' released — dispatchable again', 'success');
+        loadMaintenance();
+      }
+      return r.ok;
+    });
 }
 
 // ── what the server says ──

@@ -64,6 +64,17 @@ type maintenancePage struct {
 	Since  time.Time                     `json:"since"`
 }
 
+// handleMaintenanceKiosk is the Maintenance tab's chromeless wall page: the
+// same panel at its own URL, for a shop-floor monitor. Reads are public like
+// every kiosk; the writes stay behind sign-in, and signed out the buttons
+// render disabled.
+// GET /maintenance-kiosk
+func (h *Handlers) handleMaintenanceKiosk(w http.ResponseWriter, r *http.Request) {
+	h.renderBare(w, "kiosk-maintenance.html", map[string]any{
+		"Authenticated": h.getUsername(r) != "",
+	})
+}
+
 // apiRobotMaintenance is the Maintenance tab's read.
 //
 // THE REFUSAL IS THE POST'S. Each robot's refusal is engine.CallRefusal over

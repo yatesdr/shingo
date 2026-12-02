@@ -267,6 +267,15 @@ func TestRobotsPage_TabsAndTheirDoors(t *testing.T) {
 		}
 	}
 
+	// The Kiosk link: the Maintenance tab offers the wall page, and the wall
+	// page's URL is a route.
+	if !strings.Contains(string(page), `href="/maintenance-kiosk"`) {
+		t.Error("the Maintenance tab offers no Kiosk link")
+	}
+	if !router.Match(chi.NewRouteContext(), "GET", "/maintenance-kiosk") {
+		t.Error("GET /maintenance-kiosk is not a route")
+	}
+
 	diag, err := os.ReadFile("templates/diagnostics.html")
 	testutil.MustNoErr(t, err, "read diagnostics.html")
 	djs, err := os.ReadFile("static/pages/diagnostics.js")

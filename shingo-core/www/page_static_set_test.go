@@ -50,6 +50,7 @@ var corePageBudgets = map[string]struct {
 	"edges.html":                 {19, 73 << 10},  // 17, 67746
 	"heartbeat.html":             {13, 59 << 10},  // 11, 54874
 	"inventory.html":             {20, 83 << 10},  // 18, 77081
+	"kiosk-maintenance.html":     {13, 56 << 10},  // 11, 54423: the Maintenance tab as a wall page
 	"login.html":                 {18, 72 << 10},  // 16, 66151
 	"material-flags.html":        {18, 72 << 10},  // 16, 66151
 	"mission-detail.html":        {21, 84 << 10},  // 19, 77762

@@ -8,7 +8,7 @@ import { onSSE } from '/static/shared/bus.js';
 import { createRobotTile, updateRobotTile } from '/static/components/RobotTile.js';
 import { createBoard } from '/static/components/localization-board.js';
 import { loadEMaintReport, loadRobotHours } from '/static/components/robot-fleet-tab.js';
-import { addMaintenancePoint, loadMaintenance, removeMaintenancePoint, suggestPoints } from '/static/components/robot-maintenance-tab.js';
+import { addMaintenancePoint, callOver as maintenanceCallOver, loadMaintenance, release as maintenanceRelease, removeMaintenancePoint, suggestPoints } from '/static/components/robot-maintenance-tab.js';
 import { loadDeviceConfig, pullFleetDeviceConfig, toggleDeviceConfigSection, toggleAllDeviceConfig, filterDeviceConfig } from '/static/components/robot-deviceconfig-tab.js';
 
 var currentRobotVehicle = '';
@@ -165,34 +165,11 @@ async function robotForceComplete() {
 
 // ── Maintenance call-over, per robot (the Maintenance tab's table) ────────
 //
-// Each row has the robot's CALL OVER or RELEASE. A call-over sends the robot
-// to the chosen move point and takes it out of service, with no confirmation
-// (§11: nothing is deleted or lost). It is disabled with the server's reason
-// as its title, the same sentence the POST refuses with (engine.CallRefusal),
-// so the button never offers what the server refuses. Release lifts the
-// out-of-service flag and closes the call.
-function maintenanceCallOver(btn) {
-  var vehicle = btn.dataset.vehicle;
-  if (!vehicle) {
-    // The form's CALL OVER: the robot is the dropdown's, not the row's.
-    var sel = document.getElementById('maintenance-robot');
-    vehicle = sel ? sel.value : '';
-  }
-  var point = document.getElementById('maintenance-point');
-  btn.disabled = true;
-  robotControlPost('/api/robots/maintenance/call-over',
-    {vehicle_id: vehicle, point: point ? point.value : ''},
-    vehicle + ' called over — out of service until released')
-    .then(refreshMaintenanceTab);
-}
-
-function maintenanceRelease(btn) {
-  var vehicle = btn.dataset.vehicle;
-  btn.disabled = true;
-  robotControlPost('/api/robots/maintenance/release', {vehicle_id: vehicle},
-    vehicle + ' released — dispatchable again')
-    .then(refreshMaintenanceTab);
-}
+// The acts (callOver, release) are the component's (robot-maintenance-tab.js):
+// one implementation for this page and the kiosk page. The buttons are
+// disabled with the server's refusal as their title, the same sentence the
+// POST refuses with (engine.CallRefusal), so a button never offers what the
+// server refuses.
 
 // ── Tabs ──────────────────────────────────────────────────────────────────
 //
