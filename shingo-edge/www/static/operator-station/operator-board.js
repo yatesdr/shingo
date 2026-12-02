@@ -153,7 +153,7 @@ function buildBanner(rows) {
     bar.appendChild(el('span', { className: 'os-s2b-label', textContent: 'RUNNING' }));
     rows.forEach(function (r) {
         const chip = el('span', { className: 'os-s2b-chip' });
-        chip.appendChild(el('span', { className: 'os-s2b-chip-line', textContent: r.cell }));
+        chip.appendChild(el('span', { className: 'os-s2b-chip-line', textContent: r.line }));
         chip.appendChild(el('span', { className: 'os-s2b-chip-dot', textContent: '·' }));
         chip.appendChild(el('span', { className: 'os-s2b-chip-type', textContent: r.carrier }));
         if (r.waiting) chip.appendChild(el('span', { className: 'os-s2b-chip-wait', textContent: 'waiting' }));

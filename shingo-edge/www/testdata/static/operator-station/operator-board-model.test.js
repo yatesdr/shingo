@@ -1145,27 +1145,17 @@ WIDTHS.forEach(function (w) {
     const s2Tile = tile('consume', { parts: ['PART-A'] });
     s2Tile.loader.takes_bare = true;
     const plain = tile('produce');
-    const prod = (cell, o) => row('PART-A', 0, Object.assign(
-        { role: 'produce', cell: cell, carrier: 'STD', node: cell + '-N' }, o || {}));
-    eq(M.stageTwoBanner({ serves: [] }, [plain]), null, 'banner: no stage-2 tile, no banner');
-    eq(M.stageTwoBanner({ serves: [] }, [s2Tile]), null, 'banner: stage-2 tile, no rows, no banner');
-    eq(M.stageTwoBanner({}, [s2Tile]), null, 'banner: serves absent, no banner');
-    eq(M.stageTwoBanner({ serves: [prod('SNF3')] }, [s2Tile]),
-        [{ cell: 'SNF3', carrier: 'STD', waiting: false }], 'banner: a running line, line and type');
-    eq(M.stageTwoBanner({ serves: [prod('SNF3', { waiting: true })] }, [s2Tile]),
-        [{ cell: 'SNF3', carrier: 'STD', waiting: true }], 'banner: a waiting line keeps its flag');
-    eq(M.stageTwoBanner({ serves: [prod('SNF3', { incoming: true })] }, [s2Tile]),
-        null, 'banner: an incoming style is not running, no chip');
-    eq(M.stageTwoBanner({ serves: [row('PART-A', 0, { role: 'consume', cell: 'X', carrier: 'STD' })] }, [s2Tile]),
-        null, 'banner: a consume row is not the stage-2 side, no chip');
-    eq(M.stageTwoBanner({ serves: [prod('SNF3'), prod('SNF3', { waiting: true })] }, [s2Tile]),
-        [{ cell: 'SNF3', carrier: 'STD', waiting: true }], 'banner: the same line twice dedupes, waiting marks it');
-    eq(M.stageTwoBanner({ serves: [prod('SNF4'), prod('SNF3')] }, [s2Tile]),
-        [{ cell: 'SNF4', carrier: 'STD', waiting: false }, { cell: 'SNF3', carrier: 'STD', waiting: false }],
-        'banner: rows keep the plant order');
+    const chip = (line, waiting) => ({ line: line, carrier: 'STD', waiting: !!waiting });
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3')] }, [plain]), null,
+        'banner: no stage-2 tile, no banner');
+    eq(M.stageTwoBanner({ stage_two_banner: [] }, [s2Tile]), null,
+        'banner: stage-2 tile, no rows, no banner');
+    eq(M.stageTwoBanner({}, [s2Tile]), null, 'banner: rows absent, no banner');
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3')] }, [s2Tile]),
+        [chip('SNF3')], 'banner: the server-filtered rows ride as they are');
     const mixed = [plain, s2Tile];
-    eq(M.stageTwoBanner({ serves: [prod('SNF3')] }, mixed),
-        [{ cell: 'SNF3', carrier: 'STD', waiting: false }], 'banner: a stage-2 tile beside others still banners');
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3')] }, mixed),
+        [chip('SNF3')], 'banner: a stage-2 tile beside others still banners');
 }
 
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }

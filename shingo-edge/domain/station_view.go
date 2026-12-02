@@ -355,6 +355,11 @@ type OperatorStationView struct {
 	// from it: its cells row, which parts run, and a Load card's colour and
 	// reason (operator-board-model.js coverage). Built by StationService.servedRows.
 	Serves []ServedRow `json:"serves,omitzero"`
+	// StageTwoBanner is the running banner's chips for a stage-2 board: the
+	// lines that source from its stage 2, one per line and running bin type.
+	// Nil, so absent, on a board with no stage-2 tile or when no line sources
+	// from it. Built by StationService.servedRows.
+	StageTwoBanner []StageTwoBannerRow `json:"stage_two_banner,omitempty"`
 	// Family is Core's carrier family per bin type (NodeListResponse.Family), on a board
 	// where some tile offers carriers. The CLEAR panels compare it to keep only the
 	// choices of the cart's family (operator-board-model.js clearChoices). Absent
@@ -611,6 +616,20 @@ type ServedRow struct {
 	// verdict for an incoming style lists it missing (incoming consume rows).
 	// See StationService.markWaiting.
 	Waiting bool `json:"waiting"`
+	// Inbound is the claim's inbound source, the place the line takes the part
+	// from. The stage-2 banner matches it against a stage-2's windows; nothing
+	// else on the board reads it.
+	Inbound string `json:"inbound_source,omitempty"`
+}
+
+// StageTwoBannerRow is one chip of the stage-2 running banner: the line and
+// the bin type its running payload uses, and whether the line waits (a queued
+// order parked at Core). Built in the served pass from the rows whose claim's
+// inbound source names the stage-2's windows or a group holding one.
+type StageTwoBannerRow struct {
+	Line    string `json:"line"`
+	Carrier string `json:"carrier"`
+	Waiting bool   `json:"waiting"`
 }
 
 // stationBinState is a tile's bin as the station's JSON carries it:

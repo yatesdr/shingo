@@ -3,6 +3,7 @@ package service
 import (
 	"log"
 	"slices"
+	"strings"
 
 	"shingo/protocol"
 	"shingoedge/domain"
@@ -133,6 +134,7 @@ func (s *StationService) rowsOf(claims []processes.ServedClaim, nodes []processe
 					Carrier: s.binTypeForPayload(part), CapacityUOP: c.UOPCapacity,
 					Incoming: sc.Incoming, Node: c.CoreNodeName, ProcessID: sc.ProcessID,
 					ProcessNodeID: n.ID, ReorderUOP: c.DemandLevel(),
+					Inbound: c.InboundSource,
 				})
 				styleOf = append(styleOf, sc.StyleName)
 			}
@@ -236,6 +238,67 @@ func servedHave(rt *processes.RuntimeState, piles []lineside.Bucket, part, runni
 		}
 	}
 	return &have
+}
+
+// stageTwoBannerRows is the running banner's chips (domain.StageTwoBannerRow):
+// the served produce rows whose claim's inbound source names a stage-2 window
+// of the board — the lines this stage 2 feeds — one per line and running bin
+// type, the row's Waiting riding. The same relationship StageTwoParts draws
+// the bare-cart card from: the loader's windows, and every group holding one.
+// Deduped per line and type, a later waiting row marking the chip. Nil when
+// the board has no stage-2 tile or no row matches: no banner, not an empty
+// bar. No Core read the served pass does not already pay: the groups come
+// from the same node list the tiles came from.
+func (s *StationService) stageTwoBannerRows(tiles []store.StationNodeView, rows []domain.ServedRow) []domain.StageTwoBannerRow {
+	if s.loaders == nil {
+		return nil
+	}
+	places := map[string]bool{}
+	var stageTwo bool
+	for _, t := range tiles {
+		if t.Loader == nil || !t.Loader.TakesBare {
+			continue
+		}
+		l, err := s.loaders.LoaderForNode(domain.NodeID(t.Node.CoreNodeName))
+		if err != nil || l == nil {
+			continue
+		}
+		stageTwo = true
+		for _, n := range l.DeliveryNodes() {
+			places[string(n)] = true
+		}
+	}
+	if !stageTwo {
+		return nil
+	}
+	for g, members := range s.GroupMembers() {
+		for _, m := range members {
+			if places[m] {
+				places[g] = true
+				break
+			}
+		}
+	}
+	var out []domain.StageTwoBannerRow
+	seen := map[string]*domain.StageTwoBannerRow{}
+	for _, r := range rows {
+		if r.Role != string(protocol.ClaimRoleProduce) || r.Incoming || r.Carrier == "" {
+			continue
+		}
+		if !places[strings.TrimSpace(r.Inbound)] {
+			continue
+		}
+		key := r.Cell + " " + r.Carrier
+		if seen[key] != nil {
+			if r.Waiting {
+				seen[key].Waiting = true
+			}
+			continue
+		}
+		seen[key] = &domain.StageTwoBannerRow{Line: r.Cell, Carrier: r.Carrier, Waiting: r.Waiting}
+		out = append(out, *seen[key])
+	}
+	return out
 }
 
 // markWaiting sets Waiting on the rows whose cell waits on the part from
