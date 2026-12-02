@@ -57,6 +57,7 @@
         "updated_at": "<ts>"
       },
       "loader": {
+        "name": "Homes",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -120,6 +121,7 @@
         "updated_at": "<ts>"
       },
       "loader": {
+        "name": "Homes",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",

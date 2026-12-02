@@ -1,4 +1,4 @@
-﻿import { delegateActions, h } from '/static/shared/dom.js';
+import { delegateActions, h } from '/static/shared/dom.js';
 import { confirm as uiConfirm, hideModal, layerDepth, showModal } from '/static/shared/layer.js';
 import { toast } from '/static/shared/notice.js';
 import { apiGet, apiPost, setText } from '/static/app.js';

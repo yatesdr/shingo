@@ -117,23 +117,23 @@ func TestBinNodes_ReadWhenThePlantMovesNotPerBuild(t *testing.T) {
 		svc.BinNodes(a)
 		return counter.Count()
 	}
-	if n := cost(); n != 2 {
-		t.Errorf("first read = %d statements, want 2", n)
+	if n := cost(); n != 3 {
+		t.Errorf("first read = %d statements, want 3", n)
 	}
 	if n := cost(); n != 0 {
 		t.Errorf("steady read = %d statements, want 0", n)
 	}
 	plant++
-	if n := cost(); n != 2 {
-		t.Errorf("after the node list moved = %d statements, want 2", n)
+	if n := cost(); n != 3 {
+		t.Errorf("after the node list moved = %d statements, want 3", n)
 	}
 	loaders++
-	if n := cost(); n != 2 {
-		t.Errorf("after the loaders moved = %d statements, want 2", n)
+	if n := cost(); n != 3 {
+		t.Errorf("after the loaders moved = %d statements, want 3", n)
 	}
 	processes.BumpNodeGeneration()
-	if n := cost(); n != 2 {
-		t.Errorf("after process_nodes moved = %d statements, want 2", n)
+	if n := cost(); n != 3 {
+		t.Errorf("after process_nodes moved = %d statements, want 3", n)
 	}
 }
 

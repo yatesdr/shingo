@@ -1,4 +1,4 @@
--- The Edge's schema at v60: GENERATED, never edited by hand.
+-- The Edge's schema at v61: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
 -- Regenerate: make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot.
@@ -732,7 +732,7 @@ CREATE TABLE core_loaders (
     -- field). Core owns both (bin_loaders.edge_station_uid).
     edge_station_uid  TEXT NOT NULL DEFAULT '',
     edge_display_name TEXT NOT NULL DEFAULT '',
-    synced_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    synced_at      TEXT    NOT NULL DEFAULT (datetime('now')), hold_loaded INTEGER NOT NULL DEFAULT 0, dwell_minutes INTEGER NOT NULL DEFAULT 5,
     PRIMARY KEY (loader_key)
 );
 
@@ -1129,4 +1129,5 @@ INSERT INTO schema_migrations (version) VALUES
     (21), (22), (23), (24), (25), (26), (27), (28), (29), (30),
     (31), (32), (33), (34), (35), (36), (37), (38), (39), (40),
     (41), (42), (43), (44), (45), (46), (47), (48), (49), (50),
-    (51), (52), (53), (54), (55), (56), (57), (58), (59), (60);
+    (51), (52), (53), (54), (55), (56), (57), (58), (59), (60),
+    (61);

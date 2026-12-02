@@ -644,6 +644,9 @@ type stationBinState struct {
 	// a carrier waiting in its partial home is drawn from by nothing, so its
 	// count does not tick. 0 for every carrier that is not held.
 	HeldUOP int `json:"held_uop,omitempty"`
+	// HoldPushAt is the stage-2 hold's deadline (RFC 3339): the loaded cart
+	// waits for the operator's push until then. Empty is not held.
+	HoldPushAt string `json:"hold_push_at,omitempty"`
 	// TotesOnCart and TotesPerLayer are the cart's tote numbers
 	// (StationNodeView.BinTotes), absent when unknown.
 	TotesOnCart   *int `json:"totes_on_cart,omitempty"`
@@ -753,6 +756,7 @@ func (v StationNodeView) MarshalJSON() ([]byte, error) {
 			PayloadCode: b.PayloadCode, Stocked: stocked, Partial: b.Partial, Manifest: b.Manifest,
 			ManifestConfirmed: b.ManifestConfirmed, Occupied: b.Occupied,
 			UOPCapacity: b.UOPCapacity, HeldSince: b.HeldSince, HeldFor: b.HeldFor,
+			HoldPushAt: b.HoldPushAt,
 		}
 		if b.HeldSince != "" {
 			bin.HeldUOP = b.UOPRemaining

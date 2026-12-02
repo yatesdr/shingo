@@ -175,7 +175,7 @@ CREATE TABLE core_loaders (
     -- field). Core owns both (bin_loaders.edge_station_uid).
     edge_station_uid  TEXT NOT NULL DEFAULT '',
     edge_display_name TEXT NOT NULL DEFAULT '',
-    synced_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    synced_at      TEXT    NOT NULL DEFAULT (datetime('now')), hold_loaded INTEGER NOT NULL DEFAULT 0, dwell_minutes INTEGER NOT NULL DEFAULT 5,
     PRIMARY KEY (loader_key)
 );
 

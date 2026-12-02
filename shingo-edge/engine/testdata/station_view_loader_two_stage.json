@@ -57,6 +57,7 @@
         "updated_at": "<ts>"
       },
       "loader": {
+        "name": "Stage 1",
         "role": "consume",
         "layout": "shared_window",
         "replenishment": "operator",
@@ -103,6 +104,7 @@
         "updated_at": "<ts>"
       },
       "loader": {
+        "name": "Stage 1",
         "role": "consume",
         "layout": "shared_window",
         "replenishment": "operator",
@@ -149,6 +151,7 @@
         "updated_at": "<ts>"
       },
       "loader": {
+        "name": "Stage 2",
         "role": "produce",
         "layout": "shared_window",
         "replenishment": "operator",

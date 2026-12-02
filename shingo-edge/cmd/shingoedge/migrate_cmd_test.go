@@ -26,8 +26,8 @@ func TestMigrateCheck_ExitsAndSays(t *testing.T) {
 		code        int
 		out, errOut string
 	}{
-		{name: "at this build", code: 0, out: "database v60 -> v60"},
-		{name: "at v59", plant: `DELETE FROM schema_migrations WHERE version = 60`, code: 0, out: "database v59 -> v60"},
+		{name: "at this build", code: 0, out: "database v61 -> v61"},
+		{name: "at v59", plant: `DELETE FROM schema_migrations WHERE version >= 60`, code: 0, out: "database v59 -> v61"},
 		{name: "a hole", plant: `DELETE FROM schema_migrations WHERE version = 30`, code: 1, errOut: "start it once"},
 		{name: "a table gone at this build", plant: `DROP TABLE shifts`, code: 1, errOut: "table shifts"},
 		{name: "no config", noConfig: true, code: 2, errOut: "is not there"},
@@ -110,7 +110,7 @@ func TestMigrateCheck_BesideARunningEdge(t *testing.T) {
 	}
 	_, err = running.Exec(`INSERT INTO shifts (name, shift_number, start_time, end_time) VALUES ('A', 1, '06:00', '14:00')`)
 	testutil.MustNoErr(t, err, "a write")
-	check(0, "database v60 -> v60")
+	check(0, "database v61 -> v61")
 	// Committed, and in the -wal alone.
 	_, err = running.Exec(`DELETE FROM schema_migrations WHERE version = 30`)
 	testutil.MustNoErr(t, err, "a hole")

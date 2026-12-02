@@ -87,10 +87,12 @@ func boardFixture() domain.OperatorStationView {
 			// An order with every field set: the station's JSON carries the keys the
 			// glass reads and no other.
 			Orders: []domain.Order{fullOrder()},
-			BinState: &domain.NodeBinState{BinID: 3, BinLabel: "BIN-3", BinTypeCode: "TOTE-1", Bare: true,
-				PayloadCode: "PART-A", UOPRemaining: 7, Manifest: &manifest, ManifestConfirmed: true, Occupied: true,
-				// A held partial: its line, its arrival and its count (held_uop).
-				UOPCapacity: 10, HeldSince: "2026-10-18T10:00:00Z", HeldFor: "PRESS-1", Partial: true},
+		BinState: &domain.NodeBinState{BinID: 3, BinLabel: "BIN-3", BinTypeCode: "TOTE-1", Bare: true,
+			PayloadCode: "PART-A", UOPRemaining: 7, Manifest: &manifest, ManifestConfirmed: true, Occupied: true,
+			// A held partial: its line, its arrival and its count (held_uop).
+			UOPCapacity: 10, HeldSince: "2026-10-18T10:00:00Z", HeldFor: "PRESS-1", Partial: true,
+			// The stage-2 hold: the tile's countdown reads the deadline.
+			HoldPushAt: "2026-12-01T19:17:47Z"},
 			BinStocked:     &stocked,
 			BinTotes:       &domain.BinTotes{TotesOnCart: &have, TotesPerLayer: &have},
 			BinDisplayUOP:  &have,

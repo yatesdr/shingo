@@ -57,6 +57,7 @@
         "updated_at": "<ts>"
       },
       "loader": {
+        "name": "Loader one",
         "role": "produce",
         "layout": "shared_window",
         "replenishment": "threshold",
