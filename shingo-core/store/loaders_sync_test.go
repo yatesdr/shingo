@@ -597,6 +597,8 @@ func TestBuildLoaderInfos_StageOneLeavesBare(t *testing.T) {
 // field (the flow endpoints, funnel_windows,
 // leaves_bare, auto_push, pulled_directly, positions, payloads) is absent, so a
 // Core that adds one ships the same bytes for every loader that does not set it.
+// dwell_minutes rides always (v194): the Edge's hold countdown reads it and a
+// zero dwell is the off state.
 func TestPinLoaderInfo_WireKeys(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -614,7 +616,7 @@ func TestPinLoaderInfo_WireKeys(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	want := "layout,loader_key,name,replenishment,role"
+	want := "dwell_minutes,layout,loader_key,name,replenishment,role"
 	if got := strings.Join(keys, ","); got != want {
 		t.Errorf("LoaderInfo keys = %s, want %s", got, want)
 	}

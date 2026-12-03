@@ -92,7 +92,9 @@ func TestMaintenanceSetup_SaveAndFieldErrors(t *testing.T) {
 // TestMaintenance_CallOverAndRelease_Doors pins the two write doors: a robot
 // the fleet does not list is refused by name with the page's refusal; a call
 // recorded opens on the page's read; a release closes it and a second release
-// is refused; and both writes leave audit rows.
+// is refused; and both writes leave audit rows. The posts carry the kiosk key
+// (the doors' session-or-key gate; the no-key refusal is
+// TestMaintenance_KioskKey's).
 func TestMaintenance_CallOverAndRelease_Doors(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -103,10 +105,15 @@ func TestMaintenance_CallOverAndRelease_Doors(t *testing.T) {
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("save: %d %s", rec.Code, rec.Body.String())
 	}
+	var minted struct {
+		Key string `json:"key"`
+	}
+	testutil.MustNoErr(t, json.Unmarshal(postJSON(t, h.apiRobotMaintenanceKioskKeyRegenerate,
+		"/api/robots/maintenance/kiosk-key/regenerate", map[string]any{}).Body.Bytes(), &minted), "decode key")
 
 	// A robot the fleet does not list: the POST refuses with the words, 409.
 	rec := postJSON(t, h.apiRobotCallOver, "/api/robots/maintenance/call-over", map[string]any{
-		"vehicle_id": "AMR-01", "point": "AP102",
+		"vehicle_id": "AMR-01", "point": "AP102", "kiosk_key": minted.Key,
 	})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("call-over: %d %s, want 409", rec.Code, rec.Body.String())

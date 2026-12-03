@@ -64,8 +64,9 @@ func TestWiki_PageRendersAndLinkizes(t *testing.T) {
 		t.Fatalf("GET /wiki/Home.md = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	// The wikilink became a link to the viewer's page (spaces encoded).
-	if !strings.Contains(body, "Core/Daily%20AMR%20Reports.md") {
+	// The wikilink became a viewer link — extensionless (the handler appends
+	// the .md it reads from), spaces encoded.
+	if !strings.Contains(body, "Core/Daily%20AMR%20Reports") {
 		t.Errorf("the [[wikilink]] did not become a viewer link")
 	}
 	if !strings.Contains(body, "<h1") {
