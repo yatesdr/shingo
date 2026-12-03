@@ -10,7 +10,7 @@ Base URL: `http://<host>:8083`
 
 <!-- generated: shingo-core/www/router.go routes -->
 
-250 routes (125 behind `requireAuth`, 7 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
+256 routes (125 behind `requireAuth`, 7 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
 
 ### Pages and forms
 
@@ -48,6 +48,7 @@ Base URL: `http://<host>:8083`
 | `GET` | `/login` | `handleLoginPage` | public |
 | `POST` | `/login` | `handleLogin` | public |
 | `GET` | `/logout` | `handleLogout` | public |
+| `GET` | `/maintenance-kiosk` | `handleMaintenanceKiosk` | public |
 | `GET` | `/material-flags` | `handleMaterialFlags` | public |
 | `GET` | `/missions` | `handleMissions` | public |
 | `GET` | `/missions/{orderID}` | `handleMissionDetail` | public |
@@ -73,6 +74,9 @@ Base URL: `http://<host>:8083`
 | `GET` | `/test-orders` | `handleTestOrders` | login |
 | `GET` | `/wall-display/{id}` | `handleWallDisplay` | public |
 | `GET` | `/wall-displays` | `handleWallDisplaysMoved` | public |
+| `GET` | `/wiki` | `handleWiki` | public |
+| `GET` | `/wiki/*` | `handleWikiPage` | public |
+| `GET` | `/wiki/all` | `handleWikiIndex` | public |
 
 ### `/api/audit`
 
@@ -388,10 +392,6 @@ Base URL: `http://<host>:8083`
 |---|---|---|---|
 | `GET` | `/api/robots` | `apiRobotsStatus` | public |
 | `POST` | `/api/robots/availability` | `apiRobotSetAvailability` | login |
-| `GET` | `/api/robots/cleaning` | `apiRobotCleaning` | public |
-| `POST` | `/api/robots/cleaning/clean-now` | `apiRobotCleanNow` | login |
-| `POST` | `/api/robots/cleaning/opt-out` | `apiRobotCleaningOptOut` | login |
-| `POST` | `/api/robots/cleaning/setup` | `apiRobotCleaningSetup` | login |
 | `POST` | `/api/robots/control` | `apiRobotControl` | login |
 | `GET` | `/api/robots/device-config` | `apiRobotDeviceConfig` | public |
 | `POST` | `/api/robots/device-config/pull` | `apiRobotDeviceConfigPull` | login |
@@ -400,6 +400,12 @@ Base URL: `http://<host>:8083`
 | `GET` | `/api/robots/hours` | `apiRobotHours` | public |
 | `GET` | `/api/robots/lane-change` | `apiLaneChange` | public |
 | `GET` | `/api/robots/localization` | `apiLocalizationBoard` | public |
+| `GET` | `/api/robots/maintenance` | `apiRobotMaintenance` | public |
+| `POST` | `/api/robots/maintenance/call-over` | `apiRobotCallOver` | public |
+| `GET` | `/api/robots/maintenance/kiosk-key` | `apiRobotMaintenanceKioskKey` | login |
+| `POST` | `/api/robots/maintenance/kiosk-key/regenerate` | `apiRobotMaintenanceKioskKeyRegenerate` | login |
+| `POST` | `/api/robots/maintenance/release` | `apiRobotMaintenanceRelease` | public |
+| `POST` | `/api/robots/maintenance/setup` | `apiRobotMaintenanceSetup` | login |
 | `POST` | `/api/robots/move` | `apiRobotMoveTo` | login |
 | `POST` | `/api/robots/retry` | `apiRobotRetryFailed` | login |
 

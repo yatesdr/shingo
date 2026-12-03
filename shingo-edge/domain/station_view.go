@@ -601,10 +601,10 @@ type ServedRow struct {
 // the incoming style (a changeover in flight) rides Incoming: the board shows
 // it beside the running chips, and the banner's label reads the changeover.
 type StageTwoBannerRow struct {
-	Line    string `json:"line"`
-	Carrier string `json:"carrier"`
-	Waiting bool   `json:"waiting"`
-	Incoming bool  `json:"incoming,omitempty"`
+	Line     string `json:"line"`
+	Carrier  string `json:"carrier"`
+	Waiting  bool   `json:"waiting"`
+	Incoming bool   `json:"incoming,omitempty"`
 }
 
 // stationBinState is a tile's bin as the station's JSON carries it:

@@ -1,24 +1,15 @@
+package engine
+
 // maintenance.go — the maintenance call-over.
 //
 // A plant sets up its move points on the Robots page's Maintenance tab (scene
-// APs the fleet can drive to, and a battery floor). A person picks a robot and
-// a move point and calls it over: one pinned vendor order moves the robot to
-// the point, and the robot is out of service — undispatchable at the fleet —
-// until someone releases it. Every call and release records WHO did it, WHICH
-// robot, and WHERE, and leaves an audit row.
+// APs and a battery floor). A person picks a robot and a move point and calls
+// it over: one pinned vendor order moves the robot to the point, out of
+// service until released, with WHO/WHICH/WHERE audited. No clock: the
+// air-knife loop died with v195, and a call-over is a person's act.
 //
-// THERE IS NO CLOCK. Maintenance was the air-knife cleaning loop (v158) and
-// the schedule died with it (v192): frequency, the hours window, the opt-outs
-// and the loop itself are gone. Nothing here runs on a ticker; a call-over is
-// a person's act and a release is a person's act.
-//
-// A CALL-OVER ORDER IS NOT A CORE ORDER. It is a pinned vendor order with no
-// bin task, and the only record of it is its maintenance_calls row. No orders
-// row is written and the tracker never sees it, which is what keeps it out of
-// the resolver, the boot census and every status path that reads the orders
-// table (R2-5, as the cleaning order was). The sg-maint- prefix is a label for
-// people reading RDS history; nothing matches on it.
-package engine
+// A CALL-OVER ORDER IS NOT A CORE ORDER: its only record is its
+// maintenance_calls row (R2-5).
 
 import (
 	"database/sql"
@@ -115,10 +106,8 @@ type LaneLookup interface {
 // A point must be in the scene: the fleet terminates an order whose block
 // names a point it does not have. A point that is a Core node inside a lane is
 // refused: Core's lane census counts reservations, and a robot driving a lane
-// on a vendor-only order is invisible to it. No Core node of that name is
-// fine and the usual case — the move points are LocationMarks, which Core
-// never makes nodes of. A lookup that fails is a problem too: a check that
-// cannot say "fine" must not say it. (The cleaning check's rule, kept.)
+// on a vendor-only order is invisible to it. A lookup that fails is a problem
+// too: a check that cannot say "fine" must not say it.
 func MaintenancePointProblems(points []string, pts MaintenancePointLookup, lanes LaneLookup) map[string]string {
 	var out map[string]string
 	bad := func(i int, msg string) {

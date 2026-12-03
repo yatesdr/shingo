@@ -88,12 +88,12 @@ func boardFixture() domain.OperatorStationView {
 			// An order with every field set: the station's JSON carries the keys the
 			// glass reads and no other.
 			Orders: []domain.Order{fullOrder()},
-		BinState: &domain.NodeBinState{BinID: 3, BinLabel: "BIN-3", BinTypeCode: "TOTE-1", Bare: true,
-			PayloadCode: "PART-A", UOPRemaining: 7, Manifest: &manifest, ManifestConfirmed: true, Occupied: true,
-			// A held partial: its line, its arrival and its count (held_uop).
-			UOPCapacity: 10, HeldSince: "2026-10-18T10:00:00Z", HeldFor: "PRESS-1", Partial: true,
-			// The stage-2 hold: the tile's countdown reads the deadline.
-			HoldPushAt: "2026-12-01T19:17:47Z"},
+			BinState: &domain.NodeBinState{BinID: 3, BinLabel: "BIN-3", BinTypeCode: "TOTE-1", Bare: true,
+				PayloadCode: "PART-A", UOPRemaining: 7, Manifest: &manifest, ManifestConfirmed: true, Occupied: true,
+				// A held partial: its line, its arrival and its count (held_uop).
+				UOPCapacity: 10, HeldSince: "2026-10-18T10:00:00Z", HeldFor: "PRESS-1", Partial: true,
+				// The stage-2 hold: the tile's countdown reads the deadline.
+				HoldPushAt: "2026-12-01T19:17:47Z"},
 			BinStocked:     &stocked,
 			BinTotes:       &domain.BinTotes{TotesOnCart: &have, TotesPerLayer: &have},
 			BinDisplayUOP:  &have,
@@ -109,11 +109,11 @@ func boardFixture() domain.OperatorStationView {
 			ReorderUOP: 5, Waiting: true}},
 		// The running banner's chips: the stage-2 board reads them (stageTwoBanner).
 		StageTwoBanner: []domain.StageTwoBannerRow{{Line: "PRESS-1", Carrier: "TOTE-1", Waiting: true}},
-		Family:      map[string]string{"TOTE-1": "45x48"},
-		Empties:     &domain.Empties{Group: "EMPTY-SUPER", Rows: []domain.EmptiesRow{{BinType: "TOTE-1", Have: 1, Spots: 2}}},
-		Bins:        &domain.BinsKnown{Known: true},
-		Containment: &domain.ContainmentKnown{Known: false},
-		Catalog:     &domain.CatalogKnown{Known: false},
+		Family:         map[string]string{"TOTE-1": "45x48"},
+		Empties:        &domain.Empties{Group: "EMPTY-SUPER", Rows: []domain.EmptiesRow{{BinType: "TOTE-1", Have: 1, Spots: 2}}},
+		Bins:           &domain.BinsKnown{Known: true},
+		Containment:    &domain.ContainmentKnown{Known: false},
+		Catalog:        &domain.CatalogKnown{Known: false},
 		// The board reads a served row's part's ratio from it (ratioFor).
 		LoadTemplates: map[string]domain.LoadTemplate{"PART-A": {UOPCapacity: 10}},
 	}

@@ -204,7 +204,7 @@ func scanCoreLoaders(rows *sql.Rows) ([]CoreLoader, error) {
 			&l.OutboundDest, &l.InboundSource, &l.FunnelWindows,
 			&l.LeavesBare, &l.TakesBare, &l.AutoPush, &l.PulledDirectly,
 			&l.BoardHidesIdle, &l.BoardShowsAllParts, &l.NoClearPartials,
-		&l.HoldLoaded, &l.DwellMinutes,
+			&l.HoldLoaded, &l.DwellMinutes,
 			&l.EdgeStationUID, &l.EdgeDisplayName); err != nil {
 			return nil, fmt.Errorf("scan core_loader: %w", err)
 		}

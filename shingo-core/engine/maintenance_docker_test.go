@@ -54,6 +54,7 @@ func waitForPoll(t *testing.T, eng *Engine, vehicle string) {
 // TestCallOver_OnePinnedOrderAndNoOrdersRow: the call-over sends an sg-maint-
 // order pinned to the robot through the one point, records the call with who
 // called, writes no Core orders row, and Release closes it.
+// serial: the engine fixture boots the shared schema and the simulator's fleet answers every engine in the process, so two boots interleave
 func TestCallOver_OnePinnedOrderAndNoOrdersRow(t *testing.T) {
 	db := testDB(t)
 	seedAP(t, db)
@@ -114,6 +115,7 @@ func TestCallOver_OnePinnedOrderAndNoOrdersRow(t *testing.T) {
 
 // TestCallOver_Refusals pins the doors' words: no setup, a point that is not
 // in the scene, a robot not in the poll.
+// serial: the engine fixture boots the shared schema and the simulator's fleet answers every engine in the process, so two boots interleave
 func TestCallOver_Refusals(t *testing.T) {
 	db := testDB(t)
 	flt := simulator.New()

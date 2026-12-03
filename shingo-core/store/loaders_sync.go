@@ -81,8 +81,8 @@ func (db *DB) BuildLoaderInfos() ([]protocol.LoaderInfo, error) {
 			// The stage-2 hold: the toggle and its dwell, the loader's own
 			// settings. The Edge's tile says holding and offers the push from
 			// these.
-			HoldLoaded:    l.HoldLoaded,
-			DwellMinutes:  l.DwellMinutes,
+			HoldLoaded:   l.HoldLoaded,
+			DwellMinutes: l.DwellMinutes,
 			// How the station's board draws; display only.
 			BoardHidesIdle:     l.BoardHidesIdle,
 			BoardShowsAllParts: l.BoardShowsAllParts,

@@ -419,16 +419,8 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	if in.AutoPush && cur.Role != loaders.RoleConsume {
 		return ErrAutoPushProduce
 	}
-	// The hold is a stage-2's way of working: a consume loader's fulls are
-	// unloaded, not sourced, so holding them would store, show, and do
-	// nothing. Refused at the door like its siblings.
-	if in.HoldLoaded && cur.Role == loaders.RoleConsume {
-		return ErrHoldLoadedConsume
-	}
-	cur.HoldLoaded = in.HoldLoaded
-	cur.DwellMinutes = in.DwellMinutes
-	if cur.DwellMinutes <= 0 {
-		cur.DwellMinutes = 5
+	if err := applyHold(cur, in); err != nil {
+		return err
 	}
 	cur.AutoPush = in.AutoPush
 	cur.BoardHidesIdle = in.BoardHidesIdle
@@ -454,13 +446,25 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	if err := s.db.UpdateLoader(*cur); err != nil {
 		return err
 	}
+	if err := s.afterSave(cur, in, pair); err != nil {
+		return err
+	}
+	s.rederive()
+	return nil
+}
+
+// afterSave is Update's post-save work: the hold toggle's release, the
+// loader's group, and the re-derivation the save owes. The toggle's clear
+// must follow the write (the stored loader is what clears), and the group
+// work follows it.
+func (s *LoaderService) afterSave(cur *loaders.Loader, in LoaderUpdate, pair loaderPair) error {
 	// THE TOGGLE WENT OFF: clear any active holds on this loader's bins. The
 	// operator's expectation is that turning the hold off reverts to the old
 	// behavior immediately - held carts release, not stay stuck until the
 	// dwell expires.
 	if cur.HoldLoaded && !in.HoldLoaded {
-		if err := bins.ClearHoldsForLoader(s.db.DB, id); err != nil {
-			log.Printf("loader %d: hold toggled off but clearing holds failed: %v", id, err)
+		if err := bins.ClearHoldsForLoader(s.db.DB, cur.ID); err != nil {
+			log.Printf("loader %d: hold toggled off but clearing holds failed: %v", cur.ID, err)
 		}
 	}
 	// The groups are found by the column, so a rename carries the same ones
@@ -476,7 +480,22 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	if err := s.keepGroups(cur, pair, makeIfNeeded); err != nil {
 		return err
 	}
-	s.rederive()
+	return nil
+}
+
+// applyHold is Update's hold block: the hold is a stage-2's way of working (a
+// consume loader's fulls are unloaded, not sourced, so holding them would
+// store, show, and do nothing — refused at the door like its siblings), the
+// toggle lands, and the dwell defaults when unset.
+func applyHold(cur *loaders.Loader, in LoaderUpdate) error {
+	if in.HoldLoaded && cur.Role == loaders.RoleConsume {
+		return ErrHoldLoadedConsume
+	}
+	cur.HoldLoaded = in.HoldLoaded
+	cur.DwellMinutes = in.DwellMinutes
+	if cur.DwellMinutes <= 0 {
+		cur.DwellMinutes = 5
+	}
 	return nil
 }
 

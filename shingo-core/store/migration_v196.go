@@ -14,11 +14,9 @@ import (
 // session, so a monitor went read-only whenever its session lapsed. The fix
 // is a credential the monitor holds instead of a session: one kiosk key on
 // the setup, carried once by the Kiosk link and kept in the monitor's
-// browser, accepted by the two doors as a session's alternative. Rotating it
-// (the Regenerate button) revokes every monitor holding the old one.
-//
-// An EMPTY key is no key: the doors then demand a session, which is today's
-// behavior until someone Regenerates.
+// browser, accepted by the two doors as a session's alternative; rotating it
+// revokes the monitors holding the old one. An EMPTY key is no key: the
+// doors then demand a session.
 func v196Up(tx *sql.Tx) error {
 	if _, err := tx.Exec(`ALTER TABLE maintenance_setup
 		ADD COLUMN IF NOT EXISTS kiosk_key text NOT NULL DEFAULT ''`); err != nil {

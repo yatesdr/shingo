@@ -6,15 +6,10 @@ package www
 // THE WIKI IS NOT THE DOCS. docs/ is the developer documentation, held to
 // the code by CI (docstamp, repolint). The wiki is the floor's own pages:
 // how to run, configure, and live with Core and Edge, written by the people
-// who do the work. Its freshness contract is the people, not the pipeline,
-// which is why it lives outside docs/ and outside the doc gates.
-//
-// THE VIEWER IS A READER, NOT A SURFACE. It renders what the files say and
-// nothing else: a folder index and one page at a time, markdown to HTML,
-// [[wikilinks]] turned into links the viewer can follow. No editing, no
-// writes - the wiki is edited in a text editor or Obsidian and committed;
-// a write door on the shop floor's viewer would be a second place the
-// pages could change, and the whole point of the folder is one source.
+// who do the work — its freshness contract is the people, not the pipeline,
+// which is why it lives outside docs/ and outside the doc gates. The viewer
+// is a reader, not a surface: it renders what the files say and has no
+// write door — the pages change in one place only.
 
 import (
 	"html/template"
@@ -227,9 +222,4 @@ func wikiWalk() (*wikiList, error) {
 		list.Folders = append(list.Folders, wikiFolder{Name: f, Pages: pages})
 	}
 	return list, nil
-}
-
-// wikiPagePath is the viewer's URL for a page name, encoded.
-func wikiPagePath(name string) string {
-	return "/wiki/" + url.PathEscape(name)
 }

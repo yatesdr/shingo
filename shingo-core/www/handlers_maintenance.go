@@ -51,17 +51,17 @@ func (h *Handlers) apiRobotHours(w http.ResponseWriter, r *http.Request) {
 // as the fleet reports it, why it cannot be called over now ("" when it can),
 // and its open call when it is in maintenance.
 type maintenanceRobotLine struct {
-	VehicleID string                    `json:"vehicle_id"`
-	Battery   float64                   `json:"battery"`
-	State     string                    `json:"state"`
-	Refusal   string                    `json:"refusal"`
+	VehicleID string                       `json:"vehicle_id"`
+	Battery   float64                      `json:"battery"`
+	State     string                       `json:"state"`
+	Refusal   string                       `json:"refusal"`
 	Open      *service.MaintenanceCallView `json:"open,omitempty"`
 }
 
 // maintenancePage is GET /api/robots/maintenance's answer.
 type maintenancePage struct {
-	Setup  service.MaintenanceSetupView `json:"setup"`
-	Robots []maintenanceRobotLine       `json:"robots"`
+	Setup  service.MaintenanceSetupView  `json:"setup"`
+	Robots []maintenanceRobotLine        `json:"robots"`
 	Open   []service.MaintenanceCallView `json:"open"`
 	Calls  []service.MaintenanceCallView `json:"calls"`
 	Since  time.Time                     `json:"since"`
@@ -224,7 +224,7 @@ func (h *Handlers) apiRobotMaintenanceKioskKeyRegenerate(w http.ResponseWriter, 
 }
 
 // apiRobotCallOver sends one robot to a move point and takes it out of
-// service. No confirmation on the page (§11: nothing is deleted or lost); the
+// service. No confirmation on the page (docs/ui-style-guide/11-dialog-ux-confirmation-prompt-toast.md: nothing is deleted or lost); the
 // refusal is CallRefusal's. A signed-out wall writes with the kiosk key and
 // the audit row reads "kiosk" for the actor.
 // POST /api/robots/maintenance/call-over {vehicle_id, point, kiosk_key?}

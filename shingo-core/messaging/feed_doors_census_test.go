@@ -223,17 +223,18 @@ var feedWriters = map[string]censusNode{
 	"service:LoaderService.SetHome":        {push: pushDoor, via: "service:LoaderService.rederive"},
 	"service:LoaderService.SetPayload":     {push: pushDoor, via: "service:LoaderService.rederive"},
 	"service:LoaderService.Update":         {push: pushDoor, via: "service:LoaderService.rederive"},
+	"service:LoaderService.afterSave":      {callers: []string{"service:LoaderService.Update"}},
 	"service:LoaderService.SyncPairs":      {push: pushDoor},
 	// Every loader's group (loader_group.go), a two-stage pair's two with its
 	// stage 1's outbound.
 	"service:LoaderService.keepLoaderGroups": {callers: []string{"service:LoaderService.CreateTwoStage", "service:LoaderService.RemoveHome",
 		"service:LoaderService.SetHome", "service:LoaderService.SyncPairs"}},
-	"service:LoaderService.keepGroups": {callers: []string{"service:LoaderService.Update", "service:LoaderService.keepLoaderGroups"}},
+	"service:LoaderService.keepGroups": {callers: []string{"service:LoaderService.afterSave", "service:LoaderService.keepLoaderGroups"}},
 	"service:LoaderService.syncPair":   {callers: []string{"service:LoaderService.keepGroups"}},
 	"service:LoaderService.keepGroup": {callers: []string{"service:LoaderService.CreateLoader", "service:LoaderService.keepGroups",
 		"service:LoaderService.syncPair"}},
 	"service:LoaderService.makeGroup":        {callers: []string{"service:LoaderService.keepGroup"}},
-	"service:LoaderService.renameGroup":      {callers: []string{"service:LoaderService.Update"}},
+	"service:LoaderService.renameGroup":      {callers: []string{"service:LoaderService.afterSave"}},
 	"service:LoaderService.renamePairGroups": {callers: []string{"service:LoaderService.renameGroup"}},
 	"service:LoaderService.leaveGroup":       {callers: []string{"service:LoaderService.RemoveHome"}},
 

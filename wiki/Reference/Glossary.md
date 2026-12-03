@@ -14,7 +14,7 @@ the screen is wrong - tell someone.
   variants), linked to their parent type.
 - **UoP (unit of production)** - the count unit. Every part has a UoP ratio:
   a bin "at 2,400" may be 404 physical parts, and the screens show both.
-- **Payload** - a part number Shingo tracks (`767A5-6SA0A.95`). Payloads
+- **Payload** - a part number Shingo tracks (`SYN-A-P007.95`). Payloads
   declare their carrier (bin) types and their UoP capacity.
 - **Node** - a location a robot can visit (`SMN_034`). See
   [[Reference/Node Naming]].

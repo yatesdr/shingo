@@ -242,17 +242,11 @@ func servedHave(rt *processes.RuntimeState, piles []lineside.Bucket, part, runni
 // the served produce claims whose inbound source names a stage-2 window of the
 // board — the lines this stage 2 feeds — ONE chip per line. The chips build
 // from the CLAIMS, not the rows: a line sourcing from this stage 2 can run a
-// part the board's loader does not stage (an incoming style's,
-// mid-changeover), and that line must still show. A changeover does not add a
-// second card: the line's chip becomes the incoming style's bin type and wears
-// the incoming tag, the running side's waiting verdict riding (the line still
-// waits while it changes over). The rows give the waiting (markWaiting's
-// verdict, by cell and part); an incoming claim carries none of its own. The
-// same relationship StageTwoParts draws the bare-cart card from: the loader's
-// windows, and every group holding one. Nil when the board has no stage-2
-// tile or no claim matches: no banner, not an empty bar. No Core read the
-// served pass does not already pay: the claims are the pass's, the groups come
-// from the same node list the tiles came from.
+// part the board's loader does not stage, and must still show. A changeover
+// takes the line's chip over (the incoming type, the incoming tag); the rows
+// give the waiting. The same relationship StageTwoParts draws the bare-cart
+// card from: the loader's windows, and every group holding one. Nil when the
+// board has no stage-2 tile or no claim matches: no banner, not an empty bar.
 func (s *StationService) stageTwoBannerRows(tiles []store.StationNodeView, rows []domain.ServedRow, served []processes.ServedClaim) []domain.StageTwoBannerRow {
 	if s.loaders == nil {
 		return nil

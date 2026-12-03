@@ -77,6 +77,12 @@ func routeFixtures() map[string]routeFixture {
 		"POST /api/process-nodes/{id}/push-empty": {want: 400, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/push-empty", map[string]any{}
 		})},
+		// The stage-2 hold's release: with no Core behind the walk, the ask
+		// bridge answers 400 (Core does not answer the bin.push ask) having
+		// changed nothing.
+		"POST /api/process-nodes/{id}/push-bin": {want: 400, req: on(func(w *walk) (string, any) {
+			return "/api/process-nodes/" + id(w.loaderNode) + "/push-bin", map[string]any{"bin_id": 1}
+		})},
 		"POST /api/process-nodes/{id}/request-empty": {want: 400, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/request-empty", map[string]any{}
 		})},

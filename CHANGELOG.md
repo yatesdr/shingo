@@ -16,6 +16,15 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+Deploy: Core v194–v196; Edge v65 (the stage-2 hold's loader side); Core and Edge in either order. Core v194 adds the stage-2 hold's columns; Core v195 renames the cleaning tables to maintenance and drops the cleaning schedule (frequency, hours, opt-outs); Core v196 adds the kiosk key; Edge v65 adds the hold columns to its loader copy. Rollback: the steps the installer prints, `migrate down` with the previous binary.
+
+- The air-knife cleaning tab becomes Maintenance: a person picks a robot and a move point and calls it over, and the robot stays out of service until released — who called, which robot, which point, in the log and the audit trail. The cleaning schedule is gone: frequency, the hours window and the per-robot opt-outs died with it, and the tab's fields are the move points and a battery floor
+- A stage-2 loader can hold its loaded carts until the operator pushes them (or a dwell expires), so the load can be finished before an order takes the cart away; the tile shows the countdown, the PUSH panel releases, and turning the hold off releases everything held
+- The stage-2 operator board's running banner names the lines the stage 2 feeds and the bin type each is running; a changeover takes the line's chip over to the incoming type, and a line with a parked order wears the amber waiting tag
+- The stage-2 screen's bare-cart words: a cart reads "cart here" with its type, the headline names the type with "no bin", and a truly empty window is no longer tappable
+- The Maintenance tab opens as a wall page at its own URL (`/maintenance-kiosk`): the same panel with a clock and a refresh, reads public, and the Kiosk link hands the monitor a write key once — no login, nothing to expire; Regenerate revokes the monitors holding the old key
+- A plant wiki at `/wiki`: the runbook, core, edge and reference pages, read-only, with the daily AMR confidence report and its 6 AM email behind the same branch
+
 ## v0.21.1 — 2026-12-01
 
 Deploy: no migration. Core only; the Edge is unchanged and needs no install.

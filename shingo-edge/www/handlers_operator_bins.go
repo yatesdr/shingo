@@ -389,7 +389,6 @@ func (h *Handlers) apiAckSupplyRefusal(w http.ResponseWriter, r *http.Request) {
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
 }
 
-
 // apiPushBin releases a held cart: the stage-2 hold's push (bin.push). The
 // body carries the bin; the node in the path is the tile the tap came from -
 // the push is the bin's, but the redraw scope is the tile's.

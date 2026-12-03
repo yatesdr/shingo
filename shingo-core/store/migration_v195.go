@@ -9,33 +9,13 @@ import (
 
 // v195 - Cleaning becomes Maintenance, and the schedule dies.
 //
-// The air-knife cleaning loop was a clock: a setup with a frequency sent the
-// robot that had gone longest without a pass. Maintenance is a person's act:
-// a person picks a robot and a move point and calls it over, and the robot is
-// out of service until someone releases it. Nothing runs on a clock any more,
-// so everything the clock needed goes away:
-//
-//   - cleaning_mission_setup → maintenance_setup, minus frequency and the
-//     active_from/active_to hours (never read since v158 - the loop ran
-//     around the clock). What remains is what a call-over reads: the move
-//     points and the battery floor.
-//   - cleaning_missions → maintenance_calls, and it records PEOPLE now:
-//     point (where the robot was called to), called_by, released_by. The
-//     dispatched/finished pair becomes called_at/released_at; state and
-//     reason were the loop's bookkeeping and are dropped. An open call is
-//     released_at IS NULL, and one robot can only be in maintenance once
-//     (partial unique index).
-//   - cleaning_opt_outs → dropped. The opt-out said which robots the
-//     interval skipped; with no interval there is nothing to skip.
-//
-// EVERY STEP GUARDS ITSELF. A database that already carries a renamed table
-// or column (a test rig migrated by a branch build, say) skips that step and
-// takes the rest, so the chain lands complete whatever state it meets.
-//
-// DOWN restores the v158 shape: the tables, the dropped columns (empty),
-// the opt-outs (empty - the robots they named are gone), and the index
-// names. The call rows keep their new columns; a down is for the binary
-// rollback, not for history.
+// The air-knife loop was a clock; maintenance is a person's act: pick a robot
+// and a move point, call it over, release it later. cleaning_mission_setup
+// becomes maintenance_setup minus frequency and the never-read hours;
+// cleaning_missions becomes maintenance_calls recording PEOPLE (point,
+// called_by, released_by; state and reason dropped) with one open call per
+// robot; cleaning_opt_outs is dropped. Every step guards itself, so a
+// database already carrying a renamed table takes the rest.
 func v195Up(tx *sql.Tx) error {
 	steps := []struct {
 		name string

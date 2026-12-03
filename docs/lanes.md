@@ -278,11 +278,12 @@ lane and `gateEntryVerdict` or `laneGateRetrieveCause` asks every question at th
 tail append.
 
 **Cannot reach a lane.** The manual robot move (`apiRobotMoveTo`,
-`www/handlers_robots.go`) refuses a lane destination, and a cleaning mission
-refuses a point that is a lane slot when it is saved and before each send
-(`CleaningPointProblems`, `engine/cleaning.go`). Neither creates an order, so
-neither has a refusal to park. Pinned by `TestManualRobotMove_RefusesLaneDestinations`
-and `TestFleetCreate_HasExactlyThreeDoors`.
+`www/handlers_robots.go`) refuses a lane destination, and the maintenance
+call-over refuses a point that is a lane slot when the pick list is saved and
+before the send (`MaintenancePointProblems`, `engine/maintenance.go`). Neither
+creates an order, so neither has a refusal to park. Pinned by
+`TestManualRobotMove_RefusesLaneDestinations` and
+`TestFleetCreate_HasExactlyThreeDoors`.
 
 **Must not ask, because they ask a different question:**
 

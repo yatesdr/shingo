@@ -40,10 +40,10 @@ type MaintenanceCallView struct {
 // MaintenanceRecord is the Maintenance tab's payload from the database: the
 // setup, the robots out of service, and the call history since Since.
 type MaintenanceRecord struct {
-	Setup  MaintenanceSetupView   `json:"setup"`
-	Open   []MaintenanceCallView  `json:"open"`
-	Calls  []MaintenanceCallView  `json:"calls"`
-	Since  time.Time              `json:"since"`
+	Setup MaintenanceSetupView  `json:"setup"`
+	Open  []MaintenanceCallView `json:"open"`
+	Calls []MaintenanceCallView `json:"calls"`
+	Since time.Time             `json:"since"`
 }
 
 // maintenanceHistoryDays is how far back the tab lists calls: the trial's

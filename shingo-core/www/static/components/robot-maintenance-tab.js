@@ -1,9 +1,9 @@
 // The Robots page's Maintenance tab: the call-over points' setup block, the
 // call-over form, a line per robot, and the call-over log.
 //
-// The setup is a §33 block on the .set- names, bound with settingsPage: one
+// The setup is a settings block on the .set- names (docs/ui-style-guide/33-settings-pages.md), bound with settingsPage: one
 // draft and one Save, because a half-typed point must never be applied (the
-// stated exception to save-on-change, §33.10). It posts to its own door,
+// stated exception to save-on-change, 33.10 in docs/ui-style-guide/33-settings-pages.md). It posts to its own door,
 // POST /api/robots/maintenance/setup, whose refusal is the config page's
 // shape, so a bad point's message lands under that point's row (points.<i>).
 //
@@ -43,7 +43,7 @@ function timeHTML(ts) {
   return '<time data-utc="' + escapeHtml(ts) + '">' + escapeHtml(formatTime(ts)) + '</time>';
 }
 
-// ── the points list (§33.9: rows in the value column, Remove on the row,
+// ── the points list (33.9 in docs/ui-style-guide/33-settings-pages.md: rows in the value column, Remove on the row,
 //    Add after the last; read from the rows on the page, never by index) ──
 
 function pointRow(value) {
@@ -149,7 +149,7 @@ function save(d) {
 // callOver is the CALL OVER act, form and row alike: the robot is the row's
 // data-vehicle, or the form's dropdown when the button carries none. It sends
 // the robot to the chosen move point and takes it out of service, with no
-// confirmation (§11: nothing is deleted or lost). A refusal goes on the notice
+// confirmation (docs/ui-style-guide/11-dialog-ux-confirmation-prompt-toast.md: nothing is deleted or lost). A refusal goes on the notice
 // (the door's own words, the same sentence the disabled button's title
 // carries); a success toasts and redraws. release lifts the out-of-service
 // flag and closes the call.

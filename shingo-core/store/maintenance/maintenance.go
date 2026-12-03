@@ -174,7 +174,7 @@ func Release(db *sql.DB, vehicleID, releasedBy string, at time.Time) (bool, erro
 
 // OpenCalls lists the robots out of service, oldest call first.
 func OpenCalls(db *sql.DB) ([]Call, error) {
-	rows, err := db.Query(`SELECT `+callCols+` FROM maintenance_calls
+	rows, err := db.Query(`SELECT ` + callCols + ` FROM maintenance_calls
 		WHERE released_at IS NULL ORDER BY called_at`)
 	if err != nil {
 		return nil, fmt.Errorf("maintenance open calls: %w", err)

@@ -123,7 +123,7 @@ func TestMigrateCheck_BesideARunningEdge(t *testing.T) {
 // TestMigrateDown_RunsOnlyTheNewest: `migrate down N` exits 0 when N is the
 // newest version recorded and this build carries its down step, and 1 with
 // the reason otherwise, as Core's does: once it has run, the newest is the one
-	// before, and check says so; v65, v64, v63, v62 then v61 come down in turn. v60 has no down step (a delete has no undo), and
+// before, and check says so; v65, v64, v63, v62 then v61 come down in turn. v60 has no down step (a delete has no undo), and
 // down 60 says so; a refusal changes no byte, and a database that is not there
 // is not made.
 func TestMigrateDown_RunsOnlyTheNewest(t *testing.T) {

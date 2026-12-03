@@ -7,8 +7,8 @@ closed it. The page (`/demand-episodes`) is the why behind every order.
 ## The anatomy of an episode
 
 - **The key** - what the demand is for: the mechanism, the place, the
-  payload. `thr | SMN_034 | 63125-6TA0A.06` is a threshold demand for that
-  payload at that node; `cell | SNF3 | 767A5-6SA0A.95 | produce` is a cell's
+  payload. `thr | SMN_034 | SYN-A-P007.06` is a threshold demand for that
+  payload at that node; `cell | SNF3 | SYN-A-P008.95 | produce` is a cell's
   produce cycle for that part.
 - **The kind** - **threshold** (the level fell below the position's
   threshold) or **cell** (a line's cycle: the produce/consume pair a claim

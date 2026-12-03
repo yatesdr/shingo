@@ -512,7 +512,7 @@ function shortNode(name) {
 // "holds a partial" (Core's row flag: parts, fewer than the part's capacity),
 // "holds an empty <bin>" (words "holds an empty", code the bin), "holds an
 // empty bin", "cart here" (a cart with no bin on it - it says what stands
-// there, amended 2026-11-24 from the R2 "no bin" word, which denied the cart's
+// there, amended from the R2 "no bin" word, which denied the cart's
 // presence on the stage-2 screen), "count unknown" (a bin with a part and a
 // count of 0 or below) and "could not look" (no bin read).
 export function spotWords(tile) {

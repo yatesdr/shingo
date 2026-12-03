@@ -275,7 +275,7 @@ func TestRobotHours_Endpoint(t *testing.T) {
 	}
 }
 
-// TestRobotsPage_TabsAndTheirDoors pins the Robots page's §22 tabs and the
+// TestRobotsPage_TabsAndTheirDoors pins the Robots page's tabs (docs/ui-style-guide/22-tabs.md) and the
 // doors its tabs call: every tab button has its panel; every URL the Fleet and
 // Maintenance modules and the pop-up fetch is a route on the real router; and
 // the Diagnostics page no longer carries the E-Maint tab it moved from.
@@ -301,10 +301,8 @@ func TestRobotsPage_TabsAndTheirDoors(t *testing.T) {
 	// The panels must be SIBLINGS of the .tabs bar: switchTab (shared/dom.js)
 	// shows a panel by walking the bar's parent's children, so a panel nested
 	// anywhere else is a tab that blanks the page when clicked — every panel
-	// hides and none shows. The Device Config panel shipped outside the
-	// wrapper for one release (v0.17.0) because this test only checked the
-	// panel's id appears SOMEWHERE in the file; a string-contains check cannot
-	// see nesting, a parser can.
+	// hides and none shows. A string-contains check cannot see nesting; a
+	// parser can.
 	doc, err := html.Parse(strings.NewReader(string(page)))
 	testutil.MustNoErr(t, err, "parse robots.html")
 	var findBar func(n *html.Node) *html.Node
@@ -345,16 +343,16 @@ func TestRobotsPage_TabsAndTheirDoors(t *testing.T) {
 	}
 
 	doors := map[string]string{ // url -> method, as the modules call them
-		"/api/telemetry/e-maint":             "GET",
-		"/api/telemetry/e-maint/download":    "GET",
-		"/api/robots/hours":                  "GET",
-		"/api/robots/maintenance":            "GET",
-		"/api/map/marks":                     "GET",
-		"/api/robots/device-config":          "GET",
-		"/api/robots/maintenance/setup":      "POST",
-		"/api/robots/maintenance/call-over":  "POST",
-		"/api/robots/maintenance/release":    "POST",
-		"/api/robots/device-config/pull":     "POST",
+		"/api/telemetry/e-maint":            "GET",
+		"/api/telemetry/e-maint/download":   "GET",
+		"/api/robots/hours":                 "GET",
+		"/api/robots/maintenance":           "GET",
+		"/api/map/marks":                    "GET",
+		"/api/robots/device-config":         "GET",
+		"/api/robots/maintenance/setup":     "POST",
+		"/api/robots/maintenance/call-over": "POST",
+		"/api/robots/maintenance/release":   "POST",
+		"/api/robots/device-config/pull":    "POST",
 	}
 	var src strings.Builder
 	for _, f := range []string{"static/pages/robots.js", "static/components/robot-fleet-tab.js", "static/components/robot-maintenance-tab.js", "static/components/robot-deviceconfig-tab.js", "templates/robots.html"} {
