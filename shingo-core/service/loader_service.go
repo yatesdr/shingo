@@ -453,11 +453,15 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	return nil
 }
 
-// afterSave is Update's post-save work: the hold toggle's release, the
-// loader's group, and the re-derivation the save owes. The toggle's clear
-// must follow the write (the stored loader is what clears), and the group
-// work follows it.
+// afterSave is Update's post-save work: the hold's write (the base write
+// carries only the columns every shape names — SetHoldLoaded writes v194's),
+// the toggle's release, the loader's group, and the re-derivation the save
+// owes. The toggle's clear must follow the write (the stored loader is what
+// clears), and the group work follows it.
 func (s *LoaderService) afterSave(cur *loaders.Loader, in LoaderUpdate, pair loaderPair) error {
+	if err := s.db.SetHoldLoaded(cur.ID, cur.HoldLoaded, cur.DwellMinutes); err != nil {
+		return err
+	}
 	// THE TOGGLE WENT OFF: clear any active holds on this loader's bins. The
 	// operator's expectation is that turning the hold off reverts to the old
 	// behavior immediately - held carts release, not stay stuck until the

@@ -259,18 +259,38 @@ func CreateLoader(db *sql.DB, l Loader) (int64, error) {
 	err := db.QueryRow(`
 		INSERT INTO bin_loaders (name, role, layout, replenishment, outbound_dest, inbound_source,
 			funnel_windows, accept_partials, auto_push,
-			second_stage_loader_id, fed_directly, pulled_directly, hold_loaded, dwell_minutes,
+			second_stage_loader_id, fed_directly, pulled_directly,
 			board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, `+drainCols+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
 		l.Name, l.Role, l.Layout, l.Replenishment, outboundUnlessPulledDirectly(l), inboundUnlessFedDirectly(l), l.FunnelWindows,
 		l.AcceptPartials, l.AutoPush,
-		helpers.NullableInt64(l.SecondStageLoaderID), l.FedDirectly, l.PulledDirectly, l.HoldLoaded, l.DwellMinutes,
+		helpers.NullableInt64(l.SecondStageLoaderID), l.FedDirectly, l.PulledDirectly,
 		l.BoardHidesIdle, l.BoardShowsAllParts, l.NoClearPartials, l.StationUID, drains[0], drains[1], drains[2], drains[3],
 	).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("create loader %q: %w", l.Name, err)
 	}
 	return id, nil
+}
+
+// SetHoldLoaded writes the stage-2 hold's toggle and dwell (v194's columns).
+// A dedicated setter, not the base write, on group_node_id's pattern: the
+// base write names only the columns every shape this build's tests write at
+// carries, and the team's tests write loaders at shapes the down steps left
+// (TestV193), where v194's columns are gone.
+func SetHoldLoaded(db *sql.DB, id int64, hold bool, dwell int) error {
+	if dwell <= 0 {
+		dwell = 5
+	}
+	res, err := db.Exec(`UPDATE bin_loaders SET hold_loaded=$1, dwell_minutes=$2,
+		config_gen=config_gen+1, updated_at=NOW() WHERE id=$3`, hold, dwell, id)
+	if err != nil {
+		return fmt.Errorf("set hold loaded %d: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("set hold loaded: loader %d not found", id)
+	}
+	return nil
 }
 
 // inboundUnlessFedDirectly is the inbound source a write stores: blank for a
@@ -349,14 +369,13 @@ func UpdateLoader(db *sql.DB, l Loader) error {
 			outbound_dest=$4, inbound_source=$5, funnel_windows=$6,
 			accept_partials=$7, auto_push=$8,
 			second_stage_loader_id=$9, fed_directly=$10, pulled_directly=$11,
-			hold_loaded=$12, dwell_minutes=$13,
-			board_hides_idle=$14, board_shows_all_parts=$15, no_clear_partials=$16, station_uid=$17,
-			drains_empty=$18, drains_tops_bottoms=$19, drains_leftover=$20, drains_unverified=$21,
+			board_hides_idle=$12, board_shows_all_parts=$13, no_clear_partials=$14, station_uid=$15,
+			drains_empty=$16, drains_tops_bottoms=$17, drains_leftover=$18, drains_unverified=$19,
 			config_gen=config_gen+1, updated_at=NOW()
-		WHERE id=$22`,
+		WHERE id=$20`,
 		l.Name, l.Layout, l.Replenishment, outboundUnlessPulledDirectly(l), inboundUnlessFedDirectly(l), l.FunnelWindows,
 		l.AcceptPartials, l.AutoPush,
-		helpers.NullableInt64(l.SecondStageLoaderID), l.FedDirectly, l.PulledDirectly, l.HoldLoaded, l.DwellMinutes,
+		helpers.NullableInt64(l.SecondStageLoaderID), l.FedDirectly, l.PulledDirectly,
 		l.BoardHidesIdle, l.BoardShowsAllParts, l.NoClearPartials, l.StationUID, drains[0], drains[1], drains[2], drains[3], l.ID)
 	if err != nil {
 		return fmt.Errorf("update loader %d: %w", l.ID, err)

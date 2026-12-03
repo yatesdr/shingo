@@ -66,12 +66,27 @@ func v195Up(tx *sql.Tx) error {
 		{"one open call per robot", `CREATE UNIQUE INDEX IF NOT EXISTS uq_maintenance_calls_open
 			ON maintenance_calls (vehicle_id) WHERE released_at IS NULL`},
 		{"drop opt-outs", `DROP TABLE IF EXISTS cleaning_opt_outs`},
-		{"setup comment", `COMMENT ON TABLE maintenance_setup IS 'The move points and battery floor a call-over picks from (v195, was cleaning_mission_setup v158); read by the call-over doors and the Maintenance tab.'`},
-		{"calls comment", `COMMENT ON TABLE maintenance_calls IS 'One row per call-over: a person sent a robot to a move point and it stays out of service until released (v195, was cleaning_missions v158). released_at IS NULL is in maintenance.'`},
 	}
 	for _, s := range steps {
 		if _, err := tx.Exec(s.sql); err != nil {
 			return fmt.Errorf("v195 %s: %w", s.name, err)
+		}
+	}
+	// The renamed tables' comments, read from comments.sql and applied AFTER
+	// the renames: the comments name the maintenance tables, which do not
+	// exist until this migration's renames have run — a step built before the
+	// loop would check existence against the v184 names and silently drop
+	// them. ONLY these two: comments.sql is the v185 comment set, and the
+	// migrations above it own their comment changes (v186's
+	// plant_claims_reports, v188's edge_registry) — applying the file whole
+	// here would revert them on every vintage this migration walks up.
+	for _, prefix := range []string{"COMMENT ON TABLE maintenance_setup IS ", "COMMENT ON TABLE maintenance_calls IS "} {
+		c, err := v185Comment(prefix)
+		if err != nil {
+			return fmt.Errorf("v195 %s: %w", prefix, err)
+		}
+		if _, err := tx.Exec(c); err != nil {
+			return fmt.Errorf("v195 %s: %w", prefix, err)
 		}
 	}
 	return nil
@@ -113,8 +128,12 @@ func v195Down(tx *sql.Tx) error {
 				WHERE table_name = 'maintenance_calls' AND column_name = 'called_at') THEN
 				ALTER TABLE maintenance_calls RENAME COLUMN called_at TO dispatched_at;
 			END IF; END $$`},
+		// The v184 columns carried no default: added with one for the rows
+		// that are there, the default dropped after, so the shape is v184's.
 		{"reason", `ALTER TABLE maintenance_calls ADD COLUMN IF NOT EXISTS reason text NOT NULL DEFAULT ''`},
+		{"reason default off", `ALTER TABLE maintenance_calls ALTER COLUMN reason DROP DEFAULT`},
 		{"state", `ALTER TABLE maintenance_calls ADD COLUMN IF NOT EXISTS state text NOT NULL DEFAULT 'finished'`},
+		{"state default off", `ALTER TABLE maintenance_calls ALTER COLUMN state DROP DEFAULT`},
 		{"missions name", `DO $$ BEGIN
 			IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'maintenance_calls') THEN
 				ALTER TABLE maintenance_calls RENAME TO cleaning_missions;
@@ -128,9 +147,12 @@ func v195Down(tx *sql.Tx) error {
 			IF EXISTS (SELECT 1 FROM information_schema.sequences WHERE sequence_name = 'maintenance_calls_id_seq') THEN
 				ALTER SEQUENCE maintenance_calls_id_seq RENAME TO cleaning_missions_id_seq;
 			END IF; END $$`},
-		{"active_to", `ALTER TABLE maintenance_setup ADD COLUMN IF NOT EXISTS active_to text NOT NULL DEFAULT '00:00'`},
-		{"active_from", `ALTER TABLE maintenance_setup ADD COLUMN IF NOT EXISTS active_from text NOT NULL DEFAULT '00:00'`},
+		{"active_to", `ALTER TABLE maintenance_setup ADD COLUMN IF NOT EXISTS active_to time without time zone NOT NULL DEFAULT '00:00'`},
+		{"active_to default off", `ALTER TABLE maintenance_setup ALTER COLUMN active_to DROP DEFAULT`},
+		{"active_from", `ALTER TABLE maintenance_setup ADD COLUMN IF NOT EXISTS active_from time without time zone NOT NULL DEFAULT '00:00'`},
+		{"active_from default off", `ALTER TABLE maintenance_setup ALTER COLUMN active_from DROP DEFAULT`},
 		{"frequency", `ALTER TABLE maintenance_setup ADD COLUMN IF NOT EXISTS frequency interval NOT NULL DEFAULT '24h'`},
+		{"frequency default off", `ALTER TABLE maintenance_setup ALTER COLUMN frequency DROP DEFAULT`},
 		{"setup name", `DO $$ BEGIN
 			IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'maintenance_setup') THEN
 				ALTER TABLE maintenance_setup RENAME TO cleaning_mission_setup;
@@ -140,6 +162,11 @@ func v195Down(tx *sql.Tx) error {
 				WHERE table_name = 'cleaning_mission_setup' AND constraint_name = 'maintenance_setup_id_check') THEN
 				ALTER TABLE cleaning_mission_setup RENAME CONSTRAINT maintenance_setup_id_check TO cleaning_mission_setup_id_check;
 			END IF; END $$`},
+		// The comments travel with the renames: a re-run of v185 at a later
+		// version applied them to the maintenance names, and the renames back
+		// carried them here — a v184 database carried none.
+		{"missions comment off", `COMMENT ON TABLE cleaning_missions IS NULL`},
+		{"setup comment off", `COMMENT ON TABLE cleaning_mission_setup IS NULL`},
 	}
 	for _, s := range steps {
 		if _, err := tx.Exec(s.sql); err != nil {

@@ -1442,7 +1442,7 @@ CREATE TABLE public.robot_hours (
     lift_count integer
 );
 
-COMMENT ON TABLE public.robot_hours IS 'The 2-second robot poll kept as totals per robot per UTC hour, permanent (v158); read by the Robots page''s Fleet tab and the maintenance trial (robot-days, km).';
+COMMENT ON TABLE public.robot_hours IS 'The 2-second robot poll kept as totals per robot per UTC hour, permanent (v158); read by the Robots page''s Fleet tab and the cleaning trial (robot-days, km).';
 
 CREATE TABLE public.robot_lidar_hours (
     hour timestamp with time zone NOT NULL,

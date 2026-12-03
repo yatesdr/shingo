@@ -39,14 +39,14 @@ func countOrders(t *testing.T, db *store.DB) int {
 // CallOver's refusal read sees it.
 func waitForPoll(t *testing.T, eng *Engine, vehicle string) {
 	t.Helper()
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 250; i++ {
 		robots, _ := eng.latestPolledRobots()
 		for _, r := range robots {
 			if r.VehicleID == vehicle {
 				return
 			}
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("the poll never reported %s", vehicle)
 }

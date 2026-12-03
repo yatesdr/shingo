@@ -217,6 +217,16 @@ func migrationList() []migration {
 	}
 }
 
+// tablesFrom names the tables a migration above RetiredChain brings into the
+// shipped set by a RENAME TO (the baseline regenerated at the tip ships the
+// new name), with the version from which checkTablesThere requires them: a
+// vintage below the version rightly carries the old name, and the check must
+// not demand the new one of it. A migration that only alters adds nothing.
+var tablesFrom = map[string]int{
+	"maintenance_setup": 195,
+	"maintenance_calls": 195,
+}
+
 // latestMigrationVersion is the highest version this build records: the last
 // entry of migrationList, or RetiredChain while the list is empty. Derived
 // once at package init, before any goroutine that could race it exists.
@@ -269,8 +279,11 @@ func CheckDatabase(cfg *config.DatabaseConfig) (cur, target int, err error) {
 // release carries pg_attver column options an older one rejects.
 //
 // Every shipped table is required at every version this build takes, because
-// no migration above RetiredChain creates one
-// (TestSchemaConvergesAcrossVintages asks check of each vintage it walks up).
+// no migration above RetiredChain creates one — save a rename, which moves a
+// name the regenerated baseline ships: tablesFrom holds those, and the check
+// demands the new name only from its version on (a vintage below it rightly
+// carries the old name; TestSchemaConvergesAcrossVintages asks check of each
+// vintage it walks up).
 func checkTablesThere(q *sql.DB, cur int) error {
 	shipped, err := snapshotObjects(schema.Baseline)
 	if err != nil {
@@ -279,6 +292,9 @@ func checkTablesThere(q *sql.DB, cur int) error {
 	var names []string
 	for key := range shipped {
 		if t, ok := strings.CutPrefix(key, "table "); ok {
+			if from, renamed := tablesFrom[t]; renamed && from > cur {
+				continue
+			}
 			names = append(names, t)
 		}
 	}
