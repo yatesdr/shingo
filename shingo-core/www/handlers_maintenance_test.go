@@ -134,14 +134,14 @@ func TestMaintenance_CallOverAndRelease_Doors(t *testing.T) {
 		t.Fatalf("open = %+v, want AMR-01 called by stephen", p.Open)
 	}
 
-	rec = postJSON(t, h.apiRobotMaintenanceRelease, "/api/robots/maintenance/release", map[string]any{"vehicle_id": "AMR-01"})
+	rec = postJSON(t, h.apiRobotMaintenanceRelease, "/api/robots/maintenance/release", map[string]any{"vehicle_id": "AMR-01", "kiosk_key": minted.Key})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("release: %d %s", rec.Code, rec.Body.String())
 	}
 	if p := maintenanceGet(t, h); len(p.Open) != 0 {
 		t.Errorf("open after release = %+v, want none", p.Open)
 	}
-	rec = postJSON(t, h.apiRobotMaintenanceRelease, "/api/robots/maintenance/release", map[string]any{"vehicle_id": "AMR-01"})
+	rec = postJSON(t, h.apiRobotMaintenanceRelease, "/api/robots/maintenance/release", map[string]any{"vehicle_id": "AMR-01", "kiosk_key": minted.Key})
 	if rec.Code != http.StatusConflict {
 		t.Errorf("second release: %d %s, want 409", rec.Code, rec.Body.String())
 	}
