@@ -101,10 +101,9 @@ func (h *Handlers) handleWikiPage(w http.ResponseWriter, r *http.Request) {
 	if dec, err := url.PathUnescape(name); err == nil {
 		name = dec
 	}
-	if strings.HasSuffix(name, ".md") {
-		http.Redirect(w, r, "/wiki/"+strings.ReplaceAll(strings.TrimSuffix(name, ".md"), " ", "%20"), http.StatusMovedPermanently)
-		return
-	}
+	// The .md suffix is the page's on-disk name; the viewer takes either
+	// form and renders or 404s — no redirect, so a bad link 404s directly.
+	name = strings.TrimSuffix(name, ".md")
 	if name == "" {
 		name = "Home"
 	}

@@ -86,6 +86,7 @@ var feedSites = map[string]string{
 	"store/loaders:DeleteLoader":  "",
 	"store/loaders:RemoveHome":    "",
 	"store/loaders:RemovePayload": "",
+	"store/loaders:SetHoldLoaded": "",
 	"store/loaders:SetHomeOrder":  "",
 	"store/loaders:UpdateLoader":  "",
 	"store/loaders:UpsertHome":    "",
