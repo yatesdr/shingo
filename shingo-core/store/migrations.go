@@ -279,11 +279,9 @@ func CheckDatabase(cfg *config.DatabaseConfig) (cur, target int, err error) {
 // release carries pg_attver column options an older one rejects.
 //
 // Every shipped table is required at every version this build takes, because
-// no migration above RetiredChain creates one — save a rename, which moves a
-// name the regenerated baseline ships: tablesFrom holds those, and the check
-// demands the new name only from its version on (a vintage below it rightly
-// carries the old name; TestSchemaConvergesAcrossVintages asks check of each
-// vintage it walks up).
+// no migration above RetiredChain creates one — save a rename: tablesFrom
+// holds the names renames moved, required only from their version on
+// (TestSchemaConvergesAcrossVintages asks check of each vintage it walks up).
 func checkTablesThere(q *sql.DB, cur int) error {
 	shipped, err := snapshotObjects(schema.Baseline)
 	if err != nil {

@@ -35,20 +35,14 @@ func countOrders(t *testing.T, db *store.DB) int {
 	return n
 }
 
-// waitForPoll waits for the engine's 2-second poll to report the robot, so
-// CallOver's refusal read sees it.
-func waitForPoll(t *testing.T, eng *Engine, vehicle string) {
-	t.Helper()
-	for i := 0; i < 600; i++ {
-		robots, _ := eng.latestPolledRobots()
-		for _, r := range robots {
-			if r.VehicleID == vehicle {
-				return
-			}
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	t.Fatalf("the poll never reported %s", vehicle)
+// seedPoll sets the poll cache the way the 2-second poll would have: the
+// simulator backend has no driver, so its fleet lists nothing and the loop
+// never reports a robot (robot_watch_docker_test.go's seam).
+func seedPoll(eng *Engine, vehicle string) {
+	eng.robotsMu.Lock()
+	defer eng.robotsMu.Unlock()
+	eng.latestPoll = []fleet.RobotStatus{idleRobot(vehicle)}
+	eng.latestPollAt = time.Now()
 }
 
 // TestCallOver_OnePinnedOrderAndNoOrdersRow: the call-over sends an sg-maint-
@@ -63,7 +57,7 @@ func TestCallOver_OnePinnedOrderAndNoOrdersRow(t *testing.T) {
 	testutil.MustNoErr(t, eng.SaveMaintenanceSetup(apSetup(), "test"), "save setup (LocationMark accepted)")
 	ordersBefore := countOrders(t, db)
 
-	waitForPoll(t, eng, "SIM-ROBOT-1")
+	seedPoll(eng, "SIM-ROBOT-1")
 	testutil.MustNoErr(t, eng.CallOver("SIM-ROBOT-1", "AP102", "test"), "call over")
 
 	open, err := maintenance.OpenCalls(db.DB)
@@ -128,7 +122,7 @@ func TestCallOver_Refusals(t *testing.T) {
 
 	seedAP(t, db)
 	testutil.MustNoErr(t, eng.SaveMaintenanceSetup(apSetup(), "test"), "save setup")
-	waitForPoll(t, eng, "SIM-ROBOT-1")
+	seedPoll(eng, "SIM-ROBOT-1")
 
 	if err := eng.CallOver("SIM-ROBOT-1", "AP999", "test"); err == nil ||
 		err.Error() != "AP999 is not a saved move point" {

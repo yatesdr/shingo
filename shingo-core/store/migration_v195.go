@@ -74,12 +74,11 @@ func v195Up(tx *sql.Tx) error {
 	}
 	// The renamed tables' comments, read from comments.sql and applied AFTER
 	// the renames: the comments name the maintenance tables, which do not
-	// exist until this migration's renames have run — a step built before the
-	// loop would check existence against the v184 names and silently drop
-	// them. ONLY these two: comments.sql is the v185 comment set, and the
-	// migrations above it own their comment changes (v186's
-	// plant_claims_reports, v188's edge_registry) — applying the file whole
-	// here would revert them on every vintage this migration walks up.
+	// exist until the renames have run — a step built before the loop would
+	// check existence against the v184 names and silently drop them. ONLY
+	// these two: the migrations above v185 own their comment changes
+	// (v186's plant_claims_reports, v188's edge_registry), and applying the
+	// file whole here would revert them on every vintage this walks up.
 	for _, prefix := range []string{"COMMENT ON TABLE maintenance_setup IS ", "COMMENT ON TABLE maintenance_calls IS "} {
 		c, err := v185Comment(prefix)
 		if err != nil {

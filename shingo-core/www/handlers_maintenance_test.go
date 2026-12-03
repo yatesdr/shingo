@@ -149,8 +149,8 @@ func TestMaintenance_CallOverAndRelease_Doors(t *testing.T) {
 	var n int
 	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT count(*) FROM audit_log WHERE entity_type = 'maintenance'
 		AND action IN ('call_over','release')`).Scan(&n), "audit count")
-	if n != 0 {
-		t.Errorf("audit rows = %d, want 0: the seeded call wrote none and the doors refused before acting", n)
+	if n != 1 {
+		t.Errorf("audit rows = %d, want 1: the kiosk-keyed release acted and audited actor kiosk", n)
 	}
 }
 
