@@ -128,7 +128,10 @@ type LoaderResolver interface {
 // span stations, processes, orders and lineside: SetNodes (sync a station's
 // process_nodes) and BuildView (the operator HMI projection).
 type StationService struct {
-	db *store.DB
+	// edgeStationUID is this Edge's own identity: the bins feed's loader-window
+	// watch is scoped to the loaders Core assigned to it (SetEdgeStationUID).
+	edgeStationUID string
+	db             *store.DB
 	// loaders resolves a node's parent loader for the operator view
 	// (SetLoaderResolver). Optional: nil makes no tile a loader tile.
 	loaders LoaderResolver
@@ -309,6 +312,10 @@ func (s *StationService) expandGroups(names []string) []string {
 	}
 	return out
 }
+
+// SetEdgeStationUID records this Edge's own identity, scoping the bins
+// feed's loader-window watch to the loaders Core assigned to it.
+func (s *StationService) SetEdgeStationUID(uid string) { s.edgeStationUID = uid }
 
 // GroupMembers is the group membership expandGroups applies: NGRP name to the
 // plain nodes directly in it. Empty with no resolver wired.

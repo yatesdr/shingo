@@ -76,6 +76,8 @@ func newStageTwoRig(t *testing.T, pair testdb.StageTwoPair) *stageTwoRig {
 	r.core = newSCCore(t)
 	bridgeCore(t, eng, r.core.srv.URL)
 	r.core.bind(t, eng)
+	eng.cfg.StationUID = "test.edge"
+	eng.stationService.SetEdgeStationUID(eng.cfg.StationID())
 	eng.stationService.SetLoaderResolver(stationLoaderResolver{eng})
 	eng.stationService.SetCoreNodeGroupResolver(eng.CoreNodeGroups)
 	eng.stationService.SetCarrierCatalog(func() []protocol.PayloadBinTypeInfo { return s2Catalog })
@@ -93,7 +95,11 @@ func newStageTwoRig(t *testing.T, pair testdb.StageTwoPair) *stageTwoRig {
 		testutil.MustNoErr(t, err, "runtime "+n)
 		r.nodes[n] = id
 	}
-	eng.SetCoreLoaders(pair.Infos())
+	infos := pair.Infos()
+	for i := range infos {
+		infos[i].EdgeStationUID = "test.edge"
+	}
+	eng.SetCoreLoaders(infos)
 	return r
 }
 
@@ -149,7 +155,11 @@ func TestStageTwoPin_G1_TheWindowsResolveWithNoPayloads(t *testing.T) {
 	}
 	plain := sharedLoaderInfo("S2-PLAIN", string(protocol.ClaimRoleProduce), "operator", "", 0, 0)
 	plain.Payloads = nil
-	r.eng.SetCoreLoaders(append(stageTwoMode('a').Infos(), plain))
+	infos2 := append(stageTwoMode('a').Infos(), plain)
+	for i := range infos2 {
+		infos2[i].EdgeStationUID = "test.edge"
+	}
+	r.eng.SetCoreLoaders(infos2)
 	if l, err := r.eng.loaders().LoaderForNode("S2-PLAIN"); err == nil || l != nil {
 		t.Errorf("a produce loader with no payloads resolved to %v (err %v); want it refused", l, err)
 	}

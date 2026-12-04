@@ -261,12 +261,19 @@ func (db *DB) attachCoreLoaderChildren(l *CoreLoader) error {
 	return yrows.Err()
 }
 
-// LoaderWindowNames returns every cached loader position's node name, each
-// once. The bins feed watches these alongside the claims' places, so a
-// loader's windows are tracked from the moment the loader syncs - not only
-// after a claim references them.
-func (db *DB) LoaderWindowNames() ([]string, error) {
-	rows, err := db.Query(`SELECT DISTINCT position_node FROM core_loader_positions WHERE position_node <> ''`)
+// LoaderWindowNames returns the cached loader positions' node names, each
+// once, for the loaders THIS Edge works (edge_station_uid names the Edge Core
+// assigned; a blank uid matches nothing). The bins feed watches these
+// alongside the claims' places, so a loader's windows are tracked from the
+// moment the loader syncs - not only after a claim references them. Without
+// the filter every Edge watched every station's windows plant-wide.
+func (db *DB) LoaderWindowNames(edgeStationUID string) ([]string, error) {
+	if edgeStationUID == "" {
+		return nil, nil
+	}
+	rows, err := db.Query(`SELECT DISTINCT position_node FROM core_loader_positions
+		WHERE position_node <> '' AND loader_key IN
+			(SELECT loader_key FROM core_loaders WHERE edge_station_uid = ?)`, edgeStationUID)
 	if err != nil {
 		return nil, fmt.Errorf("list loader window names: %w", err)
 	}

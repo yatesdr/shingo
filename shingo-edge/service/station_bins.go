@@ -108,7 +108,7 @@ func (s *StationService) heldBinNodes() binNodes {
 	// syncs - not only after a claim references them. Without this, a newly
 	// created loader's windows get no bins-feed rows and the board's tiles
 	// show nothing.
-	windows, err := s.db.LoaderWindowNames()
+	windows, err := s.db.LoaderWindowNames(s.edgeStationUID)
 	if err != nil {
 		log.Printf("station view: read loader window names for the bin lists: %v", err)
 	} else {
