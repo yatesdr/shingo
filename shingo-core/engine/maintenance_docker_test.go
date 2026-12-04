@@ -70,9 +70,9 @@ func TestCallOver_OnePinnedOrderAndNoOrdersRow(t *testing.T) {
 		t.Errorf("vendor id %q lacks sg-maint-", vid)
 	}
 	ov := flt.GetOrder(vid)
-	if ov == nil || ov.Vehicle != "SIM-ROBOT-1" || !ov.Complete || len(ov.Blocks) != 1 ||
+	if ov == nil || ov.Vehicle != "SIM-ROBOT-1" || len(ov.Blocks) != 1 ||
 		ov.Blocks[0].Location != "AP102" || ov.Blocks[0].BinTask != "" {
-		t.Fatalf("sim order = %+v, want pinned, complete, AP102, no bin task", ov)
+		t.Fatalf("sim order = %+v, want pinned to SIM-ROBOT-1, the AP102 block, no bin task", ov)
 	}
 	if n := countOrders(t, db); n != ordersBefore {
 		t.Errorf("orders rows %d → %d: a call-over must never write one", ordersBefore, n)

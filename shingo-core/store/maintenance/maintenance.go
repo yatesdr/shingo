@@ -195,11 +195,14 @@ func ListCalls(db *sql.DB, since time.Time, limit int) ([]Call, error) {
 
 // PruneCalls deletes calls older than Retention, but only when the oldest row
 // is a day past it - the once-a-day condition the cleaning prune used, so the
-// delete runs at most daily on any restart pattern.
+// delete runs at most daily on any restart pattern. An OPEN call never prunes
+// (released_at IS NULL): the row is the robot's out-of-service state, and a
+// robot whose call is deleted while it sits at its point comes back to work
+// with no record.
 func PruneCalls(db *sql.DB, now time.Time) (int64, error) {
 	cutoff := now.Add(-Retention)
 	res, err := db.Exec(`DELETE FROM maintenance_calls
-		WHERE called_at < $1
+		WHERE called_at < $1 AND released_at IS NOT NULL
 		  AND (SELECT min(called_at) FROM maintenance_calls) < $2`,
 		cutoff, cutoff.Add(-24*time.Hour))
 	if err != nil {

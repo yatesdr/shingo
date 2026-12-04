@@ -8,7 +8,7 @@ import { onSSE } from '/static/shared/bus.js';
 import { createRobotTile, updateRobotTile } from '/static/components/RobotTile.js';
 import { createBoard } from '/static/components/localization-board.js';
 import { loadEMaintReport, loadRobotHours } from '/static/components/robot-fleet-tab.js';
-import { addMaintenancePoint, callOver as maintenanceCallOver, loadMaintenance, regenerateKioskKey, release as maintenanceRelease, removeMaintenancePoint, suggestPoints } from '/static/components/robot-maintenance-tab.js';
+import { addMaintenancePoint, callOver, loadMaintenance, regenerateKioskKey, release, removeMaintenancePoint, suggestPoints } from '/static/components/robot-maintenance-tab.js';
 import { loadDeviceConfig, pullFleetDeviceConfig, toggleDeviceConfigSection, toggleAllDeviceConfig, filterDeviceConfig } from '/static/components/robot-deviceconfig-tab.js';
 
 var currentRobotVehicle = '';
@@ -200,8 +200,8 @@ delegateActions(document.body, {
     filterDeviceConfig,
     filterRobots,
     loadEMaintReport,
-    maintenanceCallOver,
-    maintenanceRelease,
+    callOver,
+    release,
     openRobotModal,
     pullFleetDeviceConfig,
     regenerateKioskKey,

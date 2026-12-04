@@ -262,14 +262,14 @@ function drawRobots(d) {
         '<td><span class="set-cnt warn">IN MAINTENANCE</span> <span class="text-muted text-sm">since ' +
         timeHTML(r.open.called_at) + ' · called by ' + escapeHtml(r.open.called_by || '—') +
         ' · at ' + escapeHtml(r.open.point) + '</span></td>' +
-        '<td style="text-align:right"><button type="button" class="btn btn-sm" data-action="maintenanceRelease" data-vehicle="' +
+        '<td style="text-align:right"><button type="button" class="btn btn-sm" data-action="release" data-vehicle="' +
         escapeHtml(r.vehicle_id) + '"' + (canEdit ? '' : ' disabled') + '>Release</button></td></tr>';
     }
     return '<tr><td><strong>' + escapeHtml(r.vehicle_id) + '</strong></td>' +
       '<td>' + escapeHtml(r.state) + '</td>' +
       '<td class="tnum">' + Math.round(r.battery) + '%</td>' +
       '<td></td>' +
-      '<td style="text-align:right"><button type="button" class="btn btn-sm" data-action="maintenanceCallOver" data-vehicle="' +
+      '<td style="text-align:right"><button type="button" class="btn btn-sm" data-action="callOver" data-vehicle="' +
       escapeHtml(r.vehicle_id) + '" title="' + escapeHtml(r.refusal || 'Send ' + r.vehicle_id + ' to the chosen move point and take it out of service') +
       '"' + (canEdit && !r.refusal ? '' : ' disabled') + '>Call over</button>' +
       (r.refusal ? ' <span class="text-muted text-sm">' + escapeHtml(r.refusal) + '</span>' : '') + '</td></tr>';

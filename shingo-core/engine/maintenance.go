@@ -44,7 +44,9 @@ func (e *Engine) dispatchMaintenance(vehicle, point string, now time.Time) (stri
 		Blocks: []fleet.OrderBlock{
 			{BlockID: orderID + "-b1", Location: point},
 		},
-		Complete: true,
+		// Complete:false: the order never finishes - the robot drives to the
+		// point and HOLDS there, its open order its out-of-service state.
+		Complete: false,
 	}); err != nil {
 		return "", fmt.Errorf("fleet did not accept the order: %w", err)
 	}
@@ -266,27 +268,29 @@ func (e *Engine) CallOver(vehicleID, point, actor string) error {
 		e.dbg("maintenance: prune: %v", err)
 	}
 
+	// The open call is checked BEFORE anything is sent: two people calling the
+	// same robot at once must not leave the second's order at the vendor.
+	if inMaintenance {
+		return errors.New("already in maintenance")
+	}
+
 	orderID, err := e.dispatchMaintenance(vehicleID, point, time.Now())
 	if err != nil {
 		return err
 	}
-	if _, recorded, err := maintenance.RecordCall(e.db.DB, vehicleID, point, orderID, actor, time.Now()); err != nil {
-		// The order is at the vendor with no record: the robot will drive
-		// there but nobody is marked out of service. Cancel what we can and
-		// say so.
+	_, recorded, err := maintenance.RecordCall(e.db.DB, vehicleID, point, orderID, actor, time.Now())
+	if err != nil || !recorded {
+		// The order is at the vendor with no record: cancel what we can and
+		// say so - a robot holding at its point with no call row is out of
+		// service with nobody holding the key.
 		if cerr := e.fleet.CancelOrder(orderID); cerr != nil {
 			e.logFn("maintenance: %s sent to %s but could not be recorded, and the cancel was refused: %v (%v)",
 				vehicleID, point, err, cerr)
 		}
-		return fmt.Errorf("the fleet accepted the move but it could not be recorded: %w", err)
-	} else if !recorded {
+		if err != nil {
+			return fmt.Errorf("the fleet accepted the move but it could not be recorded: %w", err)
+		}
 		return errors.New("already in maintenance")
-	}
-	if err := e.setDispatchable(vehicleID, false); err != nil {
-		// The move stands and the call is recorded; the flag is what keeps
-		// the fleet from handing the robot new work while it sits there.
-		return fmt.Errorf("%s is called over to %s, but the fleet refused the out-of-service flag: %w",
-			vehicleID, point, err)
 	}
 	if err := e.auditService.Append("maintenance", 0, "call_over", "", vehicleID+" to "+point, actor); err != nil {
 		e.dbg("maintenance: audit call_over %s: %v", vehicleID, err)
@@ -296,11 +300,27 @@ func (e *Engine) CallOver(vehicleID, point, actor string) error {
 }
 
 // ReleaseMaintenance returns a robot to service, closing its open call.
-// Audited. The flag lifts first: a released record with a robot the fleet
-// still refuses to dispatch is the worse half of a partial failure to be in.
+// Audited. The open call is read FIRST and the fleet is touched only once the
+// robot was in maintenance: releasing a robot that was never called over must
+// not flip anything at the vendor. The open order completes (ReleaseOrder's
+// complete), which is what returns the robot to work - there is no
+// dispatch-flag switching in this feature at all.
 func (e *Engine) ReleaseMaintenance(vehicleID, actor string) error {
-	if err := e.setDispatchable(vehicleID, true); err != nil {
-		return fmt.Errorf("the fleet refused the return to service: %w", err)
+	open, err := maintenance.InMaintenance(e.db.DB, vehicleID)
+	if err != nil {
+		return err
+	}
+	if !open {
+		return errors.New("not in maintenance")
+	}
+	call, err := e.openCallFor(vehicleID)
+	if err != nil {
+		return err
+	}
+	if call != nil && call.VendorOrderID != "" {
+		if err := e.fleet.ReleaseOrder(call.VendorOrderID, nil, true); err != nil {
+			return fmt.Errorf("the fleet refused the return to service: %w", err)
+		}
 	}
 	closed, err := maintenance.Release(e.db.DB, vehicleID, actor, time.Now())
 	if err != nil {
@@ -316,14 +336,18 @@ func (e *Engine) ReleaseMaintenance(vehicleID, actor string) error {
 	return nil
 }
 
-// setDispatchable is the fleet's availability toggle, nil-safe: the simulator
-// has no such control, and a call-over there is the move and the record.
-func (e *Engine) setDispatchable(vehicleID string, dispatchable bool) error {
-	l, ok := e.fleet.(fleet.RobotLister)
-	if !ok {
-		return nil
+// openCallFor reads the robot's open call, for the release's fleet step.
+func (e *Engine) openCallFor(vehicleID string) (*maintenance.Call, error) {
+	open, err := maintenance.OpenCalls(e.db.DB)
+	if err != nil {
+		return nil, err
 	}
-	return l.SetAvailability(vehicleID, dispatchable)
+	for i := range open {
+		if open[i].VehicleID == vehicleID {
+			return &open[i], nil
+		}
+	}
+	return nil, nil
 }
 
 // firstPointProblem is the problem on the lowest-numbered point, so the words
