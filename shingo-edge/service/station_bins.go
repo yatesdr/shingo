@@ -356,7 +356,7 @@ func nodeBinState(row BoardBin) *domain.NodeBinState {
 		HeldSince:         row.HeldSince,
 		HeldFor:           row.HeldFor,
 		Partial:           row.Partial,
-		HoldPushAt:        row.HoldPushAt,
+		LockedAt:          row.LockedAt,
 	}
 }
 

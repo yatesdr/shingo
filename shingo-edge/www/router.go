@@ -311,7 +311,7 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			r.Get("/process-nodes/{id}/market-bins", h.apiGetMarketBins)
 			r.Post("/process-nodes/{id}/pull-from-market", h.apiPullFromMarket)
 			r.Post("/process-nodes/{id}/push-empty", h.apiPushEmptyOut)
-			// The stage-2 hold's release: PUSH on a held cart's panel
+			// The bin hold's release: PUSH on a held cart's panel
 			// (apiPushBin).
 			r.Post("/process-nodes/{id}/push-bin", h.apiPushBin)
 			r.Post("/process-nodes/{id}/request-empty", h.apiRequestEmptyBin)

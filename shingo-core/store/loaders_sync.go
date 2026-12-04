@@ -78,7 +78,7 @@ func (db *DB) BuildLoaderInfos() ([]protocol.LoaderInfo, error) {
 			AutoPush:  l.AutoPush,
 			// Stage 2's finished carts stay on its windows for the process.
 			PulledDirectly: l.PulledDirectly,
-			// The stage-2 hold: the toggle and its dwell, the loader's own
+			// The bin hold: the toggle and its dwell, the loader's own
 			// settings. The Edge's tile says holding and offers the push from
 			// these.
 			HoldLoaded:   l.HoldLoaded,

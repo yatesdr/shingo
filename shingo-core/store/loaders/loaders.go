@@ -273,7 +273,7 @@ func CreateLoader(db *sql.DB, l Loader) (int64, error) {
 	return id, nil
 }
 
-// SetHoldLoaded writes the stage-2 hold's toggle and dwell (v194's columns).
+// SetHoldLoaded writes the bin hold's toggle and dwell (v194's columns).
 // A dedicated setter, not the base write, on the group column's pattern: the
 // base write names only the columns every shape this build's tests write at
 // carries, and those tests write loaders at shapes the down steps left, where

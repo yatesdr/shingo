@@ -853,9 +853,9 @@ function unloadAct(tile, lit) {
 function windowAct(tile, kind, lit) {
     const bin = tile.bin_state || {};
     if (kind === 'grid') {
-        // THE STAGE-2 HOLD: a holding cart's tap is the push panel - the
+        // THE BIN HOLD: a holding cart's tap is the push panel - the
         // release rides the same tap-panel flow as the load did.
-        if (bin.payload_code && bin.hold_push_at) {
+        if (bin.payload_code && bin.locked_at) {
             return { kind: 'push', node: tile.node.id, bin: bin.bin_id, payload: bin.payload_code, cart: bin.bin_type_code };
         }
         if (bin.payload_code) return unloadAct(tile, lit);
@@ -1092,13 +1092,15 @@ function windowCards(consumers, ctx) {
         // pulsing until it is (flash), so shipping sees a bin arrive and at
         // which spot. A held partial is no full to unload and
         // stays plain: its card's act is the held panel (unloadAct).
-        // THE STAGE-2 HOLD: a hold-enabled loader's loaded cart holds until the
+        // THE BIN HOLD: a hold-enabled loader's loaded cart holds until the
         // operator pushes it (or the dwell expires) - the tile says holding,
         // carries the countdown, and its act is the push panel. The deadline is
-        // Core's (bin.hold_push_at, RFC 3339); the countdown ticks in the view.
-        // Once the deadline passes the hold is over - the bin is sourceable
+        // the lock's timestamp (bin.locked_at, RFC 3339) against the loader's dwell:
+        // the deadline is locked_at + dwell minutes. Once it passes the hold is over - the bin is sourceable
         // again and the tile drops back to the normal loaded view.
-        const holding = full && !!bin.hold_push_at && Date.parse(bin.hold_push_at) > Date.now();
+        const dwellMs = ((loaderOf(tile) || {}).dwell_minutes || 5) * 60000;
+        const deadline = Date.parse(bin.locked_at) + dwellMs;
+        const holding = full && !!bin.locked_at && deadline > Date.now();
         const arrived = full && !bin.held_since && !holding;
         let state = arrived ? 'ARRIVED' : '';
         if (holding) state = 'HOLDING';
@@ -1121,7 +1123,6 @@ function windowCards(consumers, ctx) {
             headline = (own || bin.bin_label || 'Unknown bin') + ' · empty' + (height ? ' · ' + height : '');
         }
         if (holding) {
-            const deadline = Date.parse(bin.hold_push_at);
             if (!isNaN(deadline)) {
                 const secs = Math.max(0, Math.round((deadline - Date.now()) / 1000));
                 const label = secs >= 120 ? Math.ceil(secs / 60) + ' min' : secs + ' sec';

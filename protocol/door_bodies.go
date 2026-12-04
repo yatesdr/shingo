@@ -369,7 +369,7 @@ type PartCreateResponse struct {
 	Repeat    bool                 `json:"repeat,omitempty"`
 }
 
-// BinPushRequest is the stage-2 hold's release (the bin.push ask): the bin
+// BinPushRequest is the bin hold's release (the bin.push ask): the bin
 // to release. The operator pushed the cart; its hold goes and the demand
 // resolver finds it sourceable on the next pass.
 type BinPushRequest struct {

@@ -34,7 +34,7 @@ const AskTTL = 25 * time.Second
 // www.Doors).
 const (
 	AskBinLoad       = "bin.load"         // BinLoadRequest → BinLoadResponse
-	AskBinPush       = "bin.push"         // the stage-2 hold's release: BinPushRequest → BinPushResponse
+	AskBinPush       = "bin.push"         // the bin hold's release: BinPushRequest → BinPushResponse
 	AskBinCount      = "bin.count"        // BinCountRequest → BinCountResponse
 	AskBinClear      = "bin.clear"        // BinClearRequest → BinClearResponse
 	AskQualityHold   = "bin.quality_hold" // a {bin_id, hold, by} body → {"ok": true}

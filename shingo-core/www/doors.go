@@ -134,7 +134,7 @@ func (d *Doors) AskBinLoad(_ string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, d.binLoad)
 }
 
-// AskBinPush answers protocol.AskBinPush: the stage-2 hold's release. The
+// AskBinPush answers protocol.AskBinPush: the bin hold's release. The
 // operator pushed the cart; the hold goes and the demand resolver finds the
 // bin sourceable on its next pass.
 func (d *Doors) AskBinPush(_ string, raw json.RawMessage) asks.Result {

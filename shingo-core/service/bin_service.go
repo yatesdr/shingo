@@ -1234,14 +1234,15 @@ func (s *BinService) ListHeldPartials(payloadCode string) ([]protocol.HeldPartia
 	return s.db.ListHeldPartials(payloadCode)
 }
 
-// ApplyStage2Hold holds a just-loaded cart when the window it landed on
-// belongs to a loader with HoldLoaded on: the deadline is now + the loader's
-// dwell, and the empty and full finders both refuse the bin until the
-// operator pushes it or the dwell expires. A window with no loader, or a
-// loader with the hold off, is a no-op - the toggle is the loader's choice,
-// and this door is called on every load precisely so the choice is consulted
-// every time.
-func (s *BinService) ApplyStage2Hold(binID, nodeID int64) error {
+// ApplyBinHold holds a just-loaded cart when the window it landed on
+// belongs to a loader with HoldLoaded on: the cart is LOCKED for the
+// operator's push (or its dwell), and the empty and full finders both refuse
+// the bin until the operator pushes it or the dwell expires. A window with
+// no loader, or a loader with the hold off, is a no-op - the toggle is the
+// loader's choice, and this door is called on every load precisely so the
+// choice is consulted every time. A cart a person locked by hand is left
+// alone - their lock is theirs, never converted to a hold.
+func (s *BinService) ApplyBinHold(binID, nodeID int64) error {
 	home, err := loaders.GetHomeByPositionNode(s.db.DB, nodeID)
 	if err != nil || home == nil {
 		return err
@@ -1253,12 +1254,12 @@ func (s *BinService) ApplyStage2Hold(binID, nodeID int64) error {
 	if l.ArchivedAt != nil || !l.HoldLoaded {
 		return nil
 	}
-	return bins.HoldForPush(s.db.DB, binID, l.DwellMinutes)
+	return bins.LockForHold(s.db.DB, binID)
 }
 
-// PushBin clears the stage-2 hold: the operator sent the cart on its way.
+// PushBin clears the bin hold: the operator sent the cart on its way.
 // The demand resolver wakes on the bin-update event the caller emits, and
 // its next pass finds the cart sourceable.
 func (s *BinService) PushBin(binID int64) error {
-	return bins.PushBin(s.db.DB, binID)
+	return bins.UnlockHold(s.db.DB, binID)
 }

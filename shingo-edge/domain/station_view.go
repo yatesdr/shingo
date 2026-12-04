@@ -35,9 +35,9 @@ type NodeBinState struct {
 	// Partial only: its JSON carries its own stocked (stationBinState).
 	Stocked *bool `json:"stocked,omitempty"`
 	Partial bool  `json:"partial,omitempty"`
-	// HoldPushAt is the stage-2 hold's deadline (RFC 3339): the loaded cart
+	// LockedAt is the bin hold's lock timestamp (RFC 3339): the loaded cart
 	// waits for the operator's push until then. Empty is not held.
-	HoldPushAt string `json:"hold_push_at,omitempty"`
+	LockedAt string `json:"locked_at,omitempty"`
 }
 
 // CurtainPoint is one curtained node's interlock settings, as the view
@@ -532,6 +532,11 @@ type TileLoader struct {
 	// PulledDirectly marks a stage-2 window whose finished carts the process
 	// pulls straight off it.
 	PulledDirectly bool `json:"pulled_directly"`
+	// DwellMinutes is the hold's safety net, in minutes (CoreLoader.
+	// DwellMinutes, owned by bin_loaders.dwell_minutes): the minutes a held
+	// cart waits for its push before the timer releases it. The board's
+	// countdown for a held cart reads this; zero there falls back to five.
+	DwellMinutes int `json:"dwell_minutes,omitempty"`
 	// BoardShowsAllParts is the Core-owned setting (Loader.BoardShowsAllParts):
 	// the board lists every part the loader takes, not only what a running
 	// style needs. It used to be read off the replenishment. Its sibling,
@@ -638,9 +643,9 @@ type stationBinState struct {
 	// a carrier waiting in its partial home is drawn from by nothing, so its
 	// count does not tick. 0 for every carrier that is not held.
 	HeldUOP int `json:"held_uop,omitempty"`
-	// HoldPushAt is the stage-2 hold's deadline (RFC 3339): the loaded cart
+	// LockedAt is the bin hold's lock timestamp (RFC 3339): the loaded cart
 	// waits for the operator's push until then. Empty is not held.
-	HoldPushAt string `json:"hold_push_at,omitempty"`
+	LockedAt string `json:"locked_at,omitempty"`
 	// TotesOnCart and TotesPerLayer are the cart's tote numbers
 	// (StationNodeView.BinTotes), absent when unknown.
 	TotesOnCart   *int `json:"totes_on_cart,omitempty"`
@@ -758,7 +763,7 @@ func (v StationNodeView) MarshalJSON() ([]byte, error) {
 			PayloadCode: b.PayloadCode, Stocked: stocked, Partial: b.Partial, Manifest: b.Manifest,
 			ManifestConfirmed: b.ManifestConfirmed, Occupied: b.Occupied,
 			UOPCapacity: b.UOPCapacity, HeldSince: b.HeldSince, HeldFor: b.HeldFor,
-			HoldPushAt: b.HoldPushAt,
+			LockedAt: b.LockedAt,
 		}
 		if b.HeldSince != "" {
 			bin.HeldUOP = b.UOPRemaining

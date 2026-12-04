@@ -34,7 +34,7 @@ func (db *DB) SetMaintenanceKioskKey(key string) error {
 	return maintenance.SetKioskKey(db.DB, key)
 }
 
-// SetHoldLoaded writes the stage-2 hold's toggle and dwell through the
+// SetHoldLoaded writes the bin hold's toggle and dwell through the
 // loaders package's dedicated setter (v194's columns ride a setter, not the
 // base write, on group_node_id's pattern).
 func (db *DB) SetHoldLoaded(id int64, hold bool, dwell int) error {

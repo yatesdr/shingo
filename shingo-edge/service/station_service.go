@@ -1801,6 +1801,7 @@ func (s *StationService) tileLoader(l *domain.Loader, coreNode string) *domain.T
 		PulledDirectly:     l.PulledDirectly(),
 		BoardShowsAllParts: l.BoardShowsAllParts(),
 		NoClearPartials:    l.NoClearPartials(),
+		DwellMinutes:       l.DwellMinutes(),
 	}
 	if l.ActsAsUnloader() && s.carrierCatalog != nil {
 		tl.Carriers = carriersFor(s.carrierCatalog(), codes)

@@ -211,7 +211,7 @@ func migrationList() []migration {
 		{191, "style_claims.second_paired_core_node dropped: the index press's third position, gone from the Edge at its v62", v191Up, v191Verify, v191Down},
 		{192, "bin_loader_home_bin_types dropped: a loader window's one carrier list is its node's Allowed Bin Types; up carries a list a node lacks, own or inherited, and refuses two that differ", v192Up, v192Verify, v192Down},
 		{193, "bin_loaders.group_node_id: the group Core makes and keeps for a loader, known by the column; up records a live pair's stage groups, found by the name the release before found them by, and groups nothing", v193Up, v193Verify, v193Down},
-		{194, "bin_loaders.hold_loaded and dwell_minutes, bins.hold_push_at - a stage-2 loader can hold its loaded carts until the operator pushes them, with the dwell as the safety net", v194Up, v194Verify, v194Down},
+		{194, "bin_loaders.hold_loaded and dwell_minutes - a loader can hold its loaded carts until the operator pushes them, with the dwell as the safety net; the hold is the bin's lock", v194Up, v194Verify, v194Down},
 		{195, "cleaning becomes maintenance: the schedule dies (frequency, hours, opt-outs dropped), the setup keeps its move points and battery floor, and the mission record becomes a call-over log with who called and who released", v195Up, v195Verify, v195Down},
 		{196, "maintenance_setup.kiosk_key: the kiosk wall's write credential, accepted by the call-over and release doors as a session's alternative; empty is no key", v196Up, v196Verify, v196Down},
 	}

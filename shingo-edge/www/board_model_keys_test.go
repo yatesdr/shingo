@@ -83,7 +83,8 @@ func boardFixture() domain.OperatorStationView {
 				Parts: []domain.TileLoaderPart{{Code: "PART-A"}}, Carriers: []string{"TOTE-1"},
 				LeavesBare: true, TakesBare: true, StageTwoSide: "consume", PartialParts: []string{"PART-A"},
 				FullParts: []string{"PART-A"}, PulledDirectly: true, NoClearPartials: true,
-				Buffer: []domain.BufferSpot{{Node: "SMN_F1", State: domain.SpotPartial}},
+				DwellMinutes: 5,
+				Buffer:       []domain.BufferSpot{{Node: "SMN_F1", State: domain.SpotPartial}},
 			},
 			// An order with every field set: the station's JSON carries the keys the
 			// glass reads and no other.
@@ -92,8 +93,8 @@ func boardFixture() domain.OperatorStationView {
 				PayloadCode: "PART-A", UOPRemaining: 7, Manifest: &manifest, ManifestConfirmed: true, Occupied: true,
 				// A held partial: its line, its arrival and its count (held_uop).
 				UOPCapacity: 10, HeldSince: "2026-10-18T10:00:00Z", HeldFor: "PRESS-1", Partial: true,
-				// The stage-2 hold: the tile's countdown reads the deadline.
-				HoldPushAt: "2026-12-01T19:17:47Z"},
+				// The bin hold: the tile's countdown reads the deadline.
+				LockedAt: "2026-12-01T19:17:47Z"},
 			BinStocked:     &stocked,
 			BinTotes:       &domain.BinTotes{TotesOnCart: &have, TotesPerLayer: &have},
 			BinDisplayUOP:  &have,

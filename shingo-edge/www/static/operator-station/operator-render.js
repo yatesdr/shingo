@@ -646,7 +646,7 @@ function confirmPushEmpty(nodeID, carriers, bare, lit, stageTwo, cartType) {
     showOverlay(overlay);
 }
 
-// confirmPush shows the stage-2 hold's release: the same picker panel the
+// confirmPush shows the bin hold's release: the same picker panel the
 // load used, one state later - the cart is loaded and holding, and the
 // button sends it on its way. The type rides the button the way EMPTY ON
 // carried it, because that is the operator's whole vocabulary: tap, panel,

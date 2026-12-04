@@ -419,6 +419,7 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	if in.AutoPush && cur.Role != loaders.RoleConsume {
 		return ErrAutoPushProduce
 	}
+	wasHolding := cur.HoldLoaded
 	if err := applyHold(cur, in); err != nil {
 		return err
 	}
@@ -446,7 +447,7 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	if err := s.db.UpdateLoader(*cur); err != nil {
 		return err
 	}
-	if err := s.afterSave(cur, in, pair); err != nil {
+	if err := s.afterSave(cur, in, pair, wasHolding); err != nil {
 		return err
 	}
 	s.rederive()
@@ -458,7 +459,7 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 // the toggle's release, the loader's group, and the re-derivation the save
 // owes. The toggle's clear must follow the write (the stored loader is what
 // clears), and the group work follows it.
-func (s *LoaderService) afterSave(cur *loaders.Loader, in LoaderUpdate, pair loaderPair) error {
+func (s *LoaderService) afterSave(cur *loaders.Loader, in LoaderUpdate, pair loaderPair, wasHolding bool) error {
 	if err := s.db.SetHoldLoaded(cur.ID, cur.HoldLoaded, cur.DwellMinutes); err != nil {
 		return err
 	}
@@ -466,7 +467,7 @@ func (s *LoaderService) afterSave(cur *loaders.Loader, in LoaderUpdate, pair loa
 	// operator's expectation is that turning the hold off reverts to the old
 	// behavior immediately - held carts release, not stay stuck until the
 	// dwell expires.
-	if cur.HoldLoaded && !in.HoldLoaded {
+	if wasHolding && !in.HoldLoaded {
 		if err := bins.ClearHoldsForLoader(s.db.DB, cur.ID); err != nil {
 			log.Printf("loader %d: hold toggled off but clearing holds failed: %v", cur.ID, err)
 		}

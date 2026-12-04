@@ -160,6 +160,5 @@ func BinSourceableSQLFor(payloadExpr, ownerExpr string) string {
 // carry the same arm in their own fragment.
 func binSourceable(payloadExpr, heldArm string) string {
 	return BinCarriesSourceableStockSQL + ` AND ` + BinAtLiveNodeSQL +
-		` AND (b.hold_push_at IS NULL OR b.hold_push_at <= NOW())` +
 		` AND ` + heldArm + PayloadBinTypeRuleArm(payloadExpr)
 }

@@ -15,9 +15,26 @@ import (
 	"golang.org/x/net/html"
 
 	"shingo/protocol/testutil"
+	"shingocore/fleet"
+	"shingocore/fleet/simulator"
 	"shingocore/store/maintenance"
 	"shingocore/store/scene"
 )
+
+// seedHoldOrder issues the hold order a seeded call names, on the test's sim:
+// the release completes the open order at the fleet, and a call whose order
+// the backend never issued would refuse the release with 409.
+func seedHoldOrder(t *testing.T, sim *simulator.SimulatorBackend, orderID string) {
+	t.Helper()
+	if _, err := sim.CreateOrder(fleet.CreateOrderRequest{
+		OrderID:  orderID,
+		Vehicle:  "AMR-01",
+		Blocks:   []fleet.OrderBlock{{BlockID: orderID + "-b1", Location: "AP102"}},
+		Complete: false,
+	}); err != nil {
+		t.Fatalf("seed the hold order: %v", err)
+	}
+}
 
 // maintenanceGet decodes GET /api/robots/maintenance.
 func maintenanceGet(t *testing.T, h *Handlers) maintenancePage {
@@ -97,7 +114,8 @@ func TestMaintenanceSetup_SaveAndFieldErrors(t *testing.T) {
 // TestMaintenance_KioskKey's).
 func TestMaintenance_CallOverAndRelease_Doors(t *testing.T) {
 	t.Parallel()
-	h, db := testHandlers(t)
+	sim := simulator.New()
+	h, db := testHandlersWithSim(t, sim)
 	testutil.MustNoErr(t, db.UpsertScenePoint(&scene.Point{AreaName: "default", InstanceName: "AP102",
 		ClassName: "LocationMark", PropertiesJSON: "{}"}), "seed AP102")
 	if rec := postJSON(t, h.apiRobotMaintenanceSetup, "/api/robots/maintenance/setup", map[string]any{
@@ -125,7 +143,9 @@ func TestMaintenance_CallOverAndRelease_Doors(t *testing.T) {
 	}
 
 	// A call recorded directly opens on the read: the Open list is the
-	// record's, not the cache's.
+	// record's, not the cache's. Its hold order is issued on the sim first:
+	// the release completes the open order at the fleet.
+	seedHoldOrder(t, sim, "sg-maint-t")
 	if _, recorded, err := maintenance.RecordCall(db.DB, "AMR-01", "AP102", "sg-maint-t", "stephen", time.Now().UTC()); err != nil || !recorded {
 		t.Fatalf("seed call: recorded=%v err=%v", recorded, err)
 	}
@@ -161,7 +181,8 @@ func TestMaintenance_CallOverAndRelease_Doors(t *testing.T) {
 // only — the public tab read never carries it.
 func TestMaintenance_KioskKey(t *testing.T) {
 	t.Parallel()
-	h, db := testHandlers(t)
+	sim := simulator.New()
+	h, db := testHandlersWithSim(t, sim)
 	testutil.MustNoErr(t, db.UpsertScenePoint(&scene.Point{AreaName: "default", InstanceName: "AP102",
 		ClassName: "LocationMark", PropertiesJSON: "{}"}), "seed AP102")
 	if rec := postJSON(t, h.apiRobotMaintenanceSetup, "/api/robots/maintenance/setup", map[string]any{
@@ -209,7 +230,9 @@ func TestMaintenance_KioskKey(t *testing.T) {
 	}
 
 	// A call recorded directly, then released with the key: the success path,
-	// and the audit row reads actor "kiosk".
+	// and the audit row reads actor "kiosk". Its hold order is issued on the
+	// sim first: the release completes the open order at the fleet.
+	seedHoldOrder(t, sim, "sg-maint-k")
 	if _, recorded, err := maintenance.RecordCall(db.DB, "AMR-01", "AP102", "sg-maint-k", "stephen", time.Now().UTC()); err != nil || !recorded {
 		t.Fatalf("seed call: recorded=%v err=%v", recorded, err)
 	}

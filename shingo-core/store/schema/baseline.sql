@@ -312,7 +312,6 @@ CREATE TABLE public.bins (
     anomaly_note text DEFAULT ''::text NOT NULL,
     undeclared_carrier_at timestamp with time zone,
     held_since timestamp with time zone,
-    hold_push_at timestamp with time zone,
     CONSTRAINT bins_totes_on_cart_check CHECK ((totes_on_cart >= 0))
 );
 

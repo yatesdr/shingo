@@ -7,7 +7,7 @@ import (
 	"shingo/protocol/migrate"
 )
 
-// Migration 65: the stage-2 hold's loader side. A stage-2 loader can hold
+// Migration 65: the bin hold's loader side. A stage-2 loader can hold
 // its loaded carts until the operator pushes them (or the dwell expires), so
 // the operator can finish the load before an order takes the cart away.
 // Core owns both settings (bin_loaders.hold_loaded, bin_loaders.

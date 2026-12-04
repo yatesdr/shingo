@@ -124,7 +124,7 @@ const BinJoinQuery = `SELECT b.id, b.bin_type_id, b.label, b.description, b.node
 	COALESCE(b.quality_hold, false) AS quality_hold,
 	COALESCE(n.is_synthetic, false) AS node_synthetic,
 	NOT COALESCE(n.enabled, true) AS node_disabled,
-	b.totes_on_cart, bt.totes_per_layer, b.held_since, b.hold_push_at
+	b.totes_on_cart, bt.totes_per_layer, b.held_since
 	` + BinFromClause
 
 // BinFromClause is the FROM/JOIN half of every bin-reading query, split out of
@@ -446,8 +446,7 @@ func emptyCarrierWhere(destExpr, groupExpr, partExpr string) string {
 	                            AND h.position_node_id IN (SELECT g.id FROM nodes g WHERE g.parent_id = ` + groupExpr + `))
 	                          AND NOT ` + helpers.LiveClearOnNodeSQL(`(SELECT cn.name FROM nodes cn WHERE cn.id = h.position_node_id)`) + `)
 	  AND NOT bt.bare
-	  AND (b.hold_push_at IS NULL OR b.hold_push_at <= NOW())
-	  AND ` + helpers.BinNotOnQualityHoldSQL
+		  AND ` + helpers.BinNotOnQualityHoldSQL
 }
 
 // OfTypeArm narrows to one carrier type, matched on code: the finders' callers
@@ -631,7 +630,7 @@ func ScanBin(row interface{ Scan(...any) error }) (*Bin, error) {
 		&b.LoadedAt, &b.AnomalyAt, &b.AnomalyNote, &b.CreatedAt, &b.UpdatedAt, &b.BinTypeCode, &b.NodeName, &b.UOPCapacity,
 		&b.CarrierRequiredRobotGroup, &b.BinTypeBare, &b.BinFamilyID, &b.PayloadRobotGroup,
 		&b.PayloadNearEmptyEnabled, &b.PayloadNearEmptyGroup, &b.PayloadNearEmptyPct,
-		&reservedBy, &b.QualityHold, &b.AtSyntheticNode, &b.AtDisabledNode, &b.TotesOnCart, &b.TotesPerLayer, &b.HeldSince, &b.HoldPushAt)
+		&reservedBy, &b.QualityHold, &b.AtSyntheticNode, &b.AtDisabledNode, &b.TotesOnCart, &b.TotesPerLayer, &b.HeldSince)
 	if err != nil {
 		return nil, err
 	}
@@ -1723,39 +1722,74 @@ func FindPartialToFinish(db *sql.DB, payloadCode string, places []string, exclud
 	return ScanBin(db.QueryRow(q, a.vals...))
 }
 
-// HoldForPush sets the stage-2 hold's deadline on a bin: now + minutes. The
-// time IS the release - the empty finders read the column directly, so no
-// sweeper exists to forget to run. The bin must be the caller's to hold: the
-// load path holds the carrier it just loaded, and PushBin clears it.
-func HoldForPush(db *sql.DB, binID int64, minutes int) error {
-	if minutes <= 0 {
-		minutes = 5
-	}
-	_, err := db.Exec(`UPDATE bins SET hold_push_at = NOW() + make_interval(mins => $2), updated_at = NOW() WHERE id = $1`, binID, minutes)
+// LockForHold locks a bin for the bin hold: locked_by 'hold', the marker the
+// unlock paths trust and a person's lock never carries. The lock IS the hold
+// - BinUnclaimedSQL reads locked=false on both the SQL and Go sides, so the
+// cart is unsourced the moment it lands. The bin must be the caller's to
+// hold: the load path holds the carrier it just loaded. A bin a person
+// locked by hand is left alone - their lock is theirs, never converted.
+func LockForHold(db *sql.DB, binID int64) error {
+	var locked bool
+	var by string
+	err := db.QueryRow(`SELECT locked, COALESCE(locked_by, '') FROM bins WHERE id = $1`, binID).Scan(&locked, &by)
 	if err != nil {
-		return fmt.Errorf("hold bin %d for push: %w", binID, err)
+		return fmt.Errorf("hold bin %d: %w", binID, err)
+	}
+	if locked && by != "hold" {
+		return nil // a person's lock is theirs
+	}
+	if _, err := db.Exec(`UPDATE bins SET locked=true, locked_by='hold', locked_at=$2, updated_at=$2 WHERE id=$1`,
+		binID, clock.Now().UTC()); err != nil {
+		return fmt.Errorf("hold bin %d: %w", binID, err)
 	}
 	return nil
 }
 
-// PushBin clears the stage-2 hold: the operator sent the cart on its way.
-// Idempotent - a push on an unheld bin writes nothing.
-func PushBin(db *sql.DB, binID int64) error {
-	_, err := db.Exec(`UPDATE bins SET hold_push_at = NULL, updated_at = NOW() WHERE id = $1 AND hold_push_at IS NOT NULL`, binID)
+// UnlockHold clears the hold lock on a bin: the operator pushed it, its dwell
+// expired, or the loader's toggle went off. ONLY a hold lock is touched - a
+// lock a person placed by hand stays until they clear it.
+func UnlockHold(db *sql.DB, binID int64) error {
+	_, err := db.Exec(`UPDATE bins SET locked=false, locked_by='', locked_at=NULL, updated_at=$2
+		WHERE id=$1 AND locked_by='hold'`, binID, clock.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("push bin %d: %w", binID, err)
 	}
 	return nil
 }
 
-// ClearHoldsForLoader clears hold_push_at on every bin at a loader's windows:
-// the toggle went off, so no cart at this loader holds anymore.
+// ClearHoldsForLoader unlocks the hold lock on every bin at a loader's
+// windows: the toggle went off, so no cart at this loader holds anymore.
 func ClearHoldsForLoader(db *sql.DB, loaderID int64) error {
-	_, err := db.Exec(`UPDATE bins SET hold_push_at = NULL, updated_at = NOW()
+	_, err := db.Exec(`UPDATE bins SET locked=false, locked_by='', locked_at=NULL, updated_at=NOW()
 		WHERE node_id IN (SELECT position_node_id FROM bin_loader_homes WHERE loader_id = $1)
-		AND hold_push_at IS NOT NULL`, loaderID)
+		AND locked_by = 'hold'`, loaderID)
 	if err != nil {
 		return fmt.Errorf("clear holds for loader %d: %w", loaderID, err)
 	}
 	return nil
+}
+
+// ExpiredHoldLocks returns the ids of bins whose hold lock is older than
+// their loader's dwell: the timer's work list. The dwell is the loader's
+// (bin_loaders.dwell_minutes), read through the bin's node's home.
+func ExpiredHoldLocks(db *sql.DB) ([]int64, error) {
+	rows, err := db.Query(`SELECT b.id FROM bins b
+		JOIN nodes n ON n.id = b.node_id
+		JOIN bin_loader_homes h ON h.position_node_id = n.id
+		JOIN bin_loaders l ON l.id = h.loader_id
+		WHERE b.locked = true AND b.locked_by = 'hold'
+		  AND b.locked_at < NOW() - make_interval(mins => l.dwell_minutes)`)
+	if err != nil {
+		return nil, fmt.Errorf("read expired hold locks: %w", err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
