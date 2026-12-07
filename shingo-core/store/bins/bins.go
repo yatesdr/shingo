@@ -1757,6 +1757,18 @@ func UnlockHold(db *sql.DB, binID int64) error {
 	return nil
 }
 
+// UnlockHoldTx is UnlockHold on the caller's transaction, so the hold leaves
+// with the write that empties the cart (the clear) or fills it (the load's
+// replace). Same rule: only a hold lock is touched.
+func UnlockHoldTx(tx *sql.Tx, binID int64) error {
+	_, err := tx.Exec(`UPDATE bins SET locked=false, locked_by='', locked_at=NULL, updated_at=$2
+		WHERE id=$1 AND locked_by='hold'`, binID, clock.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("clear hold bin %d: %w", binID, err)
+	}
+	return nil
+}
+
 // ClearHoldsForLoader unlocks the hold lock on every bin at a loader's
 // windows: the toggle went off, so no cart at this loader holds anymore.
 func ClearHoldsForLoader(db *sql.DB, loaderID int64) error {

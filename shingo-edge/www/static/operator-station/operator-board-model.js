@@ -1098,7 +1098,7 @@ function windowCards(consumers, ctx) {
         // the lock's timestamp (bin.locked_at, RFC 3339) against the loader's dwell:
         // the deadline is locked_at + dwell minutes. Once it passes the hold is over - the bin is sourceable
         // again and the tile drops back to the normal loaded view.
-        const dwellMs = ((loaderOf(tile) || {}).dwell_minutes || 5) * 60000;
+        const dwellMs = (loader.dwell_minutes || 5) * 60000;
         const deadline = Date.parse(bin.locked_at) + dwellMs;
         const holding = full && !!bin.locked_at && deadline > Date.now();
         const arrived = full && !bin.held_since && !holding;

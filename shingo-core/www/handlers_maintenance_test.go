@@ -172,6 +172,20 @@ func TestMaintenance_CallOverAndRelease_Doors(t *testing.T) {
 	if n != 1 {
 		t.Errorf("audit rows = %d, want 1: the kiosk-keyed release acted and audited actor kiosk", n)
 	}
+
+	// An order the vendor no longer holds does not strand the robot in
+	// maintenance: a call whose order the sim never issued releases anyway
+	// (fleet.ErrOrderEnded - no mission holds anyone), and the call closes.
+	if _, recorded, err := maintenance.RecordCall(db.DB, "AMR-01", "AP102", "sg-maint-gone", "stephen", time.Now().UTC()); err != nil || !recorded {
+		t.Fatalf("seed the forgotten call: recorded=%v err=%v", recorded, err)
+	}
+	rec = postJSON(t, h.apiRobotMaintenanceRelease, "/api/robots/maintenance/release", map[string]any{"vehicle_id": "AMR-01", "kiosk_key": minted.Key})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("release of an ended order: %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if p := maintenanceGet(t, h); len(p.Open) != 0 {
+		t.Errorf("open after the ended-order release = %+v, want none", p.Open)
+	}
 }
 
 // TestMaintenance_KioskKey pins the wall's write credential (v193): a

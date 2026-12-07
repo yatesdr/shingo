@@ -1,9 +1,18 @@
 package fleet
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 )
+
+// ErrOrderEnded is what a backend answers when the order it is asked to
+// release is unknown to it or already terminal: no mission holds anyone, so a
+// release of it is moot and the caller may carry on (a maintenance release
+// still closes the call). A transport failure is NOT this - nothing answered,
+// and the order may still hold its robot, so the caller must refuse. The
+// backends wrap it (%w), so callers find it with errors.Is.
+var ErrOrderEnded = errors.New("the order is not open at the vendor")
 
 // VendorError is a refusal the fleet answered with: its own code and text. A
 // transport failure (a timeout, a refused connection) is not one, because

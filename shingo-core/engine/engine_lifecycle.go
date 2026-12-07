@@ -164,6 +164,11 @@ func (e *Engine) Start() {
 	e.loops.spawn(func() { e.etaCache.Run(e.stopChan) })
 	e.backfillETAsForInTransitOrders()
 
+	// The bin hold's timer: a hold past its loader's dwell unlocks, so the
+	// cart is sourceable again without the operator's push. A failure inside
+	// is logged and the loop keeps ticking (bin_hold.go).
+	e.loops.spawn(e.binHoldLoop)
+
 	// UOP-threshold monitor: startup sweep + ongoing subscription via
 	// wireEventHandlers. Ctx tied to stopChan so the sweep aborts on
 	// shutdown.

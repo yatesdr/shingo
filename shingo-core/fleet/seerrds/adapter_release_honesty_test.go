@@ -1,6 +1,7 @@
 package seerrds
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -156,5 +157,54 @@ func TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses(t *testing.T) {
 	}
 	if n := atomic.LoadInt32(&addBlocksCalls); n != 1 {
 		t.Fatalf("mark-complete must reach the fleet; addBlocks called %d times", n)
+	}
+}
+
+// TestReleaseOrder_MarkCompleteRefusedByRDSIsAnEndedOrder pins the completion's
+// classification: RDS answering AND refusing the blockless mark (an envelope
+// refusal, fleet.VendorError) is fleet.ErrOrderEnded - the order is unknown or
+// already terminal, no mission holds anyone, and a caller finding it with
+// errors.Is carries on (a maintenance release still closes the call). A
+// transport failure takes the plain error: nothing answered, and the order may
+// still hold its robot.
+func TestReleaseOrder_MarkCompleteRefusedByRDSIsAnEndedOrder(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/addBlocks" {
+			w.Write([]byte(`{"code":7,"msg":"no such order"}`))
+			return
+		}
+		t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	adapter := New(Config{BaseURL: srv.URL, Timeout: 5 * time.Second, DebugLog: func(string, ...any) {}})
+
+	err := adapter.ReleaseOrder("sg-9-gone", nil, true)
+	if err == nil {
+		t.Fatal("a refused mark must not report success")
+	}
+	if !errors.Is(err, fleet.ErrOrderEnded) {
+		t.Fatalf("RDS's own refusal of the mark is an ended order: got %q", err)
+	}
+}
+
+// TestReleaseOrder_MarkCompleteTransportFailureIsNotEnded pins the other half:
+// nothing answering is not ErrOrderEnded, because the order may still hold its
+// robot and the caller must refuse. (An HTTP refusal IS an answer - a
+// VendorError by the client's own vocabulary - so it classifies as ended.)
+func TestReleaseOrder_MarkCompleteTransportFailureIsNotEnded(t *testing.T) {
+	t.Parallel()
+
+	adapter := New(Config{BaseURL: "http://127.0.0.1:1", Timeout: 2 * time.Second, DebugLog: func(string, ...any) {}})
+
+	err := adapter.ReleaseOrder("sg-9-silent", nil, true)
+	if err == nil {
+		t.Fatal("a transport failure must not report success")
+	}
+	if errors.Is(err, fleet.ErrOrderEnded) {
+		t.Fatalf("nothing answered - the order may still hold its robot: got %q", err)
 	}
 }

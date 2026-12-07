@@ -6,9 +6,8 @@ import (
 	"shingocore/fleet"
 )
 
-// idleRobot is a robot every call-over guard passes: connected, localized,
-// deck empty and certain, well charged, doing nothing. In error and off
-// dispatch are NOT refusals — those are the robots you call over.
+// idleRobot is a robot every call-over guard passes: connected, on dispatch,
+// error-free, localized, deck empty and certain, well charged, doing nothing.
 func idleRobot(id string) fleet.RobotStatus {
 	return fleet.RobotStatus{VehicleID: id, Connected: true, Available: true,
 		RelocStatus: 1, JackState: 3, BatteryLevel: 80}
@@ -26,7 +25,9 @@ func TestCallRefusal_EveryGuard(t *testing.T) {
 	}{
 		{"eligible", func(*fleet.RobotStatus, *bool) {}, ""},
 		{"disconnected", func(r *fleet.RobotStatus, _ *bool) { r.Connected = false }, "not connected"},
+		{"off dispatch", func(r *fleet.RobotStatus, _ *bool) { r.Available = false }, "not dispatchable"},
 		{"emergency", func(r *fleet.RobotStatus, _ *bool) { r.Emergency = true }, "emergency stop"},
+		{"in error", func(r *fleet.RobotStatus, _ *bool) { r.IsError = true }, "in error"},
 		{"blocked", func(r *fleet.RobotStatus, _ *bool) { r.Blocked = true }, "blocked"},
 		{"busy", func(r *fleet.RobotStatus, _ *bool) { r.Busy = true }, "on a task"},
 		{"carrying", func(r *fleet.RobotStatus, _ *bool) { r.JackState = 1 }, "may be carrying a bin"},
@@ -38,9 +39,7 @@ func TestCallRefusal_EveryGuard(t *testing.T) {
 		{"low battery", func(r *fleet.RobotStatus, _ *bool) { r.BatteryLevel = 24 }, "battery 24% is below 25%"},
 		{"battery at floor is fine", func(r *fleet.RobotStatus, _ *bool) { r.BatteryLevel = 25 }, ""},
 		{"already out", func(_ *fleet.RobotStatus, v *bool) { *v = true }, "already in maintenance"},
-		// NOT refusals: the robots you call over.
-		{"in error is fine", func(r *fleet.RobotStatus, _ *bool) { r.IsError = true }, ""},
-		{"off dispatch is fine", func(r *fleet.RobotStatus, _ *bool) { r.Available = false }, ""},
+		// NOT refusals: fine states of a callable robot.
 		{"charging is fine", func(r *fleet.RobotStatus, _ *bool) { r.Charging = true }, ""},
 	}
 	for _, c := range cases {

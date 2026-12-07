@@ -58,17 +58,25 @@ func (e *Engine) dispatchMaintenance(vehicle, point string, now time.Time) (stri
 // read this one function. inMaintenance is the record's answer, not the
 // fleet's.
 //
-// A robot IN ERROR or off dispatch is exactly one you call over — those are
-// not refusals. A robot that is working is: yanking it strands its task. A
-// robot that may be carrying a bin is: a bin stranded at an AP is the one
-// outcome this guard exists to prevent, and an idle robot reports a definite
-// deck state (the cleaning guard's rule, kept).
+// A robot OFF DISPATCH or IN ERROR is refused: the cleaning guard's rule,
+// kept. A pinned order for either just waits at the vendor, and Release
+// completes the open order - so releasing would leave the drive queued and
+// the robot would drive to the maintenance spot after it went back to work.
+// Recover the robot first (clear the error, put it back on dispatch), then
+// call it over. A robot that is working is refused too: yanking it strands
+// its task. A robot that may be carrying a bin is: a bin stranded at an AP is
+// the one outcome this guard exists to prevent, and an idle robot reports a
+// definite deck state.
 func CallRefusal(r fleet.RobotStatus, inMaintenance bool, minBattery int) string {
 	switch {
 	case !r.Connected:
 		return "not connected"
+	case !r.Available:
+		return "not dispatchable"
 	case r.Emergency:
 		return "emergency stop"
+	case r.IsError:
+		return "in error"
 	case r.Blocked:
 		return "blocked"
 	case r.Busy:
@@ -319,7 +327,17 @@ func (e *Engine) ReleaseMaintenance(vehicleID, actor string) error {
 	}
 	if call != nil && call.VendorOrderID != "" {
 		if err := e.fleet.ReleaseOrder(call.VendorOrderID, nil, true); err != nil {
-			return fmt.Errorf("the fleet refused the return to service: %w", err)
+			// The order the call names can already be over at the vendor: the
+			// backend forgot it (a restart) or it finished and was evicted.
+			// No mission holds the robot, so the release carries on - refusing
+			// here would strand the robot in maintenance behind an order that
+			// no longer exists. A transport failure is different: nothing
+			// answered, the pinned order may still hold the robot at the spot,
+			// and the release refuses so the operator can retry.
+			if !errors.Is(err, fleet.ErrOrderEnded) {
+				return fmt.Errorf("the fleet refused the return to service: %w", err)
+			}
+			e.logFn("maintenance: %s released: the fleet says its order already ended; closing the call anyway", vehicleID)
 		}
 	}
 	closed, err := maintenance.Release(e.db.DB, vehicleID, actor, time.Now())
