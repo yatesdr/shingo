@@ -144,7 +144,9 @@ func TestCalls_Lifecycle(t *testing.T) {
 }
 
 // TestCalls_Prune pins the retention: old rows go, only when the oldest is a
-// day past the cutoff, and an open call is pruned like any other.
+// day past the cutoff, and an OPEN call is spared - the record's read is the
+// one truth about a robot in maintenance, so a released row is what a prune
+// may take.
 func TestCalls_Prune(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -161,13 +163,17 @@ func TestCalls_Prune(t *testing.T) {
 	if n, err := maintenance.PruneCalls(db.DB, now); err != nil || n != 0 {
 		t.Errorf("prune with a young row: n=%d err=%v, want 0, nil", n, err)
 	}
-	// A day past the cutoff, the old row goes.
+	// A day past the cutoff the old row goes - released, so it may - and the
+	// new row is open, so it is spared.
+	if _, err := maintenance.Release(db.DB, "AMR-01", "stephen", old.Add(time.Hour)); err != nil {
+		t.Fatalf("Release old: %v", err)
+	}
 	if n, err := maintenance.PruneCalls(db.DB, now.Add(25*time.Hour)); err != nil || n != 1 {
 		t.Errorf("prune: n=%d err=%v, want 1, nil", n, err)
 	}
 	list, err := maintenance.ListCalls(db.DB, old, 10)
 	testutil.MustNoErr(t, err, "ListCalls")
 	if len(list) != 1 || list[0].VehicleID != "AMR-02" {
-		t.Fatalf("after prune: %+v, want only the new call", list)
+		t.Fatalf("after prune: %+v, want only the open new call", list)
 	}
 }
