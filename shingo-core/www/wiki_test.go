@@ -7,6 +7,11 @@ package www
 // viewer follows, and the path cannot leave the wiki folder. The fixture is
 // a tiny wiki under a temp dir so the test owns its files. Docker-tagged to
 // match the router fixture helpers it borrows.
+//
+// NOT t.Parallel: the fixture swaps the package's wikiRoot, and three tests
+// swapping one global at once 404 each other - a paused test resumes against
+// a temp dir another test's cleanup has deleted (the flake the race shard
+// and the docker tier both caught).
 
 import (
 	"net/http"
@@ -40,7 +45,6 @@ func wikiTestRouter(t *testing.T) http.Handler {
 }
 
 func TestWiki_IndexListsPages(t *testing.T) {
-	t.Parallel()
 	router := wikiTestRouter(t)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/wiki", nil))
@@ -56,7 +60,6 @@ func TestWiki_IndexListsPages(t *testing.T) {
 }
 
 func TestWiki_PageRendersAndLinkizes(t *testing.T) {
-	t.Parallel()
 	router := wikiTestRouter(t)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/wiki/Home.md", nil))
@@ -85,7 +88,6 @@ func TestWiki_PageRendersAndLinkizes(t *testing.T) {
 }
 
 func TestWiki_RefusesToLeaveTheFolder(t *testing.T) {
-	t.Parallel()
 	router := wikiTestRouter(t)
 	for _, path := range []string{
 		"/wiki/..%2F..%2Fgo.mod",
