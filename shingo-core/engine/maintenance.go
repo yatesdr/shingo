@@ -54,19 +54,15 @@ func (e *Engine) dispatchMaintenance(vehicle, point string, now time.Time) (stri
 }
 
 // CallRefusal is why robot r may not be called over now, in words for the
-// Maintenance tab, "" when it may. The POST and the page's disabled button
-// read this one function. inMaintenance is the record's answer, not the
+// Maintenance tab, "" when it may: the POST and the page's disabled button
+// read this one function; inMaintenance is the record's answer, not the
 // fleet's.
 //
-// A robot OFF DISPATCH or IN ERROR is refused: the cleaning guard's rule,
-// kept. A pinned order for either just waits at the vendor, and Release
-// completes the open order - so releasing would leave the drive queued and
-// the robot would drive to the maintenance spot after it went back to work.
-// Recover the robot first (clear the error, put it back on dispatch), then
-// call it over. A robot that is working is refused too: yanking it strands
-// its task. A robot that may be carrying a bin is: a bin stranded at an AP is
-// the one outcome this guard exists to prevent, and an idle robot reports a
-// definite deck state.
+// OFF DISPATCH or IN ERROR is refused (the cleaning rule kept): a pinned
+// order for either waits at the vendor and Release completes the order, so
+// the robot would drive to the spot after it went back to work. Recover
+// first, then call over. Working is refused (yanking strands the task), as
+// is maybe carrying a bin: a bin stranded at an AP is what this prevents.
 func CallRefusal(r fleet.RobotStatus, inMaintenance bool, minBattery int) string {
 	switch {
 	case !r.Connected:
@@ -327,13 +323,11 @@ func (e *Engine) ReleaseMaintenance(vehicleID, actor string) error {
 	}
 	if call != nil && call.VendorOrderID != "" {
 		if err := e.fleet.ReleaseOrder(call.VendorOrderID, nil, true); err != nil {
-			// The order the call names can already be over at the vendor: the
-			// backend forgot it (a restart) or it finished and was evicted.
-			// No mission holds the robot, so the release carries on - refusing
-			// here would strand the robot in maintenance behind an order that
-			// no longer exists. A transport failure is different: nothing
-			// answered, the pinned order may still hold the robot at the spot,
-			// and the release refuses so the operator can retry.
+			// The order the call names can already be over at the vendor - forgotten by
+			// a restart, or finished and evicted. No mission holds the robot, so the
+			// release carries on; refusing would strand the robot behind an order that
+			// no longer exists. A transport failure is different: nothing answered and
+			// the order may still hold the robot, so it refuses.
 			if !errors.Is(err, fleet.ErrOrderEnded) {
 				return fmt.Errorf("the fleet refused the return to service: %w", err)
 			}
