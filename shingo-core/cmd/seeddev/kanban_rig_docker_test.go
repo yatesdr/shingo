@@ -55,7 +55,9 @@ const (
 	rigIntakeDoor       = 8
 	rigParkedArm        = 8
 	// rigClearStatements is the CLEAR door's statement count on this plant.
-	rigClearStatements = 22
+	// The clear's transaction also releases the bin hold (UnlockHoldTx, the
+	// emptied cart must not sit unsourced), one UPDATE: was 22.
+	rigClearStatements = 23
 )
 
 // rigSide is one side of the two-off press: a claim's front and back, and its part.

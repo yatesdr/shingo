@@ -1,3 +1,5 @@
+package engine
+
 // bin_hold.go — the bin hold's timer. A hold lock past its loader's dwell is
 // expired: the loop unlocks it, so the cart is sourceable again without the
 // operator's push. One minute, the keeper's cadence - a dwell is minutes, and
@@ -5,7 +7,6 @@
 //
 // ONLY hold locks (locked_by 'hold') are touched: a lock a person placed by
 // hand stays until they clear it, however old it gets.
-package engine
 
 import (
 	"time"

@@ -298,6 +298,7 @@ func TestCensus_EveryFleetAppendIsTheClaimedAppend(t *testing.T) {
 	sameSites(t, "the fleet ReleaseOrder callers", callSites(t, appenders, "ReleaseOrder"), map[string]string{
 		"dispatch/complex_release.go:appendSegment":       "the claimed append: its blocks are recorded by ClaimAppend",
 		"dispatch/complex_dispatch.go:afterComplexCreate": "the no-wait complex create's mark-complete: no blocks",
+		"engine/maintenance.go:ReleaseMaintenance":        "the call's release completes the hold order: the blocks were the create's, so the mark hands none",
 	}, "A new caller of a fleet's ReleaseOrder hands the fleet blocks no record names. "+
 		"Route it through appendSegmentAndAdvance.")
 }

@@ -20,10 +20,10 @@ import (
 // the loader holds. The dwell timer is engine's (bin_hold_docker_test.go) and
 // the lock's effect on sourcing is dispatch's (bin_hold_docker_test.go there).
 //
-//   LOAD (apiBinLoad)              → locked by 'hold', a timestamp set
-//   PUSH (AskBinPush door)         → unlocked
-//   LOAD again                     → locked again
-//   the loader save (apiUpdateLoader, hold off) → cleared (ClearHoldsForLoader)
+//	LOAD (apiBinLoad)              → locked by 'hold', a timestamp set
+//	PUSH (AskBinPush door)         → unlocked
+//	LOAD again                     → locked again
+//	the loader save (apiUpdateLoader, hold off) → cleared (ClearHoldsForLoader)
 func TestBinHold_TheRideThroughTheDoors(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
