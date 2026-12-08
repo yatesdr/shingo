@@ -16,6 +16,8 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+## v0.22.0 — 2026-12-08
+
 Deploy: Core v194–v196; Edge v65 (the bin hold's loader side); Core and Edge in either order. Core v194 adds the bin hold's columns; Core v195 renames the cleaning tables to maintenance and drops the cleaning schedule (frequency, hours, opt-outs); Core v196 adds the kiosk key; Edge v65 adds the hold columns to its loader copy. Rollback: the steps the installer prints, `migrate down` with the previous binary.
 
 - The air-knife cleaning tab becomes Maintenance: a person picks a robot and a move point and calls it over, and the robot stays out of service until released — who called, which robot, which point, in the log and the audit trail. The cleaning schedule is gone: frequency, the hours window and the per-robot opt-outs died with it, and the tab's fields are the move points and a battery floor
