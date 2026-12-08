@@ -101,6 +101,18 @@ type Loader struct {
 	// named as they stand. FALSE for every loader until a plant turns it on.
 	PulledDirectly bool `json:"pulled_directly"`
 
+	// HoldLoaded: a stage-2 loader's toggle - a bin loaded onto a carrier at
+	// one of its windows holds until the operator pushes it (or the dwell
+	// expires), so the load can finish before an order takes the cart away.
+	// FALSE is today's behavior: the load registers and the cart is
+	// sourceable at once.
+	HoldLoaded bool `json:"hold_loaded"`
+
+	// DwellMinutes is HoldLoaded's safety net: the minutes a loaded cart
+	// stays held when nobody pushes. The default is 5; the dwell is the
+	// loader's, because the hold is the loader's way of working.
+	DwellMinutes int `json:"dwell_minutes"`
+
 	// BoardHidesIdle: the station's Edge board leaves off a card or home
 	// with nothing to do, and says how many it left off. An operator-ordered
 	// station still shows an empty spot, since that is where the operator orders
@@ -207,7 +219,7 @@ type Config struct {
 }
 
 // loaderCols is every loader read's column list.
-const loaderCols = `id, name, role, layout, replenishment, outbound_dest, inbound_source, archived_at, funnel_windows, accept_partials, auto_push, second_stage_loader_id, fed_directly, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, ` + drainCols + `, group_node_id`
+const loaderCols = `id, name, role, layout, replenishment, outbound_dest, inbound_source, archived_at, funnel_windows, accept_partials, auto_push, second_stage_loader_id, fed_directly, pulled_directly, hold_loaded, dwell_minutes, board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, ` + drainCols + `, group_node_id`
 
 // drainCols are the four drain boxes, in Drainable's order, for every read and
 // both writes.
@@ -223,7 +235,7 @@ func scanLoader(s scanner) (Loader, error) {
 	err := s.Scan(&l.ID, &l.Name, &l.Role, &l.Layout, &l.Replenishment,
 		&l.OutboundDest, &l.InboundSource, &archivedAt, &l.FunnelWindows,
 		&l.AcceptPartials, &l.AutoPush, &secondStageID, &l.FedDirectly, &l.PulledDirectly,
-		&l.BoardHidesIdle, &l.BoardShowsAllParts, &l.NoClearPartials, &l.StationUID, &drains[0], &drains[1], &drains[2], &drains[3],
+		&l.HoldLoaded, &l.DwellMinutes, &l.BoardHidesIdle, &l.BoardShowsAllParts, &l.NoClearPartials, &l.StationUID, &drains[0], &drains[1], &drains[2], &drains[3],
 		&groupID)
 	if archivedAt.Valid {
 		l.ArchivedAt = &archivedAt.Time
@@ -247,7 +259,8 @@ func CreateLoader(db *sql.DB, l Loader) (int64, error) {
 	err := db.QueryRow(`
 		INSERT INTO bin_loaders (name, role, layout, replenishment, outbound_dest, inbound_source,
 			funnel_windows, accept_partials, auto_push,
-			second_stage_loader_id, fed_directly, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, `+drainCols+`)
+			second_stage_loader_id, fed_directly, pulled_directly,
+			board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, `+drainCols+`)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
 		l.Name, l.Role, l.Layout, l.Replenishment, outboundUnlessPulledDirectly(l), inboundUnlessFedDirectly(l), l.FunnelWindows,
 		l.AcceptPartials, l.AutoPush,
@@ -258,6 +271,26 @@ func CreateLoader(db *sql.DB, l Loader) (int64, error) {
 		return 0, fmt.Errorf("create loader %q: %w", l.Name, err)
 	}
 	return id, nil
+}
+
+// SetHoldLoaded writes the bin hold's toggle and dwell (v194's columns).
+// A dedicated setter, not the base write, on the group column's pattern: the
+// base write names only the columns every shape this build's tests write at
+// carries, and those tests write loaders at shapes the down steps left, where
+// v194's columns are gone.
+func SetHoldLoaded(db *sql.DB, id int64, hold bool, dwell int) error {
+	if dwell <= 0 {
+		dwell = 5
+	}
+	res, err := db.Exec(`UPDATE bin_loaders SET hold_loaded=$1, dwell_minutes=$2,
+		config_gen=config_gen+1, updated_at=NOW() WHERE id=$3`, hold, dwell, id)
+	if err != nil {
+		return fmt.Errorf("set hold loaded %d: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("set hold loaded: loader %d not found", id)
+	}
+	return nil
 }
 
 // inboundUnlessFedDirectly is the inbound source a write stores: blank for a

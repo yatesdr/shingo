@@ -8,7 +8,7 @@ import { onSSE } from '/static/shared/bus.js';
 import { createRobotTile, updateRobotTile } from '/static/components/RobotTile.js';
 import { createBoard } from '/static/components/localization-board.js';
 import { loadEMaintReport, loadRobotHours } from '/static/components/robot-fleet-tab.js';
-import { addCleaningPoint, loadCleaning, removeCleaningPoint, suggestPoints } from '/static/components/robot-cleaning-tab.js';
+import { addMaintenancePoint, callOver, loadMaintenance, regenerateKioskKey, release, removeMaintenancePoint, suggestPoints } from '/static/components/robot-maintenance-tab.js';
 import { loadDeviceConfig, pullFleetDeviceConfig, toggleDeviceConfigSection, toggleAllDeviceConfig, filterDeviceConfig } from '/static/components/robot-deviceconfig-tab.js';
 
 var currentRobotVehicle = '';
@@ -161,47 +161,30 @@ async function robotForceComplete() {
   robotControlPost('/api/robots/force-complete', {vehicle_id: currentRobotVehicle}, 'Force complete sent to ' + currentRobotVehicle);
 }
 
-// ── Air-knife cleaning, per robot (the Cleaning tab's table) ──────────────
+// ── Maintenance call-over, per robot (the Maintenance tab's table) ────────
 //
-// Each row has the robot's schedule switch and Clean. Clean sends the robot
-// through the knife now, with no confirmation (nothing is deleted or lost). It
-// is disabled with the server's reason as its title, the sentence the POST
-// refuses with (engine.CleanNowRefusal), so the button offers nothing the
-// server refuses. The switch is the robot's opt-out, saved the
-// moment it is flipped; it decides what the interval sends, not what Clean may.
-function robotClean(btn) {
-  var vehicle = btn.dataset.vehicle;
-  btn.disabled = true;
-  robotControlPost('/api/robots/cleaning/clean-now', {vehicle_id: vehicle}, vehicle + ' sent to the air knife')
-    .then(refreshCleaningTab);
-}
-
-function robotCleanOptIn(sw) {
-  var vehicle = sw.dataset.vehicle;
-  var on = !sw.classList.contains('on');
-  sw.classList.toggle('on', on);
-  sw.setAttribute('aria-checked', on ? 'true' : 'false');
-  robotControlPost('/api/robots/cleaning/opt-out', {vehicle_id: vehicle, out: !on},
-    vehicle + (on ? ' is on the cleaning schedule' : ' is off the cleaning schedule'))
-    .then(refreshCleaningTab);
-}
+// The acts (callOver, release) are the component's (robot-maintenance-tab.js):
+// one implementation for this page and the kiosk page. The buttons are
+// disabled with the server's refusal as their title, the same sentence the
+// POST refuses with (engine.CallRefusal), so a button never offers what the
+// server refuses.
 
 // ── Tabs ──────────────────────────────────────────────────────────────────
 //
 // The shared switchTab (docs/ui-style-guide/22-tabs.md) shows the panel; this
 // loads a panel the first time it is shown, and again on every later visit,
 // since both are snapshots.
-var cleaningShown = false;
+var maintenanceShown = false;
 
 function switchTab(key, el) {
   showTab(key, el);
   if (key === 'fleet') { loadEMaintReport(); loadRobotHours(); }
-  if (key === 'cleaning') { cleaningShown = true; loadCleaning(); }
+  if (key === 'maintenance') { maintenanceShown = true; loadMaintenance(); }
   if (key === 'deviceconfig') { loadDeviceConfig(); }
 }
 
-function refreshCleaningTab() {
-  if (cleaningShown) loadCleaning();
+function refreshMaintenanceTab() {
+  if (maintenanceShown) loadMaintenance();
 }
 
 // Escape closes the pop-up through the layer (shared/layer.js), innermost
@@ -212,16 +195,17 @@ function refreshCleaningTab() {
 // document.body, bound across every event type its attributes use
 // (data-action-change, data-action-input, ...), so the wiring is one list.
 delegateActions(document.body, {
-    addCleaningPoint,
+    addMaintenancePoint,
     closeRobotModal,
     filterDeviceConfig,
     filterRobots,
     loadEMaintReport,
+    callOver,
+    release,
     openRobotModal,
     pullFleetDeviceConfig,
-    removeCleaningPoint,
-    robotClean,
-    robotCleanOptIn,
+    regenerateKioskKey,
+    removeMaintenancePoint,
     robotControl,
     robotForceComplete,
     robotRetryFailed,

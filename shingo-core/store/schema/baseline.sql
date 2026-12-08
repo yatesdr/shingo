@@ -1,4 +1,4 @@
--- Core's schema at v193 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v196 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
 -- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -142,6 +142,8 @@ CREATE TABLE public.bin_loaders (
     no_clear_partials boolean DEFAULT false NOT NULL,
     station_uid text DEFAULT ''::text NOT NULL,
     group_node_id bigint,
+    hold_loaded boolean DEFAULT false NOT NULL,
+    dwell_minutes integer DEFAULT 5 NOT NULL,
     CONSTRAINT bin_loaders_layout_check CHECK ((layout = ANY (ARRAY['shared_window'::text, 'dedicated_positions'::text]))),
     CONSTRAINT bin_loaders_replenishment_check CHECK ((replenishment = ANY (ARRAY['operator'::text, 'threshold'::text]))),
     CONSTRAINT bin_loaders_role_check CHECK ((role = ANY (ARRAY['produce'::text, 'consume'::text])))
@@ -375,46 +377,6 @@ CREATE SEQUENCE public.cell_part_events_id_seq
     CACHE 1;
 
 ALTER SEQUENCE public.cell_part_events_id_seq OWNED BY public.cell_part_events.id;
-
-CREATE TABLE public.cleaning_mission_setup (
-    id smallint DEFAULT 1 NOT NULL,
-    points text[] NOT NULL,
-    frequency interval NOT NULL,
-    active_from time without time zone NOT NULL,
-    active_to time without time zone NOT NULL,
-    min_battery smallint DEFAULT 25 NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT cleaning_mission_setup_id_check CHECK ((id = 1))
-);
-
-COMMENT ON TABLE public.cleaning_mission_setup IS 'The one air-knife mission set up on the Robots page''s Cleaning tab (v158; floor data, never yaml); read by the cleaning loop every tick and by the tab.';
-
-CREATE TABLE public.cleaning_missions (
-    id bigint NOT NULL,
-    vehicle_id text NOT NULL,
-    vendor_order_id text NOT NULL,
-    state text NOT NULL,
-    reason text NOT NULL,
-    dispatched_at timestamp with time zone DEFAULT now() NOT NULL,
-    finished_at timestamp with time zone
-);
-
-COMMENT ON TABLE public.cleaning_missions IS 'One row per pinned cleaning order sent to the fleet, the only record of it: no Core orders row is ever written (v158). Read by the cleaning loop (open rows, last dispatch per robot) and the Cleaning tab''s history.';
-
-CREATE SEQUENCE public.cleaning_missions_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-ALTER SEQUENCE public.cleaning_missions_id_seq OWNED BY public.cleaning_missions.id;
-
-CREATE TABLE public.cleaning_opt_outs (
-    vehicle_id text NOT NULL
-);
-
-COMMENT ON TABLE public.cleaning_opt_outs IS 'A row per robot never to clean (v158); read by the cleaning loop''s guard and the robot pop-up''s switch.';
 
 CREATE TABLE public.cms_postings (
     id bigint NOT NULL,
@@ -808,6 +770,39 @@ CREATE TABLE public.load_sequences (
 COMMENT ON TABLE public.load_sequences IS 'The advanced-load-sequence registry. One row per sequence name; task_names is a JSON array of binTask names in execution order. Editable data (a plant names its RDS-side binTask keys differently); seeded by v50 with Child cart interlock. A payload selects a sequence by name via payloads.advanced_load_sequence.';
 
 COMMENT ON COLUMN public.load_sequences.lift_at IS 'The index in task_names of the name that lifts (v179).';
+
+CREATE TABLE public.maintenance_calls (
+    id bigint NOT NULL,
+    vehicle_id text NOT NULL,
+    vendor_order_id text NOT NULL,
+    called_at timestamp with time zone DEFAULT now() NOT NULL,
+    released_at timestamp with time zone,
+    point text DEFAULT ''::text NOT NULL,
+    called_by text DEFAULT ''::text NOT NULL,
+    released_by text DEFAULT ''::text NOT NULL
+);
+
+COMMENT ON TABLE public.maintenance_calls IS 'One row per call-over: a person sent a robot to a move point and it stays out of service until released (v195, was cleaning_missions v158). released_at IS NULL is in maintenance.';
+
+CREATE SEQUENCE public.maintenance_calls_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.maintenance_calls_id_seq OWNED BY public.maintenance_calls.id;
+
+CREATE TABLE public.maintenance_setup (
+    id smallint DEFAULT 1 NOT NULL,
+    points text[] NOT NULL,
+    min_battery smallint DEFAULT 25 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    kiosk_key text DEFAULT ''::text NOT NULL,
+    CONSTRAINT maintenance_setup_id_check CHECK ((id = 1))
+);
+
+COMMENT ON TABLE public.maintenance_setup IS 'The move points and battery floor a call-over picks from (v195, was cleaning_mission_setup v158); read by the call-over doors and the Maintenance tab.';
 
 CREATE TABLE public.mission_events (
     id bigint NOT NULL,
@@ -1788,8 +1783,6 @@ ALTER TABLE ONLY public.carrier_families ALTER COLUMN id SET DEFAULT nextval('pu
 
 ALTER TABLE ONLY public.cell_part_events ALTER COLUMN id SET DEFAULT nextval('public.cell_part_events_id_seq'::regclass);
 
-ALTER TABLE ONLY public.cleaning_missions ALTER COLUMN id SET DEFAULT nextval('public.cleaning_missions_id_seq'::regclass);
-
 ALTER TABLE ONLY public.cms_postings ALTER COLUMN id SET DEFAULT nextval('public.cms_postings_id_seq'::regclass);
 
 ALTER TABLE ONLY public.cms_transactions ALTER COLUMN id SET DEFAULT nextval('public.cms_transactions_id_seq'::regclass);
@@ -1803,6 +1796,8 @@ ALTER TABLE ONLY public.edge_registry ALTER COLUMN id SET DEFAULT nextval('publi
 ALTER TABLE ONLY public.lineside_buckets ALTER COLUMN id SET DEFAULT nextval('public.lineside_buckets_id_seq'::regclass);
 
 ALTER TABLE ONLY public.lineside_drain_ledger ALTER COLUMN id SET DEFAULT nextval('public.lineside_drain_ledger_id_seq'::regclass);
+
+ALTER TABLE ONLY public.maintenance_calls ALTER COLUMN id SET DEFAULT nextval('public.maintenance_calls_id_seq'::regclass);
 
 ALTER TABLE ONLY public.mission_events ALTER COLUMN id SET DEFAULT nextval('public.mission_events_id_seq'::regclass);
 
@@ -2060,6 +2055,9 @@ INSERT INTO public.schema_migrations VALUES (190, now());
 INSERT INTO public.schema_migrations VALUES (191, now());
 INSERT INTO public.schema_migrations VALUES (192, now());
 INSERT INTO public.schema_migrations VALUES (193, now());
+INSERT INTO public.schema_migrations VALUES (194, now());
+INSERT INTO public.schema_migrations VALUES (195, now());
+INSERT INTO public.schema_migrations VALUES (196, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 
@@ -2081,8 +2079,6 @@ SELECT pg_catalog.setval('public.carrier_families_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.cell_part_events_id_seq', 1, false);
 
-SELECT pg_catalog.setval('public.cleaning_missions_id_seq', 1, false);
-
 SELECT pg_catalog.setval('public.cms_postings_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.cms_transactions_id_seq', 1, false);
@@ -2096,6 +2092,8 @@ SELECT pg_catalog.setval('public.edge_registry_id_seq', 1, false);
 SELECT pg_catalog.setval('public.lineside_buckets_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.lineside_drain_ledger_id_seq', 1, false);
+
+SELECT pg_catalog.setval('public.maintenance_calls_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.mission_events_id_seq', 1, false);
 
@@ -2204,14 +2202,8 @@ ALTER TABLE ONLY public.carrier_families
 ALTER TABLE ONLY public.carrier_families
     ADD CONSTRAINT carrier_families_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY public.cleaning_mission_setup
+ALTER TABLE ONLY public.maintenance_setup
     ADD CONSTRAINT cleaning_mission_setup_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.cleaning_missions
-    ADD CONSTRAINT cleaning_missions_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.cleaning_opt_outs
-    ADD CONSTRAINT cleaning_opt_outs_pkey PRIMARY KEY (vehicle_id);
 
 ALTER TABLE ONLY public.cms_postings
     ADD CONSTRAINT cms_postings_pkey PRIMARY KEY (id);
@@ -2287,6 +2279,9 @@ ALTER TABLE ONLY public.lineside_drain_ledger
 
 ALTER TABLE ONLY public.load_sequences
     ADD CONSTRAINT load_sequences_pkey PRIMARY KEY (name);
+
+ALTER TABLE ONLY public.maintenance_calls
+    ADD CONSTRAINT maintenance_calls_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.mission_events
     ADD CONSTRAINT mission_events_pkey PRIMARY KEY (id);
@@ -2481,10 +2476,6 @@ CREATE INDEX idx_bins_undeclared_carrier ON public.bins USING btree (id) WHERE (
 
 CREATE INDEX idx_cell_part_events_station_uid_time ON ONLY public.cell_part_events USING btree (station_uid, recorded_at);
 
-CREATE INDEX idx_cleaning_missions_time ON public.cleaning_missions USING btree (dispatched_at);
-
-CREATE INDEX idx_cleaning_missions_vehicle_time ON public.cleaning_missions USING btree (vehicle_id, dispatched_at DESC);
-
 CREATE INDEX idx_cms_postings_inflight ON public.cms_postings USING btree (id) WHERE (status = 'inflight'::text);
 
 CREATE INDEX idx_cms_postings_pending ON public.cms_postings USING btree (next_retry_at) WHERE (status = 'pending'::text);
@@ -2512,6 +2503,10 @@ CREATE INDEX idx_lineside_buckets_payload ON public.lineside_buckets USING btree
 CREATE INDEX idx_lineside_drain_ledger_applied_at ON public.lineside_drain_ledger USING btree (applied_at);
 
 CREATE INDEX idx_lineside_drain_ledger_node_payload_time ON public.lineside_drain_ledger USING btree (node_id, payload_code, applied_at DESC);
+
+CREATE INDEX idx_maintenance_calls_time ON public.maintenance_calls USING btree (called_at);
+
+CREATE INDEX idx_maintenance_calls_vehicle_time ON public.maintenance_calls USING btree (vehicle_id, called_at DESC);
 
 CREATE INDEX idx_mission_events_order ON public.mission_events USING btree (order_id);
 
@@ -2630,6 +2625,8 @@ CREATE UNIQUE INDEX order_bins_drop ON public.order_bins USING btree (order_id, 
 CREATE UNIQUE INDEX order_bins_pick ON public.order_bins USING btree (order_id, pick_step);
 
 CREATE UNIQUE INDEX uq_cell_part_events_tick ON ONLY public.cell_part_events USING btree (station_uid, edge_snapshot_id, recorded_at);
+
+CREATE UNIQUE INDEX uq_maintenance_calls_open ON public.maintenance_calls USING btree (vehicle_id) WHERE (released_at IS NULL);
 
 CREATE UNIQUE INDEX uq_reservations_bin_active ON public.reservations USING btree (bin_id) WHERE ((resource_kind = 'bin'::text) AND (state = ANY (ARRAY['pending'::text, 'confirmed'::text])));
 

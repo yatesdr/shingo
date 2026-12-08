@@ -135,6 +135,7 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"PreviewFlow",
 		"ProcessService",
 		"PullFromMarket",
+		"PushBin",
 		"PushEmptyOut",
 		"Reconciliation",
 		"ReconnectKafka",

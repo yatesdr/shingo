@@ -473,6 +473,7 @@ func New(c Config) *Engine {
 	// board and the engine never disagree about which loader a node belongs to.
 	// Lazy via loaders(); the not-found sentinel is mapped to a clean miss for
 	// the view.
+	e.stationService.SetEdgeStationUID(e.cfg.StationID())
 	e.stationService.SetLoaderResolver(stationLoaderResolver{e})
 	e.stationService.SetKeepStagedResolver(e.KeepStagedNote)
 	e.stationService.SetUnloaderAskResolver(e.UnloaderAskNote)

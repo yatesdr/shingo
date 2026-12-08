@@ -16,7 +16,11 @@ import (
 // reached. It does not answer ordering (laneEntryCause), the mouth acquire
 // (admitMouth, under its advisory lock in the acquire transaction) or source
 // resolution (the finder and the placer). Who asks it and who must not:
-// docs/lanes.md, "Who asks admission, and who must not".
+// docs/lanes.md, "Who asks admission, and who must not". The maintenance
+// call-over (engine/maintenance.go dispatchMaintenance) is a must-not by
+// construction: its move point is refused at save and before the send when it
+// names a lane slot (engine.MaintenancePointProblems), so it can never put an
+// unrecorded robot in a lane.
 
 // GateVerdict is a lane-gate decision: admitted, or refused with a cause, the
 // lane that refused and the order it waits behind. The zero value is a refusal,

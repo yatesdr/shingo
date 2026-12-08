@@ -65,10 +65,13 @@ type CreateOrderRequest struct {
 	// Vehicle pins the order to one robot (→ rds.SetOrderRequest.Vehicle).
 	// Empty, the normal case, lets the fleet assign: which robot does a job is
 	// the fleet's decision. Two orders are about one robot and pin it: a
-	// carried-bin recovery (dispatch.pinnedVehicleFor) and a lidar cleaning
-	// pass (engine's dispatchCleaning). A pin to a robot the fleet will not
-	// dispatch sits forever, so both callers check the robot is available
-	// before pinning.
+	// carried-bin recovery (dispatch.pinnedVehicleFor) and a maintenance
+	// call-over (engine's dispatchMaintenance). A pin to a robot the fleet
+	// will not dispatch sits forever, so both callers check the robot is
+	// callable before pinning — the call-over's guard is CallRefusal, which
+	// refuses an off-dispatch or in-error robot, because Release completes
+	// the pinned order and a queued drive would carry the robot to the
+	// maintenance spot after it went back to work.
 	Vehicle string
 	// KeyRoute is the order's via-waypoints, in order (→
 	// rds.SetOrderRequest.KeyRoute), a robot-selection hint; nil lets SEER pick.

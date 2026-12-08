@@ -754,7 +754,12 @@ func v185Down(tx *sql.Tx) error {
 }
 
 // v185CommentsOff is comments.sql inverted: each COMMENT ON <object> IS '...'
-// becomes COMMENT ON <object> IS NULL.
+// becomes COMMENT ON <object> IS NULL, each guarded in its own DO block that
+// swallows the undefined-object errors. The guard is for the renames a later
+// migration may make: down runs under every later down, and a table comments
+// names that a down before this one renamed back (the maintenance tables'
+// v195 rename, walked back on the way to 185) is gone under its comments.sql
+// name. The statement inside still lands on every object that exists.
 func v185CommentsOff(comments string) string {
 	var out []string
 	for _, line := range strings.Split(comments, "\n") {
@@ -762,7 +767,7 @@ func v185CommentsOff(comments string) string {
 			continue
 		}
 		if obj, _, ok := strings.Cut(line, " IS '"); ok {
-			out = append(out, obj+" IS NULL;")
+			out = append(out, "DO $$ BEGIN\n  "+obj+" IS NULL;\nEXCEPTION\n  WHEN undefined_table OR undefined_column THEN NULL;\nEND $$;")
 		}
 	}
 	return strings.Join(out, "\n")

@@ -65,7 +65,9 @@ func TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves(t *testing.T) {
 	db, err := Open(path)
 	testutil.MustNoErr(t, err, "born")
 	db.Close()
-	testutil.MustNoErr(t, MigrateDown(path, 64), "migrate down 64")
+	for v := latestVersion(); v > 63; v-- { // the versions above v64, down past it so its up runs again
+		testutil.MustNoErr(t, MigrateDown(path, v), fmt.Sprintf("migrate down %d", v))
+	}
 	raw, err := sql.Open("sqlite", path)
 	testutil.MustNoErr(t, err, "")
 	for _, q := range []string{
@@ -225,7 +227,9 @@ func TestV64_DownLeavesWhatV63Runs(t *testing.T) {
 	if n := v62Count(t, path, `SELECT COUNT(*) FROM processes WHERE deleted_at IS NOT NULL`); n != 1 {
 		t.Fatalf("%d tombstoned processes at v64, want the one deleted", n)
 	}
-	testutil.MustNoErr(t, MigrateDown(path, 64), "migrate down 64")
+	for v := latestVersion(); v > 63; v-- { // the versions above v64, down past it so its up runs again
+		testutil.MustNoErr(t, MigrateDown(path, v), fmt.Sprintf("migrate down %d", v))
+	}
 	if got := v62Count(t, path, v62Head); got != 63 {
 		t.Errorf("head v%d after down 64, want v63", got)
 	}
@@ -239,7 +243,7 @@ func TestV64_DownLeavesWhatV63Runs(t *testing.T) {
 	db, err = Open(path)
 	testutil.MustNoErr(t, err, "this build after down 64")
 	db.Close()
-	if got := v62Count(t, path, v62Head); got != 64 {
-		t.Errorf("head v%d after the start, want v64", got)
+	if got := v62Count(t, path, v62Head); got != latestVersion() {
+		t.Errorf("head v%d after the start, want v%d", got, latestVersion())
 	}
 }

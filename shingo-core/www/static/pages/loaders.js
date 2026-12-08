@@ -307,6 +307,8 @@ function formStateFromLoader(l) {
     replenishment: l.replenishment || 'operator',
     fedDirectly: fedDirectlyOf(l),
     pulledDirectly: !!l.pulled_directly,
+    holdLoaded: !!l.hold_loaded,
+    dwellMinutes: l.dwell_minutes || 5,
     boardHidesIdle: !!l.board_hides_idle,
     boardShowsAllParts: !!l.board_shows_all_parts,
     // Stored as its restriction (no_clear_partials); on unless it says so.
@@ -356,6 +358,8 @@ function loaderPayload(state) {
     fed_directly: !!state.fedDirectly,
     // Any station but a stage 1, where the server refuses it.
     pulled_directly: !!state.pulledDirectly,
+    hold_loaded: !!state.holdLoaded,
+    dwell_minutes: state.dwellMinutes || 5,
     board_hides_idle: !!state.boardHidesIdle,
     board_shows_all_parts: !!state.boardShowsAllParts,
     // Off only when the switch says so: a state that never read the row
@@ -938,6 +942,23 @@ function settingsHtml(item, s2) {
   // saves stage 2; a stage 1 sends its carts on to stage 2.
   if (pair) first += settingCheck(Number(s2.loader.id), 'pulledDirectly', !!s2.loader.pulled_directly, 'Pulled directly by the process');
   else first += settingCheck(lid, 'pulledDirectly', !!state.pulledDirectly, 'Pulled directly by the process');
+  // THE STAGE-2 HOLD: the toggle and its dwell, on the stage-2's own panel -
+  // not every loader holds, so the toggle is the loader's choice, and the
+  // dwell is the safety net's length. The dwell's input shows only when the
+  // toggle is on. On a pair it rides stage 2's settings - stage 1's fulls
+  // get unloaded, not sourced, so the hold is stage 2's alone.
+  if (pair) {
+    const s2Hold = !!s2.loader.hold_loaded;
+    first += settingCheck(Number(s2.loader.id), 'holdLoaded', s2Hold, 'Hold loaded carts until the operator pushes them');
+    if (s2Hold) {
+      first += h`<div class="form-group loader-setting"><label for="loader-set-${Number(s2.loader.id)}-dwellMinutes">Dwell minutes <span class="loader-setting-aside">${'the auto-release when nobody pushes'}</span></label><input type="number" id="loader-set-${Number(s2.loader.id)}-dwellMinutes" min="1" max="720" data-action-change="saveStationSetting" data-loader-id="${Number(s2.loader.id)}" data-field="dwellMinutes" value="${s2.loader.dwell_minutes || 5}"></div>`;
+    }
+  } else if (state.role !== 'consume') {
+    first += settingCheck(lid, 'holdLoaded', state.holdLoaded, 'Hold loaded carts until the operator pushes them');
+    if (state.holdLoaded) {
+      first += h`<div class="form-group loader-setting"><label for="loader-set-${lid}-dwellMinutes">Dwell minutes <span class="loader-setting-aside">${'the auto-release when nobody pushes'}</span></label><input type="number" id="loader-set-${lid}-dwellMinutes" min="1" max="720" data-action-change="saveStationSetting" data-loader-id="${lid}" data-field="dwellMinutes" value="${state.dwellMinutes || 5}"></div>`;
+    }
+  }
   // "Cart" is the operator's word for a two-stage unloader's carrier
   // (docs/terminology.md); every other station says carrier.
   const noun = pair ? 'cart' : 'carrier';
@@ -1133,7 +1154,7 @@ async function saveStationSetting(el) {
   const field = el.getAttribute('data-field') || '';
   const item = loaderItem(lid);
   if (!item || !field) return;
-  const value = el.type === 'checkbox' ? !!el.checked : el.value;
+  const value = el.type === 'checkbox' ? !!el.checked : (el.type === 'number' ? Number(el.value) : el.value);
   // A station without a name is not a save the server should have to refuse:
   // put the field back the way it was and say so here.
   if (field === 'name' && !String(value).trim()) {
@@ -1865,3 +1886,4 @@ if (document.readyState === 'complete') {
 } else {
   document.addEventListener('DOMContentLoaded', init);
 }
+

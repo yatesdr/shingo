@@ -251,6 +251,13 @@ func (s *BinManifestService) ClearForReuseTx(tx *sql.Tx, binID int64, binTypeID 
 		WHERE id=$1`, binID, binTypeID); err != nil {
 		return 0, fmt.Errorf("clear manifest bin %d: %w", binID, err)
 	}
+	// THE CLEAR UNLOCKS THE HOLD. An emptied cart is for reuse, and a cart
+	// still holding would sit unsourced: the hold's lock leaves with the
+	// manifest, in this transaction (only a hold lock is touched - a person's
+	// lock is theirs, bins.UnlockHoldTx).
+	if err := bins.UnlockHoldTx(tx, binID); err != nil {
+		return 0, fmt.Errorf("clear manifest bin %d: %w", binID, err)
+	}
 	newEpoch, err := s.bumpEpoch(tx, binID, by)
 	if err != nil {
 		return 0, err

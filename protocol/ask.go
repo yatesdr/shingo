@@ -34,6 +34,7 @@ const AskTTL = 25 * time.Second
 // www.Doors).
 const (
 	AskBinLoad       = "bin.load"         // BinLoadRequest → BinLoadResponse
+	AskBinPush       = "bin.push"         // the bin hold's release: BinPushRequest → BinPushResponse
 	AskBinCount      = "bin.count"        // BinCountRequest → BinCountResponse
 	AskBinClear      = "bin.clear"        // BinClearRequest → BinClearResponse
 	AskQualityHold   = "bin.quality_hold" // a {bin_id, hold, by} body → {"ok": true}
@@ -63,7 +64,7 @@ const (
 // PIN: TestAskKinds_EveryKindIsSentAndDeclared
 // PIN: TestAskKinds_NamesEveryAskConst
 func AskKinds() []string {
-	return []string{AskBinLoad, AskBinCount, AskBinClear, AskQualityHold, AskClearHome,
+	return []string{AskBinLoad, AskBinPush, AskBinCount, AskBinClear, AskQualityHold, AskClearHome,
 		AskPreflight, AskReleasePoints, AskHeldPartials, AskReseat, AskLoaderRetrieve, AskPartCreate}
 }
 

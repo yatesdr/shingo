@@ -211,7 +211,20 @@ func migrationList() []migration {
 		{191, "style_claims.second_paired_core_node dropped: the index press's third position, gone from the Edge at its v62", v191Up, v191Verify, v191Down},
 		{192, "bin_loader_home_bin_types dropped: a loader window's one carrier list is its node's Allowed Bin Types; up carries a list a node lacks, own or inherited, and refuses two that differ", v192Up, v192Verify, v192Down},
 		{193, "bin_loaders.group_node_id: the group Core makes and keeps for a loader, known by the column; up records a live pair's stage groups, found by the name the release before found them by, and groups nothing", v193Up, v193Verify, v193Down},
+		{194, "bin_loaders.hold_loaded and dwell_minutes - a loader can hold its loaded carts until the operator pushes them, with the dwell as the safety net; the hold is the bin's lock", v194Up, v194Verify, v194Down},
+		{195, "cleaning becomes maintenance: the schedule dies (frequency, hours, opt-outs dropped), the setup keeps its move points and battery floor, and the mission record becomes a call-over log with who called and who released", v195Up, v195Verify, v195Down},
+		{196, "maintenance_setup.kiosk_key: the kiosk wall's write credential, accepted by the call-over and release doors as a session's alternative; empty is no key", v196Up, v196Verify, v196Down},
 	}
+}
+
+// tablesFrom names the tables a migration above RetiredChain brings into the
+// shipped set by a RENAME TO (the baseline regenerated at the tip ships the
+// new name), with the version from which checkTablesThere requires them: a
+// vintage below the version rightly carries the old name, and the check must
+// not demand the new one of it. A migration that only alters adds nothing.
+var tablesFrom = map[string]int{
+	"maintenance_setup": 195,
+	"maintenance_calls": 195,
 }
 
 // latestMigrationVersion is the highest version this build records: the last
@@ -266,7 +279,8 @@ func CheckDatabase(cfg *config.DatabaseConfig) (cur, target int, err error) {
 // release carries pg_attver column options an older one rejects.
 //
 // Every shipped table is required at every version this build takes, because
-// no migration above RetiredChain creates one
+// no migration above RetiredChain creates one — save a rename: tablesFrom
+// holds the names renames moved, required only from their version on
 // (TestSchemaConvergesAcrossVintages asks check of each vintage it walks up).
 func checkTablesThere(q *sql.DB, cur int) error {
 	shipped, err := snapshotObjects(schema.Baseline)
@@ -276,6 +290,9 @@ func checkTablesThere(q *sql.DB, cur int) error {
 	var names []string
 	for key := range shipped {
 		if t, ok := strings.CutPrefix(key, "table "); ok {
+			if from, renamed := tablesFrom[t]; renamed && from > cur {
+				continue
+			}
 			names = append(names, t)
 		}
 	}

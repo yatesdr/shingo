@@ -228,7 +228,7 @@ func (s *SimulatorBackend) ReleaseOrder(vendorOrderID string, blocks []fleet.Ord
 			// already reached Core, so the release is moot.
 			return nil
 		}
-		return fmt.Errorf("simulator: order %s was never issued by this backend (no mission to release)", vendorOrderID)
+		return fmt.Errorf("simulator: order %s was never issued by this backend (no mission to release): %w", vendorOrderID, fleet.ErrOrderEnded)
 	}
 	if isEvictableTerminal(order.state) {
 		// The same moot case before eviction: terminal, so the blocks cannot apply.

@@ -35,6 +35,9 @@ type NodeBinState struct {
 	// Partial only: its JSON carries its own stocked (stationBinState).
 	Stocked *bool `json:"stocked,omitempty"`
 	Partial bool  `json:"partial,omitempty"`
+	// LockedAt is the bin hold's lock timestamp (RFC 3339): the loaded cart
+	// waits for the operator's push until then. Empty is not held.
+	LockedAt string `json:"locked_at,omitempty"`
 }
 
 // CurtainPoint is one curtained node's interlock settings, as the view
@@ -302,6 +305,13 @@ type OperatorStationView struct {
 	// (Process.AutoReorderSwitchHMI). The board posts its flip to
 	// /operator-stations/{id}/auto-reorder.
 	AutoReorderSwitch *StationAutoReorderSwitch `json:"auto_reorder_switch,omitempty"`
+	// Stage2Wants is the stage-2 banner's data: what the loader's group is
+	// kept stocked with, from the bins feed's group lines - the bin types and
+	// the counts the pulling lines' levels ask for. Empty when the loader is
+	// not a stage 2, its group is unlevelled, or the feed holds no line for
+	// it. The board draws it as the banner above the tiles: the operator
+	// loading a cart reads what the line wants before choosing the bin.
+	Stage2Wants []protocol.NodeBinsWant `json:"stage2_wants,omitempty"`
 	// CellVersion is the cell picture's version; the picture itself is not on
 	// the poll. The page fetches it from GET …/cell when this string stops
 	// matching the version on the picture it holds (CellPictureVersion says
@@ -321,6 +331,11 @@ type OperatorStationView struct {
 	// from it: its cells row, which parts run, and a Load card's colour and
 	// reason (operator-board-model.js coverage). Built by StationService.servedRows.
 	Serves []ServedRow `json:"serves,omitzero"`
+	// StageTwoBanner is the running banner's chips for a stage-2 board: the
+	// lines that source from its stage 2, one per line and running bin type.
+	// Nil, so absent, on a board with no stage-2 tile or when no line sources
+	// from it. Built by StationService.servedRows.
+	StageTwoBanner []StageTwoBannerRow `json:"stage_two_banner,omitempty"`
 	// Family is Core's carrier family per bin type (NodeListResponse.Family), on a board
 	// where some tile offers carriers. The CLEAR panels compare it to keep only the
 	// choices of the cart's family (operator-board-model.js clearChoices). Absent
@@ -476,6 +491,9 @@ type EmptiesRow struct {
 // loader the node belongs to, at this node. It replaces the synthesised claim
 // on the station's JSON and the loader fields that used to ride beside it.
 type TileLoader struct {
+	// Name is the loader's own name - the stage-2 banner matches the bins
+	// feed's group lines by it, the group being named after this loader.
+	Name string `json:"name,omitempty"`
 	// Role is Core's: produce (a loader filling cells) or consume (an
 	// unloader emptying them).
 	Role string `json:"role"`
@@ -514,6 +532,11 @@ type TileLoader struct {
 	// PulledDirectly marks a stage-2 window whose finished carts the process
 	// pulls straight off it.
 	PulledDirectly bool `json:"pulled_directly"`
+	// DwellMinutes is the hold's safety net, in minutes (CoreLoader.
+	// DwellMinutes, owned by bin_loaders.dwell_minutes): the minutes a held
+	// cart waits for its push before the timer releases it. The board's
+	// countdown for a held cart reads this; zero there falls back to five.
+	DwellMinutes int `json:"dwell_minutes,omitempty"`
 	// BoardShowsAllParts is the Core-owned setting (Loader.BoardShowsAllParts):
 	// the board lists every part the loader takes, not only what a running
 	// style needs. It used to be read off the replenishment. Its sibling,
@@ -576,6 +599,19 @@ type ServedRow struct {
 	Waiting bool `json:"waiting"`
 }
 
+// StageTwoBannerRow is one chip of the stage-2 running banner: the line and
+// the bin type its running payload uses, and whether the line waits (a queued
+// order parked at Core). Built in the served pass from the rows whose claim's
+// inbound source names the stage-2's windows or a group holding one. A chip of
+// the incoming style (a changeover in flight) rides Incoming: the board shows
+// it beside the running chips, and the banner's label reads the changeover.
+type StageTwoBannerRow struct {
+	Line     string `json:"line"`
+	Carrier  string `json:"carrier"`
+	Waiting  bool   `json:"waiting"`
+	Incoming bool   `json:"incoming,omitempty"`
+}
+
 // stationBinState is a tile's bin as the station's JSON carries it:
 // NodeBinState with Stocked in place of the count, and the cart's tote
 // numbers. The board asks only whether a bin holds parts and whether fewer
@@ -607,6 +643,9 @@ type stationBinState struct {
 	// a carrier waiting in its partial home is drawn from by nothing, so its
 	// count does not tick. 0 for every carrier that is not held.
 	HeldUOP int `json:"held_uop,omitempty"`
+	// LockedAt is the bin hold's lock timestamp (RFC 3339): the loaded cart
+	// waits for the operator's push until then. Empty is not held.
+	LockedAt string `json:"locked_at,omitempty"`
 	// TotesOnCart and TotesPerLayer are the cart's tote numbers
 	// (StationNodeView.BinTotes), absent when unknown.
 	TotesOnCart   *int `json:"totes_on_cart,omitempty"`
@@ -724,6 +763,7 @@ func (v StationNodeView) MarshalJSON() ([]byte, error) {
 			PayloadCode: b.PayloadCode, Stocked: stocked, Partial: b.Partial, Manifest: b.Manifest,
 			ManifestConfirmed: b.ManifestConfirmed, Occupied: b.Occupied,
 			UOPCapacity: b.UOPCapacity, HeldSince: b.HeldSince, HeldFor: b.HeldFor,
+			LockedAt: b.LockedAt,
 		}
 		if b.HeldSince != "" {
 			bin.HeldUOP = b.UOPRemaining

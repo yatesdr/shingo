@@ -93,7 +93,7 @@ CREATE TABLE core_loaders (
     outbound_dest  TEXT    NOT NULL DEFAULT '',
     inbound_source TEXT    NOT NULL DEFAULT '',
     config_gen     INTEGER NOT NULL DEFAULT 0,
-    synced_at      TEXT    NOT NULL DEFAULT (datetime('now')), funnel_windows INTEGER NOT NULL DEFAULT 0, auto_push INTEGER NOT NULL DEFAULT 0, leaves_bare INTEGER NOT NULL DEFAULT 0, pulled_directly INTEGER NOT NULL DEFAULT 0, board_hides_idle INTEGER NOT NULL DEFAULT 0, board_shows_all_parts INTEGER NOT NULL DEFAULT 0, takes_bare INTEGER NOT NULL DEFAULT 0, no_clear_partials INTEGER NOT NULL DEFAULT 0, edge_station_uid TEXT NOT NULL DEFAULT '', edge_display_name TEXT NOT NULL DEFAULT '',
+    synced_at      TEXT    NOT NULL DEFAULT (datetime('now')), funnel_windows INTEGER NOT NULL DEFAULT 0, auto_push INTEGER NOT NULL DEFAULT 0, leaves_bare INTEGER NOT NULL DEFAULT 0, pulled_directly INTEGER NOT NULL DEFAULT 0, board_hides_idle INTEGER NOT NULL DEFAULT 0, board_shows_all_parts INTEGER NOT NULL DEFAULT 0, takes_bare INTEGER NOT NULL DEFAULT 0, no_clear_partials INTEGER NOT NULL DEFAULT 0, hold_loaded INTEGER NOT NULL DEFAULT 0, dwell_minutes INTEGER NOT NULL DEFAULT 5, edge_station_uid TEXT NOT NULL DEFAULT '', edge_display_name TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (loader_key)
 );
 CREATE TABLE counter_snapshots (

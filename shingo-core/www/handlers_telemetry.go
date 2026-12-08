@@ -126,6 +126,17 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 	}
 	uop := int64(written)
 
+	// THE BIN HOLD: the loader the window belongs to decides whether this
+	// load holds. A hold-enabled loader's loaded cart waits for the operator's
+	// push (or the dwell) before any finder - empty or full - can source it,
+	// so the operator can finish the load before an order takes the cart away.
+	// A loader with the hold off, or a node with no loader, is a no-op.
+	if err := d.engine.BinService().ApplyBinHold(bin.ID, node.ID); err != nil {
+		// A failed read holds nothing: the load is the fact, the hold is the
+		// loader's preference. The log is the trace.
+		log.Printf("telemetry: bin-load bin=%d bin hold apply failed: %v", bin.ID, err)
+	}
+
 	log.Printf("telemetry: bin-load bin=%d at node=%s payload=%s uop=%d epoch=%d expect=%s", bin.ID, req.NodeName, req.PayloadCode, uop, newEpoch, req.Expect)
 	d.hub.Broadcast("bin-update", sseJSON(map[string]any{
 		"node_id": node.ID, "action": "loaded", "bin_id": bin.ID,

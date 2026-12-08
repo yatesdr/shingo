@@ -98,7 +98,7 @@ func TestServiceAccessWidth(t *testing.T) {
 	assertInterfaceWidth(t, "ServiceAccess", reflect.TypeOf(&iface).Elem(), want)
 }
 
-// TestEngineOrchestrationWidth pins Core's wide surface at 65 methods:
+// TestEngineOrchestrationWidth pins Core's wide surface at 66 methods:
 // ServiceAccess's 48 embedded, plus 17 orchestration verbs of its own. Each
 // verb's reason for being on the wide surface (process state, or a transaction
 // across aggregates no one service owns) is its comment in engine_iface.go.
@@ -115,7 +115,7 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"CalculatorService",
 		"CancelOrder",
 		"CarrierBindings",
-		"CleanNow",
+		"CallOver",
 		"ClearForReuseStampAndBookDeparture",
 		"ClearLoaderHome",
 		"ConfigPath",
@@ -159,8 +159,9 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"ReplaceAndBookDeparture",
 		"RequestEdgeReregister",
 		"RobotGroups",
-		"SaveCleaningSetup",
+		"ReleaseMaintenance",
 		"SaveLoader",
+		"SaveMaintenanceSetup",
 		"SceneSync",
 		"SendDataToEdge",
 		"SourceabilityEvents",

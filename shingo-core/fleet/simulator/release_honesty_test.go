@@ -1,6 +1,7 @@
 package simulator
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,9 @@ import (
 
 // TestReleaseOrderNeverIssuedIsAnError: a release for an ID this backend never
 // issued is an error naming it, unlike a settled order's (moot, nil): there is
-// no mission to append to, and Core must not record the append.
+// no mission to append to, and Core must not record the append. The error is
+// fleet.ErrOrderEnded: no mission holds anyone, so a caller finding it with
+// errors.Is may carry on (a maintenance release still closes the call).
 func TestReleaseOrderNeverIssuedIsAnError(t *testing.T) {
 	s := New()
 
@@ -25,6 +28,9 @@ func TestReleaseOrderNeverIssuedIsAnError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "never issued") {
 		t.Fatalf("the error must name what is wrong; got %q", err)
+	}
+	if !errors.Is(err, fleet.ErrOrderEnded) {
+		t.Fatalf("a never-issued mission is an ended one: errors.Is(err, fleet.ErrOrderEnded) = false, err %q", err)
 	}
 }
 

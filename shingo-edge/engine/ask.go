@@ -292,6 +292,7 @@ func askOrRefuseWithin[T any](e *Engine, kind string, req any, wait time.Duratio
 func askAppliersByKind() map[string]askApplier {
 	return map[string]askApplier{
 		protocol.AskBinLoad:        nil,
+		protocol.AskBinPush:        nil,
 		protocol.AskBinClear:       nil,
 		protocol.AskQualityHold:    nil,
 		protocol.AskClearHome:      nil,

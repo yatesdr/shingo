@@ -223,7 +223,7 @@ func TestCensus_FleetTransportCreateIsNotADoor(t *testing.T) {
 	got := callSitesExcept(t, fleetCallers, "db", "CreateOrder")
 	sameSites(t, "the fleet CreateOrder callers", got, map[string]string{
 		"dispatch/fleet_handover.go:handoverToFleet":         "the handover: an order row that already exists goes to the fleet — the one sanctioned call",
-		"engine/cleaning.go:dispatchCleaning":                "the air-knife cleaning order: a pinned vendor transport with NO order row, recorded only in cleaning_missions — not a door, and invisible to every order reader by design",
+		"engine/maintenance.go:dispatchMaintenance":          "the maintenance call-over: a pinned vendor transport with NO order row, recorded only in maintenance_calls — not a door, and invisible to every order reader by design",
 		"fleet/seerrds/adapter.go:CreateOrder":               "the adapter's own implementation, calling the RDS client",
 		"fleet/seerrds/adapter.go:executeOrderCommand":       "the adapter's command path, calling the RDS client",
 		"internal/testdb/create_window_fleet.go:CreateOrder": "the create-window test fleet: a test double that runs the test inside a create, then answers through the tracking mock it embeds; no robot, no order row",
@@ -298,6 +298,7 @@ func TestCensus_EveryFleetAppendIsTheClaimedAppend(t *testing.T) {
 	sameSites(t, "the fleet ReleaseOrder callers", callSites(t, appenders, "ReleaseOrder"), map[string]string{
 		"dispatch/complex_release.go:appendSegment":       "the claimed append: its blocks are recorded by ClaimAppend",
 		"dispatch/complex_dispatch.go:afterComplexCreate": "the no-wait complex create's mark-complete: no blocks",
+		"engine/maintenance.go:ReleaseMaintenance":        "the call's release completes the hold order: the blocks were the create's, so the mark hands none",
 	}, "A new caller of a fleet's ReleaseOrder hands the fleet blocks no record names. "+
 		"Route it through appendSegmentAndAdvance.")
 }
@@ -325,7 +326,7 @@ func TestCensus_OneBlockBuilder(t *testing.T) {
 		"d.appendRun at an append), so a family's keys reach it. Name it here with what it sends.")
 	sameSites(t, "the fleet block literals", blockLiterals(t, sources), map[string]string{
 		"dispatch/complex_steps.go:stepsToBlocks":      "the builder's blocks, each with the name its step was given",
-		"engine/cleaning.go:dispatchCleaning":          "an orderless door: the air-knife cleaning mission drives points with no order row and no cart, so no binTask at all",
+		"engine/maintenance.go:dispatchMaintenance":    "an orderless door: the maintenance call-over drives a point with no order row and no cart, so no binTask at all",
 		"www/handlers_robots.go:apiRobotMoveTo":        "an orderless door: a person sends a robot to a point, no order row and no cart, so no binTask at all",
 		"fleet/seerrds/adapter.go:executeOrderCommand": "an orderless door: the adapter's own command order (move, jack, unjack, charge) for one robot, no order row and no cart, no binTask",
 		"fleet/seerrds/adapter.go:CreateOrder":         "the adapter copying a create's blocks onto the wire as the builder named them",

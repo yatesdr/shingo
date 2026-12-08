@@ -1286,7 +1286,7 @@ func (d *Dispatcher) LaneLock() *LaneLock { return d.laneLock }
 // lane slot. A read error is returned: a caller that cannot tell must fail
 // closed. Exported for callers that create no Core order and so must answer
 // without admission: the manual robot move (www/handlers_robots.go) and the
-// cleaning points check (engine.CleaningPointProblems), whose rule is
+// call-over points check (engine.MaintenancePointProblems), whose rule is
 // geometry: a lane point is refused. A caller with an order asks admission.
 func (d *Dispatcher) LaneForNode(nodeID int64) (*nodes.Node, error) {
 	return d.db.LaneForNode(nodeID)

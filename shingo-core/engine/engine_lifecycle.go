@@ -164,6 +164,11 @@ func (e *Engine) Start() {
 	e.loops.spawn(func() { e.etaCache.Run(e.stopChan) })
 	e.backfillETAsForInTransitOrders()
 
+	// The bin hold's timer: a hold past its loader's dwell unlocks, so the
+	// cart is sourceable again without the operator's push. A failure inside
+	// is logged and the loop keeps ticking (bin_hold.go).
+	e.loops.spawn(e.binHoldLoop)
+
 	// UOP-threshold monitor: startup sweep + ongoing subscription via
 	// wireEventHandlers. Ctx tied to stopChan so the sweep aborts on
 	// shutdown.
@@ -209,17 +214,15 @@ func (e *Engine) Start() {
 	e.logFn("engine: started")
 }
 
-// startRobotPollLoops starts the 2-second robot poll and the two loops that
-// act on what it last saw: the air-knife cleaning tick and the hourly lidar
-// round. Both read e.latestPolledRobots and need the dispatcher, which Start
-// has built by the time this runs; the cleaning tick's first pass is a minute
-// out and the lidar round waits for HH:05 UTC, so the poll is well under way
-// before either acts. Neither does anything until the plant has a cleaning
-// mission set up (cleaning) or a fleet that can relay a laser frame (lidar),
-// and each says so once.
+// startRobotPollLoops starts the 2-second robot poll and the loop that acts
+// on what it last saw: the hourly lidar round. Both read e.latestPolledRobots
+// and need the dispatcher, which Start has built by the time this runs; the
+// lidar round waits for HH:05 UTC, so the poll is well under way before it
+// acts. It does nothing until the plant has a fleet that can relay a laser
+// frame, and says so once. Maintenance has no loop: a call-over is a person's
+// act (v192).
 func (e *Engine) startRobotPollLoops() {
 	e.loops.spawn(e.robotRefreshLoop)
-	e.loops.spawn(e.cleaningLoop)
 	e.loops.spawn(e.lidarHoursLoop)
 }
 

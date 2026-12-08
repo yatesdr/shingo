@@ -614,6 +614,12 @@ func binRow(name string, b *bins.Bin) protocol.NodeBinsRow {
 		row.HeldSince = b.HeldSince.UTC().Format(time.RFC3339)
 		row.HeldUOP = b.UOPRemaining
 	}
+	// The bin hold's marker reaches the tile as the lock's timestamp: the
+	// tile's countdown is locked_at + the loader's dwell. A person's lock
+	// (locked_by anything else) is not a hold and travels as nothing.
+	if b.LockedBy == "hold" && b.LockedAt != nil {
+		row.LockedAt = b.LockedAt.UTC().Format(time.RFC3339)
+	}
 	return row
 }
 

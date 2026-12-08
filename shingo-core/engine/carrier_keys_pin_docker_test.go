@@ -230,7 +230,7 @@ func TestCarrierKeysPin_EveryPinShapeKeyed(t *testing.T) {
 		{"carried-bin recovery", nil},
 		{"cancel-return", nil},
 		{"redirect", []string{"retrieve b1 lift"}},
-		{"orderless door: the cleaning mission", nil},
+		{"orderless door: the maintenance call-over", nil},
 	}
 	pins := map[string]pinCase{}
 	for _, p := range blockRecordPins() {

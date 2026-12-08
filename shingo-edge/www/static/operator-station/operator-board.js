@@ -142,6 +142,27 @@ function lessCard(key, acts) {
 
 // ── the bands ────────────────────────────────────────────────────────────────
 
+// buildBanner draws the stage-2 running banner (stageTwoBanner): one chip per
+// line and the bin type its running payload uses, a waiting line's tag amber
+// at its chip's edge. A changeover in flight rides as incoming chips beside
+// the running ones, and the label names it. Display-only: nothing here taps.
+function buildBanner(rows) {
+    const bar = el('div', { className: 'os-s2b' });
+    const changing = rows.some(function (r) { return r.incoming; });
+    bar.appendChild(el('span', { className: 'os-s2b-label' + (changing ? ' os-s2b-label--changing' : ''),
+        textContent: changing ? 'CHANGE OVER IN PROGRESS' : 'RUNNING' }));
+    rows.forEach(function (r) {
+        const chip = el('span', { className: 'os-s2b-chip' + (r.incoming ? ' os-s2b-chip--incoming' : '') });
+        chip.appendChild(el('span', { className: 'os-s2b-chip-line', textContent: r.line }));
+        chip.appendChild(el('span', { className: 'os-s2b-chip-dot', textContent: '·' }));
+        chip.appendChild(el('span', { className: 'os-s2b-chip-type', textContent: r.carrier }));
+        if (r.incoming) chip.appendChild(el('span', { className: 'os-s2b-chip-in', textContent: 'incoming' }));
+        if (r.waiting) chip.appendChild(el('span', { className: 'os-s2b-chip-wait', textContent: 'waiting' }));
+        bar.appendChild(chip);
+    });
+    return bar;
+}
+
 function buildTop(m, acts) {
     const top = el('div', { className: 'os-pc-top' });
     const left = el('div', { className: 'os-pc-top-left' });
@@ -407,7 +428,11 @@ export function renderBoard(grid, view, viewport, acts, when, sign) {
     if (less.some(Boolean)) grid.classList.add('os-pc-zoneopen'); else grid.classList.remove('os-pc-zoneopen');
     if (status && statusOpen) grid.classList.add('os-pc-cellsopen'); else grid.classList.remove('os-pc-cellsopen');
 
-    const bands = [{ key: 'top', inputs: [m.title, m.words, m.tileCount, showAll, m.sign], build: function () { return buildTop(m, acts); } }];
+    const bands = [];
+    if (m.banner) {
+        bands.push({ key: 'banner', inputs: [m.banner], build: function () { return buildBanner(m.banner); } });
+    }
+    bands.push({ key: 'top', inputs: [m.title, m.words, m.tileCount, showAll, m.sign], build: function () { return buildTop(m, acts); } });
     if (m.bar) {
         bands.push({ key: 'bar', inputs: [m.bar, m.bar.buttons.map(function (b) { return acts.busy(b.act); })],
             build: function () { return buildBar(m.bar, acts); } });

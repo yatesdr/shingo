@@ -210,8 +210,8 @@ type Engine struct {
 	// latestPoll is the robots of the most recent successful poll and when it
 	// landed. robotsCache is never pruned, so a robot RDS stopped listing stays
 	// in it forever; the loops that act on "the fleet now" (the hourly record,
-	// cleaning, lidar hours) read this instead. Guarded by robotsMu, written
-	// only by robotRefreshLoop.
+	// lidar hours) and the maintenance call-over read this instead. Guarded by
+	// robotsMu, written only by robotRefreshLoop.
 	latestPoll   []fleet.RobotStatus
 	latestPollAt time.Time
 

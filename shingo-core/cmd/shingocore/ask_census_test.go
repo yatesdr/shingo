@@ -32,6 +32,7 @@ func TestCensus_AskKinds(t *testing.T) {
 		replay  bool
 	}{
 		{protocol.AskBinLoad, `r.Post("/telemetry/bin-load"`, d.AskBinLoad, false},
+		{protocol.AskBinPush, "", d.AskBinPush, false},
 		{protocol.AskBinCount, `r.Post("/telemetry/bin-count"`, d.AskBinCount, false},
 		{protocol.AskBinClear, `r.Post("/telemetry/bin-clear"`, d.AskBinClear, false},
 		{protocol.AskQualityHold, `r.Post("/telemetry/bin-quality-hold"`, d.AskQualityHold, false},

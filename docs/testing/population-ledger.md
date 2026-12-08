@@ -5168,3 +5168,136 @@ No assertion read any of the twelve.
 - coverage Δ: none (it covered no statement outside the test)
 - citations rewritten: none (`git grep` finds the name only here)
 - verified at: the commit that adds this row
+
+### FOLD — `TestCleanRefusal_EveryGuard`
+- test: `TestCleanRefusal_EveryGuard` · pkg `shingocore/engine` · run `-run '^TestCleanRefusal_EveryGuard$'` · `shingo-core/engine/cleaning_test.go:22` @ `ab4ba649` · tags `none`
+- code: FOLD
+- assertion map: every guard's words are pinned again by `TestCallRefusal_EveryGuard` (`shingo-core/engine/maintenance_test.go`), with in-error, off-dispatch and charging now eligible and the opt-out guard gone
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### DEAD — `TestPickCleaningRobot`
+- test: `TestPickCleaningRobot` · pkg `shingocore/engine` · run `-run '^TestPickCleaningRobot$'` · `shingo-core/engine/cleaning_test.go:58` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: the interval's due-oldest picker died with the schedule (v195); a call-over is a person's act and names its robot
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestCleaningFinalState`
+- test: `TestCleaningFinalState` · pkg `shingocore/engine` · run `-run '^TestCleaningFinalState$'` · `shingo-core/engine/cleaning_test.go:98` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: the mission finalizer died with the schedule (v195); a call-over closes when a person releases it, pinned by `TestCalls_Lifecycle`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestParseCleaningFrequency`
+- test: `TestParseCleaningFrequency` · pkg `shingocore/engine` · run `-run '^TestParseCleaningFrequency$'` · `shingo-core/engine/cleaning_test.go:133` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: the frequency parser died with the schedule (v195)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### FOLD — `TestValidateCleaningSetup`
+- test: `TestValidateCleaningSetup` · pkg `shingocore/engine` · run `-run '^TestValidateCleaningSetup$'` · `shingo-core/engine/cleaning_test.go:145` @ `ab4ba649` · tags `none`
+- code: FOLD
+- assertion map: the battery-floor bound is pinned through the door by `TestMaintenanceSetup_SaveAndFieldErrors` (`shingo-core/www/handlers_maintenance_test.go`)
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### DEAD — `TestCleaningWords`
+- test: `TestCleaningWords` · pkg `shingocore/engine` · run `-run '^TestCleaningWords$'` · `shingo-core/engine/cleaning_test.go:191` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: the tab's live words were the loop's status; the loop is gone (v195)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### FOLD — `TestCleanNowRefusal`
+- test: `TestCleanNowRefusal` · pkg `shingocore/engine` · run `-run '^TestCleanNowRefusal$'` · `shingo-core/engine/cleaning_test.go:162` @ `ab4ba649` · tags `none`
+- code: FOLD
+- assertion map: the verb-level refusal words are pinned by `TestCallRefusal_EveryGuard` and the doors' 401/409 agreement in `TestMaintenance_CallOverAndRelease_Doors` and `TestMaintenance_KioskKey` (`shingo-core/www/handlers_maintenance_test.go`)
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### FOLD — `TestCleaning_TickSendsOnePinnedOrderAndNoOrdersRow`
+- test: `TestCleaning_TickSendsOnePinnedOrderAndNoOrdersRow` · pkg `shingocore/engine` · run `-run '^TestCleaning_TickSendsOnePinnedOrderAndNoOrdersRow$'` · `shingo-core/engine/cleaning_docker_test.go:82` @ `ab4ba649` · tags `docker`
+- code: FOLD
+- assertion map: the no-orders-row invariant and the pinned vendor order are pinned by `TestCallOver_OnePinnedOrderAndNoOrdersRow` (`shingo-core/engine/maintenance_docker_test.go`)
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### DEAD — `TestCleaning_MaxAgeCancelsAtTheVendorThenFails`
+- test: `TestCleaning_MaxAgeCancelsAtTheVendorThenFails` · pkg `shingocore/engine` · run `-run '^TestCleaning_MaxAgeCancelsAtTheVendorThenFails$'` · `shingo-core/engine/cleaning_docker_test.go:137` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: the age rule and the vendor cancel died with the schedule (v195); a call that fails to record cancels its own order, pinned inside `TestCallOver_Refusals`' sibling `TestCallOver_OnePinnedOrderAndNoOrdersRow`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestCleaning_NoSetupOrEmptyPointsDoesNothing`
+- test: `TestCleaning_NoSetupOrEmptyPointsDoesNothing` · pkg `shingocore/engine` · run `-run '^TestCleaning_NoSetupOrEmptyPointsDoesNothing$'` · `shingo-core/engine/cleaning_docker_test.go:178` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: the tick is gone (v195); the no-setup and unsaved-point refusals are pinned by `TestCallOver_Refusals`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestCleaning_SimulatorIsNeverSent`
+- test: `TestCleaning_SimulatorIsNeverSent` · pkg `shingocore/engine` · run `-run '^TestCleaning_SimulatorIsNeverSent$'` · `shingo-core/engine/cleaning_docker_test.go:204` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: the seam gate died with the schedule (v195); the simulator takes call-over orders, pinned by `TestCallOver_OnePinnedOrderAndNoOrdersRow`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### FOLD — `TestCleanNow_SendsManualAndAudits`
+- test: `TestCleanNow_SendsManualAndAudits` · pkg `shingocore/engine` · run `-run '^TestCleanNow_SendsManualAndAudits$'` · `shingo-core/engine/cleaning_docker_test.go:247` @ `ab4ba649` · tags `docker`
+- code: FOLD
+- assertion map: send-and-audit is pinned by `TestCallOver_OnePinnedOrderAndNoOrdersRow` (the record with who called) and the audit rows by the doors tests in `shingo-core/www/handlers_maintenance_test.go`
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### FOLD — `TestSaveCleaningSetup_Refusals`
+- test: `TestSaveCleaningSetup_Refusals` · pkg `shingocore/engine` · run `-run '^TestSaveCleaningSetup_Refusals$'` · `shingo-core/engine/cleaning_docker_test.go:284` @ `ab4ba649` · tags `docker`
+- code: FOLD
+- assertion map: the setup refusals (scene check, lane check, battery bound) are pinned by `TestMaintenanceSetup_SaveAndFieldErrors` and `TestCallOver_Refusals`
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### FOLD — `TestSetup_RoundTrip`
+- test: `TestSetup_RoundTrip` · pkg `shingocore/store/cleaning` · run `-run '^TestSetup_RoundTrip$'` · `shingo-core/store/cleaning/cleaning_docker_test.go:18` @ `ab4ba649` · tags `docker`
+- code: FOLD
+- assertion map: the one-row setup round trip is pinned by `TestSetup_RoundTrip` in the package's replacement (`shingo-core/store/maintenance/maintenance_docker_test.go`)
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### FOLD — `TestMissions_Lifecycle`
+- test: `TestMissions_Lifecycle` · pkg `shingocore/store/cleaning` · run `-run '^TestMissions_Lifecycle$'` · `shingo-core/store/cleaning/cleaning_docker_test.go:53` @ `ab4ba649` · tags `docker`
+- code: FOLD
+- assertion map: the record lifecycle is pinned by `TestCalls_Lifecycle` (call, one-open-per-robot, release, double-release)
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### DEAD — `TestViews_LastDispatchAndOptOut`
+- test: `TestViews_LastDispatchAndOptOut` · pkg `shingocore/store/cleaning` · run `-run '^TestViews_LastDispatchAndOptOut$'` · `shingo-core/store/cleaning/cleaning_docker_test.go:113` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: the per-robot views read died with the schedule; the opt-out table is dropped (v195)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### FOLD — `TestPruneMissions_NinetyDaysAtMostDaily`
+- test: `TestPruneMissions_NinetyDaysAtMostDaily` · pkg `shingocore/store/cleaning` · run `-run '^TestPruneMissions_NinetyDaysAtMostDaily$'` · `shingo-core/store/cleaning/cleaning_docker_test.go:162` @ `ab4ba649` · tags `docker`
+- code: FOLD
+- assertion map: retention and the once-a-day condition are pinned by `TestCalls_Prune`
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### FOLD — `TestCleaningSetup_SaveAndFieldErrors`
+- test: `TestCleaningSetup_SaveAndFieldErrors` · pkg `shingocore/www` · run `-run '^TestCleaningSetup_SaveAndFieldErrors$'` · `shingo-core/www/handlers_cleaning_test.go:46` @ `ab4ba649` · tags `docker`
+- code: FOLD
+- assertion map: the door's field-keyed refusals and the saved-read-back are pinned by `TestMaintenanceSetup_SaveAndFieldErrors` (`shingo-core/www/handlers_maintenance_test.go`)
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### FOLD — `TestCleaning_RefusalIsThePostsWords`
+- test: `TestCleaning_RefusalIsThePostsWords` · pkg `shingocore/www` · run `-run '^TestCleaning_RefusalIsThePostsWords$'` · `shingo-core/www/handlers_cleaning_test.go:111` @ `ab4ba649` · tags `docker`
+- code: FOLD
+- assertion map: the page-refusal-is-the-POST's-words agreement is pinned by `TestMaintenance_CallOverAndRelease_Doors` and the kiosk-key refusals by `TestMaintenance_KioskKey`
+- mutation:
+- coverage Δ: none - the replacement pins the same surface

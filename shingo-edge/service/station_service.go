@@ -128,7 +128,10 @@ type LoaderResolver interface {
 // span stations, processes, orders and lineside: SetNodes (sync a station's
 // process_nodes) and BuildView (the operator HMI projection).
 type StationService struct {
-	db *store.DB
+	// edgeStationUID is this Edge's own identity: the bins feed's loader-window
+	// watch is scoped to the loaders Core assigned to it (SetEdgeStationUID).
+	edgeStationUID string
+	db             *store.DB
 	// loaders resolves a node's parent loader for the operator view
 	// (SetLoaderResolver). Optional: nil makes no tile a loader tile.
 	loaders LoaderResolver
@@ -309,6 +312,10 @@ func (s *StationService) expandGroups(names []string) []string {
 	}
 	return out
 }
+
+// SetEdgeStationUID records this Edge's own identity, scoping the bins
+// feed's loader-window watch to the loaders Core assigned to it.
+func (s *StationService) SetEdgeStationUID(uid string) { s.edgeStationUID = uid }
 
 // GroupMembers is the group membership expandGroups applies: NGRP name to the
 // plain nodes directly in it. Empty with no resolver wired.
@@ -996,7 +1003,9 @@ func (s *StationService) BuildView(ctx context.Context, stationID int64) (*store
 	if process.AutoReorderSwitchHMI {
 		view.AutoReorderSwitch = &domain.StationAutoReorderSwitch{On: !domain.SwitchedOffOnTiles(view.Nodes)}
 	}
-	view.Serves = s.servedRows(view.Nodes)
+	rows, claims := s.servedPass(view.Nodes)
+	view.Serves = rows
+	view.StageTwoBanner = s.stageTwoBannerRows(view.Nodes, rows, claims)
 	view.Family = s.familiesForBoard(view.Nodes)
 	// After the served pass: it stamps a stage 2's partial and full parts.
 	view.LoadTemplates = s.loadTemplatesForBoard(view.Nodes)
@@ -1779,6 +1788,9 @@ func (s *StationService) tileLoader(l *domain.Loader, coreNode string) *domain.T
 		parts = append(parts, domain.TileLoaderPart{Code: c})
 	}
 	tl := &domain.TileLoader{
+		// Name is the loader's own - the stage-2 banner matches the bins
+		// feed's group lines by it (the group is named after this loader).
+		Name:               l.Name(),
 		Role:               string(l.Role()),
 		Layout:             string(l.Layout()),
 		Replenishment:      string(l.Replenishment()),
@@ -1789,6 +1801,7 @@ func (s *StationService) tileLoader(l *domain.Loader, coreNode string) *domain.T
 		PulledDirectly:     l.PulledDirectly(),
 		BoardShowsAllParts: l.BoardShowsAllParts(),
 		NoClearPartials:    l.NoClearPartials(),
+		DwellMinutes:       l.DwellMinutes(),
 	}
 	if l.ActsAsUnloader() && s.carrierCatalog != nil {
 		tl.Carriers = carriersFor(s.carrierCatalog(), codes)

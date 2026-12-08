@@ -27,11 +27,11 @@ import (
 //     each of its callers' paths, which is what the rest of this file checks.
 //   - apiRobotMoveTo (www/handlers_robots.go), the manual robot move, which has
 //     no order and is therefore refused a lane destination outright.
-//   - dispatchCleaning (engine/cleaning.go), the air-knife cleaning order,
-//     which has no order row either and is refused a lane the same way: a
-//     cleaning point that is a Core lane slot is refused when the mission is
-//     saved and re-checked on every tick before anything is sent
-//     (engine.CleaningPointProblems; pinned by TestSaveCleaningSetup_Refusals).
+//   - dispatchMaintenance (engine/maintenance.go), the maintenance call-over
+//     order, which has no order row either and is refused a lane the same way:
+//     a move point that is a Core lane slot is refused when the pick list is
+//     saved and re-checked before anything is sent
+//     (engine.MaintenancePointProblems; pinned by the setup doors' tests).
 //
 // A FOURTH would be a path with no established relationship to admission at all,
 // and it would be invisible in a review of dispatch/ alone — the second door is
@@ -46,7 +46,7 @@ func TestFleetCreate_HasExactlyThreeDoors(t *testing.T) {
 	known := map[string]string{
 		filepath.Join("shingo-core", "dispatch", "fleet_handover.go"): "the one order-backed door",
 		filepath.Join("shingo-core", "www", "handlers_robots.go"):     "the manual robot move; refuses lane destinations statically",
-		filepath.Join("shingo-core", "engine", "cleaning.go"):         "the air-knife cleaning order; refuses a lane-slot point at save and every tick",
+		filepath.Join("shingo-core", "engine", "maintenance.go"):      "the maintenance call-over order; refuses a lane-slot point at save and before the send",
 	}
 
 	var found []string

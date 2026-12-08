@@ -103,6 +103,24 @@ func (s *StationService) heldBinNodes() binNodes {
 	}
 	built := s.buildBinNodes(rows)
 	built.all = withClaimPlaces(built.all, rows, places)
+	// THE LOADER WINDOWS: every cached loader position's node joins the watch
+	// list, so a loader's windows are tracked from the moment the loader
+	// syncs - not only after a claim references them. Without this, a newly
+	// created loader's windows get no bins-feed rows and the board's tiles
+	// show nothing.
+	windows, err := s.db.LoaderWindowNames(s.edgeStationUID)
+	if err != nil {
+		log.Printf("station view: read loader window names for the bin lists: %v", err)
+	} else {
+		wset := make(map[string]bool, len(built.all)+len(windows))
+		for _, n := range built.all {
+			wset[n] = true
+		}
+		for _, w := range windows {
+			wset[w] = true
+		}
+		built.all = sortedNames(wset)
+	}
 	built.nodes = make(map[curtainKey]processes.Node, len(rows))
 	for _, n := range rows {
 		if n.CoreNodeName != "" {
@@ -255,6 +273,25 @@ func BoardBinsFromCopy(rows map[string]protocol.NodeBinsRow) map[string]BoardBin
 // is stamped.
 func (s *StationService) StampBins(view *domain.OperatorStationView, rows map[string]BoardBin, read bool, groups []protocol.NodeBinsGroup) {
 	held := s.heldBinNodes()
+	// THE STAGE-2 BANNER: the loader's group's wants, from the feed's group
+	// lines - what the pulling lines' levels ask for, the bin types the
+	// operator loads before choosing. Stage 2 only; the group's name is the
+	// stage-2 loader's own, carried on its tiles.
+	var stage2Name string
+	for i := range view.Nodes {
+		if tl := view.Nodes[i].Loader; tl != nil && tl.TakesBare && tl.Name != "" {
+			stage2Name = tl.Name
+			break
+		}
+	}
+	if stage2Name != "" {
+		for _, g := range groups {
+			if g.Group == stage2Name {
+				view.Stage2Wants = g.Wants
+				break
+			}
+		}
+	}
 	stripped := map[domain.LoaderID]bool{}
 	for i := range view.Nodes {
 		tile := &view.Nodes[i]
@@ -319,6 +356,7 @@ func nodeBinState(row BoardBin) *domain.NodeBinState {
 		HeldSince:         row.HeldSince,
 		HeldFor:           row.HeldFor,
 		Partial:           row.Partial,
+		LockedAt:          row.LockedAt,
 	}
 }
 

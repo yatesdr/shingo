@@ -25,6 +25,7 @@ import (
 	"shingocore/store/audit"
 	"shingocore/store/bins"
 	"shingocore/store/inventory"
+	"shingocore/store/loaders"
 	"shingocore/store/nodes"
 	"shingocore/store/plantclaims"
 )
@@ -1231,4 +1232,34 @@ func (s *BinService) HeldPartialInfo(binID int64) (time.Time, string, bool, erro
 // ListHeldPartials is every held partial of a part, oldest held first.
 func (s *BinService) ListHeldPartials(payloadCode string) ([]protocol.HeldPartial, error) {
 	return s.db.ListHeldPartials(payloadCode)
+}
+
+// ApplyBinHold holds a just-loaded cart when the window it landed on
+// belongs to a loader with HoldLoaded on: the cart is LOCKED for the
+// operator's push (or its dwell), and the empty and full finders both refuse
+// the bin until the operator pushes it or the dwell expires. A window with
+// no loader, or a loader with the hold off, is a no-op - the toggle is the
+// loader's choice, and this door is called on every load precisely so the
+// choice is consulted every time. A cart a person locked by hand is left
+// alone - their lock is theirs, never converted to a hold.
+func (s *BinService) ApplyBinHold(binID, nodeID int64) error {
+	home, err := loaders.GetHomeByPositionNode(s.db.DB, nodeID)
+	if err != nil || home == nil {
+		return err
+	}
+	l, err := loaders.GetLoader(s.db.DB, home.LoaderID)
+	if err != nil || l == nil {
+		return err
+	}
+	if l.ArchivedAt != nil || !l.HoldLoaded {
+		return nil
+	}
+	return bins.LockForHold(s.db.DB, binID)
+}
+
+// PushBin clears the bin hold: the operator sent the cart on its way.
+// The demand resolver wakes on the bin-update event the caller emits, and
+// its next pass finds the cart sourceable.
+func (s *BinService) PushBin(binID int64) error {
+	return bins.UnlockHold(s.db.DB, binID)
 }

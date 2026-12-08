@@ -47,6 +47,7 @@ var corePageBudgets = map[string]struct {
 	"edges.html":                 {19, 73 << 10},  // 17, 67746
 	"heartbeat.html":             {13, 59 << 10},  // 11, 54874
 	"inventory.html":             {20, 83 << 10},  // 18, 77081
+	"kiosk-maintenance.html":     {12, 57 << 10},  // 12, 57511: the Maintenance tab as a wall page
 	"login.html":                 {18, 72 << 10},  // 16, 66151
 	"material-flags.html":        {18, 72 << 10},  // 16, 66151
 	"mission-detail.html":        {21, 84 << 10},  // 19, 77762
@@ -60,6 +61,7 @@ var corePageBudgets = map[string]struct {
 	"robots.html":                {28, 125 << 10}, // 26, 115848: the localization board on the robot map's lanes (scene-net.js, components/scene-rows.js)
 	"sourcing.html":              {19, 78 << 10},  // 17, 72428
 	"test-orders.html":           {22, 91 << 10},  // 20, 84246: the shared picker and its adapters
+	"wiki.html":                  {18, 72 << 10},  // 16, 68440 - one content partial, no page script of its own
 }
 
 func TestPages_StaticSetLoadsInEveryBrowser(t *testing.T) {

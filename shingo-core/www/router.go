@@ -156,6 +156,12 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 		r.Get("/orders/rows", h.handleOrdersRows)
 		r.Get("/orders/detail", h.handleOrderDetail)
 		r.Get("/robots", h.handleRobots)
+		// The plant wiki's viewer: the repo's wiki/ folder read-only, rendered.
+		// Public like the other shop-floor reads; it is a reader, not a writer.
+		// The tab opens the Home page; the all-pages listing lives at /wiki/all.
+		r.Get("/wiki", h.handleWiki)
+		r.Get("/wiki/all", h.handleWikiIndex)
+		r.Get("/wiki/*", h.handleWikiPage)
 		r.Get("/inventory", h.handleInventory)
 		// The count ledger lists, on their own page beside /inventory.
 		r.Get("/inventory/count-history", h.handleInventoryCountHistory)
@@ -188,6 +194,9 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 		// The production-heartbeat kiosk: a chromeless wall display of cell
 		// rhythm. Public, no nav, for a floor monitor.
 		r.Get("/heartbeat", h.handleHeartbeatKiosk)
+		// The Maintenance tab's chromeless wall page: the same panel at its own
+		// URL for a shop-floor monitor, reads public like every kiosk.
+		r.Get("/maintenance-kiosk", h.handleMaintenanceKiosk)
 		r.Get("/board", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/dashboards", http.StatusMovedPermanently)
 		})
@@ -271,10 +280,15 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			// The change annotation for one lane, on demand -- most lanes have
 			// never been edited, so it is not folded into the board payload.
 			r.Get("/robots/lane-change", h.apiLaneChange)
-			// The Fleet tab's history and the Cleaning tab (setup, record,
-			// and each robot's Clean refusal for the pop-up).
+			// The Fleet tab's history and the Maintenance tab (setup, record,
+			// and each robot's call-over refusal).
 			r.Get("/robots/hours", h.apiRobotHours)
-			r.Get("/robots/cleaning", h.apiRobotCleaning)
+			r.Get("/robots/maintenance", h.apiRobotMaintenance)
+			// The kiosk wall's two writes sit here, PUBLIC, because the wall
+			// has no session: the doors themselves demand a person's session
+			// or the kiosk key (v193), and audit which.
+			r.Post("/robots/maintenance/call-over", h.apiRobotCallOver)
+			r.Post("/robots/maintenance/release", h.apiRobotMaintenanceRelease)
 			// The Device Config tab: the fleet matrix over stored pulls.
 			r.Get("/robots/device-config", h.apiRobotDeviceConfig)
 
@@ -485,9 +499,11 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 				r.Post("/robots/force-complete", h.apiRobotForceComplete)
 				r.Post("/robots/control", h.apiRobotControl)
 				r.Post("/robots/move", h.apiRobotMoveTo)
-				r.Post("/robots/cleaning/setup", h.apiRobotCleaningSetup)
-				r.Post("/robots/cleaning/clean-now", h.apiRobotCleanNow)
-				r.Post("/robots/cleaning/opt-out", h.apiRobotCleaningOptOut)
+				r.Post("/robots/maintenance/setup", h.apiRobotMaintenanceSetup)
+				// The kiosk key: read to build the Kiosk link, regenerate to
+				// rotate it. Signed-in only; the key never rides a public read.
+				r.Get("/robots/maintenance/kiosk-key", h.apiRobotMaintenanceKioskKey)
+				r.Post("/robots/maintenance/kiosk-key/regenerate", h.apiRobotMaintenanceKioskKeyRegenerate)
 				// One robot's Device Config pull end-to-end: it drives real
 				// relay traffic, so it sits with the robot controls.
 				r.Post("/robots/device-config/pull", h.apiRobotDeviceConfigPull)

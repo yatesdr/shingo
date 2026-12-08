@@ -146,6 +146,13 @@ func (h *Handlers) apiUpdateLoader(w http.ResponseWriter, r *http.Request) {
 		// off its windows by the process; the outbound is stored blank. Refused
 		// on a stage 1 only.
 		PulledDirectly bool `json:"pulled_directly"`
+		// HoldLoaded: a stage-2 loader's toggle - a bin loaded onto a carrier
+		// at one of its windows holds until the operator pushes it (or the
+		// dwell expires). Produce only; refused on a consume loader.
+		HoldLoaded bool `json:"hold_loaded"`
+		// DwellMinutes is HoldLoaded's safety net, in minutes. Zero reads as
+		// the default (5).
+		DwellMinutes int `json:"dwell_minutes"`
 		// BoardHidesIdle / BoardShowsAllParts: how the station's Edge board
 		// draws. A full-row write like the rest: absent reads as false.
 		BoardHidesIdle     bool `json:"board_hides_idle"`
@@ -174,6 +181,7 @@ func (h *Handlers) apiUpdateLoader(w http.ResponseWriter, r *http.Request) {
 		OutboundDest: req.OutboundDest, InboundSource: req.InboundSource,
 		FunnelWindows:  req.FunnelWindows,
 		AcceptPartials: req.AcceptPartials, AutoPush: req.AutoPush, FedDirectly: req.FedDirectly, PulledDirectly: req.PulledDirectly,
+		HoldLoaded: req.HoldLoaded, DwellMinutes: req.DwellMinutes,
 		BoardHidesIdle: req.BoardHidesIdle, BoardShowsAllParts: req.BoardShowsAllParts,
 		NoClearPartials: req.NoClearPartials,
 		StationUID:      req.StationUID,

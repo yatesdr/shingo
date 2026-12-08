@@ -28,6 +28,7 @@ shingo-core/store/bins
 shingo-core/store/admin
 shingo-core/store/audit
 shingo-core/store/cleaning
+shingo-core/store/maintenance
 shingo-core/store/cms
 shingo-core/store/dashboards
 shingo-core/store/demands

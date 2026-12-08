@@ -4,6 +4,7 @@ package seerrds
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
@@ -142,7 +143,19 @@ func (a *Adapter) ReleaseOrder(vendorOrderID string, blocks []fleet.OrderBlock, 
 	}
 
 	if len(rdsBlocks) == 0 {
-		return a.client.AddBlocks(vendorOrderID, rdsBlocks, complete, "")
+		if err := a.client.AddBlocks(vendorOrderID, rdsBlocks, complete, ""); err != nil {
+			// RDS answered AND refused the mark (a VendorError, not a transport
+			// failure): the order is unknown to it or already terminal, no
+			// mission holds anyone, and the caller may carry on (a maintenance
+			// release still closes the call). Nothing answered is NOT this: the
+			// order may still hold its robot, and the refusal stands.
+			var ve fleet.VendorError
+			if errors.As(err, &ve) {
+				return fmt.Errorf("release %s: %w: %s", vendorOrderID, fleet.ErrOrderEnded, ve.VendorText())
+			}
+			return err
+		}
+		return nil
 	}
 
 	detail, err := a.client.GetOrderDetails(vendorOrderID)

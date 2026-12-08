@@ -230,9 +230,9 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     { occupied: true, bare: true }, undefined].map(b => M.spotWords(bt(1, 'S', { bin: b }))),
 [{ words: 'no bin', code: '' }, { words: 'holds a full bin', code: '' }, { words: 'holds a partial', code: '' },
     { words: 'holds an empty', code: 'KD-1' },
-    { words: 'holds an empty bin', code: '' }, { words: 'count unknown', code: '' }, { words: 'no bin', code: '' },
+    { words: 'holds an empty bin', code: '' }, { words: 'count unknown', code: '' }, { words: 'cart here', code: '' },
     { words: 'could not look', code: '' }],
-'spot words: full, partial, empty of a type, empty, no bin, count unknown, a bare cart, could not look');
+'spot words: full, partial, empty of a type, empty, no bin, count unknown, a bare cart (it names itself now), could not look');
 
 // ── Load: the colour follows the cell's state ──
 {
@@ -1132,6 +1132,28 @@ WIDTHS.forEach(function (w) {
     eq(M.ratioFor(null, Object.assign({ bin_ratio: 2 }, tile), 'P-8'), 8, 'ratio: a pile of the claim\'s part');
     eq(M.ratioFor({ 'P-4': { items: [{ parts_per_cycle: 4 }] } }, tile, 'P-4'), 4, 'ratio: another part from the templates');
     eq(M.ratioFor(null, tile, 'P-X'), 1, 'ratio: a part the board does not know reads as it always did');
+}
+
+// ── stageTwoBanner: the running banner's rows ──
+{
+    const s2Tile = tile('consume', { parts: ['PART-A'] });
+    s2Tile.loader.takes_bare = true;
+    const plain = tile('produce');
+    const chip = (line, waiting) => ({ line: line, carrier: 'STD', waiting: !!waiting });
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3')] }, [plain]), null,
+        'banner: no stage-2 tile, no banner');
+    eq(M.stageTwoBanner({ stage_two_banner: [] }, [s2Tile]), null,
+        'banner: stage-2 tile, no rows, no banner');
+    eq(M.stageTwoBanner({}, [s2Tile]), null, 'banner: rows absent, no banner');
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3')] }, [s2Tile]),
+        [chip('SNF3')], 'banner: the server-filtered rows ride as they are');
+    const mixed = [plain, s2Tile];
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3')] }, mixed),
+        [chip('SNF3')], 'banner: a stage-2 tile beside others still banners');
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3'),
+        { line: 'SNF3', carrier: 'SM', waiting: false, incoming: true }] }, mixed),
+        [chip('SNF3'), { line: 'SNF3', carrier: 'SM', waiting: false, incoming: true }],
+        'banner: rows pass through as the server ships them (the server keeps one card per line)');
 }
 
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }

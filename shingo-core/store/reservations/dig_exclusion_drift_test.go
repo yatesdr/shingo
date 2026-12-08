@@ -79,6 +79,14 @@ func TestDigExclusionHasExactlyOneSQLSpelling(t *testing.T) {
 	}
 }
 
+// exemptDigOwnerFiles names the production files whose locked_by comparison
+// is a different question from the dig's, so the name-based walk may pass
+// them: the bin's lock shares the locked_by column with the lane's dig, but
+// its actor is a string ("hold", a person) where the dig's is an order id.
+var exemptDigOwnerFiles = map[string]string{
+	"messaging/bins_feed.go": "the bin hold's marker: the BIN lock's actor compared against the hold's name, not a lane dig's owner - the tile's countdown reads it (protocol.NodeBinsRow.LockedAt)",
+}
+
 // TestDigOwnerComparisonHasExactlyOneSpelling is the Go-side half: it scans
 // expressions, since the SQL guard cannot see a Go comparison of a dig owner
 // against an order id outside ExcludedBy (dispatch.ownsDig was once such a
@@ -89,7 +97,7 @@ func TestDigOwnerComparisonHasExactlyOneSpelling(t *testing.T) {
 	t.Parallel()
 	var found []string
 	walkProduction(t, func(rel string, file *ast.File, fset *token.FileSet) {
-		if rel == home {
+		if rel == home || exemptDigOwnerFiles[rel] != "" {
 			return
 		}
 		ast.Inspect(file, func(n ast.Node) bool {

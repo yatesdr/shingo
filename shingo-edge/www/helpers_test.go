@@ -248,6 +248,7 @@ func (s *stubEngine) RequestProduceSwap(int64, int64) (*engine.NodeOrderResult, 
 	return nil, s.requestProduceSwapErr
 }
 func (s *stubEngine) LoadBin(int64, string, *int64, []protocol.IngestManifestItem) error { return nil }
+func (s *stubEngine) PushBin(int64) error                                                { return nil }
 func (s *stubEngine) ClearBin(_ int64, _ string, _ bool, layers *int) error {
 	s.lastClearBinLayers = layers
 	return nil

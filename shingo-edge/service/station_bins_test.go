@@ -56,6 +56,11 @@ func binsPlant(t *testing.T, db *store.DB) (*StationService, int64, int64) {
 	stage1 := mustLoader(t)(domain.NewSharedWindowLoader("stage1", domain.RoleConsume, domain.ReplenishmentOperator,
 		[]domain.Window{{Node: "S1"}}, nil, domain.WithOutboundDest("GRP2"), domain.WithLeavesBare(true)))
 	svc := NewStationService(db)
+	// The uid production always carries (engine wires cfg.StationID()): the
+	// loader-window read is scoped to it, and an Edge without one reads no
+	// loader windows at all - the watch-everything bug the filter exists to
+	// prevent.
+	svc.SetEdgeStationUID("test-edge")
 	svc.SetLoaderResolver(loaderSet{homes, unl, stage1})
 	svc.SetCoreNodeGroupResolver(func() map[string][]string {
 		return map[string][]string{"GRP": {"M1", "M2", "M3"}, "GRP2": {"X1"}}
@@ -97,10 +102,11 @@ func TestBinNodes_TheBoardsWholeList(t *testing.T) {
 	}
 }
 
-// TestBinNodes_ReadWhenThePlantMovesNotPerBuild: the list costs two statements
-// the first time (the process nodes, and the produce claims' outbound
-// destinations the watch list carries) and none after, until process_nodes is
-// written, the node list replaces the groups, or the loaders are replaced.
+// TestBinNodes_ReadWhenThePlantMovesNotPerBuild: the list costs three
+// statements the first time (the process nodes, the produce claims' outbound
+// destinations the watch list carries, and this Edge's loader windows) and
+// none after, until process_nodes is written, the node list replaces the
+// groups, or the loaders are replaced.
 func TestBinNodes_ReadWhenThePlantMovesNotPerBuild(t *testing.T) {
 	db, counter := countingDB(t)
 	svc, a, _ := binsPlant(t, db)
@@ -112,23 +118,23 @@ func TestBinNodes_ReadWhenThePlantMovesNotPerBuild(t *testing.T) {
 		svc.BinNodes(a)
 		return counter.Count()
 	}
-	if n := cost(); n != 2 {
-		t.Errorf("first read = %d statements, want 2", n)
+	if n := cost(); n != 3 {
+		t.Errorf("first read = %d statements, want 3", n)
 	}
 	if n := cost(); n != 0 {
 		t.Errorf("steady read = %d statements, want 0", n)
 	}
 	plant++
-	if n := cost(); n != 2 {
-		t.Errorf("after the node list moved = %d statements, want 2", n)
+	if n := cost(); n != 3 {
+		t.Errorf("after the node list moved = %d statements, want 3", n)
 	}
 	loaders++
-	if n := cost(); n != 2 {
-		t.Errorf("after the loaders moved = %d statements, want 2", n)
+	if n := cost(); n != 3 {
+		t.Errorf("after the loaders moved = %d statements, want 3", n)
 	}
 	processes.BumpNodeGeneration()
-	if n := cost(); n != 2 {
-		t.Errorf("after process_nodes moved = %d statements, want 2", n)
+	if n := cost(); n != 3 {
+		t.Errorf("after process_nodes moved = %d statements, want 3", n)
 	}
 }
 

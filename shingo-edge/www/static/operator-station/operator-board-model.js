@@ -88,6 +88,19 @@ export function stageTwoOn(tile) {
     return { side: side, empty: empty, full: full, partial: partial, copy: copy };
 }
 
+// stageTwoBanner is the running banner's rows: the lines a stage-2 feeds, one
+// chip per line and the bin type its running payload uses. The server filters
+// them (view.stage_two_banner: the served produce rows whose claim's inbound
+// source names this stage 2's windows — no other line, however close, rides);
+// this gate keeps the banner off every board that is not a stage-2's, and
+// returns null when there is no row to show: no banner, not an empty bar.
+export function stageTwoBanner(view, tiles) {
+    if (!tiles || !tiles.some(function (t) { return takesBare(t); })) return null;
+    const rows = view.stage_two_banner;
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    return rows;
+}
+
 // partCodes is the parts a loader tile can load, in the loader's order.
 export function partCodes(tile) {
     const loader = loaderOf(tile);
@@ -498,12 +511,15 @@ function shortNode(name) {
 // spotWords is what a spot holds, from a closed set: "holds a full bin",
 // "holds a partial" (Core's row flag: parts, fewer than the part's capacity),
 // "holds an empty <bin>" (words "holds an empty", code the bin), "holds an
-// empty bin", "no bin" (a cart with no bin on it too), "count unknown" (a bin
-// with a part and a count of 0 or below) and "could not look" (no bin read).
+// empty bin", "cart here" (a cart with no bin on it - it says what stands
+// there, amended from the R2 "no bin" word, which denied the cart's
+// presence on the stage-2 screen), "count unknown" (a bin with a part and a
+// count of 0 or below) and "could not look" (no bin read).
 export function spotWords(tile) {
     const bin = tile.bin_state;
     if (!bin) return { words: 'could not look', code: '' };
-    if (!bin.occupied || bin.bare) return { words: 'no bin', code: '' };
+    if (bin.bare) return { words: 'cart here', code: bin.bin_type_code || '' };
+    if (!bin.occupied) return { words: 'no bin', code: '' };
     if (bin.payload_code && bin.stocked && bin.partial) return { words: 'holds a partial', code: '' };
     if (bin.payload_code) return { words: bin.stocked ? 'holds a full bin' : 'count unknown', code: '' };
     if (bin.bin_type_code) return { words: 'holds an empty', code: bin.bin_type_code };
@@ -837,6 +853,11 @@ function unloadAct(tile, lit) {
 function windowAct(tile, kind, lit) {
     const bin = tile.bin_state || {};
     if (kind === 'grid') {
+        // THE BIN HOLD: a holding cart's tap is the push panel - the
+        // release rides the same tap-panel flow as the load did.
+        if (bin.payload_code && bin.locked_at) {
+            return { kind: 'push', node: tile.node.id, bin: bin.bin_id, payload: bin.payload_code, cart: bin.bin_type_code };
+        }
         if (bin.payload_code) return unloadAct(tile, lit);
         // A bare cart at a stage-2 window (takesBare) carries its card
         // (stageTwo, stageTwoOn); anywhere else stageTwo is null.
@@ -1017,6 +1038,9 @@ function windowCards(consumers, ctx) {
         const bin = t.bin_state;
         const loader = loaderOf(t);
         if (!bin || !bin.occupied) {
+            // A window with nothing on it draws no card: there is nothing to
+            // load onto and nothing to push. The operator requests an empty
+            // and the system brings a cart; the card appears when it lands.
             if (ctx.kind === 'grid') return;
             const code = partCodes(t).find(function (c) { return partAct(t, c) === 'unload'; });
             if (code) {
@@ -1068,20 +1092,44 @@ function windowCards(consumers, ctx) {
         // pulsing until it is (flash), so shipping sees a bin arrive and at
         // which spot. A held partial is no full to unload and
         // stays plain: its card's act is the held panel (unloadAct).
-        const arrived = full && !bin.held_since;
+        // THE BIN HOLD: a hold-enabled loader's loaded cart holds until the
+        // operator pushes it (or the dwell expires) - the tile says holding,
+        // carries the countdown, and its act is the push panel. The deadline is
+        // the lock's timestamp (bin.locked_at, RFC 3339) against the loader's dwell:
+        // the deadline is locked_at + dwell minutes. Once it passes the hold is over - the bin is sourceable
+        // again and the tile drops back to the normal loaded view.
+        const dwellMs = (loader.dwell_minutes || 5) * 60000;
+        const deadline = Date.parse(bin.locked_at) + dwellMs;
+        const holding = full && !!bin.locked_at && deadline > Date.now();
+        const arrived = full && !bin.held_since && !holding;
         let state = arrived ? 'ARRIVED' : '';
+        if (holding) state = 'HOLDING';
         if (leaving && !noneShort) state = robot ? 'CLEARED · ROBOT COMING' : 'CLEARED · WAITING TO MOVE';
         const count = typeof bin.display_uop === 'number' ? bin.display_uop
             : (bin.held_since && typeof bin.held_uop === 'number' ? bin.held_uop : null);
         let headline = 'no bin';
-        // The count at its part's ratio: "PART-A · 50 UoP (404 parts)" above 1.
+        // The count at its part's ratio: "PART-A — 50 UoP (404 parts)" above 1.
         if (full) {
             headline = bin.payload_code + (count !== null ? ' · ' +
                 countBracketed(count, ratioFor(ctx.view && ctx.view.load_templates, null, bin.payload_code), fmtCount(count), '') : '');
         }
-        else if (!bin.bare) {
+        else if (bin.bare) {
+            // A bare cart names itself and its type: "no bin" denied the cart's
+            // presence (the stage-2 screen read an occupied window as empty).
+            headline = (own || bin.bin_label || 'Cart') + ' · cart, no bin';
+        }
+        else {
             const height = heightLabel(bin);
             headline = (own || bin.bin_label || 'Unknown bin') + ' · empty' + (height ? ' · ' + height : '');
+        }
+        if (holding) {
+            if (!isNaN(deadline)) {
+                const secs = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+                const label = secs >= 120 ? Math.ceil(secs / 60) + ' min' : secs + ' sec';
+                headline += ' — holding, push to release (' + label + ')';
+            } else {
+                headline += ' — holding, push to release';
+            }
         }
         ctx.windows.push(ctx.card(t, 'cart', [arrived ? 1 : 2], {
             window: true, headline: headline,
@@ -1306,6 +1354,7 @@ export function boardModel(view, ui) {
         title: (view.station && view.station.name) || '',
         words: counts.concat(words),
         tileCount: tiles.length,
+        banner: stageTwoBanner(view, tiles),
         bar: boardBar(tiles, ctx.kind, view),
         sign: ui.sign || null,
         cells: cells,
