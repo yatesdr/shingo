@@ -35,7 +35,7 @@ var edgePageBudgets = map[string]struct {
 	"login.html":            {15, 51 << 10},  // 13, 47427
 	"manual-message.html":   {19, 73 << 10},  // 17, 67448: the shared picker and its adapters
 	"manual-order.html":     {20, 75 << 10},  // 18, 68974: the shared picker and its adapters
-	"operator-display.html": {29, 199 << 10}, // 27, 185107: the robot panel's boot module and shared/scene-view.css; its map loads on first show
+	"operator-display.html": {30, 199 << 10}, // 27, 185107: the robot panel's boot module and shared/scene-view.css; its map loads on first show. 29, 203776: the Instructions module joins the boot graph (the header's reader button)
 	"orders.html":           {18, 80 << 10},  // 16, 73607
 	"processes.html":        {27, 280 << 10}, // 25, 284687: the Tool change block's picks and shared/count-words.js and count.js; the composer stack and the key-route model wait for the first open
 	"production.html":       {22, 101 << 10}, // 20, 93782: the shared picker and its adapters

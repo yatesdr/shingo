@@ -1095,6 +1095,14 @@ if [ "$NEED_UNIT_INSTALL" = "yes" ]; then
     systemctl daemon-reload
 fi
 
+# The wiki folder: the operator board's Instructions reader reads
+# WIKI_DIR/Instructions, and the unit points WIKI_DIR at /opt/shingo/wiki —
+# a link to THIS checkout's wiki/, which sync-checkout keeps current. A link,
+# not a copy: the pages change in one place only (GitHub), and an upgrade
+# cannot clobber them.
+echo "==> Linking the wiki folder into /opt/shingo..."
+ln -sfn "$REPO_ROOT/wiki" /opt/shingo/wiki
+
 # ----------------------------------------------------------------------
 # Start service
 # ----------------------------------------------------------------------

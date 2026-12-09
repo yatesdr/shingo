@@ -13,6 +13,7 @@ import { mountFlowPanel, openFlowPanel, syncFlowPanel } from './operator-flow.js
 import { ensureComposer } from './composer-boot.js';
 import { confirmResumeKeepStaged } from './operator-supply-refusal.js';
 import { openKeypad } from './operator-keypad.js';
+import { openInstructions } from './operator-instructions.js';
 
 const grid = document.getElementById('os-grid');
 const headerInfo = document.getElementById('os-header-info');
@@ -124,6 +125,11 @@ export function renderHeader() {
     }
 
     headerActions.appendChild(headerBtn('REFRESH', 'refresh', loadViewRef));
+
+    // THE INSTRUCTIONS BUTTON: the board's reader for the repo's
+    // wiki/Instructions pages. The one cyan on the screen, so it catches
+    // the eye at a glance (the guide's --info token).
+    headerActions.appendChild(headerBtn('Instructions', 'instructions', openInstructions));
 }
 
 // confirmAutoReorderFlip asks before switching the line's auto-reorder: off

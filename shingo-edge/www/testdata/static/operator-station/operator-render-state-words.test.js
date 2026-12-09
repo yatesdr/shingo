@@ -64,6 +64,9 @@ const ctx = vm.createContext({
         return (view && view.nodes || []).filter(n => n.loader || n.active_claim || n.changeover_task);
     },
     mountFlowPanel() {}, syncFlowPanel() {}, openFlowPanel() {},
+    // The header's Instructions reader (operator-instructions.js): its act is
+    // not what these pins read.
+    openInstructions() {},
     // The board's renderer (operator-board.js): these views are press stations.
     renderBoard() {}, resetBoard() {},
     isActive: function () { return false; },

@@ -291,7 +291,7 @@ function loadModule(name) {
 }
 ['../../../../shared/esc.js', '../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js', 'operator-util.js', 'operator-state.js', 'operator-window-state.js',
     'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js',
-    'operator-release.js', 'operator-modal.js', 'operator-render.js',
+    'operator-release.js', 'operator-modal.js', 'operator-instructions.js', 'operator-render.js',
 ].forEach(loadModule);
 
 // Wired as operator.js wires them.

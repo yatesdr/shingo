@@ -71,6 +71,32 @@
         <div class="modal" id="node-modal-content"></div>
     </div>
 
+    <!-- Instructions section menu — the board's reader for the repo's
+         wiki/Instructions pages. The menu's buttons come from the index
+         (GET /instructions) at open; the reader below shows one rendered
+         page (GET /instructions/{name}). The chrome is this page's own
+         modal vocabulary; operator-instructions.js fills and drives both. -->
+    <div id="instructions-menu" class="modal-overlay modal--touch">
+        <div class="modal instructions-menu">
+            <h2>Instructions</h2>
+            <div class="instructions-hint">Pick what you need — it opens as a small window on top of the board.</div>
+            <div class="instructions-sections" id="instructions-sections"></div>
+            <button type="button" class="instructions-menu-close" id="instructions-close">Close</button>
+        </div>
+    </div>
+
+    <!-- The instructions reader: a small scrollable pop-up. Its back button
+         returns to the section menu, not to the board. -->
+    <div id="instructions-reader" class="modal-overlay modal--touch">
+        <div class="modal instructions-reader">
+            <div class="instructions-reader-head">
+                <h3 id="instructions-reader-title"></h3>
+                <button type="button" class="instructions-back" id="instructions-back">‹ Back</button>
+            </div>
+            <div class="instructions-reader-body" id="instructions-reader-body"></div>
+        </div>
+    </div>
+
     <!-- Keypad modal -->
     <div id="keypad-modal" class="modal-overlay modal--touch">
         <div class="os-keypad">

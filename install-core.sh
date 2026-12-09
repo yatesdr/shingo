@@ -899,6 +899,13 @@ if [ "$NEED_UNIT_INSTALL" = "yes" ]; then
     systemctl daemon-reload
 fi
 
+# The plant wiki's folder: the unit points WIKI_DIR at /opt/shingo/wiki, and
+# that is a link to THIS checkout's wiki/ — the checkout sync-checkout keeps
+# current is the folder the viewer serves. A link, not a copy: the pages
+# change in one place only (GitHub), and an upgrade cannot clobber them.
+echo "==> Linking the wiki folder into /opt/shingo..."
+ln -sfn "$REPO_ROOT/wiki" /opt/shingo/wiki
+
 # ----------------------------------------------------------------------
 # Start service
 # ----------------------------------------------------------------------

@@ -239,6 +239,13 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 		// Operator station HMI views are public (shop floor monitors)
 		r.Get("/operator/station/{id}", h.handleOperatorStationDisplay)
 
+		// The operator board's Instructions reader: the repo's
+		// wiki/Instructions folder, read-only, rendered — public like the
+		// station displays it serves. The index is the section menu's JSON;
+		// a page is the rendered fragment the pop-up shows.
+		r.Get("/instructions", h.handleInstructionsIndex)
+		r.Get("/instructions/*", h.handleInstructionsPage)
+
 		// ── Login/logout ────────────────────────────────────────
 		r.Get("/login", h.handleLoginPage)
 		r.Post("/login", h.handleLogin)

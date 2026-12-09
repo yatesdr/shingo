@@ -26,6 +26,7 @@ import {
 } from './operator-modal.js';
 import { openLoadBin, setLoadView } from './operator-load-bin.js';
 import { setReleaseRefs, isReleasePromptOpen } from './operator-release.js';
+import { wireInstructions } from './operator-instructions.js';
 import { syncRobotPanel, robotPanelToggle, robotPanelLinkBack } from './operator-robot-panel.js';
 import { serverNow } from '/static/shared/clock.js';
 import { onSSE, setSSEReloadOnBuild, setSSEQuery, setSSEWatchdog, sseStatus } from '/static/shared/bus.js';
@@ -509,6 +510,7 @@ setRenderRefs({ openModal, openLoadBin, loadView });
 setModalLoadView(loadView);
 setLoadView(loadView);
 setReleaseRefs({ renderModal, modalOpening, closeModalFrom, loadView });
+wireInstructions();
 
 // ─── SSE ───
 // The station takes its events from the shared bus (shared/bus.js onSSE): one

@@ -16,6 +16,11 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+Deploy: no migration. Both installers are the moving part: rerun `install-core.sh` and `install-edge.sh` to write the unit's `WIKI_DIR` line and link the checkout's `wiki/` folder at `/opt/shingo/wiki`; both binaries pick it up on the same restart. Rollback: the previous binaries; the wiki link and unit line are harmless to them.
+
+- The plant wiki displays on an installed system: the installers point the unit's `WIKI_DIR` at the checkout's `wiki/` folder (linked at `/opt/shingo/wiki`), so `/wiki` serves the repo's pages — edits pushed to GitHub reach the plant when the checkout syncs, no restart, and re-installs cannot clobber them
+- The operator board carries an Instructions button in the header — the one cyan on the screen — opening a section menu over the board; a section opens a small scrollable pop-up that reads the same repo's `wiki/Instructions/` pages, rendered by the Edge (`GET /instructions`, `GET /instructions/{name}`). A new `.md` in the repo is a new button, no code change; the pop-up's back returns to the menu, and the menu's Close is the way out
+
 ## v0.22.0 — 2026-12-08
 
 Deploy: Core v194–v196; Edge v65 (the bin hold's loader side); Core and Edge in either order. Core v194 adds the bin hold's columns; Core v195 renames the cleaning tables to maintenance and drops the cleaning schedule (frequency, hours, opt-outs); Core v196 adds the kiosk key; Edge v65 adds the hold columns to its loader copy. Rollback: the steps the installer prints, `migrate down` with the previous binary.

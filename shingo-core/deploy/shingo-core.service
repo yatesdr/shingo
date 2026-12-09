@@ -26,6 +26,9 @@ SyslogIdentifier=shingo-core
 MemoryMax=4G
 LogsDirectory=shingo-core
 Environment=SHINGO_PANIC_LOG=/var/log/shingo-core/last-panic.log
+# The plant wiki: the viewer reads the checkout's wiki/ folder, which the
+# installer links at /opt/shingo/wiki (sync-checkout keeps it current).
+Environment=WIKI_DIR=/opt/shingo/wiki
 # Teams crash alert. Fires on every stop; alert-on-stop.sh handles its
 # own suppression (deploy marker, system reboot, backoff window, empty
 # webhook URL). Argument list is unit name + systemd-exported result vars.

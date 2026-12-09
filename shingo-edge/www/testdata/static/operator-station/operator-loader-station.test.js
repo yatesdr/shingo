@@ -223,6 +223,9 @@ const ctx = vm.createContext({
     // Not the loader's: the flow picture, the composer, the keypad, the
     // release prompt.
     mountFlowPanel() {}, openFlowPanel() {}, syncFlowPanel() {},
+    // The header's Instructions reader (operator-instructions.js): its act
+    // is not what these pins read.
+    openInstructions() {},
     ensureComposer: async () => null,
     openKeypad() {},
     openReleasePrompt() {}, closeReleasePrompt() {},
@@ -667,7 +670,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         active_claim: { id: 4, core_node_name: 'PLN_X1', role: 'produce', swap_mode: 'single_robot', payload_code: 'PART-A', uop_capacity: 20 } };
     setView([pressTile].concat(homes), homeServes);
     render();
-    eq(headerButtons(), ['FULL BIN OFF HOME', 'REFRESH'], 'a home beside a press: the node grid keeps PULL FULL FROM HOME');
+    eq(headerButtons(), ['FULL BIN OFF HOME', 'REFRESH', 'Instructions'], 'a home beside a press: the node grid keeps PULL FULL FROM HOME');
     await tap(headerButton('FULL BIN OFF HOME'));
     eq(overlayButtons(), ['SMN_H1PART-A', 'CANCEL'], 'PULL FULL FROM HOME: only the home with a buffer partial is listed');
     await tapOverlay('SMN_H1PART-A');
@@ -901,7 +904,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     // That station's header keeps CHANGEOVER (the board's does not). The
     // composer is not loaded here, so its tap opens nothing and posts
     // nothing: the screen says it did not load.
-    eq(headerButtons(), ['CHANGEOVER', 'REFRESH'], 'loader beside a press: the header keeps CHANGEOVER');
+    eq(headerButtons(), ['CHANGEOVER', 'REFRESH', 'Instructions'], 'loader beside a press: the header keeps CHANGEOVER');
     render();
     await tap(headerButton('CHANGEOVER'));
     const toasts = toastsUp().map(toastWords);
@@ -912,7 +915,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         { active_changeover: { id: 5, to_style_name: 'STYLE-2', from_style_name: 'STYLE-1' },
             process: { id: 1, name: 'LDR', active_style_id: 11, target_style_id: 12 } });
     render();
-    eq(headerButtons(), ['CUTOVER', 'CANCEL', 'REFRESH'], 'during a changeover: CUTOVER and CANCEL');
+    eq(headerButtons(), ['CUTOVER', 'CANCEL', 'REFRESH', 'Instructions'], 'during a changeover: CUTOVER and CANCEL');
     const toastsAfter = (seen) => toastsUp().filter(n => seen.indexOf(n) < 0)
         .map(n => [(/notice-toast--(\w+)/.exec(n.className) || [])[1], toastWords(n)]);
     let seen = toastsUp();
@@ -1731,7 +1734,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const home = loaderTile(23, 'SMN_H1', { bin: HELD_BIN });
     setView([idle, person, home], { auto_reorder_switch: { on: false } });
     render();
-    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: OFF', 'REFRESH'],
+    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: OFF', 'REFRESH', 'Instructions'],
         'the line switched off: the header names the line\'s switch (changed: AUTO-REORDER: OFF)');
     eq(chips('WLN_21'), [['REORDER AT 6: LINE IDLE', '']],
         'an idle off: the chip is the server\'s, its point and cause, no hover (changed: AUTO-REORDER OFF, the sentence on hover)');
@@ -1755,12 +1758,12 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     // for it, so the server sends its chip.
     setView([pressTile(22, 'WLN_22', { auto_reorder_chip: 'REORDER AT 6: SWITCHED OFF', auto_reorder_note: PERSON_NOTE })]);
     render();
-    eq([headerButtons(), chips('WLN_22')], [['CHANGEOVER', 'REFRESH'], [['REORDER AT 6: SWITCHED OFF', '']]],
+    eq([headerButtons(), chips('WLN_22')], [['CHANGEOVER', 'REFRESH', 'Instructions'], [['REORDER AT 6: SWITCHED OFF', '']]],
         'a person\'s off with no switch on the header: the chip says it');
 
     setView([idle, person], { auto_reorder_switch: { on: true } });
     render();
-    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: ON', 'REFRESH'], 'the line on: the header (changed: AUTO-REORDER: ON)');
+    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: ON', 'REFRESH', 'Instructions'], 'the line on: the header (changed: AUTO-REORDER: ON)');
 
     // Every other chip on a tile: no hover; each reason is in the panel.
     const REFUSAL = { loader_node: 'SMN_A1', payload_code: 'PART-A', refused_by: 'Loader one', answered: true };
