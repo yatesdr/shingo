@@ -125,7 +125,7 @@ func Parse(raw []byte) (set Set, skippedEntries int, err error) {
 		if err := json.Unmarshal(body, &entries); err != nil {
 			continue // create_on, ret_code, or any future scalar key: not a plugin
 		}
-		if entries == nil || len(entries) == 0 {
+		if len(entries) == 0 {
 			continue // the measured null plugins (json null → nil map), and empty maps
 		}
 		params := make(map[string]Entry, len(entries))
