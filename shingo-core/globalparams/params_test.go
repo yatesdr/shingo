@@ -3,6 +3,7 @@ package globalparams
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,21 +71,29 @@ func TestParse_RejectsEmptyBody(t *testing.T) {
 	}
 }
 
-// TestParse_PerEntrySkipping pins round 1 indigo-kestrel #1: one malformed
-// entry (the reviewed trigger: a firmware writing "advanced" as 0/1, or a
-// non-object entry) costs THAT param — never its whole plugin — and the
-// skip is counted, never silent. The fixture's plugin bodies are all clean
-// (measured: 552 entries, zero skips), so this writes the shapes by hand.
+// TestParse_PerEntrySkipping pins round 1 indigo-kestrel #1 and round 2
+// indigo-kestrel #3/#4: one malformed entry (a firmware writing "advanced"
+// as 0/1, a non-object entry, a literal null) costs THAT param — never its
+// whole plugin — the skip is counted, never silent, a plugin whose every
+// entry fails vanishes while others survive, and a body where everything
+// fails still errors with the count in the message. The fixture's plugin
+// bodies are all clean (measured: 552 entries, zero skips), so this writes
+// the shapes by hand.
 func TestParse_PerEntrySkipping(t *testing.T) {
 	body := `{
 		"MoveFactory": {
 			"MaxSpeed": {"value": 0.33, "defaultValue": 1.0, "type": "double"},
 			"BadNumber": {"value": 0.33, "defaultValue": 1.0, "type": "double", "advanced": 0},
 			"NotAnObject": 5,
+			"IsNull": null,
 			"MaxAcc": {"value": 0.5, "defaultValue": 1.0, "type": "double"}
 		},
 		"NetProtocol": {
 			"RobotName": {"value": "AMR-02", "defaultValue": "AMB-01", "type": "string"}
+		},
+		"AllBad": {
+			"a": {"advanced": 0},
+			"b": 5
 		},
 		"create_on": "2026-12-10T16:48:53Z",
 		"SoundPlayer": null
@@ -93,17 +102,31 @@ func TestParse_PerEntrySkipping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if skipped != 2 {
-		t.Errorf("skipped = %d, want 2 (BadNumber's numeric advanced, NotAnObject's non-object body)", skipped)
+	if skipped != 5 {
+		t.Errorf("skipped = %d, want 5 (BadNumber's numeric advanced, NotAnObject's non-object body, IsNull's literal null, AllBad's two failed entries)", skipped)
 	}
 	if len(set) != 2 {
-		t.Fatalf("plugins = %d, want 2 — one bad entry must not drop the whole plugin", len(set))
+		t.Fatalf("plugins = %d, want 2 — MoveFactory and NetProtocol; AllBad (every entry failed) must vanish", len(set))
 	}
 	if len(set["MoveFactory"]) != 2 {
 		t.Errorf("MoveFactory params = %d, want the 2 good ones (MaxSpeed, MaxAcc)", len(set["MoveFactory"]))
 	}
 	if _, ok := set["MoveFactory"]["MaxSpeed"]; !ok {
 		t.Error("MaxSpeed lost to its sibling's malformed entry")
+	}
+}
+
+// TestParse_AllBadBodyStillErrors pins the belt under the per-entry skip:
+// a body whose plugins all fail entirely (or hold no good entry) is an
+// error carrying the skip count — never "a robot with no parameters"
+// stored silently (round 2, indigo-kestrel #3b).
+func TestParse_AllBadBodyStillErrors(t *testing.T) {
+	_, _, err := Parse([]byte(`{"MoveFactory": {"a": 5, "b": 6}, "NetProtocol": {"c": 7}}`))
+	if err == nil {
+		t.Fatal("all-bad body parsed as a valid empty set")
+	}
+	if !strings.Contains(err.Error(), "3 skipped") {
+		t.Errorf("error = %q, want the skip count in the message", err)
 	}
 }
 

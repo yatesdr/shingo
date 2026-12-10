@@ -130,6 +130,14 @@ func Parse(raw []byte) (set Set, skippedEntries int, err error) {
 		}
 		params := make(map[string]Entry, len(entries))
 		for name, entryBody := range entries {
+			// A literal null entry is a no-op into a struct field (encoding/
+			// json), which would keep a ghost row with empty value/default —
+			// skip it and count it, same as a malformed entry (round 2,
+			// indigo-kestrel #4).
+			if string(entryBody) == "null" {
+				skippedEntries++
+				continue
+			}
 			var e Entry
 			if err := json.Unmarshal(entryBody, &e); err != nil {
 				skippedEntries++

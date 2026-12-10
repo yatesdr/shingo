@@ -4767,7 +4767,7 @@ func v185GlobalParamsPulls(tx *sql.Tx) error {
 				params     JSONB NOT NULL
 			)`,
 		`CREATE INDEX IF NOT EXISTS idx_robot_globalparams_pulls_vehicle_time
-				ON robot_globalparams_pulls (vehicle_id, pulled_at DESC)`,
+				ON robot_globalparams_pulls (vehicle_id, id DESC)`,
 	} {
 		if _, err := tx.Exec(s); err != nil {
 			return fmt.Errorf("v185 globalparams pulls: %w", err)

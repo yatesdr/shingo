@@ -145,6 +145,14 @@ export async function loadGlobalParams() {
   if (view.vehicles && view.vehicles.length && master === '') {
     master = view.vehicles[0]; // default: the first robot pulled
   }
+  // A master whose column vanished since the last load (a failed re-pull,
+  // the corrupt-row skip, a robot removed from the fleet) is stale: reset
+  // to the first pulled robot and drop the gate, or every row would
+  // mismatch against no-data (round 2, amber F-A scenario 3).
+  if (master && view.vehicles && !view.vehicles.includes(master)) {
+    master = view.vehicles[0] || '';
+    compared = false;
+  }
   render();
 }
 
@@ -294,8 +302,16 @@ function rowList() {
 function visibleRows(columns) {
   return rowList().filter(([k, meta]) => {
     if (meta.advanced && !showAdvanced) return false;
+    // Only DATA-BEARING columns enter the row filter (round 2, convergent
+    // F-A: a pending or failed robot has no perRobot map, and a null row
+    // in rowShows means "pulled and the param is missing" — feeding a
+    // no-data column as null made Compare fabricate a mismatch row for
+    // every param the master holds). Their CELLS still render (pending/
+    // no-value, via cellState); they just cannot vote a row into being.
     const rows = new Map();
-    columns.forEach(v => rows.set(v, (perRobot.get(v) || new Map()).get(k) || null));
+    columns.forEach(v => {
+      if (perRobot.has(v)) rows.set(v, (perRobot.get(v) || new Map()).get(k) || null);
+    });
     const masterRow = { vehicle: master, row: (perRobot.get(master) || new Map()).get(k) || null };
     return rowShows(rows, masterRow, compared);
   });
@@ -314,7 +330,7 @@ function render() {
     +   '<div class="gp-row">'
     +     '<button type="button" class="btn" data-action="pullFleetGlobalParams"'
     +       (pullAllowed() && !pulling ? '' : ' disabled') + '>Pull fleet</button>'
-    +     '<span id="gp-pull-status" class="gp-status">' + escapeHtml(pullStatus(rows, columns)) + '</span>'
+    +     '<span id="gp-pull-status" class="gp-status">' + escapeHtml(pullStatus(rows)) + '</span>'
     +   '</div>'
     +   '<div class="gp-row">' // the master controls, under Pull fleet
     +     '<select id="gp-master" class="gp-master" aria-label="Master robot">' + masterOpts + '</select>'
@@ -327,6 +343,7 @@ function render() {
     +     '<div><span class="dc-cell dc-blue">light blue</span> = at the robot&rsquo;s default value</div>'
     +     '<div>&ldquo;(Default)&rdquo; on a red cell = the value is that robot&rsquo;s own default — firmware default drift</div>'
     +     '<div><span class="dc-cell dc-yellow">yellow</span> = pull pending or no value from that robot</div>'
+    +     '<div>grey — = the robot does not have this parameter</div>'
     +   '</div>'
     + '</div>'
     + '<div class="dc-scroll"><table class="table-compact dc-table gp-table"><thead><tr><th class="gp-param">Parameter</th>'
@@ -358,7 +375,7 @@ function render() {
   el.innerHTML = html;
 }
 
-function pullStatus(rows, columns) {
+function pullStatus(rows) {
   if (pulling) return 'Pull in progress…';
   const n = (view.vehicles || []).length;
   return rows.length + ' rows · ' + n + ' robot' + (n === 1 ? '' : 's') + ' pulled'

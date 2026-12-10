@@ -1,6 +1,7 @@
 // robot-globalparams-tab.test.js — the client-side comparison rules, pinned
 // from the JS side. Run under plain node by TestGlobalParamsTabJS
-// (globalparams_tab_js_test.go), the plantclock convention. Exit 0 on pass.
+// (globalparams_tab_jsrules_test.go), the plantclock convention. Exit 0 on
+// pass.
 //
 // WHY THIS FILE EXISTS (verification round 1, convergent: slate-wolverine
 // F1, amber-kestrel F8, indigo-kestrel #4): the tab's comparison is
@@ -98,18 +99,36 @@ eq('robot-has-master-lacks shows the value', st.text, '0.33');
 st = tab.cellState(null, row('5.0', '3.0'), { compared: false, isMaster: false });
 eq('absent without Compare is grey', st.cls, 'gp-absent');
 
-// The master's own cell never reds against itself.
+// The master's own cell never reds against itself. NOTE (round 2,
+// indigo-kestrel #2): through the real call shape this vector is vacuous —
+// the renderer passes the SAME row object as r and m for the master's
+// column, so equal(r, m) holds by data identity; the isMaster flag in
+// cellState is kept defensive, and this vector documents that defense.
 st = tab.cellState(row('0.33', '1.0'), row('0.33', '1.0'), { compared: true, isMaster: true });
 eq('the master column never reds', st.cls, '');
 
 // Pending and no-value: the yellow family (round 1, amber F1 — a robot not
-// yet pulled must be visible, not missing).
+// yet pulled must be visible, not missing). PENDING BEATS RED (round 2,
+// indigo-kestrel #8): a pending cell stays yellow even in Compare mode —
+// cellState checks pending before the compared branch, and this vector is
+// what pins that order.
 st = tab.cellState(null, null, { compared: false, isMaster: false, pending: true });
 eq('pending cell is yellow', st.cls, 'dc-cell dc-yellow');
 eq('pending cell renders the ellipsis', st.text, '…');
+st = tab.cellState(row('0.33', '1.0'), row('1.0', '1.0'), { compared: true, isMaster: false, pending: true });
+eq('pending beats red under Compare', st.cls, 'dc-cell dc-yellow');
 st = tab.cellState(null, null, { compared: false, isMaster: false, noValue: true });
 eq('no-value cell is yellow', st.cls, 'dc-cell dc-yellow');
 eq('no-value cell renders the dash', st.text, '—');
+
+// The known JS/Go parse divergence, PINNED as shipped (round 2,
+// indigo-kestrel #5): parseFloat accepts trailing garbage where Go's
+// ParseFloat fails into string comparison, so '30abc' compares equal to
+// '30' here and unequal in Go — unreachable through the stored path
+// (ValueString emits canonical numbers), documented rather than fixed;
+// if strictness ever lands, these two vectors change with it.
+eq('documented divergence: trailing garbage parses (JS only)', tab.equal('double', '30abc', '30'), true);
+eq('documented divergence: NaN-string self-compares (JS only)', tab.equal('double', 'NaN', 'NaN'), true);
 
 // ── rowShows: the row filter — modified OR (Compare-mode) mismatch ───────
 
@@ -154,6 +173,19 @@ eq('presence diff hides without Compare (ruling R1)',
     tab.rowShows(
         rows([['AMR-01', row('True', 'True', 'bool')], ['AMR-02', null]]),
         masterRow('AMR-02', null), false), false);
+
+// Round 2, convergent F-A: a NO-DATA robot (pending, failed, or never
+// pulled) never enters the row filter's rows map — the fixed visibleRows
+// builds the map from data-bearing columns only. The two shapes that used
+// to fabricate rows: a master with data and NO other data-bearing robot
+// (first pull where the fleet failed, or mid-walk with Compare on), and a
+// master alone at its defaults.
+eq('no other data-bearing robot: no fabricated rows (F-A)',
+    tab.rowShows(
+        rows([['AMR-02', row('False', 'False', 'bool')]]),
+        masterRow('AMR-02', row('False', 'False', 'bool')), true), false);
+eq('empty rows map (all robots no-data): no rows (F-A)',
+    tab.rowShows(rows([]), masterRow('AMR-02', row('False', 'False', 'bool')), true), false);
 
 if (failures) {
     console.log('robot-globalparams-tab: ' + failures + ' failure(s)');
