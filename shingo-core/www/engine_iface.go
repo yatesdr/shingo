@@ -86,6 +86,9 @@ type ServiceAccess interface {
 	// DeviceConfigService is the Device Config tab's persistence door
 	// (SYNTH-round1; owner-approved widening, 2026-11-19).
 	DeviceConfigService() *service.DeviceConfigService
+	// GlobalParamsService is the Global Parameter tab's persistence door,
+	// the same widening pattern (read-only tab; pulls only).
+	GlobalParamsService() *service.GlobalParamsService
 	HeartbeatService() *service.HeartbeatService
 
 	// ── Read-only state queries ────────────────────────────────────

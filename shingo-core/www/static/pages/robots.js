@@ -10,6 +10,7 @@ import { createBoard } from '/static/components/localization-board.js';
 import { loadEMaintReport, loadRobotHours } from '/static/components/robot-fleet-tab.js';
 import { addCleaningPoint, loadCleaning, removeCleaningPoint, suggestPoints } from '/static/components/robot-cleaning-tab.js';
 import { loadDeviceConfig, pullFleetDeviceConfig, toggleDeviceConfigSection, toggleAllDeviceConfig, filterDeviceConfig } from '/static/components/robot-deviceconfig-tab.js';
+import { loadGlobalParams, pullFleetGlobalParams, compareGlobalParams } from '/static/components/robot-globalparams-tab.js';
 
 var currentRobotVehicle = '';
 
@@ -199,6 +200,7 @@ function switchTab(key, el) {
   if (key === 'fleet') { loadEMaintReport(); loadRobotHours(); }
   if (key === 'cleaning') { cleaningShown = true; loadCleaning(); }
   if (key === 'deviceconfig') { loadDeviceConfig(); }
+  if (key === 'globalparams') { loadGlobalParams(); }
 }
 
 function refreshCleaningTab() {
@@ -218,11 +220,13 @@ function refreshCleaningTab() {
 delegateActions(document.body, {
     addCleaningPoint,
     closeRobotModal,
+    compareGlobalParams,
     filterDeviceConfig,
     filterRobots,
     loadEMaintReport,
     openRobotModal,
     pullFleetDeviceConfig,
+    pullFleetGlobalParams,
     removeCleaningPoint,
     robotClean,
     robotCleanOptIn,
@@ -232,6 +236,7 @@ delegateActions(document.body, {
     robotSetAvailability,
     suggestPoints,
     switchTab,
+    toggleAdvancedGlobalParams,
     toggleAllDeviceConfig,
     toggleDeviceConfigSection
 }, { events: ['click', 'change', 'input', 'blur', 'keydown', 'submit'] });

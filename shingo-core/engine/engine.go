@@ -123,6 +123,7 @@ type Engine struct {
 	dashboardService      *service.DashboardService
 	footprintService      *service.FootprintService
 	deviceConfigService   *service.DeviceConfigService
+	globalParamsService   *service.GlobalParamsService
 	heartbeatService      *service.HeartbeatService
 	thresholdMonitor      *ThresholdMonitor
 	sourceabilityMonitor  *SourceabilityMonitor
@@ -372,6 +373,7 @@ func New(c Config) *Engine {
 	e.dashboardService = service.NewDashboardService(e.db)
 	e.footprintService = service.NewFootprintService(e.db)
 	e.deviceConfigService = service.NewDeviceConfigService(e.db)
+	e.globalParamsService = service.NewGlobalParamsService(e.db)
 	e.heartbeatService = service.NewHeartbeatService(e.db)
 	e.thresholdMonitor = NewThresholdMonitor(e)
 	e.sourceabilityMonitor = NewSourceabilityMonitor(e)

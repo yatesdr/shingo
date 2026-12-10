@@ -4604,6 +4604,9 @@ func migrationList() []migration {
 		{184, "robot_deviceconfig_pulls - one append-only row per robot per Device Config pull: params (the flattened matrix rows) and config (the sanitized whole model), plus the pull-time model_md5 for provenance",
 			v184DeviceConfigPulls,
 			func(q schema.Querier) bool { return schema.TableExists(q, "robot_deviceconfig_pulls") }},
+		{185, "robot_globalparams_pulls - one append-only row per robot per global-parameters pull: params (the FULL flattened set, not just modified ones — default drift is only visible if every value is kept) and the pull-time sha256 of the raw response for provenance",
+			v185GlobalParamsPulls,
+			func(q schema.Querier) bool { return schema.TableExists(q, "robot_globalparams_pulls") }},
 	}
 }
 
@@ -4736,6 +4739,38 @@ func v184DeviceConfigPulls(tx *sql.Tx) error {
 	} {
 		if _, err := tx.Exec(s); err != nil {
 			return fmt.Errorf("v184 deviceconfig pulls: %w", err)
+		}
+	}
+	return nil
+}
+
+// v185GlobalParamsPulls is the Global Parameter tab's pull history, the
+// v184 pattern applied to the #1400 response. params carries the FULL
+// flattened set (measured ~552 rows on SJV-SW600, 561 on a divergent
+// firmware) — deliberately not reduced to modified-only rows: the project
+// settled on storing everything because a parameter that differs between
+// robots only through FIRMWARE-DEFAULT drift is at its own default on every
+// robot (nobody modified anything) and would create no row at all in a
+// modified-only store (global-param-comparison-2026-12-10 SUMMARY, resolved
+// #18 — live case FG_ALAWYS_REPLAN). raw_sha256 hashes the response bytes at
+// pull time, provenance in v184's model_md5 sense: carried for the record,
+// compared by nothing.
+//
+// ROLLBACK is the previous binary: it reads no row of this table.
+func v185GlobalParamsPulls(tx *sql.Tx) error {
+	for _, s := range []string{
+		`CREATE TABLE IF NOT EXISTS robot_globalparams_pulls (
+				id         BIGSERIAL PRIMARY KEY,
+				vehicle_id TEXT NOT NULL,
+				pulled_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+				raw_sha256 TEXT NOT NULL,
+				params     JSONB NOT NULL
+			)`,
+		`CREATE INDEX IF NOT EXISTS idx_robot_globalparams_pulls_vehicle_time
+				ON robot_globalparams_pulls (vehicle_id, pulled_at DESC)`,
+	} {
+		if _, err := tx.Exec(s); err != nil {
+			return fmt.Errorf("v185 globalparams pulls: %w", err)
 		}
 	}
 	return nil

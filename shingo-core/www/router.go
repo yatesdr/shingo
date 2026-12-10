@@ -317,6 +317,7 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			r.Get("/robots/cleaning", h.apiRobotCleaning)
 			// The Device Config tab: the fleet matrix over stored pulls.
 			r.Get("/robots/device-config", h.apiRobotDeviceConfig)
+			r.Get("/robots/global-params", h.apiRobotGlobalParams)
 
 			// Operations Overview (plant footprint)
 			r.Get("/footprint", h.apiFootprint)
@@ -550,6 +551,9 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 				// One robot's Device Config pull end-to-end: it drives real
 				// relay traffic, so it sits with the robot controls.
 				r.Post("/robots/device-config/pull", h.apiRobotDeviceConfigPull)
+				// One robot's global-parameter pull, same charter. READ-ONLY
+				// tab: no write sibling route exists, ever.
+				r.Post("/robots/global-params/pull", h.apiRobotGlobalParamsPull)
 
 				// Orders
 				r.Post("/orders/terminate", h.apiTerminateOrder)

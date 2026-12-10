@@ -44,6 +44,7 @@ const (
 	RobokitCodeMapList     = 1300 // robot_status_runningstatus_map_req
 	RobokitCodeDownloadMap = 4011 // robot_config_downloadmap
 	RobokitCodeModelFile   = 1500 // robot_status_model_req — the Device Config model file
+	RobokitCodeParams      = 1400 // robot_status_params_req — the global parameter set
 )
 
 // GeneralRobokitRequest is the proxy envelope.
@@ -301,5 +302,30 @@ func (c *Client) GetRobotModel(vehicle string, timeout time.Duration) ([]byte, e
 		Vehicle: vehicle,
 		Port:    RobokitPortStatus,
 		Code:    RobokitCodeModelFile,
+	}, timeout)
+}
+
+// ListRobotParams fetches a robot's global parameters — the set RoboShop's
+// Parameter Configuration screen edits — verbatim, for the Robots page's
+// Global Parameter tab.
+//
+// #1400 (robot_status_params_req) on the STATUS port: an EMPTY cmd asks for
+// all parameters of all plugins (plugin and param are both optional filters;
+// the tab never narrows — the full set is what option B stores, measured
+// live 2026-12-10: ~100 KB, ~0.5 s, 552 params / 20 plugins on SJV-SW600
+// v3.4.8.0011, same surface on W1500SL). The response #11400 is parsed by
+// the globalparams package, NOT here — this returns the bytes the robot
+// sent, unaltered, and the sanitize-before-store policy stays in the pull
+// handler with the layers.
+//
+// Read-only, on demand, never on the poll — the GetRobotModel charter.
+// No write family is ever wrapped: the tab is read-only, period
+// (globalparams project SUMMARY, resolved #10).
+func (c *Client) ListRobotParams(vehicle string, timeout time.Duration) ([]byte, error) {
+	return c.GeneralRobokitAPI(GeneralRobokitRequest{
+		Vehicle: vehicle,
+		Port:    RobokitPortStatus,
+		Code:    RobokitCodeParams,
+		Cmd:     map[string]any{},
 	}, timeout)
 }
