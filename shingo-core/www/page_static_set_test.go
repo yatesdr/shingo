@@ -60,7 +60,7 @@ var corePageBudgets = map[string]struct {
 	"overview.html":              {32, 186 << 10}, // 30, 172290
 	"payloads.html":              {19, 83 << 10},  // 17, 76726
 	"rds_explorer.html":          {19, 85 << 10},  // 17, 78632
-	"robots.html":                {28, 126 << 10}, // 28, 128739: the Global Parameters tab (components/robot-globalparams-tab.js, one module with the tab's comparison rules, their round-1 fix-loop rewrite crossing 125 KiB); 26, 115848 at sm/u6-consumers: the localization board on the robot map's lanes (scene-net.js, components/scene-rows.js; +2 requests, +7028 B gz); 24, 108820
+	"robots.html":                {28, 127 << 10}, // 28, 129091: the Global Parameters tab (components/robot-globalparams-tab.js, one module with the tab's comparison rules; round-2 fix loop 2's F-A guard grew it past 126 KiB); 28, 128739 after fix loop 1; 26, 115848 at sm/u6-consumers: the localization board on the robot map's lanes (scene-net.js, components/scene-rows.js; +2 requests, +7028 B gz); 24, 108820
 	"sourcing.html":              {19, 78 << 10},  // 17, 72428
 	"test-orders.html":           {22, 91 << 10},  // 20, 84246 at s3-adapters: the shared picker and its adapters
 }
