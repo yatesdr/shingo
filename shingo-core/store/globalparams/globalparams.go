@@ -44,13 +44,20 @@ func SavePull(ctx context.Context, db *sql.DB, p Pull) error {
 	return nil
 }
 
-// LatestPulls reads the newest row per robot, ordered by vehicle — the
+// LatestPulls reads the newest row per robot, ordered by vehicle. The
 // DISTINCT ON keeps this one index-backed statement rather than N queries.
+// "Newest" is the INSERT order (id), not pulled_at: the handler stamps
+// wall-clock time, and a backward clock step (NTP correction) would date a
+// later pull EARLIER — ordering by pulled_at then serves the stale row as
+// latest indefinitely, silently (round 1, indigo-kestrel #2; the v184
+// deviceconfig twin shares the shape and is noted for its own stream).
+// Inserts are serialized by the handler's pull mutex, so id order is pull
+// order.
 func LatestPulls(ctx context.Context, db *sql.DB) ([]Pull, error) {
 	rows, err := db.QueryContext(ctx, `SELECT DISTINCT ON (vehicle_id)
 			vehicle_id, pulled_at, raw_sha256, params
 		FROM robot_globalparams_pulls
-		ORDER BY vehicle_id, pulled_at DESC`)
+		ORDER BY vehicle_id, id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("globalparams latest pulls: %w", err)
 	}

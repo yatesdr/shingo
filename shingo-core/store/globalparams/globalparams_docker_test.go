@@ -33,6 +33,13 @@ func TestLatestPullsReturnsNewestPerVehicle(t *testing.T) {
 			Vehicle: v, PulledAt: old.Add(time.Hour), RawSHA: "new",
 			Params: []byte(`[{"plugin":"MoveFactory","param":"fresh"}]`),
 		}), "save new "+v)
+		// Round 1, indigo-kestrel #2: the newest row is the newest INSERT,
+		// not the newest pulled_at — a backward clock step must not serve
+		// the stale pull. This row is inserted LAST with an EARLIER stamp.
+		testutil.MustNoErr(t, globalparamsstore.SavePull(ctx, db.DB, globalparamsstore.Pull{
+			Vehicle: v, PulledAt: old.Add(-time.Hour), RawSHA: "newest-insert",
+			Params: []byte(`[{"plugin":"MoveFactory","param":"newest-by-insert"}]`),
+		}), "save newest-by-insert "+v)
 	}
 
 	rows, err := globalparamsstore.LatestPulls(ctx, db.DB)
@@ -41,11 +48,11 @@ func TestLatestPullsReturnsNewestPerVehicle(t *testing.T) {
 		t.Fatalf("rows = %d, want one per vehicle", len(rows))
 	}
 	for _, r := range rows {
-		if r.RawSHA != "new" {
-			t.Errorf("%s latest RawSHA = %q, want the newer pull", r.Vehicle, r.RawSHA)
+		if r.RawSHA != "newest-insert" {
+			t.Errorf("%s latest RawSHA = %q, want the newest INSERT (its pulled_at is the EARLIEST — id order, not clock order)", r.Vehicle, r.RawSHA)
 		}
-		if !strings.Contains(string(r.Params), `"fresh"`) {
-			t.Errorf("%s latest params = %s, want the newer pull's rows", r.Vehicle, r.Params)
+		if !strings.Contains(string(r.Params), `"newest-by-insert"`) {
+			t.Errorf("%s latest params = %s, want the newest insert's rows", r.Vehicle, r.Params)
 		}
 	}
 	if rows[0].Vehicle > rows[1].Vehicle {

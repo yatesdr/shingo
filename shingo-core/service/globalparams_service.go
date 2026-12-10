@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 
 	"shingocore/globalparams"
@@ -40,7 +41,12 @@ func (s *GlobalParamsService) SavePull(ctx context.Context, vehicle, rawSHA stri
 
 // LatestPulls reads the newest pull per robot with its rows decoded, keyed
 // by vehicle — the input the GET view and the pull handler's responses are
-// built from.
+// built from. A robot whose stored row fails to decode is SKIPPED with a
+// log line, not failed over the whole tab: the app's own writes always
+// marshal cleanly, so a bad row is out-of-band corruption, and one robot's
+// corruption must not blank the page for every user (round 1,
+// indigo-kestrel #3 — the tab's degradation philosophy: 501 is degraded,
+// not papered over; a vanished column is degraded too).
 func (s *GlobalParamsService) LatestPulls(ctx context.Context) (map[string]globalparams.Pull, error) {
 	rows, err := s.db.LatestGlobalParamsPulls(ctx)
 	if err != nil {
@@ -51,7 +57,8 @@ func (s *GlobalParamsService) LatestPulls(ctx context.Context) (map[string]globa
 		p := globalparams.Pull{Vehicle: r.Vehicle, PulledAt: r.PulledAt, RawSHA: r.RawSHA}
 		if len(r.Params) > 0 {
 			if err := json.Unmarshal(r.Params, &p.Rows); err != nil {
-				return nil, fmt.Errorf("globalparams service: decode params for %s: %w", r.Vehicle, err)
+				log.Printf("service: globalparams pull for %s fails to decode; column skipped: %v", r.Vehicle, err)
+				continue
 			}
 		}
 		out[r.Vehicle] = p

@@ -32,7 +32,7 @@ func loadFixture(t *testing.T) []byte {
 // firmware, so no allowlist — and a body with no parameters at all is an
 // error (the relay's bare-envelope belt-under).
 func TestParse_Census(t *testing.T) {
-	set, err := Parse(loadFixture(t))
+	set, _, err := Parse(loadFixture(t))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -64,9 +64,46 @@ func TestParse_RejectsEmptyBody(t *testing.T) {
 		"null plugins": `{"SoundPlayer":null,"TaskManager":null}`,
 		"scalars only": `{"create_on":"2026-12-10T16:48:53Z","ret_code":0}`,
 	} {
-		if _, err := Parse([]byte(body)); err == nil {
+		if _, _, err := Parse([]byte(body)); err == nil {
 			t.Errorf("%s: parsed a body with no parameters", name)
 		}
+	}
+}
+
+// TestParse_PerEntrySkipping pins round 1 indigo-kestrel #1: one malformed
+// entry (the reviewed trigger: a firmware writing "advanced" as 0/1, or a
+// non-object entry) costs THAT param — never its whole plugin — and the
+// skip is counted, never silent. The fixture's plugin bodies are all clean
+// (measured: 552 entries, zero skips), so this writes the shapes by hand.
+func TestParse_PerEntrySkipping(t *testing.T) {
+	body := `{
+		"MoveFactory": {
+			"MaxSpeed": {"value": 0.33, "defaultValue": 1.0, "type": "double"},
+			"BadNumber": {"value": 0.33, "defaultValue": 1.0, "type": "double", "advanced": 0},
+			"NotAnObject": 5,
+			"MaxAcc": {"value": 0.5, "defaultValue": 1.0, "type": "double"}
+		},
+		"NetProtocol": {
+			"RobotName": {"value": "AMR-02", "defaultValue": "AMB-01", "type": "string"}
+		},
+		"create_on": "2026-12-10T16:48:53Z",
+		"SoundPlayer": null
+	}`
+	set, skipped, err := Parse([]byte(body))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if skipped != 2 {
+		t.Errorf("skipped = %d, want 2 (BadNumber's numeric advanced, NotAnObject's non-object body)", skipped)
+	}
+	if len(set) != 2 {
+		t.Fatalf("plugins = %d, want 2 — one bad entry must not drop the whole plugin", len(set))
+	}
+	if len(set["MoveFactory"]) != 2 {
+		t.Errorf("MoveFactory params = %d, want the 2 good ones (MaxSpeed, MaxAcc)", len(set["MoveFactory"]))
+	}
+	if _, ok := set["MoveFactory"]["MaxSpeed"]; !ok {
+		t.Error("MaxSpeed lost to its sibling's malformed entry")
 	}
 }
 
@@ -140,7 +177,7 @@ func TestValueString(t *testing.T) {
 // TestRows_DeterministicOrder: the row order (plugin, then param) must not
 // depend on map iteration — the flat display's invisible sort.
 func TestRows_DeterministicOrder(t *testing.T) {
-	set, err := Parse(loadFixture(t))
+	set, _, err := Parse(loadFixture(t))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -183,7 +220,7 @@ func TestSanitize_FingerprintsCredentialKeys(t *testing.T) {
 // ModbusPort ×3) get the plugin qualifier — the deviceconfig rule: the
 // qualifier reappears only when needed.
 func TestWithDisplay_CollisionQualifier(t *testing.T) {
-	set, err := Parse(loadFixture(t))
+	set, _, err := Parse(loadFixture(t))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}

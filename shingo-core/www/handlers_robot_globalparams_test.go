@@ -262,6 +262,44 @@ func TestGlobalParamsPull_SingleFlight(t *testing.T) {
 	}
 }
 
+// TestGlobalParamsView_SkipsACorruptRow: one robot's stored params fail to
+// decode (out-of-band corruption — the app's own writes always marshal), and
+// the GET still serves the tab with the good robot's column rather than
+// 500ing for every user (round 1, indigo-kestrel #3).
+func TestGlobalParamsView_SkipsACorruptRow(t *testing.T) {
+	h, db, sim := testHandlersWithGlobalParamsFleet(t)
+	sim.raw = globalParamsFixture(t)
+
+	rec := postJSON(t, h.apiRobotGlobalParamsPull, "/api/robots/global-params/pull", map[string]any{"vehicle": "AMR-01"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pull: %d %s", rec.Code, rec.Body.String())
+	}
+	// Corrupt AMR-02's row directly: an insert the app would never make —
+	// valid JSONB (an object, where the app writes an array of rows), so the
+	// row passes the column's type and fails only at the decode the service
+	// guards.
+	_, err := db.DB.Exec(`INSERT INTO robot_globalparams_pulls (vehicle_id, pulled_at, raw_sha256, params)
+		VALUES ('AMR-02', now(), 'sha', '{"not":"an array of rows"}')`)
+	testutil.MustNoErr(t, err, "insert corrupt row")
+
+	grec := getPlain(t, h.apiRobotGlobalParams, "/api/robots/global-params")
+	if grec.Code != http.StatusOK {
+		t.Fatalf("GET with a corrupt row: %d %s, want 200 with the good column", grec.Code, grec.Body.String())
+	}
+	var view struct {
+		Vehicles []string `json:"vehicles"`
+	}
+	testutil.MustNoErr(t, json.NewDecoder(grec.Body).Decode(&view), "decode view")
+	for _, v := range view.Vehicles {
+		if v == "AMR-02" {
+			t.Errorf("AMR-02 kept a column from a corrupt row; it should be skipped, not served")
+		}
+	}
+	if len(view.Vehicles) != 1 || view.Vehicles[0] != "AMR-01" {
+		t.Errorf("vehicles = %v, want [AMR-01] only", view.Vehicles)
+	}
+}
+
 // TestGlobalParamsPull_BadBody: a body without a vehicle is a 400, not a
 // pull of vehicle "".
 func TestGlobalParamsPull_BadBody(t *testing.T) {

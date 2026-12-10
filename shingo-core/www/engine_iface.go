@@ -87,7 +87,9 @@ type ServiceAccess interface {
 	// (SYNTH-round1; owner-approved widening, 2026-11-19).
 	DeviceConfigService() *service.DeviceConfigService
 	// GlobalParamsService is the Global Parameter tab's persistence door,
-	// the same widening pattern (read-only tab; pulls only).
+	// the same widening class (owner-ordered: the globalparams project's
+	// build order, Eric 2026-12-10 — verification round 1, slate-wolverine
+	// F6, asked for the citation; this is it).
 	GlobalParamsService() *service.GlobalParamsService
 	HeartbeatService() *service.HeartbeatService
 

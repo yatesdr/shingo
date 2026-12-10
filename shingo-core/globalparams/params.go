@@ -15,8 +15,9 @@
 //
 //   - The #11400 response is `{<plugin>: {<param>: {value, defaultValue,
 //     minValue, maxValue, desc, group, advanced, type}}} + create_on + ret_code`.
-//     A plugin MAY be null (SoundPlayer, TaskManager measured null) — null is
-//     a plugin with no params, not an error.
+//     A plugin MAY be null (measured on the fixture: OpticalMotionCapture,
+//     RFIDSensor, SoundPlayer and TaskManager are the four null keys of its
+//     26 top-level keys) — null is a plugin with no params, not an error.
 //   - Springfield AMR-02/03 (SJV-SW600, v3.4.8.0011): 552 params over 20
 //     non-null plugins, ~100 KB, ~0.5 s through the relay. Same param set on
 //     Hopkinsville's W1500SL on the same firmware — the two models share the
@@ -101,33 +102,51 @@ func (r Row) Modified() bool {
 // Parse decodes a #11400 response body. The top level is a map of plugin →
 // param map; create_on/ret_code (and any non-map value, including the
 // measured null plugins) are skipped by shape, not by an allowlist, because
-// the plugin set varies by firmware. A body with no parameters at all is
-// rejected: the relay's bare-envelope failure mode (a 56-byte {"code":0})
-// would otherwise parse as an empty set and be stored as "this robot has no
-// parameters" (the GeneralRobokitAPI size floor catches the usual case; this
-// is the belt under it).
-func Parse(raw []byte) (Set, error) {
+// the plugin set varies by firmware. WITHIN a plugin, entries parse
+// PER-ENTRY: one malformed entry (a firmware writing `"advanced": 0`, a
+// non-object value) costs THAT param, never its whole plugin — round 1,
+// indigo-kestrel #1: the whole-plugin drop was silent per-plugin data loss
+// behind a 200. The skipped count is returned so the pull handler can log
+// it; nothing else silently vanishes.
+//
+// A body with no parameters at all is rejected: the relay's bare-envelope
+// failure mode (a 56-byte {"code":0}) would otherwise parse as an empty set
+// and be stored as "this robot has no parameters" (the GeneralRobokitAPI
+// size floor catches the usual case; this is the belt under it).
+func Parse(raw []byte) (set Set, skippedEntries int, err error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &top); err != nil {
-		return nil, fmt.Errorf("globalparams parse: %w", err)
+		return nil, 0, fmt.Errorf("globalparams parse: %w", err)
 	}
 	out := Set{}
 	total := 0
 	for plugin, body := range top {
-		var params map[string]Entry
-		if err := json.Unmarshal(body, &params); err != nil {
+		var entries map[string]json.RawMessage
+		if err := json.Unmarshal(body, &entries); err != nil {
 			continue // create_on, ret_code, or any future scalar key: not a plugin
 		}
+		if entries == nil || len(entries) == 0 {
+			continue // the measured null plugins (json null → nil map), and empty maps
+		}
+		params := make(map[string]Entry, len(entries))
+		for name, entryBody := range entries {
+			var e Entry
+			if err := json.Unmarshal(entryBody, &e); err != nil {
+				skippedEntries++
+				continue // one bad entry costs one param, not the plugin
+			}
+			params[name] = e
+		}
 		if len(params) == 0 {
-			continue // the measured null plugins, and empty maps
+			continue // a plugin whose every entry failed: nothing to keep
 		}
 		out[plugin] = params
 		total += len(params)
 	}
 	if total == 0 {
-		return nil, fmt.Errorf("globalparams parse: no parameters in body (%d top-level keys)", len(top))
+		return nil, 0, fmt.Errorf("globalparams parse: no parameters in body (%d top-level keys, %d skipped entries)", len(top), skippedEntries)
 	}
-	return out, nil
+	return out, skippedEntries, nil
 }
 
 // Rows flattens the set, deterministically ordered (plugin, then param) —

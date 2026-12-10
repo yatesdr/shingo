@@ -1,9 +1,11 @@
 package www
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"net/http"
 	"sort"
 	"sync"
@@ -98,10 +100,16 @@ func contains(xs []string, s string) bool {
 }
 
 // The pull's own guards — single-flight per tab and the SHARED server-owned
-// relay gap (the ~200 ms RoboKit request-gap is a fleet-wide property, so
-// this tab's pulls and the Device Config tab's pulls pace the SAME slot:
-// waitRelayGap is the deviceconfig handler's, reused deliberately rather
-// than given a twin).
+// relay gap. The gap is shared with the Device Config tab's pulls
+// deliberately: whether the ~200 ms RoboKit request-gap is per-robot or
+// fleet-wide has never been measured, and one shared start-slot is the
+// conservative reading under either answer (sharing costs a little
+// serialization latency; a second timestamp would double the relay rate).
+// The gap paces STARTS, not completions — two tabs (or two users, one per
+// tab) can hold two relay calls in flight at once; the single-flight
+// mutexes are per tab, so the overlap is cross-tab only, and it is accepted
+// (round 1, slate-wolverine F7 / indigo-kestrel #7: recorded here so the
+// next reader does not re-derive it).
 var globalParamsPullMu sync.Mutex // one pull end-to-end, process-wide
 
 // apiRobotGlobalParamsPull is POST /api/robots/global-params/pull
@@ -144,10 +152,20 @@ func (h *Handlers) apiRobotGlobalParamsPull(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	set, err := globalparams.Parse(raw)
+	set, skipped, err := globalparams.Parse(raw)
 	if err != nil {
 		h.jsonError(w, err.Error(), http.StatusBadGateway)
 		return
+	}
+	if skipped > 0 {
+		// Per-entry parse (round 1, indigo-kestrel #1): a malformed entry
+		// costs one param, not one plugin — but it is never silent.
+		noun := "entries"
+		if skipped == 1 {
+			noun = "entry"
+		}
+		log.Printf("www: globalparams pull %s: skipped %d malformed %s (firmware shape the parser does not know)",
+			body.Vehicle, skipped, noun)
 	}
 
 	// CREDENTIALS NEVER REACH DISK — the family discipline. No
@@ -163,10 +181,15 @@ func (h *Handlers) apiRobotGlobalParamsPull(w http.ResponseWriter, r *http.Reque
 	// every robot and would leave no trace in a modified-only store (the
 	// live case was FG_ALAWYS_REPLAN). Filtering to modified rows happens
 	// in the page, never here.
+	//
+	// The save runs on a cancel-proof context: the relay call is already
+	// paid for by the time we get here, and a client that disconnected
+	// mid-pull must not throw the answer away (round 1, indigo-kestrel #6;
+	// the deviceconfig twin shares the shape — noted for its own stream).
 	pulledAt := time.Now()
 	sum := sha256.Sum256(raw)
 	if err := h.engine.GlobalParamsService().SavePull(
-		r.Context(), body.Vehicle, hex.EncodeToString(sum[:]), pulledAt, rows,
+		context.WithoutCancel(r.Context()), body.Vehicle, hex.EncodeToString(sum[:]), pulledAt, rows,
 	); err != nil {
 		h.jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
