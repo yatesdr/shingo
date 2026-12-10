@@ -10,7 +10,7 @@ import { createBoard } from '/static/components/localization-board.js';
 import { loadEMaintReport, loadRobotHours } from '/static/components/robot-fleet-tab.js';
 import { addCleaningPoint, loadCleaning, removeCleaningPoint, suggestPoints } from '/static/components/robot-cleaning-tab.js';
 import { loadDeviceConfig, pullFleetDeviceConfig, toggleDeviceConfigSection, toggleAllDeviceConfig, filterDeviceConfig } from '/static/components/robot-deviceconfig-tab.js';
-import { loadGlobalParams, pullFleetGlobalParams, compareGlobalParams } from '/static/components/robot-globalparams-tab.js';
+import { loadGlobalParams, pullFleetGlobalParams, compareGlobalParams, toggleAdvancedGlobalParams } from '/static/components/robot-globalparams-tab.js';
 
 var currentRobotVehicle = '';
 
