@@ -1485,3 +1485,12 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken); the replacement runs the same fixture through the same function
 - citations rewritten: `docs/uop-architecture.md` names the replacement; the replacement's own comment names the retired test
 - verified at: the commit that adds this row
+
+### STRENGTHEN — `TestLatestPullsReturnsNewestPerVehicle`
+- test: `TestLatestPullsReturnsNewestPerVehicle` · pkg `shingocore/store/deviceconfig` · run `-run '^TestLatestPullsReturnsNewestPerVehicle$'` · `shingo-core/store/deviceconfig/deviceconfig_docker_test.go:23` @ `b7a0a9dc` · tags `docker`
+- code: STRENGTHEN (rewritten under the owner's 2026-12-11 no-history ruling: the pull stores keep ONE row per robot, the latest pull, so the append the old pin assumed is now a contract violation)
+- assertion map: the carried pin is LatestPulls serving the newest insert per vehicle, ordered by vehicle — whole into `TestSavePullKeepsLatestOnly` (`shingo-core/store/deviceconfig/deviceconfig_docker_test.go`), which adds the ruling's own: two saves for one vehicle leave ONE row (`SELECT count(*) = 1`) carrying the newer values.
+- mutation: the upsert's conflict arm removed (`SavePull` a plain INSERT again) · survivor red at tip: `go test -count=1 -tags docker -run '^TestSavePullKeepsLatestOnly$' ./store/deviceconfig/` in `shingo-core` → `deviceconfig_docker_test.go:36: save new AMR-01: deviceconfig pull save: ERROR: duplicate key value violates unique constraint "idx_robot_deviceconfig_pulls_vehicle" (SQLSTATE 23505)` — the unique index and the count pin refuse the append together.
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none — the old name was cited nowhere outside this ledger
+- verified at: the commit that adds this row

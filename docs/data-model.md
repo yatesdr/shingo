@@ -1700,7 +1700,7 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | Column | Type | Not null | Default | Key |
 |---|---|---|---|---|
 | `id` | `bigint` | yes | `nextval('robot_deviceconfig_pulls_id_seq')` | PK |
-| `vehicle_id` | `text` | yes |  |  |
+| `vehicle_id` | `text` | yes |  | unique |
 | `pulled_at` | `timestamp with time zone` | yes | `now()` |  |
 | `model_md5` | `text` | yes |  |  |
 | `params` | `jsonb` | yes |  |  |
@@ -1711,7 +1711,7 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | Column | Type | Not null | Default | Key |
 |---|---|---|---|---|
 | `id` | `bigint` | yes | `nextval('robot_globalparams_pulls_id_seq')` | PK |
-| `vehicle_id` | `text` | yes |  |  |
+| `vehicle_id` | `text` | yes |  | unique |
 | `pulled_at` | `timestamp with time zone` | yes | `now()` |  |
 | `raw_sha256` | `text` | yes |  |  |
 | `params` | `jsonb` | yes |  |  |

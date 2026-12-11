@@ -2163,9 +2163,9 @@ CREATE INDEX idx_robot_confidence_samples_time ON ONLY public.robot_confidence_s
 
 CREATE INDEX idx_robot_confidence_samples_vehicle_time ON ONLY public.robot_confidence_samples USING btree (vehicle_id, sampled_at);
 
-CREATE INDEX idx_robot_deviceconfig_pulls_vehicle_time ON public.robot_deviceconfig_pulls USING btree (vehicle_id, pulled_at DESC);
+CREATE UNIQUE INDEX idx_robot_deviceconfig_pulls_vehicle ON public.robot_deviceconfig_pulls USING btree (vehicle_id);
 
-CREATE INDEX idx_robot_globalparams_pulls_vehicle_time ON public.robot_globalparams_pulls USING btree (vehicle_id, id DESC);
+CREATE UNIQUE INDEX idx_robot_globalparams_pulls_vehicle ON public.robot_globalparams_pulls USING btree (vehicle_id);
 
 CREATE INDEX idx_robot_lidar_hours_hour ON public.robot_lidar_hours USING btree (hour);
 

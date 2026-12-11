@@ -16,12 +16,13 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
-Deploy: Core v185. Core only; the Edges are unchanged and need no install.
+Deploy: Core v185–v186. Core only; the Edges are unchanged and need no install.
 
 - The Robots page has a fifth tab, Global Parameters, to the right of Device Config: each robot's global parameters (the set RoboShop's Parameter Configuration screen edits) pulled through the fleet and stored on Core — read-only, with no way to change a parameter from Core
 - Pull fleet asks each robot in turn and the table grows as it goes: a row appears the moment any robot reports a parameter changed from its default, and a robot not yet pulled shows its cells filling in; the whole set is stored, not just the changed ones
 - Pick a robot as the master and press Compare: every value that differs from that robot's turns red — including values that differ only because the two robots' firmware defaults differ, which carry "(Default)" after the value; a robot sitting at its own default shows light blue
 - The compare works across firmware versions, where RoboShop's own parameter-comparison tool refuses (it would not compare AMR-01 against the rest of Springfield's fleet); and float drift of a few millionths is ignored, so a firmware's rounded 30 is not flagged as a change
+- No pull history is kept, for this tab or Device Config: a pull replaces that robot's previous row (the tabs are verification tools, not archives), and v186 prunes the Device Config pull rows accumulated since 2026-11-20 down to each robot's latest pull
 
 ## v0.17.2 — 2026-11-20
 

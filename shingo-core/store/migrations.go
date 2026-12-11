@@ -4604,9 +4604,12 @@ func migrationList() []migration {
 		{184, "robot_deviceconfig_pulls - one append-only row per robot per Device Config pull: params (the flattened matrix rows) and config (the sanitized whole model), plus the pull-time model_md5 for provenance",
 			v184DeviceConfigPulls,
 			func(q schema.Querier) bool { return schema.TableExists(q, "robot_deviceconfig_pulls") }},
-		{185, "robot_globalparams_pulls - one append-only row per robot per global-parameters pull: params (the FULL flattened set, not just modified ones — default drift is only visible if every value is kept) and the pull-time sha256 of the raw response for provenance",
+		{185, "robot_globalparams_pulls - ONE row per robot, the LATEST pull only (owner ruling 2026-12-11: a verification tool keeps no pull history; a pull replaces the robot's row): params (the FULL flattened set, not just modified ones — default drift is only visible if every value is kept) and the pull-time sha256 of the raw response for provenance. Amended pre-merge — v185 never deployed, so the latest-only shape is folded into it rather than grown into a later migration",
 			v185GlobalParamsPulls,
 			func(q schema.Querier) bool { return schema.TableExists(q, "robot_globalparams_pulls") }},
+		{186, "robot_deviceconfig_pulls latest-only - the same 2026-12-11 ruling applied to v184's DEPLOYED table (live on the plant boxes since 2026-11-20, so it takes a real migration, not an amend): prune each vehicle's older pull rows, pin one row per robot with a unique index (the store's upsert target), drop the now-dead vehicle_time index",
+			v186DeviceConfigPullsLatestOnly,
+			func(q schema.Querier) bool { return schema.IndexExists(q, "idx_robot_deviceconfig_pulls_vehicle") }},
 	}
 }
 
@@ -4712,16 +4715,18 @@ func v180CarrierFamilyKeys(tx *sql.Tx) error {
 	return nil
 }
 
-// v181DeviceConfigPulls adds the Device Config tab's pull history: one
-// append-only row per robot per pull. params is the flattened leaf set the
-// matrix reads (a tab open never re-parses N × 330 KB models); config is the
-// SANITIZED whole model — credential values are SHA-256 fingerprints before
-// either column is written, because the live #11500 payload of every robot
-// measured carries the ESP32 mesh wifi password in the clear (measured
-// 2026-11-19, work/deviceconfig-tab-2026-11-19/evidence). model_md5 hashes
-// the RAW bytes at pull time, kept as provenance only: measured live, the
-// /robotsStatus envelope's model_md5 matches no robot's file, so it is not
-// a staleness signal and nothing reads this column for one.
+// v184DeviceConfigPulls adds the Device Config tab's pull history: one
+// append-only row per robot per pull (v186 later prunes this to the robot's
+// latest pull only — the owner's 2026-12-11 no-history ruling). params is the
+// flattened leaf set the matrix reads (a tab open never re-parses N × 330 KB
+// models); config is the SANITIZED whole model — credential values are
+// SHA-256 fingerprints before either column is written, because the live
+// #11500 payload of every robot measured carries the ESP32 mesh wifi
+// password in the clear (measured 2026-11-19,
+// work/deviceconfig-tab-2026-11-19/evidence). model_md5 hashes the RAW bytes
+// at pull time, kept as provenance only: measured live, the /robotsStatus
+// envelope's model_md5 matches no robot's file, so it is not a staleness
+// signal and nothing reads this column for one.
 //
 // ROLLBACK is the previous binary: it reads no row of this table.
 func v184DeviceConfigPulls(tx *sql.Tx) error {
@@ -4744,17 +4749,27 @@ func v184DeviceConfigPulls(tx *sql.Tx) error {
 	return nil
 }
 
-// v185GlobalParamsPulls is the Global Parameter tab's pull history, the
-// v184 pattern applied to the #1400 response. params carries the FULL
-// flattened set (measured ~552 rows on SJV-SW600, 561 on a divergent
-// firmware) — deliberately not reduced to modified-only rows: the project
-// settled on storing everything because a parameter that differs between
-// robots only through FIRMWARE-DEFAULT drift is at its own default on every
-// robot (nobody modified anything) and would create no row at all in a
+// v185GlobalParamsPulls is the Global Parameter tab's pull store, the v184
+// deviceconfig pattern with the owner's 2026-12-11 retention ruling applied:
+// ONE row per robot — the latest pull. A pull REPLACES the robot's previous
+// row (the store's upsert targets the unique index below); history is
+// deliberately not kept, because the tab is a verification tool and previous
+// data serves nothing it renders (Eric: "it is the practice of storing
+// unneeded data that I don't want"). params carries the FULL flattened set
+// (measured ~552 rows on SJV-SW600, 561 on a divergent firmware) —
+// deliberately not reduced to modified-only rows: the project settled on
+// storing everything because a parameter that differs between robots only
+// through FIRMWARE-DEFAULT drift is at its own default on every robot
+// (nobody modified anything) and would create no row at all in a
 // modified-only store (global-param-comparison-2026-12-10 SUMMARY, resolved
 // #18 — live case FG_ALAWYS_REPLAN). raw_sha256 hashes the response bytes at
 // pull time, provenance in v184's model_md5 sense: carried for the record,
 // compared by nothing.
+//
+// v185 never deployed (the branch is unmerged), so the latest-only shape is
+// amended INTO v185 rather than added as a later migration; any dev database
+// that ran the branch's earlier append-only v185 should be re-created (the
+// unique index is what the upsert targets).
 //
 // ROLLBACK is the previous binary: it reads no row of this table.
 func v185GlobalParamsPulls(tx *sql.Tx) error {
@@ -4766,11 +4781,41 @@ func v185GlobalParamsPulls(tx *sql.Tx) error {
 				raw_sha256 TEXT NOT NULL,
 				params     JSONB NOT NULL
 			)`,
-		`CREATE INDEX IF NOT EXISTS idx_robot_globalparams_pulls_vehicle_time
-				ON robot_globalparams_pulls (vehicle_id, id DESC)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_robot_globalparams_pulls_vehicle
+				ON robot_globalparams_pulls (vehicle_id)`,
 	} {
 		if _, err := tx.Exec(s); err != nil {
 			return fmt.Errorf("v185 globalparams pulls: %w", err)
+		}
+	}
+	return nil
+}
+
+// v186DeviceConfigPullsLatestOnly applies the owner's 2026-12-11 retention
+// ruling to the DEVICE CONFIG pull store — v184's table, deployed 2026-11-20
+// and live at the plants since, so unlike the globalparams v185 twin this is
+// a real migration, not an amend: each robot keeps only its LATEST pull. The
+// DELETE prunes the history the live period accumulated (max(id) per vehicle
+// = the newest INSERT = the row the tab serves today); the unique index then
+// pins one-row-per-robot, which the store's upsert targets; the v184
+// vehicle_time index is dropped — with one row per vehicle it is dead weight
+// on every write. The v2/v3 between-pull diff the old comments kept history
+// for is foreclosed by this ruling: it never shipped, and it is the owner's
+// call to re-add retention if it ever does.
+//
+// ROLLBACK is the previous binary: it reads the same latest row per robot
+// this leaves behind. The pruned history rows are not recoverable — that is
+// the point.
+func v186DeviceConfigPullsLatestOnly(tx *sql.Tx) error {
+	for _, s := range []string{
+		`DELETE FROM robot_deviceconfig_pulls
+			WHERE id NOT IN (SELECT max(id) FROM robot_deviceconfig_pulls GROUP BY vehicle_id)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_robot_deviceconfig_pulls_vehicle
+			ON robot_deviceconfig_pulls (vehicle_id)`,
+		`DROP INDEX IF EXISTS idx_robot_deviceconfig_pulls_vehicle_time`,
+	} {
+		if _, err := tx.Exec(s); err != nil {
+			return fmt.Errorf("v186 deviceconfig latest-only: %w", err)
 		}
 	}
 	return nil
