@@ -48,12 +48,9 @@ func (s *SimulatorBackend) DriveState(vendorOrderID, newState string) (oldState,
 		s.mu.Unlock()
 		return oldState, mapStateInternal(newState), false
 	}
-	// AN ORDER WITH NO BIN TASK MOVES NO BINS: its transitions have nothing to
-	// resolve against Core's rows — the maintenance call-over's orderless door
-	// drives a point with no order row and no cart on purpose — so they commit
-	// without the resolver. A deferral here would hold the mission forever,
-	// because no Core order row will ever exist for it to resolve to, and the
-	// robot would stand busy on a mission nothing can advance or release.
+	// AN ORDER WITH NO BIN TASK MOVES NO BINS: nothing to resolve against
+	// Core's rows — the maintenance call-over's orderless door drives a point
+	// with no order row on purpose, and a deferral would hold it forever.
 	if orderCarriesNoBinTask(order) {
 		s.commitStateLocked(order, newState)
 		s.mu.Unlock()

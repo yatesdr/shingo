@@ -10,7 +10,7 @@ import (
 // TestMarkComplete_PostsTheID: the blockless completion is its own verb
 // (POST /markComplete, {"id": …}) — an empty /addBlocks does not close an
 // incremental order, and a maintenance hold released that way left the robot
-// standing on its sg-maint mission (2026-12). The body's shape is the API
+// standing on its sg-maint mission. The body's shape is the API reference's;
 // reference's; the envelope's code=0 answers ok.
 func TestMarkComplete_PostsTheID(t *testing.T) {
 	t.Parallel()

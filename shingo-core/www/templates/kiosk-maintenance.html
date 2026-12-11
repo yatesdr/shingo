@@ -36,25 +36,12 @@
   </header>
 
   <main class="mk-body">
-    {{/* The same panel the Robots page's Maintenance tab draws — same ids, the
-         component (robot-maintenance-tab.js) serves both. The setup block is
-         the §33 one-draft-one-Save exception; the writes sit behind sign-in
-         (data-can-edit), and signed out the buttons render disabled. */}}
-    <div class="set-page set-ui card" id="maintenance-setup">
-      <div class="set-sect"><h2>Call-over points</h2></div>
-      <div class="set-fld">
-        <label>Move points<small>the APs a call-over can pick from · saved with the setup, sent as the mission's destination when called</small></label>
-        <div class="v col" id="maintenance-points">
-          <div class="v"><button type="button" class="set-btn" data-action="addMaintenancePoint">Add point</button></div>
-        </div>
-      </div>
-      <datalist id="scene-points"></datalist>
-      <div class="set-fld">
-        <label for="maintenance-battery">Minimum battery<small>percent · a robot below it is not called over</small></label>
-        <div class="v"><input class="set-inp" id="maintenance-battery" type="text" size="4" data-field="min_battery" placeholder="25"></div>
-      </div>
-    </div>
-
+    {{/* The wall's view of the Robots page's Maintenance tab — same ids, the
+         component (robot-maintenance-tab.js) serves both, and it tolerates
+         what this page leaves out: no call-over setup (the wall is not where
+         move points and floors are managed), and no call history (who called
+         what when is the tab's and the audit trail's business). The wall
+         offers the call-over and the robots with their Release. */}}
     <div class="card">
       <div class="set-fld" style="padding: 12px 14px 0;">
         <label>Call a robot over<small>the robot drives to the move point and stays out of service until released · recorded: who called, which robot, which point</small></label>
@@ -72,15 +59,6 @@
         <thead><tr><th>Robot</th><th>State</th><th>Battery</th><th>In maintenance</th><th></th></tr></thead>
         <tbody id="maintenance-robots" class="set-ui"{{if .Authenticated}} data-can-edit="1"{{end}}><tr><td colspan="5" class="text-muted">Loading…</td></tr></tbody>
       </table>
-    </div>
-
-    <div class="card p-0">
-      <div class="table-scroll-y">
-        <table class="table-compact">
-          <thead><tr><th>Called</th><th>Robot</th><th>Move point</th><th>Called by</th><th>Released by</th><th>Released</th></tr></thead>
-          <tbody id="maintenance-calls"><tr><td colspan="6" class="text-muted">Loading…</td></tr></tbody>
-        </table>
-      </div>
     </div>
   </main>
 
