@@ -132,15 +132,15 @@ func TestReleaseOrder_RefusesWhenNoVehicleIsAssigned(t *testing.T) {
 // assigned a robot, so refusing it would shut that path down.
 func TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses(t *testing.T) {
 	t.Parallel()
-	var addBlocksCalls, detailCalls int32
+	var markCalls, detailCalls int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/orderDetails/"):
 			atomic.AddInt32(&detailCalls, 1)
 			w.WriteHeader(http.StatusInternalServerError)
-		case r.URL.Path == "/addBlocks":
-			atomic.AddInt32(&addBlocksCalls, 1)
+		case r.URL.Path == "/markComplete":
+			atomic.AddInt32(&markCalls, 1)
 			w.Write([]byte(`{"code":0,"msg":"ok"}`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -155,8 +155,8 @@ func TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses(t *testing.T) {
 	if n := atomic.LoadInt32(&detailCalls); n != 0 {
 		t.Fatalf("mark-complete has no pin to read; orderDetails called %d times", n)
 	}
-	if n := atomic.LoadInt32(&addBlocksCalls); n != 1 {
-		t.Fatalf("mark-complete must reach the fleet; addBlocks called %d times", n)
+	if n := atomic.LoadInt32(&markCalls); n != 1 {
+		t.Fatalf("mark-complete must reach the fleet on /markComplete; called %d times", n)
 	}
 }
 
@@ -171,7 +171,7 @@ func TestReleaseOrder_MarkCompleteRefusedByRDSIsAnEndedOrder(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/addBlocks" {
+		if r.URL.Path == "/markComplete" {
 			w.Write([]byte(`{"code":7,"msg":"no such order"}`))
 			return
 		}

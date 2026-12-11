@@ -143,12 +143,16 @@ func (a *Adapter) ReleaseOrder(vendorOrderID string, blocks []fleet.OrderBlock, 
 	}
 
 	if len(rdsBlocks) == 0 {
-		if err := a.client.AddBlocks(vendorOrderID, rdsBlocks, complete, ""); err != nil {
-			// RDS answered AND refused the mark (a VendorError, not a transport
-			// failure): the order is unknown to it or already terminal, no
-			// mission holds anyone, and the caller may carry on (a maintenance
-			// release still closes the call). Nothing answered is NOT this: the
-			// order may still hold its robot, and the refusal stands.
+		// THE MARK-COMPLETE VERB. A completion with no blocks is /markComplete
+		// on RDS, not an empty /addBlocks: an empty append leaves the order
+		// open, and a maintenance hold released that way left the robot
+		// standing on its sg-maint mission (2026-12). RDS answering AND
+		// refusing the mark (a VendorError, not a transport failure) is
+		// fleet.ErrOrderEnded — the order is unknown to it or already
+		// terminal, no mission holds anyone, and the caller may carry on (a
+		// maintenance release still closes the call). Nothing answered is NOT
+		// this: the order may still hold its robot, and the refusal stands.
+		if err := a.client.MarkComplete(vendorOrderID); err != nil {
 			var ve fleet.VendorError
 			if errors.As(err, &ve) {
 				return fmt.Errorf("release %s: %w: %s", vendorOrderID, fleet.ErrOrderEnded, ve.VendorText())

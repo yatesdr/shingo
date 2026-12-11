@@ -58,3 +58,16 @@ func (c *Client) AddBlocks(id string, blocks []Block, complete bool, vehicle ...
 	}
 	return checkResponse(&resp)
 }
+
+// MarkComplete marks an incremental order complete with no further blocks
+// (POST /markComplete, {"id": …}). The way an open order ends when its work
+// is done but RDS holds it open: an empty /addBlocks with complete:true is
+// not the same verb, and RDS keeps the order open across it — a hold order
+// released that way left the robot standing on its sg-maint mission (2026-12).
+func (c *Client) MarkComplete(id string) error {
+	var resp Response
+	if err := c.post("/markComplete", &map[string]string{"id": id}, &resp); err != nil {
+		return err
+	}
+	return checkResponse(&resp)
+}

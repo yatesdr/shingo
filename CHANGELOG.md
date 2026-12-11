@@ -16,6 +16,10 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+Deploy: no migration. Core only; the Edge is unchanged.
+
+- The Maintenance page's Release completes the robot's hold order at the fleet for real: the blockless completion is RDS's `/markComplete` verb — the empty `/addBlocks` it sent before left the order open, so the robot stood on its sg-maint mission after a release that looked done
+
 ## v0.22.0 — 2026-12-08
 
 Deploy: Core v194–v196; Edge v65 (the bin hold's loader side); Core and Edge in either order. Core v194 adds the bin hold's columns; Core v195 renames the cleaning tables to maintenance and drops the cleaning schedule (frequency, hours, opt-outs); Core v196 adds the kiosk key; Edge v65 adds the hold columns to its loader copy. Rollback: the steps the installer prints, `migrate down` with the previous binary.
