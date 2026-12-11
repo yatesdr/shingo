@@ -48,6 +48,17 @@ func (s *SimulatorBackend) DriveState(vendorOrderID, newState string) (oldState,
 		s.mu.Unlock()
 		return oldState, mapStateInternal(newState), false
 	}
+	// AN ORDER WITH NO BIN TASK MOVES NO BINS: its transitions have nothing to
+	// resolve against Core's rows — the maintenance call-over's orderless door
+	// drives a point with no order row and no cart on purpose — so they commit
+	// without the resolver. A deferral here would hold the mission forever,
+	// because no Core order row will ever exist for it to resolve to, and the
+	// robot would stand busy on a mission nothing can advance or release.
+	if orderCarriesNoBinTask(order) {
+		s.commitStateLocked(order, newState)
+		s.mu.Unlock()
+		return oldState, mapStateInternal(newState), false
+	}
 	s.mu.Unlock()
 
 	orderID, err := resolver.ResolveVendorOrderID(vendorOrderID)
@@ -110,6 +121,15 @@ func (s *SimulatorBackend) DriveStateWithRobot(vendorOrderID, newState, robotID 
 	resolver := s.resolver
 	if emitter == nil || resolver == nil {
 		// Unwired backend: commit in place, as DriveState's unwired arm does.
+		s.commitStateLocked(order, newState)
+		order.assignRobot(robotID)
+		s.mu.Unlock()
+		return oldState, mapStateInternal(newState), false
+	}
+	// The binTask-less bypass, as DriveState's: an orderless mission has
+	// nothing to resolve against Core's rows, and holding it would strand the
+	// robot on a mission nothing can advance or release.
+	if orderCarriesNoBinTask(order) {
 		s.commitStateLocked(order, newState)
 		order.assignRobot(robotID)
 		s.mu.Unlock()
@@ -204,4 +224,16 @@ func (s *SimulatorBackend) commitStateLocked(order *simulatedOrder, newState str
 	order.state = newState
 	order.awaitingNextWait = false
 	s.stampTerminalLocked(order, newState)
+}
+
+// orderCarriesNoBinTask reports whether none of the order's blocks name a bin
+// task: such an order moves no bins, so its transitions have nothing to
+// resolve against Core's rows (the maintenance call-over's orderless door).
+func orderCarriesNoBinTask(o *simulatedOrder) bool {
+	for _, b := range o.blocks {
+		if b.binTask != "" {
+			return false
+		}
+	}
+	return true
 }
