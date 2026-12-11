@@ -63,8 +63,9 @@ func TestOpenShared_RefcountDropsLastOut(t *testing.T) {
 		t.Fatal("re-open after drop returned the retired DB handle")
 	}
 	if _, err := db2.GetNodeByName("STORAGE-A1"); err == nil {
-		// Nothing seeded on this fresh clone — a hit means we are talking to
-		// the retired database (drop failed), or the handle is stale.
+		// The retired database had no STORAGE-A1 either (nothing seeded it),
+		// so this read cannot tell the two apart; the handle check is the one
+		// that can fail.
 		t.Fatal("fresh re-open unexpectedly sees seeded data from the retired DB")
 	}
 }

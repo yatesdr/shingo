@@ -6,6 +6,8 @@ import (
 	"go/token"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestAskKinds_NamesEveryAskConst: AskKinds lists every Ask* kind constant in
@@ -14,9 +16,7 @@ import (
 func TestAskKinds_NamesEveryAskConst(t *testing.T) {
 	t.Parallel()
 	f, err := parser.ParseFile(token.NewFileSet(), "ask.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parse ask.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse ask.go")
 	listed := map[string]int{}
 	for _, k := range AskKinds() {
 		listed[k]++

@@ -7,15 +7,15 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // validPlant returns a minimal spec that passes Validate; tests mutate a copy
 // to exercise each failure mode.
 func validPlant() *Plant {
 	return &Plant{
-		Namespace: "edge1",
-		LineID:    "line1",
-		BinTypes:  []string{"STANDARD"},
+		StationUID: "edge1.line1",
+		BinTypes:   []string{"STANDARD"},
 		Payloads: []Payload{
 			{Code: "PART-A", UOPCapacity: 1000, BinType: "STANDARD"},
 		},
@@ -44,9 +44,10 @@ func validPlant() *Plant {
 			{CoreNode: "LOADER-1", Style: "STYLE-A", Role: "produce", SwapMode: "manual_swap",
 				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A"},
 			{CoreNode: "PRESS-1", Style: "STYLE-A", Role: "produce", SwapMode: "single_robot",
-				Payload: "PART-A", UOPCapacity: 30, InboundStaging: "STAGE-P1-IN", OutboundStaging: "STAGE-P1-OUT"},
+				Payload: "PART-A", UOPCapacity: 30, InboundStaging: "STAGE-P1-IN", OutboundStaging: "STAGE-P1-OUT",
+				OutboundDestination: "SM-A"},
 			{CoreNode: "LINE1-IN", Style: "STYLE-A", Role: "consume", SwapMode: "sequential",
-				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A"},
+				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A"},
 		},
 		Demands:         []Demand{{Payload: "PART-A", Node: "LOADER-1"}},
 		ReportingPoints: []ReportingPoint{{PLCName: "PRESS-1", TagName: "PRESS-1_COUNTER", Node: "PRESS-1"}},
@@ -55,9 +56,7 @@ func validPlant() *Plant {
 }
 
 func TestValidate_GoldenPlantPasses(t *testing.T) {
-	if err := validPlant().Validate(); err != nil {
-		t.Fatalf("valid plant should pass, got: %v", err)
-	}
+	testutil.MustNoErr(t, validPlant().Validate(), "valid plant should pass, got")
 }
 
 func TestValidate_CatchesProblems(t *testing.T) {
@@ -74,6 +73,7 @@ func TestValidate_CatchesProblems(t *testing.T) {
 		{"two_robot missing dest", func(p *Plant) {
 			p.Claims[1].SwapMode = "two_robot"
 			p.Claims[1].OutboundStaging = ""
+			p.Claims[1].OutboundDestination = ""
 		}, "two_robot requires outbound_destination"},
 		{"simple retired", func(p *Plant) { p.Claims[2].SwapMode = "simple" }, "retired"},
 		{"no storage hierarchy", func(p *Plant) { p.Zones = nil }, "storage hierarchy missing"},
@@ -99,12 +99,25 @@ func TestValidate_CatchesProblems(t *testing.T) {
 		{"refill_by that names no robot", func(p *Plant) {
 			p.Claims[1].RefillBy = "robot_9"
 		}, "refill_by \"robot_9\" is not a robot"},
-		{"marks with no inbound staging", func(p *Plant) {
-			p.Claims[2].ChangeoverEvacNodes = []string{"LINE1-IN"}
-		}, "changeover_evac_nodes needs inbound_staging"},
 		{"marks on a loader", func(p *Plant) {
 			p.Claims[0].ChangeoverEvacNodes = []string{"LOADER-1"}
 		}, "a manual_swap loader has no positions to clear"},
+		// No staging, the Edge's save rule: the supply waits at the source, so
+		// the source is one node or a group, not a lane, and no keep-staged spot
+		// is set.
+		{"two_robot with no staging from a lane", func(p *Plant) {
+			c := &p.Claims[1]
+			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.InboundSource, c.OutboundDestination = "two_robot", "", "", "SM-A-LANE-1", "SM-A"
+		}, `"SM-A-LANE-1" is a lane`},
+		{"two_robot with no staging and no source", func(p *Plant) {
+			c := &p.Claims[1]
+			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.OutboundDestination = "two_robot", "", "", "SM-A"
+		}, "waits at its inbound_source, and none is set"},
+		{"two_robot with no staging beside a keep-staged spot", func(p *Plant) {
+			c := &p.Claims[1]
+			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.InboundSource, c.OutboundDestination = "two_robot", "", "", "LOADER-1", "SM-A"
+			c.KeepStagedNode = "STAGE-P1-IN"
+		}, `fetches from keep_staged_node "STAGE-P1-IN"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -128,9 +141,15 @@ func TestValidate_TwoRobotWithDestinationPasses(t *testing.T) {
 	p.Claims[1].SwapMode = "two_robot"
 	p.Claims[1].OutboundStaging = ""
 	p.Claims[1].OutboundDestination = "SM-A"
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a complete two_robot claim was refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a complete two_robot claim was refused")
+	// No staging: the supply waits at a one-node source, as the
+	// sim plant's [two-robot-home] line does at its loader home.
+	p.Claims[1].InboundStaging, p.Claims[1].InboundSource, p.Claims[1].OutboundDestination = "", "LOADER-1", "LOADER-1"
+	testutil.MustNoErr(t, p.Validate(), "a two_robot claim with No staging from one node was refused")
+	// From a group: Core sends the wait to the member the
+	// pickup after it resolves (dispatch's wait-at-a-group rule).
+	p.Claims[1].InboundSource, p.Claims[1].OutboundDestination = "SM-A", "SM-A"
+	testutil.MustNoErr(t, p.Validate(), "a two_robot claim with No staging from a group was refused")
 }
 
 // A tool change may mark the positions of any line mode a robot serves, given
@@ -141,31 +160,31 @@ func TestValidate_MarksOnAnyLineModePass(t *testing.T) {
 	p.Claims[1].ChangeoverEvacNodes = []string{"PRESS-1"}
 	p.Claims[2].ChangeoverEvacNodes = []string{"LINE1-IN"}
 	p.Claims[2].InboundStaging = "STAGE-P1-IN"
-	if err := p.Validate(); err != nil {
-		t.Fatalf("marks on a single-robot press and a sequential line were refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "marks on a single-robot press and a sequential line were refused")
 }
 
 // A kept spare on its own staging, named by nothing else, is a valid spec: the
-// claim's own inbound_staging may be its spot. So is a spot on a sequential
-// claim: every swap mode may keep one.
+// claim's inbound_staging is its spot. So is a spot on a sequential claim's
+// inbound staging: every swap mode may keep one. A spot beside the claim's
+// inbound staging is refused: keep staged is a switch on it
+// (claimrules.KeptSpotRefused).
 func TestValidate_KeepStagedAlonePasses(t *testing.T) {
 	p := validPlant()
 	p.Claims[1].KeepStagedNode = p.Claims[1].InboundStaging
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a lone keep-staged claim was refused: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a lone keep-staged claim was refused")
 	p = validPlant()
-	p.Claims[2].KeepStagedNode = "STAGE-SEQ-SPOT"
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a keep-staged sequential claim was refused: %v", err)
+	p.Stations = append(p.Stations, Station{Name: "STAGE-SEQ-SPOT", Kind: "staging"})
+	p.Claims[2].InboundStaging, p.Claims[2].KeepStagedNode = "STAGE-SEQ-SPOT", "STAGE-SEQ-SPOT"
+	testutil.MustNoErr(t, p.Validate(), "a keep-staged sequential claim was refused")
+	p.Claims[2].InboundStaging = ""
+	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "keep_staged_node \"STAGE-SEQ-SPOT\" is not this claim's inbound staging") {
+		t.Fatalf("a spot beside the claim's inbound staging: err = %v, want the refusal on keep_staged_node", err)
 	}
 }
 
 func TestLoad_RoundTrip(t *testing.T) {
 	yaml := `
-namespace: edge1
-line_id: line1
+station_uid: edge1.line1
 bin_types: [STANDARD]
 payloads:
   - {code: PART-A, uop_capacity: 1000, bin_type: STANDARD}
@@ -182,14 +201,10 @@ stations:
 `
 	dir := t.TempDir()
 	path := filepath.Join(dir, "plant.yaml")
-	if err := os.WriteFile(path, []byte(yaml), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte(yaml), 0o644), "")
 	p, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if p.Namespace != "edge1" || p.LineID != "line1" {
+	testutil.MustNoErr(t, err, "Load")
+	if p.StationUID != "edge1.line1" {
 		t.Fatalf("header not parsed: %+v", p)
 	}
 	if len(p.Zones) != 1 || len(p.Zones[0].Lanes) != 1 || len(p.Zones[0].Lanes[0].Slots) != 1 {
@@ -232,9 +247,7 @@ func kanbanPlant() *Plant {
 }
 
 func TestValidate_KanbanPasses(t *testing.T) {
-	if err := kanbanPlant().Validate(); err != nil {
-		t.Fatalf("a valid kanban should pass, got: %v", err)
-	}
+	testutil.MustNoErr(t, kanbanPlant().Validate(), "a valid kanban should pass, got")
 }
 
 // A kanban with no supports declares what it holds and is refilled by others, so
@@ -243,9 +256,7 @@ func TestValidate_AKanbanWithNoSupportsNeedsNoStation(t *testing.T) {
 	p := kanbanPlant()
 	p.Kanbans[0].Station = ""
 	p.Kanbans[0].Supports = nil
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a kanban with no supports and no station should pass, got: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a kanban with no supports and no station should pass, got")
 }
 
 func TestValidate_KanbanRefusals(t *testing.T) {
@@ -303,24 +314,18 @@ func TestValidate_KanbanDoesNotRefuseWarnings(t *testing.T) {
 	p := kanbanPlant()
 	// Level fills every position — the UI warns, nothing refuses.
 	p.Kanbans[0].Levels = []KanbanLevel{{BinType: "STANDARD", Want: 4}}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("a full-house level must not be a spec error: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "a full-house level must not be a spec error")
 	// want=0 declares the type and asks for none of it — a different statement
 	// from leaving the line out, and a legal one.
 	p.Kanbans[0].Levels = []KanbanLevel{{BinType: "STANDARD", Want: 0}}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("want=0 must be a legal declared level: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "want=0 must be a legal declared level")
 }
 
 // The shipped demo stages a kanban, because phase 2's soak needs the
 // shape and a seed nobody exercises is a seed that rots.
 func TestShippedDemoPlantHasKanban(t *testing.T) {
 	p, err := Load("../../plants/master.yaml")
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 	if len(p.Kanbans) == 0 {
 		t.Fatal("plants/master.yaml declares no kanban; phase 2's soak has no shape to run against")
 	}
@@ -354,7 +359,7 @@ func TestShippedDemoPlantHasKanban(t *testing.T) {
 	}
 }
 
-// A source is a group or a loader position, never a lane, and a consumer's
+// No source, outbound destination or partial home is a lane, and a consumer's
 // fulls never come from a kanban — the same two refusals the loader save
 // check makes (service.ErrSourceIsALane / ErrFullsFromAKanban), so a spec
 // cannot seed a claim the settings screen would refuse.
@@ -366,6 +371,7 @@ func TestValidate_SourceKindRefusals(t *testing.T) {
 	}{
 		{"consumer names a lane", func(p *Plant) { p.Claims[2].InboundSource = "SM-A-LANE-1" }, "a lane is not a source"},
 		{"outbound names a lane", func(p *Plant) { p.Claims[0].OutboundDestination = "SM-A-LANE-1" }, "a lane is not a source"},
+		{"partial home names a lane", func(p *Plant) { p.Claims[1].PartialDestination = "SM-A-LANE-1" }, "a lane is not a source"},
 		{"consumer's fulls from a kanban", func(p *Plant) { p.Claims[2].InboundSource = "PRESS-EMPTIES" }, "a consumer's fulls cannot come from it"},
 	}
 	for _, tc := range cases {
@@ -386,14 +392,15 @@ func TestValidate_SourceKindRefusals(t *testing.T) {
 	}
 }
 
-// AN UNKNOWN KEY REFUSES THE PLANT, NAMED. A renamed field's old key used to
-// load as if the field were unset (the 2026-10-03 sim plant's keep_staged).
+// TestLoad_UnknownKeyRefusesNamed: an unknown key refuses the plant, named.
+//
+// Scar: a renamed field's old key once loaded as if the field were unset, so a
+// sim plant's `keep_staged: true` seeded no spot and the run looked like a
+// plain line.
 func TestLoad_UnknownKeyRefusesNamed(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "plant.yaml")
-	if err := os.WriteFile(path, []byte("namespace: x\nzones:\n  - name: Z\n    no_such_key: on\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte("station_uid: x\nzones:\n  - name: Z\n    no_such_key: on\n"), 0o600), "")
 	_, err := Load(path)
 	if err == nil || !strings.Contains(err.Error(), "no_such_key") {
 		t.Fatalf("Load = %v, want a refusal naming no_such_key", err)

@@ -1,7 +1,7 @@
 package plc
 
-// poll_one_point_test.go — the poll counts the one point on each process's
-// counter tag, and raises a read error for a point whose PLC WarLink lacks.
+// The poll counts the one point on each process's counter tag, and raises a
+// read error for a point whose PLC WarLink lacks.
 
 import (
 	"strings"
@@ -13,8 +13,10 @@ import (
 
 // TestPoll_OnePointPerProcess: a second enabled point on a process's style
 // (left on another tag) is not read: the process counts on its counter tag's
-// point only. Before, the poll read every enabled point, and the walk charged
-// each one's strokes to the same carts.
+// point only.
+//
+// Scar: the poll once read every enabled point, and the walk charged each
+// one's strokes to the same carts.
 func TestPoll_OnePointPerProcess(t *testing.T) {
 	t.Parallel()
 	em := &deltaRecorder{}
@@ -39,8 +41,10 @@ func TestPoll_OnePointPerProcess(t *testing.T) {
 
 // TestPoll_UnknownPLCRaisesAReadError: a point on a PLC WarLink does not have
 // (or is not connected to) raises a read error naming it, as a station
-// counter's does, so the strip names the dead counter. Before, it returned in
-// silence and the process counted nothing with no sign.
+// counter's does, so the strip names the dead counter.
+//
+// Scar: such a point once returned in silence, and its process counted
+// nothing with no sign.
 func TestPoll_UnknownPLCRaisesAReadError(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

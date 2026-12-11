@@ -1,8 +1,7 @@
 package store
 
-// Phase 5b delegate file: reporting_points CRUD now lives in
-// store/counters/. This file preserves the *store.DB method surface so
-// external callers do not need to change.
+// reporting_points.go: the *DB doors onto store/counters' reporting_points
+// queries.
 
 import "shingoedge/store/counters"
 

@@ -5,30 +5,15 @@ import (
 	"shingocore/domain"
 )
 
-// assign.go — what each cart standing at an unloader's windows is asked to go
-// back as, on lines already read: the walk, with no reads of its own. Its reader
-// is the unloader's card (engine.UnloaderGroupLines) and the keeper's count of what the walk
-// lights (store.KanbanCounts.Lit).
-//
-// HEIGHTS, FOR A TYPE WITH LAYER WANTS. When the type states its totes per
-// layer, each wanted height is a thing of its own: a cart counts toward a
-// height only when its totes_on_cart is exactly that many layers of the type's
-// totes per layer. A leftover cart (a remainder) or an unverified one (no
-// number) counts toward its type and toward no height. Asks carry no number,
-// so they count toward the type alone. A type with layer wants and no totes
-// per layer has no heights: no cart can be counted at one.
-//
-// TOPS & BOTTOMS IS A LINE OF ITS OWN. The wanted height at 0 layers is the
-// type's tops & bottoms row: its shortfall is its own (want, less the carts
-// at 0 standing and coming, less the walk's), never capped by the type's,
-// never taken from the type's any-height shortfall, and an assignment to it
-// is not one of the type's.
-//
-// A WHOLE KANBAN REPAYS ITS SOURCES. The kanban's walk runs over every window; each
-// source, in rank order, then walks what is left (AssignAcross). An assignment for a
-// source names it (Group); a cart nothing is short of says so (NoneShort). The door
-// repeats the choice on the real count (plan.Planner.ChoosePush): a stale card sends a
-// cart to the door, never past it.
+// assign.go — what each cart standing at an unloader's windows is asked to go back as,
+// on lines already read: the walk, with no reads of its own. Its readers are the
+// unloader's card (engine.Engine.UnloaderGroupLines) and the keeper's count of what the
+// walk lights (store.KanbanCounts.Lit). A type that states its totes per layer has
+// wanted heights: a cart counts toward a height only when its totes_on_cart is exactly
+// that many layers, and a leftover or unverified cart, like an ask (which carries no
+// number), counts toward its type alone. The height at 0 layers is the type's tops &
+// bottoms row, a line of its own (Assign). The door repeats the choice on the real count
+// (plan.Planner.ChoosePush), so a stale card should send a cart no further than the door.
 
 // Source is one of a kanban's sources as its walk reads it, in rank order. One
 // that declares no level has no lines and is short of nothing: it is reached by
@@ -39,11 +24,12 @@ type Source struct {
 }
 
 // AssignAcross is what every cart at a kanban's windows is asked: the kanban's walk over
-// all of them, then each source's, in rank order, over the carts still left. Sequential
-// walks, each with its own running counts: the walk keys what it has assigned by type
-// code, and a source's line of a type is not the kanban's. inbound is every group's, so
-// a cart already on its way into any of them is walked by none. The same family rule
-// holds in each (windowWalk.fits): a cart is never asked for a source of another family. A cart nothing is short of answers NoneShort. In the windows' order.
+// all of them, then each source's, in rank order, over the carts still left, each walk
+// with its own running counts (it keys what it has assigned by type code, and a source's
+// line of a type is not the kanban's). An assignment for a source names it (Group); a
+// cart nothing is short of answers NoneShort. inbound is every group's, so a cart already
+// on its way into any of them is walked by none. Each walk keeps the family rule
+// (windowWalk.fits). The answer is in the windows' order.
 func AssignAcross(lines []Line, sources []Source, windows []protocol.NodeBinsRow,
 	inbound map[int64]bool, families map[string]int64) []protocol.NodeBinsAssignment {
 	byNode := map[string]protocol.NodeBinsAssignment{}
@@ -128,7 +114,7 @@ func (t thing) layers() *int {
 //     nothing.
 //   - A window whose cart is already on its way into the group (inbound: its
 //     empty-out names it, so the keeper's coming counts it) is not walked. Its
-//     choice was made at its CLEAR, and walking it would count it twice. Pin:
+//     choice was made at its CLEAR, and walking it would count it twice. PIN:
 //     TestUnloaderGroupLines_AClearedCartIsCountedOnce.
 //   - Windows holding an empty are walked first (it is already what it is;
 //     sending it as it stands is no work), then windows holding a full, each
@@ -179,8 +165,8 @@ func Assign(lines []Line, windows []protocol.NodeBinsRow, inbound map[int64]bool
 }
 
 // windowWalk is the walk's running state: the group's lines, the family of each type in
-// play, and what the walk has assigned of each thing
-// so far, subtracted from each line's shortfall.
+// play, and what the walk has assigned of each thing so far, subtracted from each line's
+// shortfall.
 type windowWalk struct {
 	lines          []Line
 	families       map[string]int64
@@ -270,7 +256,7 @@ func (w *windowWalk) own(row protocol.NodeBinsRow) (thing, bool) {
 	}
 	// No height of its own (a full knockdown, a height not wanted, a leftover
 	// or an unverified cart): its own thing is the type at any height, short
-	// only by what the wanted heights do not speak for. Pinned by
+	// only by what the wanted heights do not speak for. PIN:
 	// TestAssignWindows_NoHeightOfItsOwnTakesTheLargestHeight.
 	return thing{code: tl.Code}, w.anyShort(tl) > 0
 }

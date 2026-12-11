@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"shingo/protocol"
+	"shingocore/domain"
 	"shingocore/engine"
 )
 
@@ -35,7 +36,7 @@ func (h *Handlers) apiDirectOrderSubmit(w http.ResponseWriter, r *http.Request) 
 		Selection:    engine.BinSelectionAuto,
 		SourceNodeID: req.FromNodeID,
 		DestNodeID:   req.ToNodeID,
-		StationID:    "core-direct",
+		RequestedBy:  domain.RequesterDirect,
 		Priority:     req.Priority,
 		Desc:         "direct test order from shingo core",
 	})
@@ -81,7 +82,7 @@ func (h *Handlers) apiDirectOrderReceipt(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	ok, err := h.engine.Dispatcher().Lifecycle().ConfirmReceipt(order, order.StationID, req.ReceiptType, req.FinalCount)
+	ok, err := h.engine.Dispatcher().Lifecycle().ConfirmReceipt(order, order.Requester(), req.ReceiptType, req.FinalCount)
 	if err != nil {
 		h.jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -95,7 +96,7 @@ func (h *Handlers) apiDirectOrderReceipt(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handlers) apiDirectOrdersList(w http.ResponseWriter, r *http.Request) {
-	orders, err := h.engine.OrderService().ListOrdersByStation("core-direct", 50)
+	orders, err := h.engine.OrderService().ListOrdersByStation(domain.RequesterDirect, 50)
 	if err != nil {
 		h.jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -117,7 +118,7 @@ func (h *Handlers) apiDirectComplexOrderSubmit(w http.ResponseWriter, r *http.Re
 		req.CycleMode = protocol.SwapModeSequential
 	}
 
-	src := protocol.Address{Role: protocol.RoleEdge, Station: "core-direct"}
+	src := protocol.Address{Role: protocol.RoleEdge, Station: domain.RequesterDirect}
 	dst := protocol.Address{Role: protocol.RoleCore, Station: h.engine.AppConfig().Messaging.StationID}
 
 	var results []map[string]any
@@ -131,39 +132,14 @@ func (h *Handlers) apiDirectComplexOrderSubmit(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	switch req.CycleMode {
-	case protocol.SwapModeSequential:
-		uid, problem := h.dispatchComplex(src, dst, req.PayloadCode, buildSwapSequentialSteps(req), req.Priority, "", "", "")
-		note(string(protocol.SwapModeSequential), uid, problem)
-
-	case protocol.SwapModeTwoRobot:
-		if req.InboundStaging == "" {
-			h.jsonError(w, "inbound_staging is required for two robot", http.StatusBadRequest)
-			return
-		}
-		// BOTH UUIDS BEFORE EITHER ORDER, as the Edge's pair doors do: each leg
-		// names the other in its own request. With only the removal carrying a
-		// pointer, the supply reached intake as a solo order and went to the fleet
-		// before its removal existed. The supply is still sent first.
-		supplyUUID, removalUUID := uuid.New().String(), uuid.New().String()
-		uid1, problem1 := h.dispatchComplex(src, dst, req.PayloadCode, buildSwapResupplySteps(req), req.Priority, req.Location, removalUUID, supplyUUID)
-		note("resupply", uid1, problem1)
-
-		// Removal
-		uid2, problem2 := h.dispatchComplex(src, dst, req.PayloadCode, buildSwapRemovalSteps(req), req.Priority, req.Location, supplyUUID, removalUUID)
-		note("removal", uid2, problem2)
-
-	case protocol.SwapModeSingleRobot:
-		if req.InboundStaging == "" || req.OutboundStaging == "" {
-			h.jsonError(w, "inbound_staging and outbound_staging required for single robot", http.StatusBadRequest)
-			return
-		}
-		uid, problem := h.dispatchComplex(src, dst, req.PayloadCode, buildSwapSingleRobotSteps(req), req.Priority, "", "", "")
-		note(string(protocol.SwapModeSingleRobot), uid, problem)
-
-	default:
-		h.jsonError(w, "invalid cycle_mode", http.StatusBadRequest)
+	legs, err := buildPageSwap(req)
+	if err != nil {
+		h.jsonError(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	for _, l := range legs {
+		uid, problem := h.dispatchComplex(src, dst, l.PayloadCode, l.Steps, req.Priority, l.ProcessNode, l.SiblingUUID, l.OrderUUID)
+		note(l.Label, uid, problem)
 	}
 
 	if len(refused) > 0 {
@@ -177,7 +153,7 @@ func (h *Handlers) apiDirectComplexOrderSubmit(w http.ResponseWriter, r *http.Re
 //
 // processNode and siblingUUID are what make a pair of legs a swap. Both were
 // omitted here, so this page produced two unrelated orders that happened to be
-// about the same node — see the two-robot branch above for what that costs.
+// about the same node — see buildPageSwap for what that costs.
 //
 // problem is "" when Core created the order, else why it did not: the detail
 // of the order.error the dispatcher sent, or, with none, "no order was created".
@@ -237,7 +213,7 @@ func (h *Handlers) apiDirectOrderRelease(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	src := protocol.Address{Role: protocol.RoleEdge, Station: "core-direct"}
+	src := protocol.Address{Role: protocol.RoleEdge, Station: domain.RequesterDirect}
 	dst := protocol.Address{Role: protocol.RoleCore, Station: h.engine.AppConfig().Messaging.StationID}
 
 	releaseReq := &protocol.OrderRelease{

@@ -1,15 +1,7 @@
 // Command docstamp keeps the "Verified against: <sha>" line under the title of
-// every in-scope doc (shared/scripts/internal/docindex says which docs, and
-// where the line goes), and lists the docs a change may have made wrong.
-//
-// WHY A STAMP. "Last touched" is read as "current", and it is not: a doc
-// edited last week for a typo can be wrong about a mechanism rewritten since,
-// and a doc nobody has touched since July can be exactly right. The stamp says
-// which commit the doc was last read against with the citation gate clean.
-// It moves only when someone verifies (scripts/docs-verify.sh, run once at the
-// end of a stream), never on CI, so it never churns a commit of its own.
-//
-// THREE MODES.
+// every in-scope doc (internal/docindex says which, and where the line goes):
+// the commit a doc was last read against with the citation gate clean. It
+// moves only when someone verifies (scripts/docs-verify.sh), never on CI.
 //
 //	-check              read-only, what the gate runs: every in-scope doc has
 //	                    the stamp under its title, and its sha names a commit
@@ -30,15 +22,8 @@
 //	                    method, type, const and var names). One doc per line,
 //	                    with the citation that matched. Exit 0.
 //
-// WHAT -touched CANNOT SEE. A change that makes a doc wrong without touching
-// a name the doc cites: a function body that inverts what its unchanged
-// signature does, a SQL migration, a YAML key, a JavaScript function, a
-// template; a name the doc writes as a bare prose word rather than as code; a
-// changed name shorter than 8 characters or all one case (Run, Load, config),
-// which would list every doc that uses the word, by deadident's rule; a
-// declaration whose name sits on an unchanged line of a multi-line edit; and
-// anything not committed (it reads BASE..HEAD). It is a reading list, not a
-// verdict.
+// -touched is a reading list, not a verdict: it misses a change to a body, SQL,
+// YAML, JS or a template, a name under 8 characters or one case, the uncommitted.
 //
 // Usage: go run ./scripts/docstamp [-root DIR] -check | -write -failing FILE [-sha REV] | -touched BASE
 package main

@@ -28,18 +28,14 @@ import (
 func flowBody(t *testing.T, resp *http.Response) map[string]any {
 	t.Helper()
 	var out map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&out), "decode")
 	return out
 }
 
 func flowStation(t *testing.T, db *store.DB, processID int64) int64 {
 	t.Helper()
 	id, err := db.CreateOperatorStation(stations.Input{ProcessID: processID, Code: "flow-" + flowItoa(int(processID)), Name: "Press 400", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	return id
 }
 
@@ -59,6 +55,7 @@ func flowItoa(n int) string {
 // FlowPreview, byte for byte — the parity pin in engine compares that struct's
 // JSON, so the handler must add and remove nothing.
 func TestFlowPreview_WritesTheEngineResultVerbatim(t *testing.T) {
+	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
 	stub := h.orchestration.(*stubEngine)
 	stub.flowPreview = &engine.FlowPreview{
@@ -76,9 +73,7 @@ func TestFlowPreview_WritesTheEngineResultVerbatim(t *testing.T) {
 	resp := doRequest(t, router, "POST", "/api/processes/1/flow/preview", map[string]any{"to_style_id": 7, "cells": []any{}}, nil)
 	assertStatus(t, resp, http.StatusOK)
 	var got json.RawMessage
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&got), "")
 	gotC, err := json.Marshal(json.RawMessage(got))
 	testutil.MustNoErr(t, err, "json.Marshal")
 	if string(gotC) != string(want) {
@@ -92,6 +87,7 @@ func TestFlowPreview_WritesTheEngineResultVerbatim(t *testing.T) {
 // hand-built 400 exactly as the engine built it, and without one the key is
 // absent, as on a 200 (omitempty).
 func TestFlowPreview_StepsReachTheEngineAndTheNoOrdersBody(t *testing.T) {
+	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
 	stub := h.orchestration.(*stubEngine)
 	stub.flowPreview = &engine.FlowPreview{OrderCount: ptr(1), Findings: []domain.NodeFinding{}, Unresolved: []string{},
@@ -137,6 +133,7 @@ func TestFlowPreview_StepsReachTheEngineAndTheNoOrdersBody(t *testing.T) {
 // TestFlowPreview_StatusMapping: no orders is 400 with the reason and the
 // preview's findings/unresolved; the seam's gates are 409; anything else 400.
 func TestFlowPreview_StatusMapping(t *testing.T) {
+	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
 	stub := h.orchestration.(*stubEngine)
 
@@ -149,11 +146,10 @@ func TestFlowPreview_StatusMapping(t *testing.T) {
 		t.Errorf("no-orders body = %v, want error, order_count 0, unresolved, fingerprint", body)
 	}
 
-	// ErrStyleAlreadyRunning is still on this list and no longer reachable from
-	// the composer's own doors: owner ruling R3 (2026-09-12) let a save and a
-	// preview of the running style through, and planChangeover keeps raising
-	// it for a changeover TO the running style. ErrRunningPositionMove is the
-	// refusal the composer can now hit on the running style.
+	// ErrStyleAlreadyRunning is still on this list, though PreviewFlow answers
+	// the running style without planning it; the planner raises it for a
+	// changeover TO the running style. ErrRunningPositionMove is the refusal
+	// the composer can hit on the running style.
 	for _, refusal := range []error{engine.ErrStyleAlreadyRunning, engine.ErrChangeoverActive, engine.ErrRunningPositionMove} {
 		stub.flowPreview, stub.flowPreviewErr = nil, refusal
 		resp = doRequest(t, router, "POST", "/api/processes/1/flow/preview", map[string]any{"to_style_id": 7}, nil)
@@ -174,6 +170,7 @@ func TestFlowPreview_StatusMapping(t *testing.T) {
 // session's person stamped as called_by, and EXACTLY ONE per-process publish —
 // none on any refusal.
 func TestFlowSave_StatusMappingAndOnePublish(t *testing.T) {
+	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
 	db := dbOf(h)
 	stub := h.orchestration.(*stubEngine)
@@ -237,23 +234,22 @@ func TestFlowSave_StatusMappingAndOnePublish(t *testing.T) {
 	rec.waitFor(t, []int64{1})
 }
 
-// TestFlowSave_TheHandlerChoosesTheSourceFromTheCaller (owner ruling R1): the
+// TestFlowSave_TheHandlerChoosesTheSourceFromTheCaller: the
 // SERVER decides authorship, and nothing in the body declares it. The route is
 // behind login (TestRouter_FlowSaveIsBehindLogin) — only the desktop saves a
 // flow — so the author is the session's person, stamped admin.
 func TestFlowSave_TheHandlerChoosesTheSourceFromTheCaller(t *testing.T) {
+	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
 	db := dbOf(h)
 	stub := h.orchestration.(*stubEngine)
 	stub.flowSaveResult = &engine.FlowSaveResult{Fingerprint: "def", Written: 1}
-	// Its own process, because flowStation's code is unique per process and
-	// TestFlowSave_StatusMappingAndOnePublish already took process 1's.
+	// A station on process 1 made here, in this test's own database
+	// (newTestHandlers): no other test's station is in it.
 	stationID, err := db.CreateOperatorStation(stations.Input{
 		ProcessID: 1, Code: "flow-source", Name: "Press 400", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	body := map[string]any{"to_style_id": 7, "cells": []any{}, "fingerprint": "abc", "station_id": stationID}
 
 	// A person on the desktop saved it.
@@ -285,7 +281,7 @@ func TestFlowSave_TheHandlerChoosesTheSourceFromTheCaller(t *testing.T) {
 	}
 }
 
-// TestFlowSave_CarriesPresetProvenanceWhenTheBodyHasIt (U10): applying a
+// TestFlowSave_CarriesPresetProvenanceWhenTheBodyHasIt: applying a
 // preset is a normal save that also records where the shape came from.
 //
 // Pointer-gated, so the two halves of the pin are one sentence apart: a save
@@ -294,6 +290,7 @@ func TestFlowSave_TheHandlerChoosesTheSourceFromTheCaller(t *testing.T) {
 // by hand without the row forgetting it was ever applied, and what makes drift
 // computable at all.
 func TestFlowSave_CarriesPresetProvenanceWhenTheBodyHasIt(t *testing.T) {
+	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
 	db := dbOf(h)
 	stub := h.orchestration.(*stubEngine)
@@ -301,9 +298,7 @@ func TestFlowSave_CarriesPresetProvenanceWhenTheBodyHasIt(t *testing.T) {
 	stationID, err := db.CreateOperatorStation(stations.Input{
 		ProcessID: 1, Code: "flow-preset", Name: "Press 400", Sequence: 3, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	body := func(extra map[string]any) map[string]any {
 		out := map[string]any{"to_style_id": 7, "cells": []any{}, "fingerprint": "abc",
 			"station_id": stationID}
@@ -342,16 +337,14 @@ func TestFlowSave_CarriesPresetProvenanceWhenTheBodyHasIt(t *testing.T) {
 }
 
 // TestFlowSave_AProcessWithNoScreenSavesItsFirstStyle: a style's flow is
-// saved on the desktop by a person, and nothing in the save reads a station —
-// so a process that has no operator screen yet saves one. The press is set up
-// before anybody hangs a screen on it, and refusing the save until a screen
-// exists made the screen a prerequisite of the setup it is part of.
-//
-// Through the real engine, so the claim is on the style afterwards and not
-// merely handed to a stub. A station that IS named still has to be this
-// process's: a body naming another process's screen is refused before the
-// engine runs, and the style is left as it was.
+// saved on the desktop by a person, and nothing in the save reads a station,
+// so a process with no operator screen yet saves one; refusing it would make
+// the screen a prerequisite of the setup it is part of. Through the real
+// engine, so the claim is on the style afterwards. A station that IS named
+// still has to be this process's: a body naming another process's screen is
+// refused before the engine runs, and the style is left as it was.
 func TestFlowSave_AProcessWithNoScreenSavesItsFirstStyle(t *testing.T) {
+	t.Parallel()
 	db := testdb.Open(t)
 	pid, err := db.CreateProcess("NOSCREEN-PROC", "no operator screen", "", "", false)
 	testutil.MustNoErr(t, err, "create process")
@@ -418,9 +411,10 @@ func TestFlowSave_AProcessWithNoScreenSavesItsFirstStyle(t *testing.T) {
 
 // TestChangeoverStart_FlowFingerprintIsCheckedFirst: a stale flow_fingerprint
 // is 409 stale and StartProcessChangeover (and so ClearPostCutoverFlag, its
-// first step) never runs; a matching one starts; an absent one is today's
-// behaviour — the existing start tests are untouched and still pass.
+// first step) never runs; a matching one starts; an absent one starts
+// without the check; a fingerprint that cannot be read is 400.
 func TestChangeoverStart_FlowFingerprintIsCheckedFirst(t *testing.T) {
+	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
 	stub := h.orchestration.(*stubEngine)
 	stub.flowFingerprint = "current"

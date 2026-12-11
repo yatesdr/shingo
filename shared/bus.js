@@ -1,66 +1,11 @@
-// bus.js — the live bus, shared by Core and Edge: onSSE subscribes a handler
-// to an event type over ONE EventSource per tab; setSSEQuery, setSSEWatchdog
-// and setSSEReloadOnBuild set it up; sseStatus reads the link; closeSSEBus
-// tears it down.
-//
-// ES module, served at /static/shared/bus.js; a page imports each helper from
-// here, so a page has one bus. Nothing runs at import: the stream opens on the
-// first subscribe, and the close on tab unload is wired on the first connect.
-// It imports nothing, and no UI: a build change is the synthetic
-// 'build-changed' it dispatches, and the page that shows the new-build banner
-// subscribes to it (the hubs, with notice.js's showNewBuildBanner), so a kiosk
-// that reloads instead (setSSEReloadOnBuild) shows no banner for it.
-
-// onSSE — single-connection, multi-subscriber SSE event bus.
-//
-//   const off = onSSE('robot-update', data => { ... });   // returns unsubscribe
-//   off();
-//
-// Today's app.js dispatches each SSE type to a single window.onXxx global,
-// so two sections that both need 'order-update' silently clobber each other.
-// This bus keeps a Map<type, Set<handler>> and fans out to every subscriber,
-// over ONE EventSource per tab regardless of how many sections subscribe.
-//
-// The connection is topic-filtered: it requests /events?topics=<subscribed
-// types> so the server (Core's AddClientFiltered; the Edge's HandleSSE
-// parseTopics) never streams event types nobody
-// on this tab asked for — keeping a /missions tab off the per-pulse
-// cell-heartbeat firehose and a kiosk off admin-only events. Subscribing a
-// new type after connect transparently reopens with the widened topic set
-// (coalesced onto a microtask so a burst of page-load subscribes is one
-// reopen).
-//
-// NO SERVER TOPIC, NO STREAM. The bus's own frames (connected, disconnected,
-// heartbeat, stream-gap, build-changed) are never topics: they come on a
-// stream some section opened for a server type. A page that subscribes only
-// those opens nothing, and a stream that has lost its last server topic is
-// not reopened. A stream with no topics would be the unfiltered one (the
-// Edge's parseTopics reads no topics as every type): a hub's build-changed
-// subscription on a page that holds no stream used to open exactly that.
-//
-// On every (re)connect the bus dispatches a synthetic 'connected' event, so
-// sections can re-fetch their snapshot and close the gap of events missed
-// while disconnected (§13). A build-id mismatch dispatches the synthetic
-// 'build-changed' with the frame that carried the new build, or reloads a
-// kiosk. handler receives (parsedJSON, rawEvent).
-//
-// A LOST FRAME IS NOT SILENT on a server that numbers its frames (the Edge's
-// /events: each frame's SSE id is the hub's sequence number, and the connected
-// frame and every heartbeat carry `seq`, the number of the last frame queued
-// for this stream). The bus keeps the highest id it has seen; a heartbeat
-// whose seq is ahead of it means a frame never arrived, and the bus dispatches
-// the synthetic 'stream-gap' so a section refetches. A server that sends no
-// seq (Core) is never checked.
-//
-// A WATCHDOG, when a page asks for one (setSSEWatchdog): no frame at all for
-// that long and the stream is treated as dead — closed, 'disconnected'
-// dispatched, reopened — rather than shown live because no error fired.
-//
-// THE LINK'S STATE (sseStatus): live from a connected frame until the stream
-// drops, and the browser time of the last frame any stream carried (null
-// before the first). The lost-connection banner reads it on 'disconnected',
-// which fires again on every reconnect attempt that fails; nothing polls it,
-// and the bus arms no timer for it.
+// bus.js is the live bus, shared by Core and Edge: one EventSource per tab,
+// each event type fanned out to every subscriber (onSSE). setSSEQuery,
+// setSSEWatchdog and setSSEReloadOnBuild set it up, sseStatus reads the link,
+// closeSSEBus tears it down. It imports nothing and draws nothing: a build
+// change is the 'build-changed' it dispatches, which the hubs (Core's app.js,
+// the Edge's shingoedge.js) answer with notice.js's showNewBuildBanner. Nothing
+// runs at import: the stream opens on the first subscribe to a server type,
+// and the close on tab unload is wired on the first connect.
 const _busHandlers = new Map(); // type -> Set<fn>
 let _busES = null;
 let _busTopics = null;          // topics the live ES was opened with
@@ -75,10 +20,14 @@ let _busWatchdog = null;
 let _busLive = false;           // a connected frame since the last drop
 let _busLastFrameAt = null;     // Date.now() of the last frame, null before one
 
-// Frames the stream itself makes, or the bus makes locally: never requested
-// as a topic, never listened to as a server type.
+// _busStreamTypes are the frames the stream itself sends or the bus makes
+// locally: not requested as a topic, not listened to as a server type.
 const _busStreamTypes = { connected: true, disconnected: true, heartbeat: true, 'stream-gap': true, 'build-changed': true };
 
+// _busDesiredTopics is the stream's topic filter, ?topics=: every subscribed
+// type but the stream's own frames, sorted and comma-joined. The server (Core's
+// EventHub.AddClientFiltered, the Edge's parseTopics) sends only those types;
+// "" when no server type is subscribed.
 function _busDesiredTopics() {
     const out = [];
     _busHandlers.forEach((_set, type) => {
@@ -95,9 +44,11 @@ export function setSSEQuery(params) {
 }
 
 // setSSEWatchdog arms the no-frame watchdog: ms with no frame of any kind and
-// the stream is treated as dead. Pick a few heartbeats' worth. 0 disarms, the
-// timer already running on the live stream included: left running, it dropped
-// the stream once more after the page had turned the watchdog off.
+// the stream is treated as dead (closed, 'disconnected' dispatched, reopened)
+// rather than shown live because no error fired. Pick a few heartbeats' worth.
+// 0 disarms it, the timer already running on the live stream included.
+// PIN: TestJSUnits (utils.dashboard.test.js, "onSSE: setSSEWatchdog(0) disarms the running timer"),
+// TestHelperPins (sse.shared-bus.txt)
 export function setSSEWatchdog(ms) {
     _busWatchdogMs = ms > 0 ? ms : 0;
     if (!_busWatchdogMs && _busWatchdog !== null) { clearTimeout(_busWatchdog); _busWatchdog = null; }
@@ -109,8 +60,10 @@ function _busFrame(es) {
     _busFeedWatchdog(es);
 }
 
-// sseStatus is the link as the bus last saw it: {live, lastFrameAt}, live
-// while the stream is up, lastFrameAt the browser time (ms) of its last frame.
+// sseStatus is the link as the bus last saw it: {live, lastFrameAt}. live runs
+// from a connected frame until the stream drops; lastFrameAt is the browser
+// time (ms) of the last frame any stream carried, null before the first. The
+// lost-connection banner reads it on each 'disconnected'; nothing polls it.
 export function sseStatus() {
     return { live: _busLive, lastFrameAt: _busLastFrameAt };
 }
@@ -130,6 +83,12 @@ function _busNoteSeq(ev) {
     if (isFinite(id) && id > _busLastSeq) _busLastSeq = id;
 }
 
+// _busFrameSeq is a connected or heartbeat frame's seq, null when it has none
+// (Core sends none). The Edge numbers its frames: each frame's SSE id is its
+// hub's sequence number, and seq is the last one queued for this stream. A
+// heartbeat whose seq is past the highest id seen means a frame never came,
+// and _busConnect dispatches 'stream-gap' so a section refetches.
+// PIN: TestJSUnits (utils.dashboard.test.js, the "stream-gap" and "no seq" cases)
 function _busFrameSeq(ev) {
     try {
         const seq = (JSON.parse(ev.data) || {}).seq;
@@ -152,12 +111,11 @@ function _busDispatch(type, ev) {
 
 let _busReloadOnBuild = false;
 
-// setSSEReloadOnBuild switches the bus's build-id-mismatch behavior from the
-// 'build-changed' dispatch (admin pages show the refresh banner on it) to an
-// immediate location.reload() (kiosk pages — no operator to dismiss; the
-// right move is to adopt the new Core build). Applies to mismatches seen on both the connected and heartbeat
-// frames, so a kiosk reloads even when a proxy holds the SSE socket open
-// through a Core restart. Idempotent.
+// setSSEReloadOnBuild switches the bus's answer to a build-id mismatch from the
+// 'build-changed' dispatch (the admin hubs show the new-build banner on it) to
+// an immediate location.reload(), for a kiosk with no one to press Refresh. A
+// mismatch on a heartbeat counts as on a connected frame, so a kiosk reloads
+// even when a proxy holds the stream open through a server restart.
 export function setSSEReloadOnBuild(on) { _busReloadOnBuild = !!on; }
 
 function _busCheckBuild(e) {
@@ -238,6 +196,11 @@ function _busDrop(es) {
     setTimeout(() => { if (!_busClosed && !_busES && _busDesiredTopics()) _busConnect(); }, delay);
 }
 
+// _busSync opens, or reopens with the wider topic set, the stream the
+// subscriptions ask for, once per microtask, so a burst of page-load
+// subscribes is one open. With no server type subscribed it opens nothing (a
+// page holding only the stream's frames), and _busDrop does not reopen: a
+// stream with no topics is the unfiltered one (the Edge reads none as all).
 function _busSync() {
     if (_busSyncScheduled) return;
     _busSyncScheduled = true;
@@ -251,6 +214,14 @@ function _busSync() {
     });
 }
 
+// onSSE subscribes handler to an event type and returns the function that
+// unsubscribes it; handler receives (parsed JSON, the raw event). Every
+// subscriber to a type fires, over the tab's one stream. Besides the server's
+// types it dispatches the stream's own: 'connected' on every (re)connect, so a
+// section refetches what it missed; 'disconnected' on every drop and failed
+// retry; 'heartbeat'; 'stream-gap' (_busFrameSeq); 'build-changed' on a new
+// build id (setSSEReloadOnBuild), with the frame that carried it.
+// PIN: TestJSUnits (utils.dashboard.test.js, the "onSSE:" cases)
 export function onSSE(type, handler) {
     if (typeof handler !== 'function') return () => {};
     let set = _busHandlers.get(type);
@@ -267,7 +238,8 @@ export function onSSE(type, handler) {
     };
 }
 
-// closeSSEBus — tear down the shared EventSource (page unload / tests).
+// closeSSEBus tears the bus down: the stream closes and nothing reopens it.
+// The node tests call it between cases; the tab's unload is _busWireUnload's.
 export function closeSSEBus() {
     _busClosed = true;
     _busLive = false;

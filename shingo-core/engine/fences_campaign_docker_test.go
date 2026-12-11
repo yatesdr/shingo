@@ -21,16 +21,11 @@ import (
 	"shingocore/store/reservations"
 )
 
-// fences_campaign_docker_test.go — the PHASE 3 sim campaign, as scripted runs.
-//
-// Same rig and same honest boundary as the MG2 campaign: real Postgres, real
-// Engine, real KanbanKeeper, real source finder, simulator fleet backend. Carrier
-// ARRIVAL is staged by writing the bin where a delivered one would be, except
-// in F9, which drives the dispatch path end-to-end on purpose.
-//
-// WHAT PHASE 3 ADDED THAT MG2 COULD NOT MEASURE. The MG2 campaign ran every
-// scenario at coming=0 (its §4.4), because staging typed in-flight inbound
-// needs the dispatch path. F9 closes that.
+// The fences sim campaign, as scripted runs: real Postgres, real Engine, real
+// KanbanKeeper, real source finder, simulator fleet backend. Carrier ARRIVAL is
+// staged by writing the bin where a delivered one would be, except in F9, which
+// drives the dispatch path end to end: staging typed in-flight inbound
+// (coming>0) needs it.
 
 // ── the rig ─────────────────────────────────────────────────────────────────
 
@@ -227,9 +222,8 @@ func TestFences_F7_AtLevelPushParksWithItsOwnCause(t *testing.T) {
 
 // ── F9: THE coming>0 SCENARIO, dispatch-driven ──────────────────────────────
 //
-// Every MG2 scenario ran at coming=0 (MG2 campaign §4.4), because staging typed
-// in-flight inbound needs the dispatch path rather than a fixture write. This
-// drives it: a real order, admitted through the real lifecycle, carrying a typed
+// Staging typed in-flight inbound needs the dispatch path rather than a fixture
+// write. This drives it: a real order, admitted through the real lifecycle, carrying a typed
 // empty into the group — and the keeper must SUBTRACT it rather than ask for
 // another.
 //
@@ -250,7 +244,7 @@ func TestFences_F9_ComingIsSubtracted(t *testing.T) {
 
 	dest := firstChild(t, db, grpID)
 	push := &orders.Order{
-		EdgeUUID: "f9-push", StationID: "line-1", OrderType: protocol.OrderTypeMove,
+		EdgeUUID: "f9-push", StationUID: "line-1", OrderType: protocol.OrderTypeMove,
 		Status: protocol.StatusQueued, Quantity: 1,
 		SourceNode: market.Name, DeliveryNode: dest.Name,
 	}

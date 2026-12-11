@@ -81,18 +81,10 @@ if (root) {
   if (!restored && tabs.length) select(tabs[0].dataset.process, { remember: false });
 
   // ── Live updates ────────────────────────────────────────────────────────
-  // The page is server-rendered, so refreshing means re-requesting it. Every
-  // trigger below coalesces through one timer: whichever fires first wins, and
-  // a second trigger inside the window is absorbed rather than queued.
-  //
-  // A reload is a full navigation, not JS work, so it cannot stall the main
-  // thread — but reloading a HIDDEN tab is pure waste: a backgrounded sourcing
-  // page reloading every 30s on bin churn burns server renders nobody is
-  // looking at, and a background tab churning under an attached debugger is the
-  // most likely thing behind the "renderer hangs during inspection" report.
-  // So when a reload comes due on a hidden tab, defer it and fire once when the
-  // operator returns — the page they come back to is current, and it never
-  // reloads while unwatched.
+  // The page is server-rendered, so a refresh is a reload. Every trigger
+  // coalesces through one timer (a second inside the window is absorbed), and
+  // a reload due on a HIDDEN tab waits until the operator returns: a hidden
+  // tab reloading on bin churn burns server renders nobody is looking at.
   let pending = null;
   let deferredWhileHidden = false;
   function reloadNow() {
@@ -119,30 +111,17 @@ if (root) {
   const VERDICT_MS = 2000;
   onSSE('sourcing-update', () => scheduleReload(VERDICT_MS));
 
-  // FALLBACK — bin/inventory movement, coalesced hard.
-  //
-  // These are kept, but slowly, and the reasoning matters: sourcing-update
-  // covers every VERDICT change, but the page also renders per-claim Free/Held
-  // counts and those move when a bin does WITHOUT changing any verdict (free
-  // 5→4, still green). So they still earn their place — for number drift only,
-  // which is not urgent.
-  //
-  // The window is 30s rather than the ~5s first considered. This is a
-  // throttle, not a debounce: it fires at most once per window, so 5s would
-  // still permit 12 reloads a minute on a plant where bins move constantly —
-  // the strobing this is meant to end. Anything worth seeing sooner arrives on
-  // sourcing-update.
+  // FALLBACK — bin movement, a 30 s throttle: the per-claim Free/Held counts
+  // move with a bin without any verdict changing (free 5→4, still green), drift
+  // that is not urgent, and a short window would still reload many times a
+  // minute where bins move constantly. Sooner news arrives on sourcing-update.
   const DRIFT_MS = 30000;
   onSSE('bin-update', () => scheduleReload(DRIFT_MS));
 
-  // RECONNECT ONLY — never on first connect.
-  //
-  // This page shipped with onSSE('connected', reload), which is an infinite
-  // loop: load → SSE connects → connected fires → reload → connects again.
-  // The page pulsed forever on an idle plant (field-observed at Springfield).
-  // A reload is only warranted after a connection was LOST, because events
-  // missed while disconnected may have changed a verdict; the first connect of
-  // a fresh page has missed nothing — the server just rendered it.
+  // A reload on a RECONNECT, not on the first connect: events missed while
+  // disconnected may have moved a verdict, a fresh page has missed nothing,
+  // and a reload on every 'connected' would loop (load, connect, reload).
+  // PIN: TestJSUnits/sourcing.reload.test.js
   let everConnected = false;
   let droppedSinceConnect = false;
   onSSE('disconnected', () => {
@@ -158,16 +137,11 @@ if (root) {
   });
 }
 
-// ── Verdict history (7.2 / S4) ───────────────────────────────────────────────
-//
-// GET /api/sourceability/events shipped in 4975247c with, in the commit's own
-// words, "No new page". Both recompute paths already write to it
-// (SourceabilityMonitor.recomputeKeys and .recomputeAll both call
-// persistChanges), so this is a read side over a live table and nothing on the
-// write path changes.
-//
-// WHAT THE ROW ACTUALLY IS, because the shape does not match a casual reading of
-// "filterable by since/process/payload/limit":
+// ── Verdict history ─────────────────────────────────────────────────────────
+// A read side over GET /api/sourceability/events, which both recompute paths
+// write (SourceabilityMonitor.recomputeKeys and .recomputeAll call
+// persistChanges). WHAT THE ROW IS, since its shape does not match a casual
+// reading of "filterable by since/process/payload/limit":
 //
 //   - ?payload= filters `missing_payload`, not `payload_code`.
 //   - `payload_code` and `missing_payload` are written from the SAME variable
@@ -176,7 +150,7 @@ if (root) {
 //     mean "the style's payload"; it means "the first missing payload".
 //   - both are EMPTY on a recovery, because both derive from s.Missing and a
 //     green verdict is missing nothing. So ?payload=X returns the failures and
-//     never the recoveries, and the endpoint's own promise — "went unsourceable
+//     not the recoveries, and the endpoint's own promise — "went unsourceable
 //     at 09:14 missing X, recovered 09:41" — cannot be answered by a
 //     payload-filtered query. It needs the rows for one (process, style) in
 //     order, which is what this panel fetches.
@@ -186,21 +160,15 @@ if (root) {
 //     COALESCE(metadata::text,'')) and can be ''. It is not an object.
 //   - op / source / actor are the same three constants on every row.
 //
-// One request grouped client-side, rather than one per process: the table is
-// edge-triggered so steady-state volume is near zero, and N panes would mean N
-// round trips for a panel most readers glance at once.
+// One request grouped client-side, not one per process: the table is
+// edge-triggered, so steady-state volume is near zero.
 const HISTORY_LIMIT = 400;
 
-// fmtHeld formats a duration the way the number doctrine asks: compound, never
-// decimal, and a measured zero is a number. Returns null when the inputs cannot
-// support a duration, so the caller renders an absence instead of a value.
-//
-// NOT shared/clock.js formatDuration, deliberately. That helper opens with
-// `if (!ms || ms <= 0) return '-'`, which renders a real measured zero as the
-// absence glyph — two verdict changes inside the same second is a genuine 0 s,
-// and the doctrine's load-bearing rule is that zero, no-data and n/a must not
-// look alike. Fixing it in shared/ would move every duration on every surface;
-// this panel formats its own and the defect is recorded here.
+// fmtHeld formats a held duration: compound, not decimal, a measured zero a
+// number ("0 s"). Returns null when the inputs cannot support a duration, so
+// the caller renders an absence instead of a value. It is a ladder of its own
+// beside shared/clock.js formatDuration, which also prints a zero as "0 s";
+// TestNoPageModuleDefinesADurationFormatter names it so it is not copied.
 function fmtHeld(ms) {
     if (!(ms >= 0)) return null;
     const s = Math.round(ms / 1000);

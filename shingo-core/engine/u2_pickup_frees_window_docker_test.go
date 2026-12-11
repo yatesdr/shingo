@@ -12,17 +12,13 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// u2_pickup_frees_window_docker_test.go — what Core's node-bins read says about
-// an unloader window between its empty-out's (U2's) PICKUP and its LANDING.
-//
-// The Edge can re-pull the window's next full the moment the U2 lifts the
-// carrier only if Core stops counting the carrier resident then. The reader is
-// the bins feed's row (messaging NodeBinsRows), occupied from the bins at the
-// node — what the two NodeService calls asserted here read.
-//
-// Core's pickup block handler (handlePickupBlockCompleted) moves the claimed bin
-// to the synthetic _TRANSIT node BEFORE it sends BinPickedUp to the Edge, so by
-// the time the Edge hears of the pickup the window reads empty.
+// TestU2Pickup_WindowReadsEmptyBeforeTheLanding: Core's node-bins read says an
+// unloader window is empty between its empty-out's (U2's) PICKUP and its
+// LANDING, so the Edge can re-pull the window's next full the moment the U2
+// lifts the carrier. The reader is the bins feed's row (messaging NodeBinsRows),
+// occupied from the bins at the node. handlePickupBlockCompleted moves the
+// claimed bin to _TRANSIT before it sends BinPickedUp, so by the time the Edge
+// hears of the pickup the window reads empty.
 func TestU2Pickup_WindowReadsEmptyBeforeTheLanding(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -54,7 +50,7 @@ func TestU2Pickup_WindowReadsEmptyBeforeTheLanding(t *testing.T) {
 		t.Fatalf("before pickup the window holds %d bin(s), want the carrier", got)
 	}
 
-	testutil.MustNoErr(t, db.UpdateOrderStatus(u2.ID, string(dispatch.StatusInTransit), "robot moving"), "in transit")
+	testutil.MustNoErr(t, eng.dispatcher.Lifecycle().MarkInTransit(u2, "", "fleet", protocol.OrderUpdate{}), "in transit")
 	eng.handlePickupBlockCompleted(BlockCompletedEvent{
 		OrderID: u2.ID, BlockID: "u2p-b1", Location: window.Name, BinTask: "JackLoad",
 	})

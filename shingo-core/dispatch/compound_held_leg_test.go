@@ -12,22 +12,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestCompound_HeldLegResumesWhenTheLaneClears is the wedge, and it asserts the
-// RESUMPTION rather than the refusal.
+// TestCompound_HeldLegResumesWhenTheLaneClears pins the resumption, not the
+// refusal: a test ending at "it was refused" stays green while the system is
+// wedged. A foreign order holds the lane and no sibling is running, so the
+// releaser AdvanceCompoundOrder names ("the sibling's dropoff completion ...
+// re-enters this function") never comes: the leg stays `pending` and only the
+// lane's re-drive (RedriveHeldCompoundLegs) sends it.
 //
-// A test that ends at "it was refused" is green while the system is wedged
-// forever, which is the whole failure here (DESIGN §16 rule 9). So the refusal is
-// only the setup; the assertion is that the leg goes out.
-//
-// THE SCENARIO IS THE ONE WITH NO SIBLING. AdvanceCompoundOrder's own comment
-// names its releaser — "the sibling's dropoff completion releases its occupancy
-// and re-enters this function" — and that releaser exists only while a sibling is
-// in flight. Here a FOREIGN order holds the lane and no sibling is running, so
-// nothing was ever going to come back: the leg stays `pending`, writes no status,
-// and every re-drive is keyed on events that will not fire.
-//
-// MUTATION: drop the RedriveHeldCompoundLegs call and the leg never dispatches —
-// the foreign order leaves, the lane is free, and the leg sits pending forever.
+// MUTATION: drop the RedriveHeldCompoundLegs call: the foreign order leaves, the lane is free, and the leg sits pending.
 func TestCompound_HeldLegResumesWhenTheLaneClears(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -41,21 +33,15 @@ func TestCompound_HeldLegResumesWhenTheLaneClears(t *testing.T) {
 		t.Fatalf("foreign occupancy: %v", err)
 	}
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (held): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (held)")
 
 	held, err := db.GetOrder(children[0].ID)
-	if err != nil {
-		t.Fatalf("get held leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get held leg")
 	if held.Status != StatusPending {
 		t.Fatalf("held leg status = %s, want pending (the lane is occupied by a foreign order)", held.Status)
 	}
 
-	// (a) THE REFUSAL IS VISIBLE. Every other wait in the system records why;
-	// this one used to leave nothing but a debug log that is nil unless DebugLog
-	// is wired.
+	// (a) The refusal is visible: every other wait records why.
 	if held.QueueCode == "" && held.QueueCause == "" {
 		t.Error("a leg held at its lane wrote NOTHING to its row — no queue_code, no queue_cause. " +
 			"It is indistinguishable from a leg nobody has looked at yet")
@@ -71,17 +57,11 @@ func TestCompound_HeldLegResumesWhenTheLaneClears(t *testing.T) {
 		t.Errorf("queue_code = %q, want %q — the leg is waiting on a corridor, not a slot",
 			held.QueueCode, protocol.QueueStorageRearranging)
 	}
-	// ONE CAUSE, ONE SENTENCE. planning_service and complex_reshuffle write this
-	// same cause with these same params; if a door renders differently, an operator
-	// reading the board learns which code path parked the order rather than what
-	// the plant is doing.
-	//
-	// The lane is the one that REFUSED, as the other doors name it — it used to
-	// be the leg's DeliveryNode (TestCompound_HeldLegSentence_NamesTheRefusingLane).
+	// One cause, one sentence: planning_service and complex_reshuffle write
+	// this cause with these params, and the lane named is the one that
+	// refused (TestCompound_HeldLegSentence_NamesTheRefusingLane).
 	laneNode, err := db.GetNode(lane)
-	if err != nil {
-		t.Fatalf("get lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get lane")
 	if want := FormatQueueSentence(protocol.QueueStorageRearranging,
 		QueueParams{Lane: laneNode.Name, Payload: held.PayloadCode}); held.QueueReason != want {
 		t.Errorf("the compound door renders %q; the reshuffle door renders %q for the same cause, "+
@@ -89,9 +69,7 @@ func TestCompound_HeldLegResumesWhenTheLaneClears(t *testing.T) {
 	}
 
 	// THE LANE CLEARS — the foreign order places its bin and leaves.
-	if err := reservations.ReleaseAllOccupancy(db.DB, foreign.ID); err != nil {
-		t.Fatalf("release foreign occupancy: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.ReleaseAllOccupancy(db.DB, foreign.ID), "release foreign occupancy")
 
 	// (b) THE LANE-CLEARING EVENT IS THE WAKE-UP. This is what the engine's
 	// lane-gate trigger set calls on every event that frees a lane — not a timer,
@@ -108,26 +86,18 @@ func TestCompound_HeldLegResumesWhenTheLaneClears(t *testing.T) {
 	// The cause is cleared once it goes out, so the row does not keep claiming a
 	// wait that ended.
 	out, err := db.GetOrder(children[0].ID)
-	if err != nil {
-		t.Fatalf("get dispatched leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get dispatched leg")
 	if out.QueueCode != "" || out.QueueCause != "" {
 		t.Errorf("dispatched leg still carries queue_code=%q queue_cause=%q; want both cleared",
 			out.QueueCode, out.QueueCause)
 	}
 }
 
-// TestCompound_HeldLegOnItsDESTINATIONLaneResumes — the blocking lane is not
-// always the source.
-//
-// An unbury leg is held on the lane it picks FROM, which is the case the sibling
-// test covers. A STORE leg is held on the lane it drops INTO: admission asks the
-// same questions of the destination (admission.go admits source first, then
-// dest), and BRIEF-5c records a foreign dig on the DESTINATION lane holding a
-// child. A re-drive that looked only at source_node would leave every
-// destination-held leg exactly as wedged as before, and the source-side test
-// would still be green — the failure would be invisible in the same way the
-// original wedge was.
+// TestCompound_HeldLegOnItsDESTINATIONLaneResumes pins the re-drive for a store
+// leg held on the lane it drops into: admission asks the same questions of the
+// destination (admission.go admits source first, then dest), so a re-drive that
+// looked only at source_node would leave every destination-held leg wedged while
+// the source-side test stays green.
 func TestCompound_HeldLegOnItsDESTINATIONLaneResumes(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -140,14 +110,14 @@ func TestCompound_HeldLegOnItsDESTINATIONLaneResumes(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	parent := &orders.Order{
-		EdgeUUID: "DESTHELD-parent", StationID: "line-1",
+		EdgeUUID: "DESTHELD-parent", StationUID: "line-1",
 		OrderType: OrderTypeRetrieve, Status: StatusReshuffling, Quantity: 1,
 	}
 	testutil.MustNoErr(t, db.CreateOrder(parent), "create parent")
 
 	// A STORE leg: picks from ordinary storage, drops INTO the lane.
 	child := &orders.Order{
-		EdgeUUID: "DESTHELD-child", StationID: "line-1",
+		EdgeUUID: "DESTHELD-child", StationUID: "line-1",
 		OrderType: OrderTypeMove, Status: StatusPending, Quantity: 1,
 		ParentOrderID: &parent.ID, Sequence: 1,
 		SourceNode: sd.StorageNode.Name, DeliveryNode: slots[0].Name,
@@ -159,18 +129,14 @@ func TestCompound_HeldLegOnItsDESTINATIONLaneResumes(t *testing.T) {
 		t.Fatalf("foreign occupancy: %v", err)
 	}
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (held on destination): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (held on destination)")
 	if inFlight(t, db, child.ID) {
 		t.Fatal("the store leg dispatched into a lane a foreign order is inside")
 	}
 
 	// The lane clears, and the destination-held leg must be found by the same
 	// lane-keyed re-drive.
-	if err := reservations.ReleaseAllOccupancy(db.DB, foreign.ID); err != nil {
-		t.Fatalf("release foreign occupancy: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.ReleaseAllOccupancy(db.DB, foreign.ID), "release foreign occupancy")
 	d.RedriveHeldCompoundLegs(lane)
 
 	if !inFlight(t, db, child.ID) {
@@ -195,16 +161,14 @@ func TestListHeldLegParentsInLane_MatchesDottedAndBareNames(t *testing.T) {
 		t.Fatalf("list lane slots: %v (got %d)", err, len(slots))
 	}
 	laneNode, err := db.GetNode(lane)
-	if err != nil {
-		t.Fatalf("get lane node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get lane node")
 
 	bareParent := digHolder(t, db, "NAMES-bare-parent")
 	dottedParent := digHolder(t, db, "NAMES-dotted-parent")
 
 	mk := func(uuid string, parentID int64, source string) {
 		c := &orders.Order{
-			EdgeUUID: uuid, StationID: "line-1",
+			EdgeUUID: uuid, StationUID: "line-1",
 			OrderType: OrderTypeMove, Status: StatusPending, Quantity: 1,
 			ParentOrderID: &parentID, Sequence: 1,
 			SourceNode: source, DeliveryNode: sd.LineNode.Name,
@@ -215,9 +179,7 @@ func TestListHeldLegParentsInLane_MatchesDottedAndBareNames(t *testing.T) {
 	mk("NAMES-dotted-leg", dottedParent.ID, laneNode.Name+"."+slots[1].Name)
 
 	got, err := db.ListHeldLegParentsInLane(lane)
-	if err != nil {
-		t.Fatalf("ListHeldLegParentsInLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListHeldLegParentsInLane")
 	found := map[int64]bool{}
 	for _, id := range got {
 		found[id] = true

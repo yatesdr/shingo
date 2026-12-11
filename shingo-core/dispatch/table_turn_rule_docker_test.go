@@ -14,10 +14,9 @@ import (
 	"shingocore/store/orders"
 )
 
-// table_turn_rule_docker_test.go — the turn rule at the create seams (PLAN §5
-// phase 5): a lift with no wait in front at a node that turns the table gets a
-// turn wait, goes out unsealed, and its lift is appended when the table reads
-// the angle. Nobody presses anything.
+// The turn rule at the create seams: a lift with no wait in front at a node
+// that turns the table gets a turn wait, goes out unsealed, and its lift is
+// appended when the table reads the angle. Nobody presses anything.
 
 // blockShape renders blocks as binTask@location.
 func blockShape(bs []fleet.OrderBlock) string {
@@ -258,7 +257,7 @@ func auditActions(t *testing.T, r turnRig, id int64) []string {
 	return out
 }
 
-// ── The set-down side (PLAN §5 phase 6) ─────────────────────────────────────
+// ── the set-down side ────────────────────────────────────────────────────────
 
 // turnBeforeSetDown sets a node to turn its table before the set-down.
 func (r turnRig) turnBeforeSetDown(t *testing.T, node string) {

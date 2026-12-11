@@ -91,32 +91,55 @@ func (h *Handlers) apiSendManualMessage(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusBadRequest, "invalid payload: "+e.Error())
 			return
 		}
+		// The schema version is this Edge's (Engine.SchemaVersion), as the
+		// heartbeater's register sends it. Core keeps the last register's and
+		// sends a station below v20 a Bound in place of a landing, so a
+		// register without it (v0) would demote the station until its next.
+		// PIN: TestApiSendManualMessage_EdgeRegister_CarriesTheEdgesSchemaVersion
+		// PIN: TestScenario_TheDebugPagesRegisterKeepsTheStationsLandings
+		sv, ok := h.orchestration.(interface{ SchemaVersion() int })
+		if !ok {
+			writeError(w, http.StatusInternalServerError, "this Edge cannot say its schema version: no register sent")
+			return
+		}
 		hostname, _ := os.Hostname()
 		// No Instance: a hand-fired register from the debug page is not this
 		// process claiming the station, and stamping the real instance here
 		// would let a click move the binding lease.
 		env, err = protocol.NewDataEnvelope(protocol.SubjectEdgeRegister, src, dst, &protocol.EdgeRegister{
-			StationID: stationID,
-			Hostname:  hostname,
-			Version:   p.Version,
+			Hostname:      hostname,
+			Version:       p.Version,
+			SchemaVersion: sv.SchemaVersion(),
 		})
 
 	case "edge.heartbeat":
-		// The heartbeat carries no field a person sets: a hand-fired one names
-		// the station and no feeds, which Core answers like an older Edge.
-		env, err = protocol.NewDataEnvelope(protocol.SubjectEdgeHeartbeat, src, dst, &protocol.EdgeHeartbeat{
-			StationID: stationID,
+		// The heartbeat is this Edge's own (Engine.HeartbeatBody): Core's ack
+		// goes to this Edge whoever sent it, and the Edge takes it as the
+		// answer to its own digests (OnCoreAck). A body naming no feeds reads
+		// to Core as an older Edge: no ask kinds, no feed confirmed, its bins
+		// watch list forgotten.
+		// PIN: TestApiSendManualMessage_EdgeHeartbeat_IsTheHeartbeatersOwn
+		// PIN: TestScenario_TheDebugPagesHeartbeatLeavesTheStationAsItWas
+		hb, ok := h.orchestration.(interface {
+			HeartbeatBody() *protocol.EdgeHeartbeat
 		})
+		var body *protocol.EdgeHeartbeat
+		if ok {
+			body = hb.HeartbeatBody()
+		}
+		if body == nil {
+			writeError(w, http.StatusServiceUnavailable, "the heartbeater is not running (messaging not connected): no heartbeat sent")
+			return
+		}
+		env, err = protocol.NewDataEnvelope(protocol.SubjectEdgeHeartbeat, src, dst, body)
 
 	case "node.list_request":
 		env, err = protocol.NewDataEnvelope(protocol.SubjectNodeListRequest, src, dst, &protocol.NodeListRequest{})
 
-	// --- Order messages ---
-	//
-	// All four are the same three steps over a different payload type, so they
-	// are a table rather than four copies. The data-channel cases above are not:
-	// each builds its envelope from something other than the posted payload
-	// (a hostname, a station id), which is why they stay written out.
+	// --- Order messages --- All four are the same three steps over a
+	// different payload type, so they are a table. The data-channel cases
+	// above each build their envelope from something other than the posted
+	// payload, so they stay written out.
 	default:
 		spec, ok := orderEnvelopeSpecs[req.Type]
 		if !ok {

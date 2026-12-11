@@ -18,15 +18,10 @@ import (
 	"shingocore/store/reservations"
 )
 
-// shuffle_slot_choice_docker_test.go — what the shuffle walk picks, written down
-// as a sequence.
-//
-// THE WALK IS DETERMINISTIC, SO ITS WHOLE ANSWER IS A LIST. findShuffleSlots is
-// asked for one slot at a time with every slot it has already offered excluded,
-// until it refuses. The list it produces is the order a dweller would be offered
-// candidates in, and it is what changes, or must not change, when the
-// availability question underneath the walk is re-spelled. Each case below holds
-// one slot in one way and pins the list that results.
+// What the shuffle walk picks, written down as a sequence. findShuffleSlots
+// is asked for one slot at a time with every slot it already offered excluded,
+// until it refuses; the list is the order a dweller is offered candidates in.
+// Each case holds one slot in one way and pins the list that results.
 //
 // The fixture:
 //
@@ -129,10 +124,8 @@ func claimCarriedBin(t *testing.T, db *store.DB, o *orders.Order, bp string) {
 	testdb.ClaimBinForTest(t, db, b.ID, o.ID)
 }
 
-// TestShuffleWalk_PicksForTheHoldsItAlreadyRespects is the behaviour the
-// re-spelling of the availability question must keep. None of these is the F6
-// defect; every one is a hold the walk already answered correctly, and the
-// sequence each produces is pinned exactly so a change in any pick is seen.
+// TestShuffleWalk_PicksForTheHoldsItAlreadyRespects pins the sequence each
+// hold produces, exactly, so a change in any pick is seen.
 func TestShuffleWalk_PicksForTheHoldsItAlreadyRespects(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -229,15 +222,10 @@ func TestShuffleWalk_PicksForTheHoldsItAlreadyRespects(t *testing.T) {
 			want: func(f *choiceFixture) []string { return []string{f.p1.Name, f.lbSlot.Name} },
 		},
 		{
-			// A queued order names LB-S1 as its delivery_node but holds no bin and
-			// no reservation (it has planned, not dispatched). THIS PICK HAS CHANGED
-			// TWICE. The walk first counted only orders BRINGING a bin and offered
-			// LB-S1; then it took the store selector's spelling, whose delivery_node
-			// clause counted any live order naming the slot, and skipped it. Now
-			// (2026-10-08) a pre-dispatch order counts only through the rows it
-			// holds (nodes.SlotTakeableSQL), so LB-S1 is offered again: a parked
-			// order naming a slot is the demo wedge, and it chooses again when
-			// acquired. The dig and a store still agree.
+			// A queued order names LB-S1 as its delivery_node but holds no bin and no
+			// reservation: a pre-dispatch order counts only through the rows it holds
+			// (nodes.SlotTakeableSQL), so LB-S1 is offered; it chooses again when
+			// acquired. The dig and a store agree.
 			name: "named-not-bringing",
 			hold: func(t *testing.T, db *store.DB, f *choiceFixture, p string) reservations.DigAsker {
 				strangerOrder(t, db, p+"-PLANNED", func(o *orders.Order) {

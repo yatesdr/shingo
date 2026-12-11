@@ -14,43 +14,13 @@ import (
 	"shingocore/store/reservations"
 )
 
-// source_finder_lookpast_docker_test.go — the finder looks PAST a candidate the
-// destination cannot use, instead of stopping dead on it.
-//
-// ── THE DEADLOCK ──────────────────────────────────────────────────────────
-//
-// A drain window can only use a FULL carrier. That rule used to be a VETO
-// applied after the group scan had already chosen its single favourite — and a
-// veto is not a filter. The scan re-picked the same favourite every pass, the
-// veto refused it every pass, and nothing ever looked at the next candidate.
-//
-// THE FIXTURE BELOW IS SYNTHETIC AND STAYS THAT WAY — it builds its own nodes
-// and bins, so nothing here depends on a plant spec. The live drain window this
-// rule protects is FGN_001 / UNLOADER-A (`role: consume`, `payload: ASSY`,
-// plants/master.yaml [demo]), the demo loop's only unloader.
-//
-// MEASURED ON A DELETED FIXTURE — run of 2026-08-30, WALL. The drain was
-// FGN_003 on PANEL-B, an unloader that has since been removed for eating the
-// line's own feedstock. (cmd/seeddev/testdata/seed-fixture.yaml has a DIFFERENT
-// FGN_003 which is correct there — it drains ASSY-C, a finished good nobody
-// consumes.) The FIFO-oldest PANEL-B carrier was bin 19, holding 3 of 30, at
-// Lane_01's mouth:
-//
-//	finder: FGN_003 is a drain window and bin 19 is a partial (3 of 30)
-//	        — waiting for a full                                    x1,715
-//
-// Three FULL carriers sat at the mouths of Lane_04, Lane_07 and Lane_15 with
-// nothing in front of them and zero holds on those lanes. They were never once
-// considered. With no carrier drained, no empty was ever created, the
-// STANDARD-SM pool went to zero, and PANEL-B production stopped — then ASSY
-// behind it.
-//
-// ── AND FIFO IS UNTOUCHED, WHICH IS THE OTHER HALF ────────────────────────
-//
-// Rotation matters when a line is being fed: demand should get the oldest
-// material. So the filter changes nothing for a caller that has no constraint —
-// asserted here as its own case, because a fix that quietly de-prioritised age
-// for everybody would be a worse bug than the one it replaced.
+// source_finder_lookpast_docker_test.go — the finder looks past a candidate the
+// destination cannot use instead of stopping on it. A drain window can only use a
+// full carrier; applied as a veto after the group scan picked its one favourite,
+// the scan re-picks the same favourite every pass and never looks at the next.
+// FIFO is untouched for a caller with no constraint, asserted as its own case: a
+// fix that de-prioritised age for everybody would be worse than the bug. The
+// fixture is synthetic and depends on no plant spec.
 
 // agedBinAt places a carrier of a given fullness at a slot, with an explicit age
 // so the FIFO comparison is decided by the fixture rather than by insert order.
@@ -69,6 +39,13 @@ func agedBinAt(t *testing.T, db *store.DB, payload string, nodeID int64, label s
 	return reloaded
 }
 
+// TestGroupRetrieve_LooksPastACandidateTheCallerCannotUse pins the look-past, and
+// FIFO for a caller with no constraint.
+//
+// Scar: a drain window waited on a partial at one lane's mouth for a whole run
+// (x1,715 "waiting for a full") while three full carriers stood unheld at three
+// other mouths; no empty was ever made, the empty pool went to zero, and the line
+// it fed, then the one behind it, stopped.
 func TestGroupRetrieve_LooksPastACandidateTheCallerCannotUse(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

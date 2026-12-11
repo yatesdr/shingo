@@ -7,53 +7,15 @@ import (
 	"shingocore/domain"
 )
 
-// dig.go — does this dig fit? The plan-time verdict on an excavation, asked
-// before the dig takes a lane, lifts a bin or writes a leg (C2a, v4 §2.3).
-//
-// THE VERDICT IS len(blockers) + own <= reachable, and the blockers' slots are
-// then HELD. blockers is what this dig must park; own is the demand's own drops
-// into the dug group that hold no slot there yet (domain.OwnDrop); reachable is
-// the shuffle pool as dispatch's walk reads it, which passes by every slot
-// already on paper.
-//
-// ROOM IS HELD, NOT COUNTED (C2b dig-parking ruling, 2026-10-09). The walk's
-// slots for the blockers are pencilled at the dig's issue, one pending slot
-// reservation per blocker's leg (dispatch planUnbury, store
-// HoldLegTx). Running digs' parking is on paper, and the walk
-// passes it by, so nothing is "owed" on top: the owed count this verdict carried
-// (C2a) counted legs without destinations and held nothing. Two digs 90 ms apart
-// counted the same free slots, a store took one, and each lifted leg needed a
-// slot only inside the other's locked lane (c2b-demo-visible-923254b1-20m,
-// 959/963). A dig that cannot hold a slot per blocker does not start.
-//
-// OWN IS COUNTED LIKE A BLOCKER (demo, 2026-10-08). A demand whose drop is bound
-// for the group it digs in needs a slot there after the dig's shuffles; a
-// verdict that counted only the blockers let the shuffles spend the group's
-// last free slot, and the demand, holding the bin its dig uncovered, waited on
-// a slot its own dig had spent. The demand's own pass reserves that slot; the
-// dig keeps room for it.
-//
-// SHORT IS SHORT, WHATEVER MADE IT SHORT. A pool that is short because the
-// room is in a lane a robot is inside answers ErrNoShuffleSlot here, the same
-// as a pool with no room (owner, 2026-09-26). The robot's exit from that lane
-// already fires the scan that asks again, so nothing is lost at plan time; the
-// dwell, a lifted blocker looking for a slot, keeps the distinction, because
-// there the robot is loaded and waiting on that exit (dispatch/dig_dwell.go).
-//
-// AND A GRANTED MOUTH IS NOT DIGGABLE (Lane F's study; the orc's amendment,
-// ruling 1). A lane whose mouth slot the gate has granted to another order — a
-// placer released into it, its slot claimed, its bin not yet landed — has a
-// bin about to stand in front of every leg this dig would lift (s1-after
-// 660fd228: order 233 landed bin 10 at LSD_001 in front of dig 242's legs). The
-// dig waits for the placer to land or leave; asked first, because no count
-// makes it diggable. Only a slot IN FRONT of the deepest blocker counts: one
-// behind them is where the dig's requester is waiting to put its bin. And only
-// a placer that has been released: an order staged at a mark holds its claim
-// without being on its way in, and may be waiting on this very dig.
-//
-// Owner's standing ruling (dispatch/reshuffle.go, planUnbury): if the count
-// cannot be satisfied, that is an engineering and configuration capacity
-// problem, not a dispatch one. Short is a wait, never a failure.
+// dig.go: does this dig fit? The plan-time verdict on an excavation, asked
+// before the dig takes a lane, lifts a bin or writes a leg:
+// len(blockers) + own <= reachable, with the blockers' slots then held on
+// paper, a pool short for any reason answered short, and a lane whose mouth is
+// granted to a released placer not diggable. The design is docs/lanes.md,
+// "Does this dig fit".
+// PIN: TestDigFits_CountsTheDemandsOwnDropLikeABlocker
+// PIN: TestC2bPin_TheJamOf959And963 (dispatch)
+// PIN: TestC2aPin_ADigIsNotAdmittedOnALaneWhoseMouthIsGranted (dispatch)
 
 // ErrNoShuffleSlot is the verdict "this dig does not fit the group's parking
 // now". Dispatch parks the demand under CauseNoShuffleSlot; a slot freeing in
@@ -144,19 +106,15 @@ func DigFits(db DigDB, groupID int64, lane string, laneID int64, blockers, front
 	return facts, err
 }
 
-// DigStillFits is the verdict re-asked in the dig's hand (SYNTH Shape 4, C2.1):
-// the facts read again on the transaction that starts the dig, against the ones
-// the plan-time verdict passed on. nil means nothing it counted has changed
-// against it. A *DugMouthGrantedError means the lane's mouth was granted since.
-// A *DigShortError means the demand's own drop needs more room than it did.
-//
-// The blockers' parking is not re-asked here: it is held in this same
-// transaction by the legs' pencils, and a slot another dig or a store took
-// since the walk refuses the pencil's insert (store.ParkingTakenError), the
-// same wait.
-//
-// The demand's own drop is counted on both sides (own.Owed): it grows only if
-// the demand gave up a slot it held in the group since the plan.
+// DigStillFits is the verdict re-asked in the dig's hand: the facts read again
+// on the transaction that starts the dig, against the ones the plan-time
+// verdict passed on. nil means nothing it counted has changed against it; a
+// *DugMouthGrantedError means the lane's mouth was granted since; a
+// *DigShortError means the demand's own drop (own.Owed, counted on both sides)
+// needs more room, which happens only if the demand gave up a slot it held in
+// the group since the plan. The blockers' parking is not re-asked: the legs'
+// pencils hold it in this same transaction, and a slot another dig or a store
+// took since the walk refuses the pencil's insert (store.ParkingTakenError).
 func DigStillFits(planned, now domain.DigFitFacts, lane string, blockers int, own domain.OwnDrop) error {
 	if now.GrantedTo != 0 {
 		return &DugMouthGrantedError{Lane: lane, Slot: now.GrantedSlot, Holder: now.GrantedTo}

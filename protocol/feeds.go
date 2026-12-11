@@ -9,19 +9,15 @@ import (
 )
 
 // feeds.go — the digests Core and Edge trade on every heartbeat, so that
-// slowly-changing data is re-sent only when it differs.
-//
-// THE RULE, both directions. Every heartbeat names, per feed, the digest of what
-// the Edge holds; every ack names Core's current digest of the same feed. The
-// side that owns the data, seeing a different digest, sends the data. The side
-// that holds a copy, seeing an equal one, marks its copy confirmed. A feed left
-// out of the owner's map means "could not read it": nothing is sent and nothing
-// is confirmed, because silence is not evidence that a copy is current.
-//
-// ONE DEFINITION. Every digest is computed here, over the wire value, so the two
-// sides cannot disagree about what was hashed. A holder quotes the digest that
-// arrived with the data and never recomputes it — except refusals, a table both
-// sides write, where the Edge digests its own open set with RefusalsDigest.
+// slowly-changing data is re-sent only when it differs. THE RULE, both ways:
+// each heartbeat names, per feed, the digest of the Edge's copy, and each ack
+// Core's digest. The owner, seeing a different digest, sends the data; the
+// holder, seeing an equal one, marks its copy confirmed. A feed left out of the
+// owner's map means "could not read it": nothing is sent or confirmed. Every
+// digest but the scene's is computed here, over the wire value; the scene's is
+// Core's scene.Revision, which the Edge quotes. A holder should quote the
+// digest that arrived with the data, except where it keeps the data itself
+// (RefusalsDigest, SourcingDigest).
 
 // Feed keys, as they appear in EdgeHeartbeat.Feeds and EdgeHeartbeatAck.Feeds.
 const (
@@ -54,13 +50,78 @@ const (
 )
 
 // AllFeeds is every feed key, in the order the Edge's Core-link page lists
-// them. Each side's coverage test asserts that every key here has that side's
-// row (the Edge's feed descriptor, Core's memo scope), so a new feed missing
-// from either fails a test instead of taking a silent default.
-// TestAllFeeds_NamesEveryFeedConst keeps this list and the constants above
-// one set.
+// them. A key with no row on one side (the Edge's feed descriptor, Core's
+// coreFeeds row) fails that side's coverage test instead of taking a silent
+// default.
+// PIN: TestFeedRows_CoverAllFeeds
+// PIN: TestCoreFeeds_EveryFeedHasARow
+// PIN: TestAllFeeds_NamesEveryFeedConst
 func AllFeeds() []string {
 	return []string{FeedContainment, FeedRefusals, FeedNodes, FeedScene, FeedCatalog, FeedBins, FeedSourcing}
+}
+
+// Edge-owned family keys, as they appear in EdgeHeartbeat.Owned and
+// EdgeHeartbeatAck.Owned: THE RULE run the other way. The Edge owns the data
+// and Core holds a copy. The Edge quotes each family's digest on the
+// heartbeat; Core answers its own and, for a family that differs, the members
+// it holds; the Edge sends the members that differ. A family is a map of
+// member name to the member's own digest, and its digest is OwnedDigest of
+// that map. A family of one has the one member SingletonMember (OwnedSingleton).
+const (
+	// OwnedClaims is the plant claims, one member per process: the member is
+	// the process (PlantClaimsReport.ProcessID), its digest ClaimsDigest of
+	// that process's report. Carrier: SubjectPlantClaims, one report per
+	// member; a report with no styles is the empty one, which removes the
+	// member at Core.
+	OwnedClaims = "claims"
+	// OwnedBinWatch is the bins watch list, a family of one: its digest is
+	// BinWatchDigest of the list, and an empty list is no member. Carrier:
+	// SubjectBinsWatch.
+	OwnedBinWatch = "bins.watch"
+	// OwnedCells is the cell catalog, a family of one: its digest is
+	// CellCatalogDigest of the catalog, and a catalog with no cells is no
+	// member. Carrier: SubjectEdgeCells.
+	OwnedCells = "cells"
+)
+
+// AllOwned is every Edge-owned family key. A family with no row on one side
+// (the Edge's owned row, Core's coreOwned row) fails that side's coverage test
+// instead of taking a silent default.
+// PIN: TestOwnedRows_CoverAllOwned
+// PIN: TestCoreOwned_EveryFamilyHasARow
+// PIN: TestAllOwned_NamesEveryOwnedConst
+func AllOwned() []string {
+	return []string{OwnedClaims, OwnedBinWatch, OwnedCells}
+}
+
+// SingletonMember is the name of the one member of a family of one
+// (OwnedBinWatch, OwnedCells).
+const SingletonMember = ""
+
+// OwnedSingleton is the members of a family of one whose value has the digest
+// d: {SingletonMember: d}, or no members when the value is empty (a watch list
+// of no nodes, a catalog of no cells), whatever d is. AN EMPTY VALUE IS NO
+// MEMBER ON BOTH SIDES, so an Edge and a Core that both hold none agree with
+// nothing sent, and an Edge whose value has emptied lacks the member Core
+// still holds and sends it empty. Both sides should build a family of one
+// through this, Core from the value it last applied (an empty list or
+// catalog it was sent is empty here too, or the two would never agree).
+func OwnedSingleton(d string, empty bool) map[string]string {
+	if empty {
+		return map[string]string{}
+	}
+	return map[string]string{SingletonMember: d}
+}
+
+// OwnedDigest is an Edge-owned family's digest over its members (member name
+// to the member's digest): the one function both sides should call, the Edge
+// over what it holds and Core over the digests that arrived. A family with no
+// members (nil or empty) has a real digest, never "".
+func OwnedDigest(members map[string]string) (string, error) {
+	if members == nil {
+		members = map[string]string{}
+	}
+	return Digest(members)
 }
 
 // SceneRevisionNone is the scene revision of a plant with no scene an Edge can
@@ -272,6 +333,39 @@ func BinWatchDigest(nodes []string) (string, error) {
 			out = append(out, name)
 		}
 	}
+	return Digest(out)
+}
+
+// CellCatalogDigest is the digest of an Edge's cell catalog: cells by label,
+// nil as empty. A cell's binding order is data where Core reads it: the first
+// binding's process is the cell's primary and the rest its satellites
+// (service.deriveCellConfig), so the order of processes is kept. Bindings of
+// one process side by side differ only in what Core does not order by, and the
+// Edge's builder leaves them in an unstable order (it sorts by process alone),
+// so the copy sorts each such run by (style, tag): a rebuild of the same points
+// digests the same. The Edge sets CellCatalog.Digest from it; Core quotes that
+// back.
+func CellCatalogDigest(cells []CellCatalogEntry) (string, error) {
+	out := make([]CellCatalogEntry, len(cells))
+	for i, c := range cells {
+		procs := append([]CellProcessBinding{}, c.Processes...)
+		for start := 0; start < len(procs); {
+			end := start + 1
+			for end < len(procs) && procs[end].ProcessID == procs[start].ProcessID {
+				end++
+			}
+			run := procs[start:end]
+			sort.Slice(run, func(i, j int) bool {
+				if run[i].StyleID != run[j].StyleID {
+					return run[i].StyleID < run[j].StyleID
+				}
+				return run[i].TagName < run[j].TagName
+			})
+			start = end
+		}
+		out[i] = CellCatalogEntry{CellLabel: c.CellLabel, Processes: procs}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CellLabel < out[j].CellLabel })
 	return Digest(out)
 }
 

@@ -1,74 +1,24 @@
-// page-harness.js — the Processes page module (processes-desktop.js), booted
-// under node with every module-scope binding reachable, every request it makes
-// recorded, and every sheet field readable the way the page reads it.
-//
-// WHY IT LIVES IN testdata AND NOT BESIDE THE PAGE. Everything under
-// www/static is embedded and served, and the scanners there
-// (static_assets_served_test.go, classic_script_globals_test.go and the drift
-// tests) read it as page code. A harness is not page code: nothing serves it
-// and no page loads it, so it sits where Go keeps what only tests read.
-//
-// WHAT IS REAL. The page module itself, byte for byte less its import and
-// export lines; every classic script processes.html loads before it, read off
-// the template's own <script src> tags in the template's order (so a script
-// added to the page is loaded here without anyone remembering to); esc.js;
-// and operator-flow.js's renderFlowPicture / pictureRows /
-// sentencesFromModel / relationPlacement / moduleOf, in their own context
-// beside the model (loadFlow); the shared modules the page imports (layer.js,
-// notice.js, http.js, picker.js and dom.js under them, scene-net.js and
-// scene-geom.js under it), each loaded once into the page's realm with its
-// imports bound, as a browser's module map holds them (sharedLoader).
-//
-// WHAT THE COMPONENTS BUILD IS A REAL TREE. They build with dom.js's el(), so
-// an element here holds either the markup the page wrote (a string, read by
-// the lookups below) or built children (childNodes, text nodes, events that
-// bubble to the document), and a lookup walks both in document order. A sheet
-// whose shell the layer built and whose body is the page's markup is one
-// sheet to the page and to a pin. A toast is recorded as notice.js shows it
-// (page.notices), since settle() runs the timer that takes it down.
-//
-// WHAT IS STUBBED, AND WHY EACH IS SAFE FOR A PIN THAT RECORDS REQUESTS.
-//   - The DOM. The page builds markup by string concatenation, so an element
-//     here is its innerHTML string. getElementById finds the three elements
-//     processes.html carries (page-data, pd-root, pd-scrim) and any id that
-//     appears in markup the page has written, as a child carrying that tag's
-//     attributes and contents, which lives until its container's markup is
-//     written again — the browser's lifetime for an element drawn by
-//     innerHTML. querySelector finds the first tag matching the LAST compound
-//     of a selector; querySelectorAll answers one-part selectors only (the
-//     option rows a popover binds its clicks to), so a pin clicks the very
-//     element the page's listener is on. A sheet field ([data-f="x"]) reads
-//     the value the markup opened with unless the pin typed one (type()),
-//     and is one element whichever selector finds it. A drawn checkbox opens
-//     checked as its markup says; a drawn select opens on its selected
-//     option. document.querySelector answers from #pd-root, then #pd-scrim;
-//     document.querySelectorAll answers nothing. focus() is recorded
-//     (page.focused) and window listeners are kept (page.fireWindow).
-//     NOT FOLLOWED: an outerHTML write (redrawPositionsTable) leaves its
-//     container's markup as it was.
-//   - Clicks: click() hands the host's own listener (#pd-root's onClick,
-//     #pd-scrim's onScrimClick) an event whose target answers closest() from
-//     the data attributes the pin gives it, then the document's closer
-//     unless a listener stopped it — the bubble, without the tree.
-//   - fetch: every call is recorded (method, url, parsed body) and answered
-//     by the caller's serve(method, url, body); an unrouted call is a 404 and
-//     is recorded like any other, so a new request shows up in the golden.
-//     An answer may also be a body that is not JSON, or no answer at all (a
-//     rejection): see ctx.fetch below.
-//   - Timers: setTimeout queues; settle() drains microtasks and runs the
-//     queue until both are empty. setInterval and requestAnimationFrame are
-//     collected and never run by settle() (the rail's re-read and the
-//     re-measure pass are not acts a pin drives); a pin that drives one runs
-//     it from page.intervals() (Setup's Run it re-read of the screens).
-//   - localStorage: one in-memory store per page (page.storage), so what the
-//     page keeps in this browser (Setup skipped) is what it reads back.
-//   - formatClock / formatTime (shared/clock.js): the timestamp as given —
-//     the plant clock is not what these pins are about.
-//   - Date: a fixed instant, so a "Saved 14:05" can never make a golden flap.
-//
-// EACH open() IS ITS OWN vm CONTEXT, so two pages never share a global: the
-// page declares `function process()` and a dozen top-level consts, and a
-// second load into one realm would collide with the first.
+// page-harness.js boots the Processes page module (processes-desktop.js)
+// under node for the pins beside it: every module-scope binding reachable
+// (page.pd), every request recorded, every sheet field read as the page reads
+// it. It sits in testdata because nothing serves it and no page loads it,
+// while everything under www/static is served and scanned as page code. Real:
+// the page module, the classic scripts processes.html loads before it
+// (classicScripts), esc.js, the flow picture (loadFlow) and the shared modules
+// in SHARED_REAL (sharedLoader). Each open() is its own vm context, so two
+// pages never share a global. Stubbed, each safe for a pin that records
+// requests:
+//   - the DOM: markup the page writes stays a string, and what the shared
+//     components build with dom.js's el() is a tree (open's "elements").
+//     getElementById finds processes.html's page-data, pd-root and pd-scrim,
+//     and any id in markup the page wrote, until that markup is written
+//     again. An outerHTML write (redrawPositionsTable) is not followed;
+//   - clicks (page.click): the host's own listener, then the document's;
+//   - fetch: recorded, and answered by opts.serve or a 404;
+//   - timers: settle() runs setTimeout's queue; setInterval is recorded
+//     (page.intervals()) and requestAnimationFrame dropped, neither run;
+//   - localStorage, one store per page (page.storage); formatClock and
+//     formatTime, the timestamp as given; Date, a fixed instant.
 
 'use strict';
 
@@ -130,13 +80,9 @@ function classList(set) {
     };
 }
 
-// The modules a page imports from shared/ that run here for real: the
-// components (layer.js, notice.js, http.js, picker.js and its node and part
-// adapters, exceptions.js, the set pick, settings.js), the DOM file they build with, the
-// scene network the key-route walk asks (scene-net.js) with the geometry under
-// it (scene-geom.js), and the count rule and its words the count settings'
-// UoP line reads (count.js, count-words.js). esc.js and clock.js stay the
-// realm globals they always were (see open).
+// SHARED_REAL are the modules a page imports from shared/ that run here for
+// real, each loaded by sharedLoader. esc.js and clock.js are realm globals
+// instead (see open).
 const SHARED_REAL = new Set(['dom.js', 'notice.js', 'http.js', 'layer.js', 'picker.js', 'node-picker.js', 'part-picker.js', 'exceptions.js',
     'set-pick.js', 'settings.js', 'scene-geom.js', 'scene-net.js', 'count.js', 'count-words.js']);
 const sharedFile = spec => {
@@ -185,7 +131,12 @@ const unescapeAttr = s => String(s).replace(/&quot;/g, '"').replace(/&lt;/g, '<'
 //             stations, stationNodes, loaderGaps, activeProcessId}
 //   search    window.location.search ('?process=1' opens process 1)
 //   hash      window.location.hash (the page's own deep links)
-//   serve     (method, url, body) => {status?, body} | undefined
+//   serve     (method, url, body) => one of
+//               {status?, body}  JSON, as writeJSON and writeError send it
+//               {status?, raw}   a body that is not JSON (chi's Recoverer's
+//                                empty 500), whose json() rejects
+//               {reject}         no answer: fetch rejects with a TypeError
+//               undefined        a 404, recorded like any other call
 //   storage   localStorage's keys at boot, or none
 async function open(opts) {
     const h = {
@@ -204,16 +155,11 @@ async function open(opts) {
     // kept from before.
     Object.assign(h.storage, opts.storage || {});
 
-    // ── elements ────────────────────────────────────────────────────────────
-    //
-    // TWO KINDS OF CONTENT, ONE ELEMENT. What the page writes as markup stays
-    // a string (_html), read by the string lookups below. What the shared
-    // components build with dom.js's el() (a sheet's shell, the discard
-    // question, a toast, a picker) is a real tree: childNodes, parentNode,
-    // text nodes, events that bubble to the document. An element can hold
-    // either, and a lookup walks both in document order, so a sheet whose
-    // shell the layer built and whose body is the page's markup is one sheet
-    // to the page and to a pin.
+    // ── elements: markup the page writes stays a string (_html), read by the
+    // string lookups below; what the shared components build with dom.js's
+    // el() (a sheet's shell, a toast, a picker) is a tree whose events bubble
+    // to the document. A lookup walks both in document order, so a layer-built
+    // sheet around the page's markup is one sheet.
     const statics = {};
     const NodeBase = function Node() {};
     function makeEl(id, tag) {
@@ -375,9 +321,9 @@ async function open(opts) {
         return !ev.defaultPrevented;
     }
 
-    // NOTICES ARE READ AS THEY ARE SHOWN. A toast lives 3.2 or 5 s, and
-    // settle() runs every queued timer, so by the time a pin looks the toast
-    // is gone: each one is recorded when notice.js puts it in its stack.
+    // NOTICES ARE READ AS THEY ARE SHOWN. settle() runs every queued timer,
+    // the one that takes a toast down too (notice.js LIFETIME_MS), so each
+    // toast is recorded (page.notices) when notice.js puts it in its stack.
     function noticeAppended(c) {
         if (!c.classList.contains('notice-toast')) return;
         const lvl = [...c.classList._set].map(x => /^notice-toast--(\w+)$/.exec(x)).filter(Boolean)[0];
@@ -435,12 +381,7 @@ async function open(opts) {
         return hay.slice(start);
     }
 
-    // An element the page drew, as a stub carrying the tag's own attributes
-    // and contents: its dataset, class list and id, and the markup inside it,
-    // so a listener the page binds to it and a pin that clicks it meet on one
-    // object, and a lookup inside it finds what the page drew there. Its
-    // closest() answers for itself only: the page's popover rows ask that of
-    // the row clicked.
+    // selectOptions reads a select's markup as its options.
     function selectOptions(html) {
         return [...String(html).matchAll(/<option value="([^"]*)"([^>]*)>([\s\S]*?)<\/option>/g)].map(m => {
             const o = { value: unescapeAttr(m[1]), selected: /\bselected\b/.test(m[2]), textContent: unescapeAttr(m[3].replace(/<[^>]*>/g, '')) };
@@ -448,6 +389,10 @@ async function open(opts) {
             return o;
         });
     }
+    // fromTag is an element the page drew, carrying the tag's attributes and
+    // the markup inside it, so a listener the page binds to it and a pin that
+    // clicks it meet on one object. Its closest() answers for itself only:
+    // the page's popover rows ask that of the row clicked.
     function fromTag(t, hay) {
         const e = makeEl(t.attrs.id || '', t.tag.toUpperCase());
         for (const k of Object.keys(t.attrs)) {
@@ -461,10 +406,9 @@ async function open(opts) {
         if (t.tag === 'input') e.type = t.attrs.type || 'text';
         if (t.tag === 'input' && t.attrs.value !== undefined) { e.value = t.attrs.value; e.defaultValue = t.attrs.value; }
         e._html = innerOf(hay, t);
-        // A select's value is its selected option's, else its first; and
-        // selectedOptions answers the option the value names (the health
-        // strip's "Pin" reads both off its chooser). options answers the
-        // layer's question of which option the markup selected.
+        // A select's value is its selected option's, else its first;
+        // selectedOptions answers the option the value names, and options
+        // the layer's question of which option the markup selected.
         if (t.tag === 'select') {
             const opts = selectOptions(e._html);
             e.value = ((opts.find(o => o.selected) || opts[0]) || { value: '' }).value;
@@ -481,8 +425,8 @@ async function open(opts) {
             if (c._made && c.id === id) return c;
             if (c._kids[id]) return c._kids[id];
             if (c._html.indexOf('id="' + id + '"') < 0) continue;
-            // A sheet field with an id (New style's recipe chooser) is one
-            // element whichever way the page reaches it.
+            // A sheet field that carries an id is one element whichever way
+            // the page reaches it.
             const t = tagsIn(c._html).find(x => x.attrs.id === id);
             const kid = t && t.attrs['data-f'] !== undefined ? field(c, t.attrs['data-f']) : (t ? fromTag(t, c._html) : makeEl(id));
             kid.parentNode = c;
@@ -531,11 +475,10 @@ async function open(opts) {
     }
 
     // A selector is found when every simple part of its LAST compound appears
-    // in the container's markup: `.cls` as a class word, `[a="v"]` and `[a]`
-    // as attributes, `#id`, a tag. Not a selector engine — the page only asks
-    // for elements it has just drawn, and the answer is one element per
-    // (container, selector) that lives until the container's markup is
-    // written again, so a status line the page writes is the one a pin reads.
+    // on a tag in the container's markup (.cls, [a="v"], [a], #id, a tag).
+    // The answer is one element per (container, selector) until the markup
+    // is written again, so a status line the page writes is the one a pin
+    // reads.
     function simpleParts(sel) {
         return sel.trim().split(/\s+/).pop().match(/\.[\w-]+|#[\w-]+|\[[^\]]+\]|^[a-z]+/gi) || [];
     }
@@ -697,18 +640,11 @@ async function open(opts) {
     const pageSrc = read(path.join(STATIC, 'js', 'pages', 'processes-desktop.js'));
     ctx.__shared = sharedLoader(ctx);
 
-    // fetch: recorded, then answered by the caller. The answer is parsed by
-    // the page's own JSON, so what the page holds is of its own realm.
-    //
-    // AN ANSWER IS ONE OF THREE THINGS. {status, body}: JSON, as writeError
-    // and writeJSON send it. {status, raw}: a body that is not JSON (chi's
-    // Recoverer's empty 500, the login page an expired session's 303 lands
-    // on), whose json() rejects as a browser's does. {reject}: no answer at
-    // all, the TypeError a browser's fetch rejects with when the Edge is
-    // down. Each call also carries `site`, the line of processes-desktop.js
-    // the fetch was called from, and `stack`, every page line on the stack
-    // (so a postJSON write names its caller), read off the stack (in no golden:
-    // the page's line numbers move with every edit).
+    // fetch: recorded, then answered by opts.serve (open's doc), parsed by
+    // the page's own JSON so what the page holds is of its own realm. Each
+    // call also carries `site`, the page line the fetch was called from, and
+    // `stack`, every page line on the stack (so a postJSON write names its
+    // caller); neither is in a golden, as the page's lines move.
     const ctxJSON = vm.runInContext('JSON', ctx);
     const ctxTypeError = vm.runInContext('TypeError', ctx);
     ctx.fetch = (url, init) => {
@@ -747,15 +683,11 @@ async function open(opts) {
         sentencesFromModel: flow.sentencesFromModel, relationPlacement: flow.relationPlacement, moduleOf: flow.moduleOf,
     });
 
-    // THE PAGE, in a function scope of its own, with one line added at its
-    // foot: __pd(name) evaluates a name in the module's scope, so a pin calls
-    // the page's own functions and reads its own S rather than a copy.
-    // An import or export line becomes as many empty lines as it had, so a
-    // stack's line is the page's line less the one the wrapper adds.
-    // An import from a shared module that runs here for real (SHARED_REAL)
-    // becomes the same names bound from the realm's module map, on the
-    // import's own lines; every other import line is blanked, its names being
-    // realm globals.
+    // THE PAGE, in a function scope of its own, with __pd(name) added at its
+    // foot to evaluate a name in its scope (a pin reads the page's own S). An
+    // import from SHARED_REAL binds its names from the module map on its own
+    // lines; every other import or export line is blanked, so a stack's line
+    // is the page's line plus PAGE_LINE_OFFSET.
     let src = pageSrc;
     const blank = m => m.replace(/[^\n]/g, '');
     src = src.replace(/^import\s*\{([^}]*)\}\s*from\s+'([^']+)';[ \t]*$/gm, (m, list, from) =>
@@ -823,11 +755,10 @@ async function open(opts) {
                 press: word => { const b = buttons.find(x => x.textContent === word); if (!b) throw new Error('the dialog has no ' + word); b.click(); },
             };
         },
-        // pressBackdrop releases on the open sheet's backdrop itself, outside
-        // its card, after a press there (ruling 2: that is Escape for the
-        // sheet) or, fromCard, a press inside the card (a drag out of a
-        // field, which closes nothing). The browser's click lands on the
-        // backdrop either way.
+        // pressBackdrop releases on the open sheet's backdrop, outside its
+        // card, after a press there (Escape for the sheet) or, fromCard, a
+        // press inside the card (a drag out of a field, which closes
+        // nothing). The browser's click lands on the backdrop either way.
         pressBackdrop(fromCard) {
             const host = sheetHost();
             const card = host.querySelector('[role="dialog"]') || host.querySelector('.pd-modal') || host;
@@ -835,8 +766,8 @@ async function open(opts) {
             fire(host, makeEvent('click'));
         },
         notices: h.notices,
-        // mark/since: the calls one act made.
-        // (and the notices shown since that mark, for the act's golden).
+        // mark/since: the calls one act made; noticesSince, the notices it
+        // showed.
         mark() { h.noticeAt[h.calls.length] = h.notices.length; return h.calls.length; },
         noticesSince(i) { return h.notices.slice(h.noticeAt[i] !== undefined ? h.noticeAt[i] : h.notices.length); },
         since(i) { return h.calls.slice(i); },
@@ -844,14 +775,11 @@ async function open(opts) {
         // The intervals still running (not cleared), and the store.
         intervals: () => h.intervals.filter(t => !t.cleared),
         storage: h.storage,
-        // click dispatches a click the way a browser's bubble reaches the
-        // page, short of a tree: the target carries `data` (its data-*
-        // attributes, camelCased as dataset spells them) and `cls`; its
-        // closest() answers the page's handlers from those, and from the
-        // ancestors named in `inside` ('.pd-modal' for a button in a sheet).
-        // The host's click listeners run — 'root' is #pd-root's onClick,
-        // 'scrim' is #pd-scrim's onScrimClick — then the document's closer,
-        // unless a listener stopped the event.
+        // click runs the host's click listeners ('root': #pd-root's onClick;
+        // 'scrim': the open sheet's), then the document's unless one stopped
+        // it. The target carries `data` (dataset, camelCased) and `cls`; its
+        // closest() answers from those and the ancestors named in `inside`
+        // ('.pd-modal' for a button in a sheet).
         click(host, data, o) {
             o = o || {};
             const target = makeEl('');

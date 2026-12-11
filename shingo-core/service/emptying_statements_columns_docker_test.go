@@ -16,24 +16,14 @@ import (
 	"shingocore/store/bins"
 )
 
-// emptying_statements_columns_docker_test.go — the columns each of the three
-// statements that empty a carrier writes, read off the row.
-//
-// The three: ClearForReuseTx (the CLEAR, and every door that clears for reuse),
-// clearAndClaimTx (dispatch claiming a carrier it empties), and the zero arm of
-// syncOrClearForReleased (a release that says nothing is left). Each is run on
-// a bin whose every column has been moved off its default, and the set of
-// columns that changed is compared, by name, with the set below. A column the
-// statement starts to write, or stops writing, moves the set.
-//
-// delta_epoch is in every set: it is the epoch bump each function makes in the
-// same transaction (bumpEpoch), not the UPDATE's SET list, and it is listed so
-// the set is the whole of what the row sees.
-//
-// totes_on_cart joined the set with the tote numbers: an emptied carrier's
-// count of totes is unknown (NULL) until a person declares it, so the fixture
-// stands 3 totes on the cart and every one of the three must blank them. They
-// share one SET fragment (emptiedCarrierSET in bin_manifest.go).
+// emptying_statements_columns_docker_test.go: the columns each of the three
+// statements that empty a carrier writes (ClearForReuseTx, clearAndClaimTx and
+// syncOrClearForReleased's zero arm), read off the row. Each runs on a bin
+// whose every column is off its default, and the changed columns are compared
+// by name with the set below, so a column a statement starts or stops writing
+// moves the set. delta_epoch is in every set: it is the bump each function
+// makes in the same transaction (bumpEpoch). The three share one SET fragment
+// (emptiedCarrierSET).
 
 // binRowJSON is the bin's row, whole.
 func binRowJSON(t *testing.T, db *store.DB, id int64) map[string]any {
@@ -80,9 +70,9 @@ func loadedBinOffDefaults(t *testing.T, db *store.DB, nodeID int64, label string
 }
 
 // emptiedColumns is what every emptying statement writes. lifted_at is the
-// bump's (bumpEpochRaw clears the lift's stamp in its own statement, decision
-// 44b): an emptying is a reset, and the stamp says the latest generation
-// change was a lift.
+// bump's (bumpEpochRaw clears the lift's stamp in its own statement): an
+// emptying is a reset, and the stamp says the latest generation change was a
+// lift.
 var emptiedColumns = []string{
 	"delta_epoch", "held_since", "lifted_at", "loaded_at", "manifest", "manifest_confirmed", "payload_code",
 	"totes_on_cart", "undeclared_carrier_at", "uop_remaining", "updated_at",
@@ -94,6 +84,12 @@ func withColumns(base []string, more ...string) []string {
 	return out
 }
 
+// TestEmptyingStatements_ColumnLists pins each emptying statement's columns
+// against emptiedColumns. The fixture stands 3 totes on the cart and stamps
+// held_since, so each statement must blank both.
+//
+// Scar: held_since once survived the emptying, and the board kept drawing a
+// held partial's card on a cart already unloaded at stage 2.
 func TestEmptyingStatements_ColumnLists(t *testing.T) {
 	t.Parallel()
 
@@ -165,11 +161,10 @@ func TestEmptyingStatements_ColumnLists(t *testing.T) {
 	})
 }
 
-// TestEmptyingStatements_AFullBuiltOnTopsAndBottomsReadsUnknownOnceEmptied: tops
-// & bottoms is a cart at 0 totes, and a full built on it carries the totes it
-// was built with;
-// what stands on it once it is emptied nobody has said, so it reads unknown,
-// not 0. Through each of the three emptying statements.
+// TestEmptyingStatements_AFullBuiltOnTopsAndBottomsReadsUnknownOnceEmptied:
+// tops & bottoms is a cart at 0 totes, and a full built on it carries the
+// totes it was built with; what stands on it once emptied nobody has said, so
+// it reads unknown, not 0, through each of the three emptying statements.
 func TestEmptyingStatements_AFullBuiltOnTopsAndBottomsReadsUnknownOnceEmptied(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

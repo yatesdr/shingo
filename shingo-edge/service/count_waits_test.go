@@ -8,8 +8,8 @@ import (
 )
 
 // TestCountWaits pins the board's sentence for a sequential position the line
-// has moved onto before its bin arrived (L3, owner 2026-09-30), and that it
-// says nothing in every other shape.
+// has moved onto before its bin arrived, and that it says nothing in every
+// other shape.
 func TestCountWaits(t *testing.T) {
 	t.Parallel()
 	bin := int64(4201)

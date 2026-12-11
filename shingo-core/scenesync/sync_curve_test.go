@@ -33,9 +33,8 @@ func TestSyncScenePoints_CarriesControlHandles(t *testing.T) {
 				FromName: "LM100", ToName: "AP102",
 				FromX: -0.544, FromY: 11.787, ToX: 0.886, ToY: 11.807,
 			},
-			// Half a pair is not a curve. Nothing upstream produces this
-			// today; the guard is here because three of four numbers would
-			// otherwise reach the renderer, which has to invent the fourth.
+			// Half a pair is not a curve: three of four numbers would reach
+			// the renderer, which would have to invent the fourth.
 			{
 				InstanceName: "LM1-LM2", ClassName: "DegenerateBezier",
 				FromName: "LM1", ToName: "LM2",

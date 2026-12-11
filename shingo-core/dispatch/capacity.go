@@ -26,21 +26,28 @@ type CapacityBlock struct {
 	Params QueueParams
 	// Stated is the cart as a group's gate settled it (plan.CapacityVerdict.Stated).
 	Stated binresolver.BinTypeStatement
+	// Node is the destination a physical node's block read (plan.CapacityVerdict.Node).
+	Node *nodes.Node
 }
 
 // CheckDropoffCapacity returns (false, zero) when the named delivery node can
-// accept a bin right now, and (true, block) when it cannot: plan.DropoffCapacity's
-// verdict, with its cause under dispatch's name (the same string,
+// accept a bin now, and (true, block) when it cannot: plan.DropoffCapacity's
+// verdict, its cause under dispatch's name (the same string,
 // TestPlanCausesAreDeclaredQueueCauses) and its params copied field for field.
-//
-// CALLERS MUST WRITE block.Cause THROUGH, not a coarse tag of their own. The
-// five causes have different releasers; see plan.DropoffCapacity.
-//
-// excludeOrderID is the caller's own order, excluded from the count so a gate
-// checking from inside the order's own dispatch/retry path cannot see itself;
-// 0 when the caller has no order of its own (previews).
+// Callers write block.Cause through: the five causes have different releasers.
+// excludeOrderID is the caller's own order, so a gate checking from inside the
+// order's own dispatch cannot see itself; 0 when it has none (previews).
 func CheckDropoffCapacity(db CapacityDB, deliveryNode string, excludeOrderID int64) (blocked bool, block CapacityBlock) {
 	blocked, v := plan.DropoffCapacity(db, deliveryNode, excludeOrderID)
+	return capacityBlockOf(blocked, v)
+}
+
+// CheckDropoffCapacityOver is CheckDropoffCapacity with the destination read by
+// name through byName, a complex attempt's one read of its plan (attemptNodes):
+// plan.DropoffCapacityOver, said the same way.
+func CheckDropoffCapacityOver(db CapacityDB, byName plan.NodeByName, deliveryNode string, excludeOrderID int64) (
+	blocked bool, block CapacityBlock) {
+	blocked, v := plan.DropoffCapacityOver(db, byName, deliveryNode, excludeOrderID)
 	return capacityBlockOf(blocked, v)
 }
 
@@ -48,7 +55,7 @@ func capacityBlockOf(blocked bool, v plan.CapacityVerdict) (bool, CapacityBlock)
 	if !blocked {
 		return false, CapacityBlock{}
 	}
-	return true, CapacityBlock{Cause: queueCauseOf(v.Cause), Params: queueParamsOf(v.Params), Stated: v.Stated}
+	return true, CapacityBlock{Cause: queueCauseOf(v.Cause), Params: queueParamsOf(v.Params), Stated: v.Stated, Node: v.Node}
 }
 
 // CheckDropoffCapacityAt is CheckDropoffCapacityForType for a caller holding the

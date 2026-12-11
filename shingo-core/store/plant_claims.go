@@ -17,9 +17,9 @@ func (db *DB) ReplacePlantClaims(processID string, styles []plantclaims.StyleRow
 
 // ReplacePlantClaimsFromStation is ReplacePlantClaims recording the publishing
 // station and the report's positions; it returns the station the mirror named
-// before (see
+// before and whether the claimed nodes moved (see
 // plantclaims.ReplaceProcessFromStation).
-func (db *DB) ReplacePlantClaimsFromStation(processID, stationID string, styles []plantclaims.StyleRow, claims []plantclaims.ClaimRow, positions []string, staleGuardConfigGen int64) (string, error) {
+func (db *DB) ReplacePlantClaimsFromStation(processID, stationID string, styles []plantclaims.StyleRow, claims []plantclaims.ClaimRow, positions []string, staleGuardConfigGen int64) (plantclaims.Replaced, error) {
 	return plantclaims.ReplaceProcessFromStation(db.DB, processID, stationID, styles, claims, positions, staleGuardConfigGen)
 }
 
@@ -59,15 +59,15 @@ func (db *DB) ProcessesByNode() (map[string][]string, error) {
 	return plantclaims.ProcessesByNode(db.DB)
 }
 
-// RecordPlantClaimsReport writes a process's report row (station, digest) and
-// returns the station that held it before. See plantclaims.RecordReport.
-func (db *DB) RecordPlantClaimsReport(processID, stationID, digest string, at time.Time) (string, error) {
-	return plantclaims.RecordReport(db.DB, processID, stationID, digest, at)
+// RecordPlantClaimsReport writes one station's report row for a process. See
+// plantclaims.RecordReport.
+func (db *DB) RecordPlantClaimsReport(processID, stationUID, digest string, at time.Time) error {
+	return plantclaims.RecordReport(db.DB, processID, stationUID, digest, at)
 }
 
-// DeletePlantClaimsReport removes a process's report row and returns the
-// station that held it. See plantclaims.DeleteReport.
-func (db *DB) DeletePlantClaimsReport(processID string) (string, error) {
+// DeletePlantClaimsReport removes every station's report row for a process and
+// returns those stations. See plantclaims.DeleteReport.
+func (db *DB) DeletePlantClaimsReport(processID string) ([]string, error) {
 	return plantclaims.DeleteReport(db.DB, processID)
 }
 
@@ -75,4 +75,23 @@ func (db *DB) DeletePlantClaimsReport(processID string) (string, error) {
 // rows. See plantclaims.ReportDigests.
 func (db *DB) PlantClaimsReportDigests(stationID string) (map[string]string, error) {
 	return plantclaims.ReportDigests(db.DB, stationID)
+}
+
+// SharedPlantClaimsReports returns, per process this station and another both
+// hold a report row for, every station that holds one. See
+// plantclaims.SharedReports.
+func (db *DB) SharedPlantClaimsReports(stationUID string) (map[string][]string, error) {
+	return plantclaims.SharedReports(db.DB, stationUID)
+}
+
+// SharedClaimedNodes lists the physical nodes a station shares with another
+// where one side is a claim. See plantclaims.SharedNodes.
+func (db *DB) SharedClaimedNodes(stationUID string) ([]plantclaims.SharedNode, error) {
+	return plantclaims.SharedNodes(db.DB, stationUID)
+}
+
+// NodesClaimedElsewhere maps each physical node other stations claim to those
+// stations' uids. See plantclaims.ClaimedElsewhere.
+func (db *DB) NodesClaimedElsewhere(stationUID string) (map[string][]string, error) {
+	return plantclaims.ClaimedElsewhere(db.DB, stationUID)
 }

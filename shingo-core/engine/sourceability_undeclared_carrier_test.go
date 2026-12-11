@@ -7,32 +7,15 @@ import (
 	"shingocore/store/sourceability"
 )
 
-// sourceability_undeclared_carrier_test.go — the operator sentence when the
-// stock exists and cannot be fetched.
-//
-// ── WHY THE SENTENCE NEEDED A SECOND HALF ───────────────────────────────────
-//
-// A carrier holding a payload its bin type is not declared to carry counts as
-// stock on every inventory surface and is refused by every sourcing reader. So
-// the style goes RED — "missing PART-A" — beside an inventory page saying the
-// parts are there. The operator's action for "there are no parts" is to have
-// more made; for "the parts are in the wrong carrier" it is to fetch someone
-// who can move them or declare the bin type. Those are different people and
-// different hours, and a sentence that cannot tell them apart sends the wrong
-// one.
-//
-// ── TWO FACTS, TWO SENTENCES, AND THE PAYLOAD STAYS MISSING ─────────────────
-//
-// The payload is not removed from the missing list: it genuinely is missing,
-// nothing sourceable exists, and Missing is what the wire and the /sourcing
-// page index blocked changeovers by. The second sentence says WHY, and it names
-// the fix rather than a person.
-//
-// ── THE QUIET ARM IS THE ONE THAT MATTERS MOST ──────────────────────────────
-//
-// On a plant with no findings the RED sentence must be byte-for-byte what it
-// was before any of this existed. Springfield has payload_bin_types rows for
-// one payload of 128, so the quiet arm is the arm that runs.
+// The operator sentence when the stock exists and cannot be fetched. A carrier
+// holding a payload its bin type is not declared to carry counts as stock on
+// every inventory surface and is refused by every sourcing reader, so the style
+// goes RED, "missing PART-A", beside an inventory page saying the parts are
+// there. "No parts" calls for more made; "parts in the wrong carrier" for
+// someone to move them or declare the bin type. The payload stays on the
+// missing list (nothing sourceable exists, and Missing is what the wire and the
+// /sourcing page index blocked changeovers by); a second sentence says why and
+// names the fix. With no findings the RED sentence is unchanged: the quiet arm.
 
 func redState(missing []string, flagged ...sourceability.PayloadCount) sourceability.StyleState {
 	return sourceability.StyleState{

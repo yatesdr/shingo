@@ -1,33 +1,27 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// TestArch_InboundPickupUsesRefillPickup makes refillPickup's own claim true.
+// TestArch_InboundPickupUsesRefillPickup: no builder opens a leg at the inbound
+// source with a raw buildStep("pickup", claim.InboundSource); refillPickup, the
+// one way to fetch a fresh carrier there, carries the Empty flag at the
+// boundary. Go cannot make the bypass unwriteable (buildStep is unexported and
+// every bypass was in the same file), so a structural grep is the strongest
+// guard available, the same shape as uop/archtest_test.go.
 //
-// Its comment declares it "the ONE way to express fetch a fresh carrier from
-// the inbound source" and says every builder opening a leg at InboundSource
-// must use it. Five builders in material_orders.go did not: they wrote a raw
-// buildStep("pickup", claim.InboundSource) and took the Empty flag from a
-// post-hoc markInboundEmpty pass in BuildSwapDispatch. Three of the five also
-// carried their own Role == Produce guard; two carried nothing and were correct
-// only because a caller fixed them up.
-//
-// That is the arrangement the constructor was written to abolish — an invariant
-// living at the leaf instead of at the boundary — and git log -S markInboundEmpty
-// records it being re-added to one more builder after each floor stall, seven
-// times.
-//
-// GO CANNOT MAKE THIS UNWRITEABLE. buildStep is already unexported and every
-// bypass was in the same file, so there is no visibility boundary left to move
-// and no rung-5 fix to reach for. A structural grep is the strongest rung
-// actually available, which is what this is.
-//
-// Same shape as uop/archtest_test.go: os.WalkDir plus a substring check.
+// Scar: five builders wrote the raw step and took the Empty flag from a post-hoc
+// markInboundEmpty pass; it was re-added to one more builder after each floor
+// stall, seven times.
 func TestArch_InboundPickupUsesRefillPickup(t *testing.T) {
 	t.Parallel()
 	root := edgeRoot(t)
@@ -61,9 +55,7 @@ func TestArch_InboundPickupUsesRefillPickup(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	if len(bad) > 0 {
 		t.Errorf("a leg opens at InboundSource without refillPickup:\n  %s\n\n"+
 			"Use refillPickup(fromClaim, claim) — nil fromClaim in steady state. A raw pickup "+
@@ -72,6 +64,91 @@ func TestArch_InboundPickupUsesRefillPickup(t *testing.T) {
 			"somebody cancels it. That is Hopkinsville PLN_03/PLN_06.\n\n"+
 			"The sole legitimate site is refillPickup's own body, which reads %q.",
 			strings.Join(bad, "\n  "), inRefillPickup)
+	}
+}
+
+// TestArch_SwapTypeComparisonsStayPut: code outside the swap door asks a fact
+// (flowspec.Facts, NodeClaim.ABPartner, WorksSecondPosition, FeedsForward,
+// ParksOldBin), not a type name. It counts, per non-test Go file of shingo-edge,
+// the lines that compare a swap type (== or != against a SwapMode constant, a
+// case or switch on one, IsPressIndex(), the press-position marker), skipping
+// comments, func declarations, IsLoaderNode and IsTwoRobot; a file that gains or
+// loses one, or an unlisted file that has one, fails. Listed: the door
+// (material_orders.go, swap_dispatch.go, changeover_planner.go), the save rules'
+// readers and words, and the readers that mean the Index type itself or a
+// Sequential trip's timing (flow_steady.go, sequential_backfill.go).
+func TestArch_SwapTypeComparisonsStayPut(t *testing.T) {
+	t.Parallel()
+	allowed := map[string]int{
+		"domain/claim_validation.go":         5,
+		"domain/process.go":                  3,
+		"domain/recipe_groups.go":            1,
+		"domain/recipe_spots.go":             2,
+		"domain/recipe_spots_grouped.go":     1,
+		"engine/changeover.go":               5,
+		"engine/changeover_planner.go":       2,
+		"engine/flow_steady.go":              1,
+		"engine/material_orders.go":          6,
+		"engine/operator_changeover_plan.go": 1,
+		"engine/sequential_backfill.go":      1,
+		"engine/swap_dispatch.go":            4,
+		"store/processes/claims.go":          2,
+		"store/station_views.go":             1,
+	}
+	cmp := regexp.MustCompile(`(==|!=) *(protocol\.|domain\.|flowspec\.)?SwapMode[A-Z]|case [^:]*SwapMode[A-Z]|` +
+		`IsPressIndex\(\)|(==|!=) *pressPositionSwapMode|case pressPositionSwapMode|switch [^{]*SwapMode`)
+	root := edgeRoot(t)
+	got := map[string]int{}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		rel, rerr := filepath.Rel(root, path)
+		if rerr != nil {
+			return rerr
+		}
+		rel = filepath.ToSlash(rel)
+		for _, line := range strings.Split(string(data), "\n") {
+			s := strings.TrimSpace(line)
+			if strings.HasPrefix(s, "//") || strings.HasPrefix(s, "func ") {
+				continue
+			}
+			if cmp.MatchString(line) {
+				got[rel]++
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	files := map[string]bool{}
+	for f := range got {
+		files[f] = true
+	}
+	for f := range allowed {
+		files[f] = true
+	}
+	var off []string
+	for f := range files {
+		if got[f] != allowed[f] {
+			off = append(off, fmt.Sprintf("%s: %d comparisons of a swap type, the list says %d", f, got[f], allowed[f]))
+		}
+	}
+	sort.Strings(off)
+	if len(off) > 0 {
+		t.Errorf("a swap type is compared where the list does not say:\n  %s\n\nOutside the swap door, ask a fact "+
+			"(flowspec.FactsOf; NodeClaim.ABPartner, WorksSecondPosition, FeedsForward, ParksOldBin) instead of the "+
+			"type; a new type is then a row in flowspec's facts table and an arm in the door (engine swapAt). If a "+
+			"count fell, lower it here; if one must rise, say in the commit why the reader means the type itself.",
+			strings.Join(off, "\n  "))
 	}
 }
 

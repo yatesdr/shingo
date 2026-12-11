@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 // take the standard swap/evacuate path (i.e. not fall back).
 func fullSwapClaim(node, payload string, role protocol.ClaimRole) processes.NodeClaim {
 	return processes.NodeClaim{
+		SwapMode:            protocol.SwapModeSingleRobot,
 		CoreNodeName:        node,
 		PayloadCode:         payload,
 		Role:                role,
@@ -43,7 +45,7 @@ func TestPlanNodeAction_Swap(t *testing.T) {
 		t.Fatalf("unexpected planning error: %v", action.Err)
 	}
 	// The single robot's changeover is ONE order: it parks the new carrier on
-	// inbound staging and collects it by relay (buildSingleRobotChangeoverSwap).
+	// inbound staging and collects it by relay (swap.singleRobot).
 	if action.SupplyOrder != nil {
 		t.Fatalf("a separate stage order was planned: %+v", action.SupplyOrder)
 	}
@@ -58,11 +60,10 @@ func TestPlanNodeAction_Swap(t *testing.T) {
 	if !action.EvacOrder.Complex.AutoConfirm {
 		t.Error("the swap order must auto-confirm (robot completes)")
 	}
-	// Regression (plant 2026-06-01 ALN_001): the evac/removal leg must carry the
-	// FROM-style payload (the outgoing bin), not the new/target style. Left empty
-	// it gets backfilled to the target style by lookupPayloadMeta during
+	// The evac/removal leg carries the FROM-style payload (the outgoing bin).
+	// Left empty, lookupPayloadMeta backfills the target style during
 	// changeover, so the removal filters for the new payload and fails to claim
-	// the old bin still at the line ("no bin present at the node").
+	// the old bin still at the line ("no bin present at the node"), as at ALN_001.
 	if action.EvacOrder.Complex.PayloadCode != "PART-A" {
 		t.Errorf("evac payload = %q, want PART-A (from-style); a non-from payload reopens the ALN_001 removal failure", action.EvacOrder.Complex.PayloadCode)
 	}
@@ -150,8 +151,8 @@ func TestPlanNodeAction_DropWithoutOutbound_FailsLoudly(t *testing.T) {
 	if action.Err == nil {
 		t.Fatal("expected NodeAction.Err for Drop with no outbound destination, got nil")
 	}
-	if msg := action.Err.Error(); !strings.Contains(msg, "no outbound destination configured") {
-		t.Errorf("err message = %q, want substring %q", msg, "no outbound destination configured")
+	if msg := action.Err.Error(); !strings.Contains(msg, "the leaving style's Outbound destination") {
+		t.Errorf("err message = %q, want substring %q", msg, "the leaving style's Outbound destination")
 	}
 	if action.SupplyOrder != nil || action.EvacOrder != nil {
 		t.Error("Drop with config error must dispatch no orders")
@@ -177,7 +178,7 @@ func TestBuildChangeoverPlan_AnyNodeWithErrFailsThePlan(t *testing.T) {
 		{ID: 42, Name: "N1", CoreNodeName: "N1"},
 		{ID: 43, Name: "N2", CoreNodeName: "N2"},
 	}
-	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{})
+	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 
 	if len(plan.Actions) != 2 {
 		t.Fatalf("expected 2 actions in plan, got %d", len(plan.Actions))
@@ -197,7 +198,7 @@ func TestBuildChangeoverPlan_AnyNodeWithErrFailsThePlan(t *testing.T) {
 	}
 }
 
-// Sequential SWAP emits a single complex order (StepsB nil at plan
+// Sequential SWAP emits a single complex order (no evac order at plan
 // time) with a mid-sequence cutover wait. The planner reads ActivePull
 // at plan time; with empty snapshot the tie-break convention applies
 // (CoreNodeName=inactive, paired=active). LogTag = "swap_sequential"
@@ -240,7 +241,7 @@ func TestPlanNodeAction_Sequential_EmptyStagingStillDispatchesSequential(t *test
 		t.Fatalf("expected sequential dispatch with empty staging, got Err = %v", action.Err)
 	}
 	if action.LogTag != "swap_sequential" {
-		t.Errorf("LogTag = %q, want swap_sequential (must NOT route through fallback_staging or fallback_retrieve)", action.LogTag)
+		t.Errorf("LogTag = %q, want swap_sequential (the sequential builder's)", action.LogTag)
 	}
 	if action.SupplyOrder == nil || action.SupplyOrder.Complex == nil {
 		t.Fatal("expected sequential complex order; got no supply order")
@@ -275,12 +276,9 @@ func TestPlanNodeAction_Swap_Sequential(t *testing.T) {
 		t.Errorf("LogTag = %q, want swap_sequential", action.LogTag)
 	}
 	// Tie-break on an empty active-pull snapshot is canonical by name, so of
-	// {N1, N1B} the parked side is N1 — this diff's own position. The parked
-	// side runs immediately: four steps, no wait, all at its own node.
-	//
-	// PER-NODE (2026-08-28): this used to read a NINE-step whole-press order out
-	// of this single diff and assert the cutover wait at index 4. That wait now
-	// belongs to N1B's order, which N1B's own diff builds.
+	// {N1, N1B} the parked side is N1, this diff's own position. Both sides open
+	// with a wait at their own node: five steps, all at this position or its
+	// routing. The cutover wait belongs to N1B's order, which N1B's diff builds.
 	steps := action.SupplyOrder.Complex.Steps
 	if len(steps) != 5 {
 		t.Fatalf("expected 5 steps (wait, lift, out, refill, deliver), got %d: %+v", len(steps), steps)
@@ -301,18 +299,13 @@ func TestPlanNodeAction_Swap_Sequential(t *testing.T) {
 	}
 }
 
-// Active-pull awareness: the runtime snapshot decides which position is parked,
-// and each position's diff builds only its own order.
-//
-// PER-NODE (2026-08-28): these two used to plan ONE diff and read a nine-step
-// whole-press order out of it, asserting "swap the inactive side FIRST" by step
-// index. Ordering between the positions is no longer expressed inside a step
-// list — it is expressed by which order WAITS. So the same claim is asserted as:
-// the parked side's order has no wait, the active side's opens with one.
-//
+// TestBuildChangeoverPlan_Sequential_ActiveOnB_ParksA: the runtime snapshot
+// decides which position is parked, and each position's diff builds only its
+// own order, each opening with a station wait at its own node. Ordering between
+// the positions lies in which order the operator releases, not in a step list.
 // Both diffs are planned here, because that is what BuildChangeoverPlan
-// actually receives for an A/B press: DiffStyleClaims emits one per claimed
-// position, and both positions are claimed in both styles.
+// receives for an A/B press: DiffStyleClaims emits one per claimed position, and
+// both positions are claimed in both styles.
 func TestBuildChangeoverPlan_Sequential_ActiveOnB_ParksA(t *testing.T) {
 	t.Parallel()
 	assertSequentialPlanRoles(t, map[string]bool{"N1": false, "N1B": true},
@@ -347,7 +340,7 @@ func assertSequentialPlanRoles(t *testing.T, activePull map[string]bool, wantPar
 		{ID: 43, Name: "N1B", CoreNodeName: "N1B"},
 	}
 
-	plan := BuildChangeoverPlan(diffs, nodes, false, activePull, toolingChangeover{})
+	plan := BuildChangeoverPlan(diffs, nodes, false, activePull, toolingChangeover{}, changeoverPlaces{})
 	if len(plan.Actions) != 2 {
 		t.Fatalf("an A/B press yields %d actions, want one per position: %+v", len(plan.Actions), plan.Actions)
 	}
@@ -384,8 +377,11 @@ func assertSequentialPlanRoles(t *testing.T, activePull map[string]bool, wantPar
 	}
 }
 
-// Sequential without PairedCoreNode → loud NodeAction.Err.
-func TestPlanNodeAction_Sequential_RequiresPairedCoreNode(t *testing.T) {
+// TestPlanNodeAction_Sequential_NoPartnerPlansOneLeg: a Sequential claim
+// without PairedCoreNode is a one-node line: the planner plans its swap and its
+// evacuation as one leg at its own node, the active side's (nothing is parked:
+// there is no pair), with no NodeAction.Err.
+func TestPlanNodeAction_Sequential_NoPartnerPlansOneLeg(t *testing.T) {
 	t.Parallel()
 	from := fullSwapClaim("N1", "PART-A", "consume")
 	from.SwapMode = "sequential"
@@ -401,15 +397,24 @@ func TestPlanNodeAction_Sequential_RequiresPairedCoreNode(t *testing.T) {
 		}
 		node := &processes.Node{ID: 42, Name: "N1"}
 		action := planNodeAction(diff, node, false, nil)
-		if action.Err == nil {
-			t.Errorf("situation=%s: expected NodeAction.Err for unpaired sequential, got none", situation)
+		if action.Err != nil {
+			t.Errorf("situation=%s: a one-node line was refused: %v", situation, action.Err)
+			continue
 		}
-		// Per-mode validation reports the user-facing field name.
-		if action.Err != nil && !strings.Contains(action.Err.Error(), "Paired core node") {
-			t.Errorf("situation=%s: err message = %q, want substring %q", situation, action.Err.Error(), "Paired core node")
+		if action.SupplyOrder == nil || action.SupplyOrder.Complex == nil || action.EvacOrder != nil {
+			t.Fatalf("situation=%s: want one complex order and no second, got supply %+v evac %+v",
+				situation, action.SupplyOrder, action.EvacOrder)
 		}
-		if action.SupplyOrder != nil || action.EvacOrder != nil {
-			t.Errorf("situation=%s: misconfigured plan must dispatch no orders", situation)
+		var got []string
+		for _, s := range action.SupplyOrder.Complex.Steps {
+			got = append(got, s.Action+"@"+s.Node)
+		}
+		want := "wait@N1 pickup@N1 dropoff@ODST_N1 pickup@SRC_N1 dropoff@N1"
+		if strings.Join(got, " ") != want {
+			t.Errorf("situation=%s: the leg is %v, want %s", situation, got, want)
+		}
+		if action.LogTag != "swap_sequential" {
+			t.Errorf("situation=%s: LogTag = %q, want swap_sequential", situation, action.LogTag)
 		}
 	}
 }
@@ -468,7 +473,7 @@ func TestBuildChangeoverPlan_SkipsUnchangedAndUnknownNodes(t *testing.T) {
 		{CoreNodeName: "Nmissing", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
 	nodes := []processes.Node{{ID: 42, Name: "N1", CoreNodeName: "N1"}}
-	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{})
+	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 
 	if len(plan.Actions) != 1 {
 		t.Fatalf("plan actions = %d, want 1 (only N1 should produce an action)", len(plan.Actions))
@@ -505,15 +510,12 @@ func TestPlanNodeAction_PressIndex_SameBinType_RoutesToStandardDispatch(t *testi
 	}
 }
 
-// TestPlanNodeAction_PressIndex_BlankStaging_BuildsSwap is the flip of the
-// commit-A characterization test of the same input: press-index is now in
-// directTripChangeoverMode, so a blank-staging Swap no longer diverts to the
-// retrieve fallback — it builds the R1/R2 choreography (LogTag "swap"). This is
-// the change that un-stalls HK P400. Both legs carry the from-style payload so
-// each can claim the OLD tote it picks up (R1 at the front, R2 at the back);
-// without it the removal filters for the new payload and holds at sourcing
-// (ALN_001). The refill pickup is NOT payload-stamped (consume here; produce is
-// covered separately) — for consume it fetches a new full bin normally.
+// TestPlanNodeAction_PressIndex_BlankStaging_BuildsSwap: a blank-staging
+// press-index Swap builds the R1/R2 choreography (LogTag "swap"), not a
+// retrieve. Both legs carry the from-style payload so each can claim the old
+// tote it picks up (R1 at the front, R2 at the back); without it the removal
+// filters for the new payload and holds at sourcing (ALN_001). The consume
+// refill pickup is not payload-stamped: it fetches a new full bin normally.
 func TestPlanNodeAction_PressIndex_BlankStaging_BuildsSwap(t *testing.T) {
 	t.Parallel()
 	from := fullSwapClaim("N1", "PART-A", "consume")
@@ -556,10 +558,10 @@ func TestPlanNodeAction_PressIndex_BlankStaging_BuildsSwap(t *testing.T) {
 }
 
 // TestPlanNodeAction_PressIndex_Produce_RefillIsEmpty pins markInboundEmpty on
-// the changeover path (P400 is produce). R1's refill pickup at InboundSource
-// must be Empty so it fetches a fresh empty carrier rather than hunting a full
-// payload-matched bin in the empty pool ("no bin of requested payload"). The old
-// front-tote pickup is NOT flagged — it must keep the from-style payload.
+// the changeover path. R1's refill pickup at InboundSource is Empty, so it
+// fetches a fresh empty carrier rather than hunting a full payload-matched bin
+// in the empty pool ("no bin of requested payload"). The old front-tote pickup
+// is not flagged: it keeps the from-style payload.
 func TestPlanNodeAction_PressIndex_Produce_RefillIsEmpty(t *testing.T) {
 	t.Parallel()
 	from := fullSwapClaim("N1", "PART-A", "produce")
@@ -599,8 +601,8 @@ func pickupAt(steps []protocol.ComplexOrderStep, node string) *protocol.ComplexO
 
 // TestPlanNodeAction_TwoRobot_SlotAssignment is the neutrality anchor for the
 // role-declared-legs change (commit B). two_robot is the mode where the
-// positional StepsA=supply / StepsB=evac mapping happens to equal the
-// steps-based role, so commit B must leave this assignment BYTE-identical. If
+// old positional mapping (first leg = supply, second = evac) happens to equal
+// the steps-based role, so commit B must leave this assignment BYTE-identical. If
 // this test changes, role-naming perturbed the one mode it must not.
 func TestPlanNodeAction_TwoRobot_SlotAssignment(t *testing.T) {
 	t.Parallel()
@@ -650,15 +652,60 @@ func TestPlanNodeAction_TwoRobot_SlotAssignment(t *testing.T) {
 	}
 }
 
-// TestPlanNodeAction_PressIndex_WithStaging_SlotContent pins that press-index
-// legs are assigned by ROLE, not by StepsA/StepsB position. R1 clears the press
-// (steps-role evac) and R2 indexes the fresh bin on (steps-role supply) — the
-// inverse of the positional order (swap_leg_role.go:28-36 table). Before commit
-// B this test pinned the inversion (R1 in the supply slot, R2 in the evac slot,
-// plus the hardcoded DeliveryNodeA=CoreNodeName lie); the assertions below are
-// the flipped, corrected version, and that diff is the stall fix. With the evac
-// slot now holding R1 — whose pickup(A) is at CoreNodeName — the release defer's
-// location gate passes and R2 is released (no release-path change).
+// TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair: a 2-Robot Swap
+// part change on a line with No staging (staging blank, the source one node)
+// builds the same pair the line builds with its staging set to its source:
+// the supply waits at the new part's home and lifts there, the evac carries
+// the old cart to the old part's home. That is the plant's line (LINE-2H in
+// plants/master.yaml) with its staging stored blank.
+//
+// Scar: a blank staging made a plain retrieve onto the line and no order for
+// the old cart standing on it.
+func TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair(t *testing.T) {
+	t.Parallel()
+	line := func(part, home, staging string) processes.NodeClaim {
+		return processes.NodeClaim{CoreNodeName: "N1", PayloadCode: part, Role: protocol.ClaimRoleConsume,
+			SwapMode: protocol.SwapModeTwoRobot, InboundSource: home, InboundStaging: staging, OutboundDestination: home}
+	}
+	plan := func(noStaging bool) changeover.NodeAction {
+		stagingA, stagingB := "HOME-A", "HOME-B"
+		if noStaging {
+			stagingA, stagingB = "", ""
+		}
+		from, to := line("PART-A", "HOME-A", stagingA), line("PART-B", "HOME-B", stagingB)
+		diff := ChangeoverNodeDiff{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}
+		return planNodeAction(diff, &processes.Node{ID: 42, Name: "N1"}, false, nil)
+	}
+	atSource, blank := plan(false), plan(true)
+	if atSource.Err != nil || atSource.LogTag != "swap" || atSource.EvacOrder == nil {
+		t.Fatalf("fixture drift: staging = source plans %q (err %v, evac %v), want the swap pair",
+			atSource.LogTag, atSource.Err, atSource.EvacOrder)
+	}
+	if blank.Err != nil {
+		t.Fatalf("No staging fails to plan: %v", blank.Err)
+	}
+	if blank.LogTag != "swap" {
+		t.Errorf("No staging plans %q, want swap: the part change is the mode's pair", blank.LogTag)
+	}
+	if blank.EvacOrder == nil {
+		t.Error("No staging plans no order for the old cart: a cart is set on a line that still holds one")
+	}
+	if !reflect.DeepEqual(blank.SupplyOrder, atSource.SupplyOrder) || !reflect.DeepEqual(blank.EvacOrder, atSource.EvacOrder) {
+		t.Errorf("No staging builds another pair than staging = source:\n supply %+v\n  want  %+v\n evac   %+v\n  want  %+v",
+			blank.SupplyOrder, atSource.SupplyOrder, blank.EvacOrder, atSource.EvacOrder)
+	}
+}
+
+// TestPlanNodeAction_PressIndex_WithStaging_SlotContent: press-index legs are
+// assigned by role (swapLeg.brings), not by position. R1 clears the press
+// (steps-role evac) and R2 indexes the fresh bin on (steps-role supply), the
+// inverse of the positional order (first leg = supply, second = evac;
+// ResolveSwapPair's positional labels, store/station_views.go). With the evac
+// slot holding R1, whose pickup(A) is at CoreNodeName, the release defer's
+// location gate passes and R2 is released.
+//
+// Scar: the slots held the inversion (R1 in supply, R2 in evac, a delivery node
+// hardcoded to CoreNodeName), and the release defer stalled R2.
 func TestPlanNodeAction_PressIndex_WithStaging_SlotContent(t *testing.T) {
 	t.Parallel()
 	from := fullSwapClaim("N1", "PART-A", "consume")
@@ -692,9 +739,9 @@ func TestPlanNodeAction_PressIndex_WithStaging_SlotContent(t *testing.T) {
 	if s := action.SupplyOrder.Complex.Steps; len(s) < 1 || s[0].Action != "wait" || s[0].Node != "N1B" {
 		t.Errorf("supply slot steps = %+v, want R2 (wait at N1B first)", s)
 	}
-	// The evac leg (R1) no longer carries a hardcoded delivery node — Core
-	// derives its true destination (the back position) from the steps. This is
-	// the HK 2026-07-14 misbind fix: the old code stored the front node here.
+	// The evac leg (R1) carries no delivery node: Core derives its true
+	// destination (the back position) from the steps. The front node stored
+	// here misbound a delivery at HK.
 	if dn := action.EvacOrder.Complex.DeliveryNode; dn != "" {
 		t.Errorf("evac DeliveryNode = %q, want empty (Core-derived from steps); a stored front node is the 07-14 lie", dn)
 	}
@@ -793,18 +840,18 @@ func TestPlanNodeAction_PressPosition_EvacuateRoutesToPerPositionBuilder(t *test
 	}
 }
 
-// Per-mode changeover field validation. Each mode has a registry
-// entry naming the fields its builder consumes; the planner emits a
-// clear NodeAction.Err naming the missing field(s).
-func TestRequiredChangeoverFields_PerMode(t *testing.T) {
+// Per-mode changeover field validation: each mode's builder names the field
+// it needs and the style that lacks it (cannotPlanError), for the planner's
+// NodeAction.Err.
+func TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name       string
 		fromMode   protocol.SwapMode
 		from       processes.NodeClaim
 		to         processes.NodeClaim
-		wantSubstr []string // substrings that must appear in formatMissingFields
-		wantOK     bool     // when true, missing list should be empty
+		wantSubstr []string // substrings that must appear in the error
+		wantOK     bool     // when true, the swap plans
 	}{
 		{
 			name:     "single_robot_complete",
@@ -814,18 +861,20 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 			wantOK:   true,
 		},
 		{
-			name:       "single_robot_missing_staging",
+			// No staging on either style and no source: rule 6 finds no place
+			// for the new bin, and rule 8's direct trip needs the source.
+			name:       "single_robot_no_place_and_no_source",
 			fromMode:   "single_robot",
 			from:       processes.NodeClaim{SwapMode: "single_robot", OutboundStaging: "OS", OutboundDestination: "OD"},
-			to:         processes.NodeClaim{}, // no InboundStaging
-			wantSubstr: []string{"to-claim", "Inbound staging"},
+			to:         processes.NodeClaim{}, // no InboundStaging, no InboundSource
+			wantSubstr: []string{"entering style", "Inbound source"},
 		},
 		{
 			name:       "two_robot_missing_destination",
 			fromMode:   "two_robot",
 			from:       processes.NodeClaim{SwapMode: "two_robot"}, // no OutboundDestination
 			to:         processes.NodeClaim{InboundStaging: "IS"},
-			wantSubstr: []string{"from-claim", "Outbound destination"},
+			wantSubstr: []string{"leaving style", "Outbound destination"},
 		},
 		{
 			name:     "two_robot_complete",
@@ -853,7 +902,7 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 			fromMode:   "sequential",
 			from:       processes.NodeClaim{SwapMode: "sequential", PairedCoreNode: "B", OutboundDestination: "OD"},
 			to:         processes.NodeClaim{}, // no InboundSource
-			wantSubstr: []string{"to-claim", "Inbound source"},
+			wantSubstr: []string{"entering style", "Inbound source"},
 		},
 		{
 			name:     "sequential_complete",
@@ -863,11 +912,12 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 			wantOK:   true,
 		},
 		{
-			name:       "sequential_missing_paired",
-			fromMode:   "sequential",
-			from:       processes.NodeClaim{SwapMode: "sequential", OutboundDestination: "OD"},
-			to:         processes.NodeClaim{InboundSource: "MARKET"},
-			wantSubstr: []string{"Paired core node"},
+			// No partner is a one-node line, not a missing field.
+			name:     "sequential_no_partner_complete",
+			fromMode: "sequential",
+			from:     processes.NodeClaim{SwapMode: "sequential", OutboundDestination: "OD"},
+			to:       processes.NodeClaim{InboundSource: "MARKET"},
+			wantOK:   true,
 		},
 		{
 			// Synthesized per-position claim from the press-index different-
@@ -877,7 +927,7 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 			fromMode:   pressPositionSwapMode,
 			from:       processes.NodeClaim{SwapMode: pressPositionSwapMode},
 			to:         processes.NodeClaim{InboundSource: "MARKET"},
-			wantSubstr: []string{"from-claim", "Outbound destination"},
+			wantSubstr: []string{"leaving style", "Outbound destination"},
 		},
 		{
 			name:     "press_position_complete_passes",
@@ -889,20 +939,25 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			missing := requiredChangeoverFields(&tc.from, &tc.to)
-			msg := formatMissingFields(missing)
+			tc.from.CoreNodeName, tc.to.CoreNodeName = "N1", "N1"
+			diff := ChangeoverNodeDiff{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &tc.from, ToClaim: &tc.to}
+			action := planSwapAction(changeoverPlaces{}, changeover.NodeAction{}, diff, &processes.Node{Name: "N1"}, nil)
 			if tc.wantOK {
-				if len(missing) != 0 {
-					t.Errorf("expected no missing fields, got %v (%q)", missing, msg)
+				if action.Err != nil {
+					t.Errorf("expected the swap to plan, got %v", action.Err)
 				}
 				return
 			}
-			if len(missing) == 0 {
-				t.Fatalf("expected missing fields, got none")
+			if action.Err == nil {
+				t.Fatalf("expected a refusal, got none")
+			}
+			var c *cannotPlanError
+			if !errors.As(action.Err, &c) {
+				t.Errorf("the refusal %v names no field (not a cannotPlanError)", action.Err)
 			}
 			for _, want := range tc.wantSubstr {
-				if !strings.Contains(msg, want) {
-					t.Errorf("missing-fields message %q does not contain %q", msg, want)
+				if !strings.Contains(action.Err.Error(), want) {
+					t.Errorf("the refusal %q does not contain %q", action.Err, want)
 				}
 			}
 		})
@@ -910,8 +965,7 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 }
 
 // Per-mode field validation emits an operator-readable diagnostic
-// naming the missing field, distinct from the generic "couldn't build
-// steps" message that the builder emits for unanticipated rejections.
+// naming the missing field and the style that lacks it.
 func TestPlanNodeAction_MissingFieldDiagnostic(t *testing.T) {
 	t.Parallel()
 	from := fullSwapClaim("N1", "PART-A", "consume")
@@ -960,26 +1014,17 @@ func sequentialPairDiffs(role protocol.ClaimRole) (parked, active ChangeoverNode
 	return parked, active
 }
 
-// TestPlanNodeAction_Sequential_IsPerNode is the owner's ruling of 2026-08-28
-// as an assertion: sequential is not one order for two nodes; it just pulls
-// from two nodes.
+// TestPlanNodeAction_Sequential_IsPerNode: sequential is not one order for two
+// nodes; it pulls from two nodes. Each diff builds only its own position's
+// five steps (wait, lift, out, refill, deliver), the same shape
+// buildPressIndexPerPositionSwap uses, and touches no step at the partner's
+// node. Both sides open with a station wait at their own node, so each is
+// operator-released, with the safety in the release and flip guards.
 //
-// ── WHAT THE WHOLE-PRESS ORDER COST ───────────────────────────────────────
-//
-// buildSequentialChangeoverSwap returned ONE nine-step order spanning both
-// positions, with the cutover wait in the middle of it. But DiffStyleClaims
-// emits one Swap diff PER CLAIMED POSITION, and on an A/B press both positions
-// are claimed in both styles — so the press was planned twice, producing two
-// identical whole-press orders that deadlocked on the same bins ("reserve miss:
-// bins present but none available"). Every other sequential path is already
-// per-node (BuildSequentialRemovalSteps, BuildSequentialBackfillSteps);
-// changeover was the only place the press was treated as one machine, and that
-// is exactly where it broke.
-//
-// Per-node: each diff builds only its OWN position's four-step direct trip, the
-// same shape buildPressIndexPerPositionSwap uses. The parked side runs
-// immediately; the active side opens with a wait at its own node and holds for
-// the cutover click. No shared bins, so no dedupe and no collapse pass.
+// Scar: one nine-step order spanning both positions was planned twice, since
+// DiffStyleClaims emits a Swap diff per claimed position, and the two identical
+// orders deadlocked on the same bins ("reserve miss: bins present but none
+// available").
 func TestPlanNodeAction_Sequential_IsPerNode(t *testing.T) {
 	t.Parallel()
 	parked, active := sequentialPairDiffs(protocol.ClaimRoleProduce)
@@ -1005,11 +1050,8 @@ func TestPlanNodeAction_Sequential_IsPerNode(t *testing.T) {
 
 	// ── EACH SIDE: the same five steps, at its own node only ──
 	//
-	// Both positions open with a station wait now (owner ruling 2026-08-28).
-	// The parked side used to run immediately, which made the two sides
-	// different shapes and put the ordering into the choreography. It is the
-	// operator's: one release per node, sequenced as he likes, with the safety
-	// in the release and flip guards rather than in the step list.
+	// Both positions open with a station wait: one release per node, sequenced
+	// as the operator likes.
 	ps := parkedAction.SupplyOrder.Complex.Steps
 	if len(ps) != 5 {
 		t.Fatalf("parked order has %d steps, want 5 (wait, lift, out, refill, deliver): %+v", len(ps), ps)
@@ -1054,24 +1096,14 @@ func TestPlanNodeAction_Sequential_IsPerNode(t *testing.T) {
 	}
 }
 
-// TestPlanNodeAction_Sequential_ParkedProducePicksUpAnEmpty pins the asymmetry
-// that per-node makes expressible: the two positions of a produce press hold
-// physically different things at changeover time.
-//
-// The ACTIVE position holds the partial FULL of the outgoing style — a
-// payload-matched retrieve, so its order carries the from-payload.
-//
-// The PARKED position holds an ON-DECK EMPTY carrier by steady-state design
-// (plants/master.yaml [demo]: BIN-ACT-P2B, parked, no payload). A from-style full
-// retrieve there matches nothing and waits forever on `finder-node-empty` —
-// "Waiting for material: PANEL-B in PLN_004" — which is the second of the two
-// blockers the sim surfaced. Flagging the pickup Empty drops Core's payload
-// filter (not its bin-type compatibility, N1-c), so it takes the on-deck
-// carrier whatever is stamped on it. Direct port of composePressIndexPair's on-deck flag,
-// which solved this same asymmetry for press-index's paired positions.
-//
-// Produce-only, for press-index's reason: a CONSUME sequential press parks a
-// FULL standby bin, and consume keeps its full-retrieve invariant.
+// TestPlanNodeAction_Sequential_ParkedProducePicksUpAnEmpty: on a produce
+// press the active position holds the outgoing style's partial full (a
+// payload-matched retrieve, so its order carries the from-payload), and the
+// parked position an on-deck empty, so its pickup is flagged Empty and takes
+// the carrier whatever is stamped on it, as swap.pressIndex's on-deck flag does.
+// A from-style full retrieve there matches nothing and waits for ever on
+// `finder-node-empty`. Produce only: a consume sequential press parks a full
+// standby bin and keeps its full-retrieve invariant.
 func TestPlanNodeAction_Sequential_ParkedProducePicksUpAnEmpty(t *testing.T) {
 	t.Parallel()
 
@@ -1139,7 +1171,7 @@ func TestSequentialReuseSkip_PlansExactlyOneOrder(t *testing.T) {
 		{protocol.ClaimRoleConsume, 2},
 	} {
 		diffs := ApplySequentialReuseShortcut(seqReuseDiffs(tc.role), sameCarrier, nil)
-		plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{})
+		plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 		if got := plan.OrderCount(); got != tc.want {
 			t.Errorf("%s same-carrier changeover plans %d orders, want %d. expected_orders is stamped "+
 				"from this count at episode open and never recomputed, so a skipped side that still "+
@@ -1149,55 +1181,42 @@ func TestSequentialReuseSkip_PlansExactlyOneOrder(t *testing.T) {
 	}
 }
 
-// TestFlowspecMatchesRequiredChangeoverFields: for every outgoing mode the
-// planner knows — and for the modes it does not, which take its fallback arm —
-// the missingField list on a pair of blank claims is exactly the Required
-// entries of flowspec.Changeover(mode), side for side, label for label, in
-// order; and a pair with every field populated is missing nothing.
-func TestFlowspecMatchesRequiredChangeoverFields(t *testing.T) {
+// TestChangeoverSwap_AFullPairPlansAndARefusalNamesTheBlankSide: for every
+// configurable mode, the index press's per-position marker and the retired
+// "simple" (which takes the single-robot arm), a pair with every field
+// populated plans; and with one side blanked, a refusal names that side and
+// never the full one. Two blank claims cannot tell a builder that reads the
+// wrong side from one that reads the right one, so each side is blanked on its
+// own.
+func TestChangeoverSwap_AFullPairPlansAndARefusalNamesTheBlankSide(t *testing.T) {
 	t.Parallel()
-	modes := append(flowspec.ChangeoverModes(), "", "typo")
+	modes := changeoverSwapModes()
+	plan := func(from, to processes.NodeClaim) error {
+		from.CoreNodeName, to.CoreNodeName = "N1", "N1"
+		diff := ChangeoverNodeDiff{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}
+		return planSwapAction(changeoverPlaces{}, changeover.NodeAction{}, diff, &processes.Node{Name: "N1"}, nil).Err
+	}
 	for _, mode := range modes {
-		from := processes.NodeClaim{SwapMode: mode}
-		to := processes.NodeClaim{}
-		got := requiredChangeoverFields(&from, &to)
-		var want []missingField
-		for _, sf := range flowspec.RequiredSideFields(flowspec.Changeover(mode)) {
-			want = append(want, missingField{Side: string(sf.Side), Name: flowspec.Label(sf.Field)})
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("mode %q: planner reports %v, flowspec.Changeover requires %v", mode, got, want)
-		}
 		full := processes.NodeClaim{SwapMode: mode}
 		for _, f := range flowspec.Fields() {
 			setClaimFieldForTest(&full, f)
 		}
-		fullTo := full
-		if got := requiredChangeoverFields(&full, &fullTo); len(got) != 0 {
-			t.Errorf("mode %q: a fully populated pair is still missing %v", mode, got)
+		if err := plan(full, full); err != nil {
+			t.Errorf("mode %q: a fully populated pair does not plan: %v", mode, err)
 		}
-		// SIDES ARE LOAD-BEARING. Two blank claims cannot tell a planner that
-		// reads the wrong side from one that reads the right one, so each side
-		// is blanked on its own: a full outgoing claim against a blank incoming
-		// one must be missing exactly the to-side entries, and vice versa.
-		var wantTo, wantFrom []missingField
-		for _, sf := range flowspec.RequiredSideFields(flowspec.Changeover(mode)) {
-			m := missingField{Side: string(sf.Side), Name: flowspec.Label(sf.Field)}
-			if sf.Side == flowspec.SideTo {
-				wantTo = append(wantTo, m)
+		for _, blank := range []flowspec.Side{flowspec.SideFrom, flowspec.SideTo} {
+			from, to := full, full
+			if blank == flowspec.SideFrom {
+				from = processes.NodeClaim{SwapMode: mode}
 			} else {
-				wantFrom = append(wantFrom, m)
+				to = processes.NodeClaim{SwapMode: full.SwapMode}
+			}
+			err := plan(from, to)
+			var c *cannotPlanError
+			if err != nil && (!errors.As(err, &c) || c.Side != blank) {
+				t.Errorf("mode %q with the %s side blank: the refusal %v does not name that side", mode, blank, err)
 			}
 		}
-		if got := requiredChangeoverFields(&full, &to); !reflect.DeepEqual(got, wantTo) {
-			t.Errorf("mode %q: full from + blank to reports %v, want the to-side entries %v", mode, got, wantTo)
-		}
-		if got := requiredChangeoverFields(&from, &fullTo); !reflect.DeepEqual(got, wantFrom) {
-			t.Errorf("mode %q: blank from + full to reports %v, want the from-side entries %v", mode, got, wantFrom)
-		}
-	}
-	if got := requiredChangeoverFields(nil, &processes.NodeClaim{}); got != nil {
-		t.Errorf("nil from-claim: got %v, want nil", got)
 	}
 }
 
@@ -1216,8 +1235,6 @@ func setClaimFieldForTest(c *processes.NodeClaim, f flowspec.Field) {
 		c.OutboundDestination = v
 	case flowspec.InboundSource:
 		c.InboundSource = v
-	case flowspec.SecondPairedCoreNode:
-		c.SecondPairedCoreNode = v
 	case flowspec.PayloadCode:
 		c.PayloadCode = v
 	case flowspec.AllowedPayloadCodes:

@@ -13,36 +13,28 @@ import (
 	"shingoedge/store/processes"
 )
 
-// PlantClaimsPublisher publishes Edge's plant-spec claim set to Core on the
-// plant.claims subject (Edge → Core), so Core's sourceability computation can
-// mirror what every process can source and change over to without depending
-// on Edge being up.
-//
-// Edge stays the source of truth for the plant spec; this publisher plumbs it
-// onto Core. Three publish triggers:
+// PlantClaimsPublisher publishes the Edge's claim set (the plant spec, whose
+// source of truth the Edge stays) to Core on plant.claims, so Core's
+// sourceability mirrors every process without the Edge being up. Triggers:
 //   - PublishChanged: called by the spec-edit handlers on every style/claim
 //     change (one message, for the process the edit touched).
 //   - PublishAll on registration — Start calls it at boot, and the
 //     SubjectEdgeRegistered handler calls it again on every re-register, which
 //     covers Core restarting (Core sends EdgeRegisterRequest to an edge it does
 //     not know, the edge re-registers, and the ack lands on that handler).
+//   - SendClaims, from the engine's owned map (engine owned.go): Core quotes
+//     its digests back on each heartbeat ack, and the engine re-publishes
+//     exactly the processes whose digest differs from the one it holds, so a
+//     lost publish heals within a heartbeat or two.
 //   - a periodic full snapshot (snapshotInterval) as the last-resort safety net
 //     for a change whose publish was lost outright — only while Core does not
-//     speak feeds. A Core that does quotes every process's digest back on each
-//     heartbeat ack, and ReconcileClaims re-publishes exactly the processes
-//     whose digest differs, so a lost publish heals within a heartbeat or two
-//     instead of an hour.
+//     speak feeds.
 //
-// Together the periodic + boot snapshots replace Kafka compaction for late
-// joiners: Core persists the mirror on every message, each replacing the rows
-// of the one process it names, and a snapshot names only the processes this
-// Edge has, so it never removes one this Edge no longer has. That process
-// (deleted or renamed) is emptied only by ReconcileClaims' empty report
-// (emptyUnreported), sent to a Core that quotes its digests back.
-// Loaders/unloaders (manual_swap claims) are EXCLUDED here —
-// they enter the computation as pool supply/demand via the loader aggregate,
-// never as style claims. Their seats travel as the report's Positions, which
-// Core reads only to address a landing or an announcement to this station.
+// Each message replaces Core's mirror of the one process it names, so the
+// boot and periodic snapshots stand in for Kafka compaction without removing
+// a process this Edge no longer has (SendClaims' empty report empties that).
+// Loaders and unloaders (manual_swap claims) are left out: they enter as pool
+// supply and demand, and their seats travel as the report's Positions.
 type PlantClaimsPublisher struct {
 	db        *store.DB
 	stationID string
@@ -66,6 +58,15 @@ type PlantClaimsPublisher struct {
 	// snapshot is redundant and skipped. Set at the composition root before
 	// Start; nil (tests, an unwired publisher) keeps the snapshot running.
 	CoreSpeaksFeeds func() bool
+
+	// Reported and ReportedAll are told what this publisher just read and
+	// sent, so the engine's cached claims family follows the spec without a
+	// read of its own (engine ClaimsReported, ClaimsReportedAll): Reported
+	// for one process (PublishChanged; styled false is a process with no
+	// styles, which is no member), ReportedAll for every process (PublishAll),
+	// with the ones whose read failed. nil (tests) tells nobody.
+	Reported    func(process, digest string, styled bool)
+	ReportedAll func(members map[string]string, unread map[string]bool)
 
 	DebugLog DebugLogFunc
 }
@@ -115,8 +116,8 @@ func (p *PlantClaimsPublisher) loop() {
 }
 
 // snapshotTick is one tick of the safety-net snapshot: a full PublishAll for
-// an older Core, nothing for one that quotes digests back (ReconcileClaims
-// heals that Core's mirror on the heartbeat, process by process).
+// an older Core, nothing for one that quotes digests back (the engine's owned
+// map heals that Core's mirror on the heartbeat ack, process by process).
 func (p *PlantClaimsPublisher) snapshotTick() {
 	if p.CoreSpeaksFeeds != nil && p.CoreSpeaksFeeds() {
 		return
@@ -126,35 +127,27 @@ func (p *PlantClaimsPublisher) snapshotTick() {
 	}
 }
 
-// PublishChanged is the spec-change hook: the edit handlers call it after any
-// style or claim mutation so Core sees the new spec without waiting for the
-// periodic tick. It publishes ONE process's report — the one the edit
-// touched. A PlantClaimsReport is complete for its process and Core replaces
-// its mirror per ProcessID on receipt (HandlePlantClaims →
-// plantclaims.ReplaceProcess deletes WHERE process_id = $1), so the other
-// processes' mirrors are untouched by construction. It used to publish the
-// whole plant, which was ~(1 + processes + Σ styles) queries per claim save.
-//
-// It goes through plain Enqueue, NOT EnqueueSnapshot. EnqueueSnapshot deletes
-// every unsent plant.claims row before inserting, on the argument that each
-// message is a complete snapshot — of the PLANT. A single-process message is
-// a complete snapshot of one process, so superseding through it would delete
-// a pending full snapshot's other processes. The volume EnqueueSnapshot was
-// added against does not come back this way: that was the 5-minute timer
-// (12 full snapshots an hour, ~65 messages) accumulating through an outage,
-// and spec edits are a few per shift — a whole outage holds a handful of
-// one-process rows, each tiny, and the hourly full snapshot (still on
-// EnqueueSnapshot) supersedes them anyway. Ordering is by outbox id, so a
-// per-process row enqueued after a pending full snapshot is delivered after
-// it and wins at Core.
+// PublishChanged is the spec-change hook: the edit handlers call it after a
+// style or claim mutation so Core sees the new spec before the periodic tick.
+// It publishes one process's report, complete for that process; Core replaces
+// its mirror per ProcessID (plantclaims.ReplaceProcess), leaving the others
+// untouched. It goes through plain Enqueue, not EnqueueSnapshot, which deletes
+// every unsent plant.claims row as superseded: a one-process report does not
+// supersede a pending full snapshot's other processes. An outage holds a
+// handful of tiny rows (edits are a few a shift), and the hourly snapshot
+// supersedes them; delivery is by outbox id, so a row enqueued after a
+// pending full snapshot lands after it and wins at Core.
 func (p *PlantClaimsPublisher) PublishChanged(processID int64) error {
-	proc, err := processes.Get(p.db.DB, processID)
+	proc, err := processes.GetLive(p.db.DB, processID)
 	if err != nil {
 		return fmt.Errorf("plant_claims: process %d: %w", processID, err)
 	}
 	report, err := p.reportFor(*proc)
 	if err != nil {
 		return fmt.Errorf("plant_claims: build %s: %w", proc.Name, err)
+	}
+	if p.Reported != nil {
+		p.Reported(report.ProcessID, report.Digest, len(report.Styles) > 0)
 	}
 	return p.publishOne(report)
 }
@@ -188,15 +181,27 @@ func (p *PlantClaimsPublisher) PublishAll() error {
 	// delete the payloads the previous ones just wrote, and Core would end up
 	// mirroring a single process.
 	payloads := make([][]byte, 0, len(procs))
+	members, unread := map[string]string{}, map[string]bool{}
 	for _, proc := range procs {
-		data, err := p.buildProcess(proc)
+		report, err := p.reportFor(proc)
+		var data []byte
+		if err == nil {
+			data, err = p.encode(report)
+		}
 		if err != nil {
 			// One unreadable process must not block the rest — the same
 			// contract this loop had when it published per process.
 			log.Printf("plant_claims: build %s: %v", proc.Name, err)
+			unread[proc.Name] = true
 			continue
 		}
+		if len(report.Styles) > 0 {
+			members[proc.Name] = report.Digest
+		}
 		payloads = append(payloads, data)
+	}
+	if p.ReportedAll != nil {
+		p.ReportedAll(members, unread)
 	}
 	if len(payloads) == 0 {
 		return nil
@@ -220,9 +225,9 @@ func (p *PlantClaimsPublisher) buildProcess(proc processes.Process) ([]byte, err
 }
 
 // reportFor reads one process's report (the two queries buildProcess
-// describes) and stamps its Digest, so every path that publishes it — and
-// ReconcileClaims, which compares it with what Core quotes back — carries the
-// digest of exactly the value sent.
+// describes) and stamps its Digest, so every path that publishes it — and the
+// claims family (ClaimsMembers), which the engine compares with what Core
+// quotes back — carries the digest of exactly the value sent.
 //
 // Positions (the seats no claim names: loader windows and homes, FG drains)
 // come back with the styles read, so a report is still two reads; a legacy
@@ -270,23 +275,14 @@ func (p *PlantClaimsPublisher) reportFor(proc processes.Process) (protocol.Plant
 				AllowedPayloadCodes:    c.AllowedPayloads(),
 				UOPCapacity:            c.UOPCapacity,
 				ReorderPoint:           c.ReorderPoint,
-				// The legs, copied verbatim off the stored claim — the four
-				// node names that say where this cell's material comes from
-				// and where it goes. Core's loop compiler reads them; nothing
-				// on Edge changes because they are now published.
-				//
-				// VERBATIM IS THE POINT. An unset leg is "", which Core reads
-				// as "not reported" rather than as a node named "", so there
-				// is nothing to normalise here — and normalising would be Edge
-				// deciding what a blank means on Core's behalf.
-				// PairedCoreNode's two-meanings-by-mode overload travels with
-				// it for the same reason: SwapMode is already on the wire
-				// beside it, so Core can read the field the way Edge does
-				// instead of being handed a second vocabulary.
-				InboundSource:        c.InboundSource,
-				OutboundDestination:  c.OutboundDestination,
-				PairedCoreNode:       c.PairedCoreNode,
-				SecondPairedCoreNode: c.SecondPairedCoreNode,
+				// The legs, copied verbatim off the stored claim, for Core's
+				// loop compiler. An unset leg is "", which Core reads as not
+				// reported, so nothing is normalised here; PairedCoreNode's
+				// meaning by mode travels with SwapMode beside it, so Core
+				// reads it as the Edge does.
+				InboundSource:       c.InboundSource,
+				OutboundDestination: c.OutboundDestination,
+				PairedCoreNode:      c.PairedCoreNode,
 			})
 		}
 		report.Styles = append(report.Styles, wire)

@@ -2,6 +2,7 @@ package www
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -18,6 +19,11 @@ import (
 	"shingocore/engine"
 	"shingocore/service"
 )
+
+// nodeNeedsAName is the two form doors' answer to a node with no name:
+// the store refuses one (service.IsNodeNameBlank), and a person fixes the
+// request by sending one.
+const nodeNeedsAName = "A node needs a name: the fleet, the stations and every order know a node by it."
 
 // parseNodeAssignments pulls the station + bin-type selections out of
 // an HTTP form into the shape NodeService.ApplyAssignments expects.
@@ -164,8 +170,8 @@ func (h *Handlers) handleNodes(w http.ResponseWriter, r *http.Request) {
 		"RobotsAt":      pd.RobotsAt,
 		"BinTypesJSON":  string(binTypesJSON),
 		"EdgesJSON":     string(edgesJSON),
-		// Each part's ratio above 1, for the node modal's inventory (owner,
-		// 2026-11-19); {} at a ratio-1 plant or on a failed read.
+		// Each part's ratio above 1, for the node modal's inventory;
+		// {} at a ratio-1 plant or on a failed read.
 		"UOPRatiosJSON": uopRatiosJSON(h.payloadRatios()),
 	}
 	h.render(w, r, "nodes.html", data)
@@ -200,6 +206,10 @@ func (h *Handlers) handleNodeCreate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "A lane needs a waiting spot: give this group its waiting spots first.", http.StatusBadRequest)
 			return
 		}
+		if service.IsNodeNameBlank(err) {
+			http.Error(w, nodeNeedsAName, http.StatusBadRequest)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -232,27 +242,38 @@ func (h *Handlers) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rawName := r.FormValue("name")
-	name := strings.TrimSpace(rawName)
-	if name != rawName {
-		log.Printf("WARNING admin handleNodeUpdate: trimmed whitespace from name %q", rawName)
+	// A save keeps what it was not sent: the name, the type and the parent, as
+	// the zone below. The page sends all three every time (hidden inputs);
+	// sent empty, the type or the parent still clears. enabled is read as an
+	// unticked box sends it: nothing.
+	// PIN: TestNodeForms_ARequestWithNoName
+	if _, sent := r.Form["name"]; sent {
+		rawName := r.FormValue("name")
+		name := strings.TrimSpace(rawName)
+		if name != rawName {
+			log.Printf("WARNING admin handleNodeUpdate: trimmed whitespace from name %q", rawName)
+		}
+		node.Name = name
 	}
-	node.Name = name
 	// The nodes page has no zone field: a save that does not send one leaves it.
 	if _, sent := r.Form["zone"]; sent {
 		node.Zone = r.FormValue("zone")
 	}
 	node.Enabled = r.FormValue("enabled") == "on"
 
-	if ntID, err := strconv.ParseInt(r.FormValue("node_type_id"), 10, 64); err == nil && ntID > 0 {
-		node.NodeTypeID = &ntID
-	} else {
-		node.NodeTypeID = nil
+	if _, sent := r.Form["node_type_id"]; sent {
+		if ntID, err := strconv.ParseInt(r.FormValue("node_type_id"), 10, 64); err == nil && ntID > 0 {
+			node.NodeTypeID = &ntID
+		} else {
+			node.NodeTypeID = nil
+		}
 	}
-	if parentID, err := strconv.ParseInt(r.FormValue("parent_id"), 10, 64); err == nil && parentID > 0 {
-		node.ParentID = &parentID
-	} else {
-		node.ParentID = nil
+	if _, sent := r.Form["parent_id"]; sent {
+		if parentID, err := strconv.ParseInt(r.FormValue("parent_id"), 10, 64); err == nil && parentID > 0 {
+			node.ParentID = &parentID
+		} else {
+			node.ParentID = nil
+		}
 	}
 
 	// NodeService.ApplyAssignments always writes the station + bin-type mode,
@@ -260,14 +281,10 @@ func (h *Handlers) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 	// update-path behavior where an empty mode was written through verbatim.
 	a := parseNodeAssignments(r)
 
-	// The holds-bins guard, BEFORE anything is written. Narrowing what a
-	// KANBAN may hold can strand the carriers already standing in it;
-	// for every other node, and for a widening, this is a no-op.
-	//
-	// The browser asks the question first (via /kanban/check-types) and
-	// carries the answer here as force, because this form POST navigates and a
-	// 409 would replace the page with an error document. The guard still runs on
-	// this side so a caller that skipped the question is still refused.
+	// The holds-bins guard, before anything is written: narrowing what a kanban
+	// may hold can strand carriers standing in it. The browser asks first
+	// (/kanban/check-types) and carries the answer as force, because this form
+	// POST navigates; the guard still runs so a caller that skipped it is refused.
 	if a.BinTypeMode == "specific" {
 		g, gErr := h.engine.NodeService().CheckKanbanTypesChange(
 			node.ID, a.BinTypeIDs, r.FormValue("force") == "on")
@@ -284,26 +301,13 @@ func (h *Handlers) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 	// THE OLD ASSIGNMENTS FIRST, for the audit rows below.
 	beforeAssign := h.nodeAssignmentSnapshot(node.ID)
 
-	if previous, err := h.engine.NodeService().GetNode(node.ID); err == nil {
-		if said, err := h.engine.NodeService().RenameWarnings(previous, node.Name); err != nil {
-			log.Printf("nodes: what joins %s by name: %v", previous.Name, err)
-		} else if len(said) > 0 {
-			log.Printf("nodes: %s", strings.Join(said, "; "))
-			_ = h.engine.AuditService().Append("node", node.ID, "rename_warning", previous.Name, strings.Join(said, "; "), h.kanbanActor(r))
-		}
-	}
+	sayRename := h.renameWarning(node, r)
 	if err := h.engine.NodeService().UpdateNode(node); err != nil {
-		// THIS is the path a parentage cycle can actually arrive by. The
-		// drag-and-drop reparent endpoint already refuses these shapes for
-		// unrelated reasons (its parent must be a lane or group, and a synthetic
-		// node cannot be reparented at all), but this form posts parent_id
-		// straight through with no such restriction. 400, not 500: the form is
-		// well-formed and the operator fixes it by choosing a different parent,
-		// and the message already names the chain that makes it impossible.
-		// The lane-grain refusal arrives the same way and for the same reason:
-		// the form is well-formed and the operator fixes it by switching the
-		// LANE rather than one slot inside it. 400, not 500 — and the sentinel's
-		// own message already says which.
+		// The form is the path a parentage cycle and a lane-grain refusal can
+		// arrive by (the drag-and-drop reparent refuses these shapes for other
+		// reasons). 400, not 500: the form is well-formed and the operator fixes
+		// it by choosing another parent or switching the lane, and the sentinel's
+		// message already says which.
 		code := http.StatusInternalServerError
 		if service.IsParentCycle(err) || service.IsSlotEnabledFollowsLane(err) {
 			code = http.StatusBadRequest
@@ -312,22 +316,23 @@ func (h *Handlers) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "A lane needs a waiting spot: give this group its waiting spots first.", http.StatusBadRequest)
 			return
 		}
+		if service.IsNodeNameBlank(err) {
+			http.Error(w, nodeNeedsAName, http.StatusBadRequest)
+			return
+		}
 		http.Error(w, err.Error(), code)
 		return
 	}
+	sayRename()
 
 	if err := h.engine.NodeService().ApplyAssignments(node.ID, a); err != nil {
 		log.Printf("node update: apply assignments for node %d: %v", node.ID, err)
 	}
 
-	// THE DISPLAY NAME: the only name this form may actually change. The
-	// `name` field above is round-tripped from a HIDDEN input - the node's
-	// name is the fleet's identity, and scenesync deletes a physical node
-	// whose name the current scene does not carry, so a crafted rename would
-	// be saved by UpdateNode and destroyed by the next sync. The display
-	// name is where a person's label goes, audited like every other write
-	// here. Absent field = untouched, so callers that predate the input are
-	// exactly as they were.
+	// The display name is the only name the page changes; `name` round-trips
+	// from a hidden input because it is the fleet's identity, and a renamed
+	// node is undone or doubled by the next scene sync (scenesync.SyncFleetNodes).
+	// Audited like every write here; an absent field leaves it untouched.
 	if _, sent := r.Form["display_name"]; sent {
 		if err := h.engine.NodeService().SetDisplayName(node.ID, r.FormValue("display_name"), h.getUsername(r)); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -335,17 +340,9 @@ func (h *Handlers) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// AUDITED — and this is a bigger hole than the one phase 1 set out to close.
-	// apiSetNodeBinTypes was named as "the one unaudited write in the modal", but
-	// the modal's Allowed Bins and Allowed Stations controls do not go through
-	// it: they ride this form POST into ApplyAssignments, which writes four
-	// things and audited none of them. Every property write beside them on the
-	// same screen has left a trail since the waiting point landed.
-	//
-	// It stopped being tidiness when press typing started reading node_bin_types:
-	// what a position will accept becomes the thing that types an empty pull, so
-	// "who narrowed this and when" is a question somebody will ask about an
-	// incident.
+	// Audited: the modal's Allowed Bins and Allowed Stations ride this form
+	// into ApplyAssignments, and what a position accepts types an empty pull,
+	// so "who narrowed this and when" is a question someone will ask.
 	h.auditNodeAssignments(node.ID, beforeAssign)
 
 	h.engine.EventBus().Emit(engine.Event{Type: engine.EventNodeUpdated, Payload: engine.NodeUpdatedEvent{
@@ -354,6 +351,30 @@ func (h *Handlers) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 
 	http.Redirect(w, r, "/nodes", http.StatusSeeOther)
 }
+
+// renameWarning reads, before a save writes node, what joins its stored name
+// by name, and returns the call that warns and audits it. The caller makes
+// that call once the store has taken the save: a save the store refuses (a
+// name with nothing in it, a parentage cycle) renamed nothing.
+func (h *Handlers) renameWarning(node *domain.Node, r *http.Request) func() {
+	previous, err := h.engine.NodeService().GetNode(node.ID)
+	if err != nil {
+		return func() {}
+	}
+	said, err := h.engine.NodeService().RenameWarnings(previous, node.Name)
+	if err != nil {
+		log.Printf("nodes: what joins %s by name: %v", previous.Name, err)
+		return func() {}
+	}
+	if len(said) == 0 {
+		return func() {}
+	}
+	return func() {
+		log.Printf("nodes: %s", strings.Join(said, "; "))
+		_ = h.engine.AuditService().Append("node", node.ID, "rename_warning", previous.Name, strings.Join(said, "; "), h.kanbanActor(r))
+	}
+}
+
 func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.FormValue("id"), 10, 64)
 	if err != nil {
@@ -373,6 +394,12 @@ func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	// refuses. There is no force option on this form, so the group door's
 	// fail-the-orders cascade is not mirrored: that is its explicit choice.
 	isGroup := node.NodeTypeCode == protocol.NodeClassNGRP
+	// A group a station's claim or a live loader names is kept, as at the group
+	// door (NodeService.RefuseNamedGroup).
+	if err := h.engine.NodeService().RefuseNamedGroup(node); err != nil {
+		http.Error(w, err.Error(), groupDeleteRefusalStatus(err))
+		return
+	}
 	if isGroup {
 		blocked, bErr := h.engine.OrderService().ListActiveBySourceRef([]string{node.Name})
 		if bErr != nil {
@@ -386,8 +413,21 @@ func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := h.engine.NodeService().DeleteNode(id); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	// A group goes through the group door's delete, which gives its slots back
+	// to the grid and drops its lanes; a bare row delete of a group with
+	// children hits the parent key and answers a raw 500. A row
+	// Core keeps that names the node (its bin ledger) answers 409, saying why.
+	del := h.engine.NodeService().DeleteNode
+	if isGroup {
+		del = h.engine.NodeService().DeleteNodeGroup
+	}
+	if err := del(id); err != nil {
+		var kept *service.NodeKeptError
+		if errors.As(err, &kept) {
+			http.Error(w, kept.Error(), http.StatusConflict)
+			return
+		}
+		http.Error(w, err.Error(), groupDeleteRefusalStatus(err))
 		return
 	}
 
@@ -401,7 +441,6 @@ func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 			protocol.SubjectNodeStructureChanged,
 			protocol.StationBroadcast,
 			&protocol.NodeStructureChanged{
-				NodeID:   node.ID,
 				NodeName: node.Name,
 				Action:   "group_deleted",
 			},
@@ -411,12 +450,10 @@ func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/nodes", http.StatusSeeOther)
 }
 
-// apiNodeOccupancy is POTENTIAL DEAD CODE (2026-06-12). Node occupancy reads
-// live bin positions from RDS/SEER (GetNodeOccupancy → GET /binDetails), but RDS
-// bin tracking was never set up in production, so this errors on real plants and
-// the "Check Occupancy" button has been hidden (see templates/nodes.html). The
-// route + handler are kept (not deleted) in case RDS bin tracking ships; remove
-// them if it stays unimplemented.
+// apiNodeOccupancy reads live bin positions from the fleet (GetNodeOccupancy,
+// RDS GET /binDetails). RDS bin tracking is not set up in production, so this
+// errors on real plants and the nodes page hides its "Check Occupancy" button;
+// the route stays for when bin tracking ships.
 func (h *Handlers) apiNodeOccupancy(w http.ResponseWriter, r *http.Request) {
 	results, err := h.engine.GetNodeOccupancy()
 	if err != nil {
@@ -590,19 +627,10 @@ func (h *Handlers) apiNodeDisplayNameSet(w http.ResponseWriter, r *http.Request)
 }
 
 // setNodePropertyAudited writes one node property and leaves the old→new trail
-// behind it.
-//
-// EXTRACTED SO THERE IS ONE OF IT. A second place that calls SetNodeProperty and
-// remembers to append an audit row is how the trail acquires a hole nobody notices
-// until they go looking for a change that was never recorded. Anything that writes
-// a node property from the UI goes through here.
-//
-// AUDITED, and this is where the waiting point earns it. Node properties are
-// configuration — lane_gate_point decides whether a lane stages robots at all —
-// and configuration that changes without a trail is the thing nobody can
-// reconstruct afterwards. Same shape as every other admin write (bin_actions).
-// Unconditional rather than keyed to the interesting keys: a list of which
-// properties deserve an audit row is a list that goes stale.
+// behind it: anything that writes a node property from the UI goes through
+// here, so there is one place that remembers the audit row. Node properties
+// are configuration (lane_gate_point decides whether a lane stages robots at
+// all). Unconditional, not keyed to the interesting keys: such a list goes stale.
 func (h *Handlers) setNodePropertyAudited(nodeID int64, key, value string) error {
 	// THE OLD VALUE FIRST, because an audit row that cannot say what changed
 	// records that somebody touched something. Best-effort: a read that fails must
@@ -660,15 +688,10 @@ func (h *Handlers) apiSetNodeBinTypes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// AUDITED — this was the one write in the group settings modal that left no
-	// trail, while every property write beside it left one. It stopped being a
-	// tidiness item when press typing started reading this table: what a position
-	// will accept becomes the thing that types an empty pull, so "who narrowed
-	// this and when" is a question somebody will ask about an incident.
-	//
-	// CODES, not ids. The row is read by a person reconstructing a change, and a
-	// list of integers requires a second lookup against a table that may have
-	// moved on since.
+	// Audited, in codes, not ids: what a position accepts types an empty pull,
+	// so "who narrowed this and when" is a question someone will ask, and a
+	// list of integers needs a second lookup against a table that may have
+	// moved on.
 	after := h.nodeBinTypeCodes(req.NodeID)
 	if before != after {
 		if err := h.engine.AuditService().Append("node", req.NodeID, "bin_types",

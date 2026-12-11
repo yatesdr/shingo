@@ -7,20 +7,20 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// TestKeyRouteRowIsDeadCSS pins census bug 14 as it is: shared/components.css
-// styles `.key-route-row` ("a node picker that takes the width, plus its
-// remove button") and nothing either page set draws one. The shared picker
-// work either gives the rule a user or deletes it; both show here as the
-// half of this pin that moved.
+// TestKeyRouteRowIsDeadCSS pins, as it is, that shared/components.css styles
+// `.key-route-row` ("a node picker that takes the width, plus its remove
+// button") in three rules and nothing in either surface draws one. A change
+// that gives the rule a user, or deletes it, shows here as the half of this
+// pin that moved.
 func TestKeyRouteRowIsDeadCSS(t *testing.T) {
 	t.Parallel()
 	repo := filepath.Join("..", "..")
 	css, err := os.ReadFile(filepath.Join(repo, "shared", "components.css"))
-	if err != nil {
-		t.Fatalf("read shared/components.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read shared/components.css")
 	rules := regexp.MustCompile(`(?m)^\.key-route-row[^{]*\{`).FindAllString(string(css), -1)
 	if len(rules) != 3 {
 		t.Errorf("shared/components.css: %d .key-route-row rules, want the 3 the census found (row, row + row, row > select): %q", len(rules), rules)

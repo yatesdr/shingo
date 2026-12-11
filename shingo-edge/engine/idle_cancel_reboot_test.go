@@ -92,9 +92,10 @@ func TestIdleCancel_TheRulesOffEndsOnARestartAcrossAReboot(t *testing.T) {
 // person's wait. A release Core rejects rolls the leg back from in_transit to
 // staged (orders.RollbackReleaseRejection) with its intent cleared, so the
 // leg reads as a robot waiting on a RELEASE again; the rollback is the staged
-// mirror's write, which stamps staged_at, so the hour starts again from it
-// (sim, Edge 1, 2026-11-14: PLN_523 and ALN_021 sent back while the sim
-// operator pressed RELEASE every second and Core refused each).
+// mirror's write, which stamps staged_at, so the hour starts again from it.
+//
+// Scar: in a sim, two legs were sent back while the sim operator pressed
+// RELEASE every second and Core refused each.
 func TestIdleCancel_AReleaseCoreRejectedRestartsTheHour(t *testing.T) {
 	t.Parallel()
 	l := newIdleLine(t, 3*time.Hour)

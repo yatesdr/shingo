@@ -6,40 +6,25 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
 
-// flow_carry_through_test.go — a save through the composer leaves every column
-// the composer does not speak exactly as it was.
-//
-// WHY THIS IS THE LOAD-BEARING TEST. SaveFlow used to refuse to write a cell
-// whose claim carried anything the composer does not show, so an engineer's
-// reorder point or keep-staged flag could not be flattened by an operator
-// saving a flow. That refusal was belt-and-braces over a guarantee Expand
-// already provides: of the columns UpsertClaim writes unconditionally it copies
-// the unspoken ones from the prior claim, and of the pointer-gated ones it
-// speaks only the three the cell carries and leaves the rest nil, so the update
-// does not touch them.
-//
-// The refusal is gone (2026-09-09). This is the guarantee it was standing in
-// front of, on the real plant rows, on the path every save now takes.
-
 // composerSpeaks is every column a FlowCell carries, so a save is expected to
-// write it. Everything else in style_node_claims must survive untouched.
-//
-// NOT containment_destination OR curtain_required (pick-a-part U5,
-// 2026-10-18). Both used to be listed here as "composer-authored", which no
-// FlowCell field was — so a flow save wrote them blank and this test, by
-// exempting them, said that was expected. Expand now carries both from the
-// prior claim (curtain_required is also the Advanced sheet's, when an engineer
-// applies it), and they are held to "must survive" like every unspoken column.
+// write it; every other style_node_claims column should survive a save as
+// stored. containment_destination and curtain_required are not in it: no
+// FlowCell field names them, and Expand carries both from the prior claim
+// (TestExpand_CarriesContainmentAndCurtainFromThePrior).
 var composerSpeaks = map[string]bool{
 	"core_node_name": true, "role": true, "swap_mode": true, "payload_code": true,
-	"paired_core_node": true, "second_paired_core_node": true,
-	"inbound_source": true, "inbound_staging": true, "outbound_staging": true,
+	"paired_core_node": true,
+	"inbound_source":   true, "inbound_staging": true, "outbound_staging": true,
 	"outbound_destination":  true,
 	"changeover_evac_nodes": true, "key_route": true,
+	// The paired position's tool-change hold: a place on the picture the cell
+	// carries, as the stagings are (FlowCell.ChangeoverPairedStaging).
+	"changeover_paired_staging": true,
 	// The partial route: composer-authored, a routing field of a produce claim
 	// like outbound_destination beside it; carried through a flow copy.
 	"partial_destination": true,
@@ -51,33 +36,9 @@ var composerRestamps = map[string]bool{
 	"source": true, "called_by": true, "updated_at": true, "retired_at": true,
 }
 
-// notAColumnOfItsOwn are row identity and the resolved-not-stored capacity.
+// notAColumnOfItsOwn is row identity.
 var notAColumnOfItsOwn = map[string]bool{
 	"id": true, "style_id": true, "created_at": true,
-	// Resolved from payload_catalog on read; the column is dead and its value
-	// follows payload_code, which the composer does speak. See
-	// claim_capacity_test.go.
-	"uop_capacity": true,
-}
-
-// vestigial columns are carried by the style_node_claims rebuild
-// (migrations_style_claims.go) so an upgrade does not drop what a plant row
-// happens to hold, and are named by nothing else: not claimSelect, not the
-// INSERT, not the UPDATE, not cloneClaimColumns. They cannot be flattened by a
-// composer save because no writer mentions them at all — which is a weaker
-// guarantee than carry-through and a different one, so they are listed apart
-// rather than folded in.
-//
-// They are listed BY NAME and not matched by a pattern: if one of them ever
-// acquires a reader, whoever adds it has to move it into unspokenColumns and
-// say what carries it.
-var vestigialColumns = map[string]bool{
-	"mode": true, "staging_node": true, "release_node": true,
-	"outbound_source":            true,
-	"inbound_source_node":        true,
-	"inbound_source_node_group":  true,
-	"outbound_source_node":       true,
-	"outbound_source_node_group": true,
 }
 
 // unspokenColumn is one column the composer does not author, named, with the
@@ -107,7 +68,7 @@ var unspokenColumns = []struct {
 	{"changeover_carryover_disposition", func(c processes.NodeClaim) any { return c.ChangeoverCarryoverDisposition }},
 	{"source_preset_id", func(c processes.NodeClaim) any { return c.SourcePresetID }},
 	{"source_preset_version", func(c processes.NodeClaim) any { return c.SourcePresetVersion }},
-	// Carried by Expand since pick-a-part U5; they were wiped on every save.
+	// No FlowCell field names these; Expand carries them from the prior claim.
 	{"containment_destination", func(c processes.NodeClaim) any { return c.ContainmentDestination }},
 	{"curtain_required", func(c processes.NodeClaim) any { return c.CurtainRequired }},
 }
@@ -121,9 +82,7 @@ func TestFlowCarryThrough_EveryUnspokenColumnIsAccountedFor(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	rows, err := db.Query(`SELECT name FROM pragma_table_info('style_node_claims')`)
-	if err != nil {
-		t.Fatalf("read table info: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read table info")
 	defer rows.Close()
 
 	named := map[string]bool{}
@@ -134,12 +93,10 @@ func TestFlowCarryThrough_EveryUnspokenColumnIsAccountedFor(t *testing.T) {
 	actual := map[string]bool{}
 	for rows.Next() {
 		var col string
-		if err := rows.Scan(&col); err != nil {
-			t.Fatalf("scan column: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&col), "scan column")
 		actual[col] = true
 		if composerSpeaks[col] || composerRestamps[col] || notAColumnOfItsOwn[col] ||
-			vestigialColumns[col] || named[col] {
+			named[col] {
 			continue
 		}
 		unclassified = append(unclassified, col)
@@ -154,20 +111,22 @@ func TestFlowCarryThrough_EveryUnspokenColumnIsAccountedFor(t *testing.T) {
 	if len(unclassified) > 0 {
 		t.Errorf("style_node_claims columns nobody has classified: %v\n"+
 			"Add each to composerSpeaks (the composer authors it), to unspokenColumns "+
-			"(the composer must carry it through), to vestigialColumns (nothing reads "+
-			"or writes it), or to notAColumnOfItsOwn.", unclassified)
+			"(the composer must carry it through), or to "+
+			"notAColumnOfItsOwn.", unclassified)
 	}
 	if len(missing) > 0 {
 		t.Errorf("unspokenColumns names columns the table does not have: %v", missing)
 	}
 }
 
-// TestFlowCarryThrough_SaveLeavesEveryUnspokenColumnAlone is the proof itself,
-// on every live claim at both plants.
-//
-// It checks each unspoken column BY NAME, so a failure says which column the
-// composer flattened rather than printing two structs — and so the set of
-// columns being trusted is written down somewhere a reviewer can read.
+// TestFlowCarryThrough_SaveLeavesEveryUnspokenColumnAlone: a composer save
+// (Collapse, then Expand over the prior claim) leaves every unspoken column as
+// stored, on every live claim of both plant fixtures. Expand is what keeps an
+// operator's flow save from flattening an engineer's reorder point: it copies
+// the unspoken unconditional columns from the prior and leaves the
+// pointer-gated ones it does not speak nil. Each column is checked by name, so
+// a failure says which one the save flattened. The fixtures carry no
+// containment destination or curtain tie, so those two are not exercised here.
 func TestFlowCarryThrough_SaveLeavesEveryUnspokenColumnAlone(t *testing.T) {
 	t.Parallel()
 	for _, plant := range []string{"a", "b"} {
@@ -201,7 +160,7 @@ func TestFlowCarryThrough_SaveLeavesEveryUnspokenColumnAlone(t *testing.T) {
 						t.Errorf("%s: a composer save changed %s: %v → %v", label, u.column, want, got)
 						continue
 					}
-					// Count only the columns that had something to lose: a
+					// Count the columns that had something to lose: a
 					// column that was at its default on every row proves
 					// nothing about carry-through.
 					if !isZeroish(want) {

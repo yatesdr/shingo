@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/heartbeat"
 )
@@ -19,24 +20,18 @@ func TestCoverage_HeartbeatStore(t *testing.T) {
 	db := testdb.Open(t)
 	now := time.Now().UTC()
 
-	if err := heartbeat.EnsurePartitions(db.DB, now); err != nil {
-		t.Fatalf("EnsurePartitions: %v", err)
-	}
+	testutil.MustNoErr(t, heartbeat.EnsurePartitions(db.DB, now), "EnsurePartitions")
 	// Idempotent.
-	if err := heartbeat.EnsurePartitions(db.DB, now); err != nil {
-		t.Fatalf("EnsurePartitions (2nd): %v", err)
-	}
+	testutil.MustNoErr(t, heartbeat.EnsurePartitions(db.DB, now), "EnsurePartitions (2nd)")
 
-	e1 := heartbeat.PartEvent{CellID: "STN-A", RecordedAt: now.Add(-2 * time.Minute), EdgeSnapshotID: 1, Delta: 1, CountValue: 100}
-	e2 := heartbeat.PartEvent{CellID: "STN-A", RecordedAt: now.Add(-1 * time.Minute), EdgeSnapshotID: 2, Delta: 1, CountValue: 101}
+	e1 := heartbeat.PartEvent{StationUID: "STN-A", RecordedAt: now.Add(-2 * time.Minute), EdgeSnapshotID: 1, Delta: 1, CountValue: 100}
+	e2 := heartbeat.PartEvent{StationUID: "STN-A", RecordedAt: now.Add(-1 * time.Minute), EdgeSnapshotID: 2, Delta: 1, CountValue: 101}
 	if got, rej := heartbeat.InsertPartEvents(db.DB, []heartbeat.PartEvent{e1, e2}); rej != nil || len(got) != 2 {
 		t.Fatalf("InsertPartEvents: %d rows, rejected %v, want 2/none", len(got), rej)
 	}
 
 	got, err := heartbeat.ListEvents(db.DB, "STN-A", now.Add(-time.Hour), now)
-	if err != nil {
-		t.Fatalf("ListEvents: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListEvents")
 	if len(got) != 2 {
 		t.Fatalf("ListEvents len = %d, want 2", len(got))
 	}
@@ -51,7 +46,7 @@ func TestCoverage_HeartbeatStore(t *testing.T) {
 		t.Fatalf("re-sent tick: %d rows, rejected %v, want 0/none", len(got), rej)
 	}
 	other := e1
-	other.CellID = "STN-B"
+	other.StationUID = "STN-B"
 	restored := e1
 	restored.RecordedAt = now.Add(-30 * time.Second)
 	if got, rej := heartbeat.InsertPartEvents(db.DB, []heartbeat.PartEvent{other, restored}); rej != nil || len(got) != 2 {
@@ -60,13 +55,9 @@ func TestCoverage_HeartbeatStore(t *testing.T) {
 
 	// Retention: a partition 200 days old should drop with keepDays=90.
 	old := now.AddDate(0, 0, -200)
-	if err := heartbeat.EnsurePartitions(db.DB, old); err != nil {
-		t.Fatalf("EnsurePartitions(old): %v", err)
-	}
+	testutil.MustNoErr(t, heartbeat.EnsurePartitions(db.DB, old), "EnsurePartitions(old)")
 	dropped, err := heartbeat.DropOldPartitions(db.DB, 90, now)
-	if err != nil {
-		t.Fatalf("DropOldPartitions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "DropOldPartitions")
 	if dropped < 1 {
 		t.Errorf("DropOldPartitions dropped %d, want >= 1 (the 200-day-old month)", dropped)
 	}

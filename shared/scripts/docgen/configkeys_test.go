@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // cfgkeysFixture writes a config package and its snapshot under a temp root
@@ -13,15 +15,9 @@ func cfgkeysFixture(t *testing.T, src, snapshot string) string {
 	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, "mod", "config")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "config.go"), []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "defaults.snapshot.txt"), []byte(snapshot), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.MkdirAll(dir, 0o755), "")
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(dir, "config.go"), []byte(src), 0o644), "")
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(dir, "defaults.snapshot.txt"), []byte(snapshot), 0o644), "")
 	return root
 }
 
@@ -71,9 +67,7 @@ web.effective = 1
 func TestCfgkeys_RowsFromFixture(t *testing.T) {
 	root := cfgkeysFixture(t, cfgkeysFixtureSrc, cfgkeysFixtureSnap)
 	got, err := cfgkeysEmit(root, "mod/config")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := []string{
 		"| `jobs` | list | _(empty)_ |  |",
 		"| `jobs[].at` | duration | — | when |",

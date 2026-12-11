@@ -1,6 +1,6 @@
 ## Dialog UX — confirmation, prompt, toast
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 ### Never use native dialogs
 
@@ -26,12 +26,17 @@ if (count === null) return;
 
 ### Toast levels
 
-| Level | Use for | Default duration |
+| Level | Use for | Lifetime |
 |---|---|---|
-| `success` | Mutation succeeded | 3.2s |
-| `error` | Mutation failed, network error | sticky if `{ sticky: true }`, else 5s |
-| `warning` | Validation failure, soft block | 3.2s |
-| `info` | Background event the user should know about | 3.2s |
+| `success` | Mutation succeeded | 10 s |
+| `error` | Mutation failed, network error | 5 min, or until its × |
+| `warning` | Validation failure, soft block | 10 s |
+| `info` | Background event the user should know about | 10 s |
+
+The lifetimes are one table in `notice.js` (`LIFETIME_MS`), and nothing sets
+them: a page picks the level, and `{ sticky: true }` for a toast that stays
+until it is closed. Say a success as `success` and a refused input as
+`warning`: at `error` a typo stays up for five minutes.
 
 Make an async or SSE-delivered failure sticky: the operator might have looked
 away.
@@ -40,15 +45,28 @@ away.
 
 `shared/notice.js` draws both into one fixed region at the top of the page:
 the banners across it, the toasts stacked on the right below them, so a toast
-never covers a banner's button. Pages move onto it in wave C.
+never covers a banner's button. Core, Edge admin and the station all draw
+on it.
 
-- **`toast(message, level, opts)`** keeps the lifetimes above: an error 5 s,
-  every other level 3.2 s, `{ sticky: true }` until it is clicked.
-  `{ sticky: false }` is the level's own lifetime. The same words at the same
-  level already up are one toast, its lifetime started again, so a read that
-  fails every ten seconds says so once. A message is text, never markup; an
-  Error shows its message. `opts.action` is one control: `{ label, href }` (the
-  HTTP door's **Sign in**) or `{ label, onClick }`.
+- **`toast(message, level, opts)`** keeps the lifetimes above: an error
+  5 min, every other level 10 s, `{ sticky: true }` until its × or a click on
+  it. Every toast has a ×. `{ sticky: false }` is the level's own lifetime.
+  The same words at the same level already up are one toast, its lifetime
+  started again, so a read that fails every ten seconds says so once;
+  `{ fold: false }` stacks them again. `{ max: n }` keeps n up: the oldest
+  toast that is not sticky goes to make room, a sticky one never does, and a
+  new toast is never refused. A message is text, never markup; an Error shows
+  its message. `opts.action` is one control: `{ label, href }` (the HTTP
+  door's **Sign in**) or `{ label, onClick }`. A click on it never takes the
+  toast down; an `onClick` that returns a promise disables the control until
+  it settles, and then the toast goes.
+- **On the station** the stack is docked bottom-right above the footer
+  (`operator.css`), and a toast's words take no taps: only its × and its
+  action do. Every station toast passes `STATION_TOASTS`
+  (`operator-util.js`: `{ max: 3, fold: false }`, three up and the same words
+  twice two toasts). The exit toast, a refusal that carries a way out, is a
+  sticky error whose action takes the exit and then re-sends what was
+  refused.
 - **`banner(key, opts)`** is a line that stays until it is cleared or its ×
   is pressed: one per key, redrawn in place when shown again. It carries no
   words of its own.

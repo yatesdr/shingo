@@ -13,18 +13,14 @@ import (
 	"shingocore/fleet"
 )
 
-// TestSetupEngineListeners_TypedBroadcast guards the SubscribeTyped migration in
-// sse.go. Each payload-carrying listener now binds its event type to a concrete
-// payload type P via eventbus.SubscribeTyped. A wrong event-type↔payload-type
-// pairing still COMPILES (both are valid types) but is skipped at runtime with a
-// logged "payload mismatch" — so the broadcast silently never fires. Emitting
-// each real payload and requiring its SSE frame is the regression guard against
-// exactly that mis-binding.
-//
-// The hub is wired to a bare engine carrying only an event bus: SetupEngineListeners
-// just registers subscribers, and the events asserted here never reach the DB /
-// robot-cache branches (status is non-"in_transit", RobotID is empty), so no
-// engine.Start() or DB is needed.
+// TestSetupEngineListeners_TypedBroadcast emits each real payload and requires
+// its SSE frame. Each payload-carrying listener in sse.go binds its event type
+// to a payload type via eventbus.SubscribeTyped, and a wrong pairing still
+// COMPILES but is skipped at runtime with a logged "payload mismatch", so the
+// broadcast never fires. The hub is wired to a bare engine carrying only an
+// event bus: SetupEngineListeners only registers subscribers, and these events
+// never reach the DB or robot-cache branches (status is not "in_transit",
+// RobotID is empty), so no engine.Start() or DB is needed.
 func TestSetupEngineListeners_TypedBroadcast(t *testing.T) {
 	eng := &engine.Engine{Events: engine.NewEventBus()}
 

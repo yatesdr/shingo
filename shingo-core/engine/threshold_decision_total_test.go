@@ -12,20 +12,15 @@ import (
 	"shingocore/store"
 )
 
-// threshold_decision_total_test.go — WHICH TOTAL EACH FIRE PATH IS JUDGED
-// AGAINST.
-//
-// Four entry points reach checkBindings: the delta hot path (evaluatePayload),
-// the boot pass (startupSweep), a human's manual-swap request
-// (NoteSwapRequestContradiction), and the two notification doors (Resync
-// here). They all judge a payload against one number: Core's count,
-// SystemUOPForPayload — the bins and lineside buckets the Edge's deltas keep
-// (seat-count round 1 §5; the owner ruled that loaders are a Core function).
-//
-// The fixture is the SNF3 shape in miniature: the ledger holds 150 at the line
-// node, a fresh Edge report says that node drained to 10, and the threshold is
-// 100. The report no longer moves the total on any path; it is a checksum,
-// compared on ingest (messaging/lineside_divergence_test.go).
+// Which total each fire path is judged against. Four entry points reach
+// checkBindings: the delta hot path (evaluatePayload), the boot pass
+// (startupSweep), a person's manual-swap request (NoteSwapRequestContradiction)
+// and the two notification doors (Resync here). All judge a payload against
+// Core's count, SystemUOPForPayload: the bins and lineside buckets the Edge's
+// deltas keep. The fixture: the ledger holds 150 at the line node, a fresh Edge
+// report says that node drained to 10, and the threshold is 100. The report
+// moves the total on no path; it is a checksum, compared on ingest
+// (messaging/lineside_divergence_test.go).
 
 const decisionThreshold = 100
 
@@ -37,6 +32,7 @@ func decisionFixture(t *testing.T, payload string, ledgerUOP, edgeUOP int) (*Thr
 	db := testDB(t)
 	sink := &logSink{}
 	eng := newLoggingEngine(t, db, sink)
+	runAfterQueue(t, eng)
 	m := eng.thresholdMonitor
 	fires := captureThresholdFires(t, eng)
 
@@ -50,7 +46,7 @@ func decisionFixture(t *testing.T, payload string, ledgerUOP, edgeUOP int) (*Thr
 	testutil.MustNoErr(t, err, "set ledger uop")
 	if edgeUOP >= 0 {
 		_, err := db.UpsertEdgeLinesideReport(store.EdgeLinesideReport{
-			Station: b.stationID, CoreNodeName: sd.LineNode.Name, PayloadCode: payload,
+			StationUID: b.stationID, CoreNodeName: sd.LineNode.Name, PayloadCode: payload,
 			ReportedAt: time.Now().UTC(),
 		})
 		testutil.MustNoErr(t, err, "upsert fresh edge report")
@@ -67,6 +63,7 @@ var decisionEntryPoints = []struct {
 }{
 	{"evaluatePayload", "EP", func(m *ThresholdMonitor, b thresholdEntry) {
 		m.OnBinUOPDelta(b.payloadCode, -1)
+		m.eng.after.settle()
 	}},
 	{"startupSweep", "SS", func(m *ThresholdMonitor, _ thresholdEntry) {
 		m.startupSweep(context.Background())

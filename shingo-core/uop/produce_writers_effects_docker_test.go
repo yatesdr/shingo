@@ -23,22 +23,15 @@ import (
 )
 
 // produce_writers_effects_docker_test.go — every write the two produce writers
-// make, row by row.
-//
-// The produce tick's bind (ApplyBinUOPDelta's identity binding) and produce
-// finalize (RecordProducedBin, and RecordProducedBinFromTemplate through it)
-// both stamp a payload onto a carrier, and both run on a carrier a dispatched
-// order holds. These pins record exactly what each one leaves behind: the bin
-// columns that changed (old and new value), every bin_uop_ledger row it
-// appended, and every outbox message it queued for the bin. A change to how
-// either path is built must leave this list byte-for-byte as it is.
-//
-// Values that differ run to run are rendered symbolically: a timestamp within
-// an hour of the test's clock is "<now>", and ids are the fixture's names for
-// them. Every other value is the literal the database holds.
-//
-// The carriers stand at a seat one station claims, so a write that starts a new
-// generation queues its announcement to that station and the pin sees it.
+// make, row by row: the produce tick's bind (ApplyBinUOPDelta's identity
+// binding) and produce finalize (RecordProducedBin, and
+// RecordProducedBinFromTemplate through it), each on a carrier a dispatched
+// order holds. The pins list the bin columns that changed (old and new), every
+// bin_uop_ledger row appended and every outbox message queued for the bin; a
+// change to either path must leave the list byte for byte. Run-to-run values
+// render symbolically (a timestamp within an hour of the test clock is "<now>",
+// ids are the fixture's names). The carriers stand at a seat one station
+// claims, so a new generation's announcement queues to it and the pin sees it.
 
 const (
 	effectsTopic   = "shingo.dispatch.effects-test"
@@ -189,9 +182,7 @@ func (f *effectsFixture) binRow(t *testing.T, binID int64) map[string]any {
 	var raw []byte
 	testutil.MustNoErr(t, f.db.QueryRow(`SELECT to_jsonb(b) FROM bins b WHERE b.id=$1`, binID).Scan(&raw), "read bin row")
 	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatalf("decode bin row: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &m), "decode bin row")
 	return m
 }
 
@@ -232,57 +223,39 @@ func (f *effectsFixture) ledgerSince(t *testing.T, binID, from int64) []string {
 	rows, err := f.db.Query(`SELECT jsonb_build_object(
 			'before_uop', before_uop, 'after_uop', after_uop, 'op', op, 'source', source,
 			'order_id', order_id, 'payload_code', payload_code, 'actor', actor,
-			'metadata', metadata, 'node_id', node_id, 'station', station,
+			'metadata', metadata, 'node_id', node_id, 'station_uid', station_uid,
 			'detail', detail, 'loader_id', loader_id, 'reason', reason)
 		FROM bin_uop_ledger WHERE bin_id=$1 AND id>$2 ORDER BY id`, binID, from)
-	if err != nil {
-		t.Fatalf("read ledger: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read ledger")
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			t.Fatalf("scan ledger row: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&raw), "scan ledger row")
 		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil {
-			t.Fatalf("decode ledger row: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(raw, &m), "decode ledger row")
 		out = append(out, "ledger: "+f.render("", m))
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate ledger: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "iterate ledger")
 	return out
 }
 
 func (f *effectsFixture) outboxSince(t *testing.T, binID, from int64) []string {
 	t.Helper()
-	rows, err := f.db.Query(`SELECT topic, msg_type, station_id, payload FROM outbox WHERE id>$1 ORDER BY id`, from)
-	if err != nil {
-		t.Fatalf("read outbox: %v", err)
-	}
+	rows, err := f.db.Query(`SELECT topic, msg_type, dst_station, payload FROM outbox WHERE id>$1 ORDER BY id`, from)
+	testutil.MustNoErr(t, err, "read outbox")
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var topic, msgType, station string
 		var raw []byte
-		if err := rows.Scan(&topic, &msgType, &station, &raw); err != nil {
-			t.Fatalf("scan outbox row: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&topic, &msgType, &station, &raw), "scan outbox row")
 		var env protocol.Envelope
-		if err := json.Unmarshal(raw, &env); err != nil {
-			t.Fatalf("decode envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(raw, &env), "decode envelope")
 		var data protocol.Data
-		if err := env.DecodePayload(&data); err != nil {
-			t.Fatalf("decode data payload: %v", err)
-		}
+		testutil.MustNoErr(t, env.DecodePayload(&data), "decode data payload")
 		var body map[string]any
-		if err := json.Unmarshal(data.Body, &body); err != nil {
-			t.Fatalf("decode outbox body: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(data.Body, &body), "decode outbox body")
 		if id, ok := body["bin_id"].(float64); !ok || int64(id) != binID {
 			continue
 		}
@@ -290,9 +263,7 @@ func (f *effectsFixture) outboxSince(t *testing.T, binID, from int64) []string {
 			topic, msgType, station, env.Type, f.render("", env.Src), f.render("", env.Dst), data.Subject,
 			f.render("", body)))
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate outbox: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "iterate outbox")
 	return out
 }
 
@@ -328,8 +299,8 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.manifest: null -> {"items":[{"part_number":"PWDECL-PN-Z"},{"part_number":"PWDECL-PN-A"}]}`,
 				`bins.payload_code: "" -> "PWDECL"`,
 				`bins.uop_remaining: 0 -> 3`,
-				`ledger: {"actor":"ALN_001","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":"","sequence_id":1},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station":""}`,
-				`ledger: {"actor":"ALN_001","after_uop":3,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":3,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":3,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station":""}`,
+				`ledger: {"actor":"","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":"","sequence_id":1},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":3,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":3,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":3,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
 			}},
 		{"first tick over a stale label at zero",
 			func() int64 { return f.heldBin(t, "PW-T-STALE", f.fitsID, "PWOLD", 0) },
@@ -338,8 +309,8 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.manifest: {"items":[{"part_number":"OLD-PN"}]} -> {"items":[{"part_number":"PWDECL-PN-Z"},{"part_number":"PWDECL-PN-A"}]}`,
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 0 -> 2`,
-				`ledger: {"actor":"ALN_001","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station":""}`,
-				`ledger: {"actor":"ALN_001","after_uop":2,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":2,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":2,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station":""}`,
+				`ledger: {"actor":"","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":2,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":2,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":2,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
 			}},
 		{"rebind with inventory aboard",
 			func() int64 { return f.heldBin(t, "PW-T-REBIND", f.fitsID, "PWOLD", 480) },
@@ -349,8 +320,8 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.manifest: {"items":[{"part_number":"OLD-PN"}]} -> {"items":[{"part_number":"PWDECL-PN-Z"},{"part_number":"PWDECL-PN-A"}]}`,
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 480 -> 483`,
-				`ledger: {"actor":"ALN_001","after_uop":480,"before_uop":480,"detail":null,"loader_id":null,"metadata":{"delta":3,"inventory_at_rebind":480,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station":""}`,
-				`ledger: {"actor":"ALN_001","after_uop":483,"before_uop":480,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":3,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":3,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station":""}`,
+				`ledger: {"actor":"","after_uop":480,"before_uop":480,"detail":null,"loader_id":null,"metadata":{"delta":3,"inventory_at_rebind":480,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":483,"before_uop":480,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":3,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":3,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
 			}},
 		{"rebind keeps the first anomaly stamp",
 			func() int64 {
@@ -363,8 +334,8 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.manifest: {"items":[{"part_number":"OLD-PN"}]} -> {"items":[{"part_number":"PWDECL-PN-Z"},{"part_number":"PWDECL-PN-A"}]}`,
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 40 -> 41`,
-				`ledger: {"actor":"ALN_001","after_uop":40,"before_uop":40,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":40,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station":""}`,
-				`ledger: {"actor":"ALN_001","after_uop":41,"before_uop":40,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":1,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":1,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station":""}`,
+				`ledger: {"actor":"","after_uop":40,"before_uop":40,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":40,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":41,"before_uop":40,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":1,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":1,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
 			}},
 		{"first tick onto an undeclared carrier",
 			func() int64 { return f.heldBin(t, "PW-T-UNDECL", f.foreign, "", 0) },
@@ -374,8 +345,8 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.payload_code: "" -> "PWDECL"`,
 				`bins.undeclared_carrier_at: null -> "<now>"`,
 				`bins.uop_remaining: 0 -> 4`,
-				`ledger: {"actor":"ALN_001","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":"","sequence_id":1},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station":""}`,
-				`ledger: {"actor":"ALN_001","after_uop":4,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":4,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":4,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station":""}`,
+				`ledger: {"actor":"","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":"","sequence_id":1},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":4,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":4,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":4,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
 			}},
 		{"rebind keeps the first undeclared stamp",
 			func() int64 {
@@ -389,8 +360,8 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.manifest: {"items":[{"part_number":"OLD-PN"}]} -> {"items":[{"part_number":"PWDECL-PN-Z"},{"part_number":"PWDECL-PN-A"}]}`,
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 12 -> 13`,
-				`ledger: {"actor":"ALN_001","after_uop":12,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":12,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station":""}`,
-				`ledger: {"actor":"ALN_001","after_uop":13,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":1,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":1,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station":""}`,
+				`ledger: {"actor":"","after_uop":12,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":12,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":13,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":1,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":1,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
 			}},
 		{"rebind clears a stale undeclared stamp",
 			func() int64 {
@@ -405,8 +376,8 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.payload_code: "PWOLD" -> "PWSPARSE"`,
 				`bins.undeclared_carrier_at: "2026-02-03T04:05:06Z" -> null`,
 				`bins.uop_remaining: 12 -> 13`,
-				`ledger: {"actor":"ALN_001","after_uop":12,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":12,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWSPARSE","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station":""}`,
-				`ledger: {"actor":"ALN_001","after_uop":13,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":1,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":1,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWSPARSE","reason":"produce_tick","source":"service/inventory_delta_service.go","station":""}`,
+				`ledger: {"actor":"","after_uop":12,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":12,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWSPARSE","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":13,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":1,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":1,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWSPARSE","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
 			}},
 	}
 	for _, c := range cases {
@@ -440,9 +411,9 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 5 -> 40`,
 				`bins.updated_at: "<now>" -> "<now>"`,
-				`ledger: {"actor":"","after_uop":40,"before_uop":5,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station":""}`,
-				`ledger: {"actor":"","after_uop":40,"before_uop":40,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station":""}`,
-				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","adjusted_at":"<now>","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":40}`,
+				`ledger: {"actor":"","after_uop":40,"before_uop":5,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station_uid":""}`,
+				`ledger: {"actor":"","after_uop":40,"before_uop":40,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station_uid":""}`,
+				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","as_of_net":0,"as_of_seq":0,"as_of_station":"edge-pw.line","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":40}`,
 			}},
 		{"finalize with no produced_at takes server time",
 			func() int64 { return f.heldBin(t, "PW-F-NOW", f.fitsID, "", 0) },
@@ -457,9 +428,9 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.payload_code: "" -> "PWDECL"`,
 				`bins.uop_remaining: 0 -> 40`,
 				`bins.updated_at: "<now>" -> "<now>"`,
-				`ledger: {"actor":"","after_uop":40,"before_uop":0,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station":""}`,
-				`ledger: {"actor":"","after_uop":40,"before_uop":40,"detail":{"loaded_at":"<now>"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station":""}`,
-				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","adjusted_at":"<now>","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":40}`,
+				`ledger: {"actor":"","after_uop":40,"before_uop":0,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station_uid":""}`,
+				`ledger: {"actor":"","after_uop":40,"before_uop":40,"detail":{"loaded_at":"<now>"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station_uid":""}`,
+				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","as_of_net":0,"as_of_seq":0,"as_of_station":"edge-pw.line","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":40}`,
 			}},
 		{"finalize from the template at standard pack",
 			func() int64 { return f.heldBin(t, "PW-F-TPL", f.fitsID, "", 0) },
@@ -474,9 +445,9 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.payload_code: "" -> "PWDECL"`,
 				`bins.uop_remaining: 0 -> 500`,
 				`bins.updated_at: "<now>" -> "<now>"`,
-				`ledger: {"actor":"","after_uop":500,"before_uop":0,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station":""}`,
-				`ledger: {"actor":"","after_uop":500,"before_uop":500,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station":""}`,
-				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","adjusted_at":"<now>","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":500}`,
+				`ledger: {"actor":"","after_uop":500,"before_uop":0,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station_uid":""}`,
+				`ledger: {"actor":"","after_uop":500,"before_uop":500,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station_uid":""}`,
+				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","as_of_net":0,"as_of_seq":0,"as_of_station":"edge-pw.line","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":500}`,
 			}},
 		{"finalize from the template with a count",
 			func() int64 { return f.heldBin(t, "PW-F-TPL7", f.fitsID, "PWOLD", 2) },
@@ -491,9 +462,9 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 2 -> 7`,
 				`bins.updated_at: "<now>" -> "<now>"`,
-				`ledger: {"actor":"","after_uop":7,"before_uop":2,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station":""}`,
-				`ledger: {"actor":"","after_uop":7,"before_uop":7,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station":""}`,
-				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","adjusted_at":"<now>","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":7}`,
+				`ledger: {"actor":"","after_uop":7,"before_uop":2,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station_uid":""}`,
+				`ledger: {"actor":"","after_uop":7,"before_uop":7,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station_uid":""}`,
+				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","as_of_net":0,"as_of_seq":0,"as_of_station":"edge-pw.line","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":7}`,
 			}},
 		{"finalize onto an undeclared carrier keeps the first stamp",
 			func() int64 {
@@ -510,9 +481,9 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 3 -> 9`,
 				`bins.updated_at: "<now>" -> "<now>"`,
-				`ledger: {"actor":"","after_uop":9,"before_uop":3,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station":""}`,
-				`ledger: {"actor":"","after_uop":9,"before_uop":9,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station":""}`,
-				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","adjusted_at":"<now>","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":9}`,
+				`ledger: {"actor":"","after_uop":9,"before_uop":3,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station_uid":""}`,
+				`ledger: {"actor":"","after_uop":9,"before_uop":9,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station_uid":""}`,
+				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","as_of_net":0,"as_of_seq":0,"as_of_station":"edge-pw.line","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":9}`,
 			}},
 		{"finalize onto an undeclared carrier stamps it",
 			func() int64 { return f.heldBin(t, "PW-F-UNDECL2", f.foreign, "", 0) },
@@ -528,9 +499,9 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.undeclared_carrier_at: null -> "<now>"`,
 				`bins.uop_remaining: 0 -> 9`,
 				`bins.updated_at: "<now>" -> "<now>"`,
-				`ledger: {"actor":"","after_uop":9,"before_uop":0,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station":""}`,
-				`ledger: {"actor":"","after_uop":9,"before_uop":9,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station":""}`,
-				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","adjusted_at":"<now>","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":9}`,
+				`ledger: {"actor":"","after_uop":9,"before_uop":0,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station_uid":""}`,
+				`ledger: {"actor":"","after_uop":9,"before_uop":9,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station_uid":""}`,
+				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","as_of_net":0,"as_of_seq":0,"as_of_station":"edge-pw.line","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":9}`,
 			}},
 		{"finalize clears a stale undeclared stamp",
 			func() int64 {
@@ -548,9 +519,9 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.undeclared_carrier_at: "2026-02-03T04:05:06Z" -> null`,
 				`bins.uop_remaining: 3 -> 500`,
 				`bins.updated_at: "<now>" -> "<now>"`,
-				`ledger: {"actor":"","after_uop":500,"before_uop":3,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWSPARSE","reason":"","source":"service/bin_manifest.go:SetForProduction","station":""}`,
-				`ledger: {"actor":"","after_uop":500,"before_uop":500,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWSPARSE","reason":"","source":"service/bin_manifest.go:Confirm","station":""}`,
-				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","adjusted_at":"<now>","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":500}`,
+				`ledger: {"actor":"","after_uop":500,"before_uop":3,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWSPARSE","reason":"","source":"service/bin_manifest.go:SetForProduction","station_uid":""}`,
+				`ledger: {"actor":"","after_uop":500,"before_uop":500,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWSPARSE","reason":"","source":"service/bin_manifest.go:Confirm","station_uid":""}`,
+				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","as_of_net":0,"as_of_seq":0,"as_of_station":"edge-pw.line","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":500}`,
 			}},
 		{"finalize leaves an anomaly stamp alone",
 			func() int64 {
@@ -567,9 +538,9 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 3 -> 11`,
 				`bins.updated_at: "<now>" -> "<now>"`,
-				`ledger: {"actor":"","after_uop":11,"before_uop":3,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station":""}`,
-				`ledger: {"actor":"","after_uop":11,"before_uop":11,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station":""}`,
-				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","adjusted_at":"<now>","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":11}`,
+				`ledger: {"actor":"","after_uop":11,"before_uop":3,"detail":null,"loader_id":null,"metadata":null,"node_id":"<node>","op":"set_for_production","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:SetForProduction","station_uid":""}`,
+				`ledger: {"actor":"","after_uop":11,"before_uop":11,"detail":{"loaded_at":"2026-01-02T03:04:05Z"},"loader_id":null,"metadata":null,"node_id":"<node>","op":"manifest_confirmed","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/bin_manifest.go:Confirm","station_uid":""}`,
+				`outbox: topic=shingo.dispatch.effects-test type=data.inventory.uop_adjustment station=edge-pw.line env=data src={"role":"core","station":"core.test"} dst={"role":"edge","station":"edge-pw.line"} subject=inventory.uop_adjustment body={"actor":"core","as_of_net":0,"as_of_seq":0,"as_of_station":"edge-pw.line","bin_id":"<bin>","core_node_name":"PW-SEAT","epoch":2,"new_remaining":11}`,
 			}},
 	}
 	for _, c := range cases {

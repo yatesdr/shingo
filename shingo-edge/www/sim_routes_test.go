@@ -219,7 +219,7 @@ func TestSimCountingSlot_RouteMovesTheCountAndTheLineSaysSo(t *testing.T) {
 // TestSimPauseLoading_RoutePausesAndResumesTheLine pins POST
 // /api/sim/pause-loading over the fake WarLink: paused true pauses the line's
 // loading and the line read says so, false loads again; a malformed body is
-// refused (400), and a tag no process counts on by the fake (502).
+// refused (400), and a tag no process counts on is refused by the fake (502).
 func TestSimPauseLoading_RoutePausesAndResumesTheLine(t *testing.T) {
 	h, r := newTestHandlers(t)
 	cfg := config.SimConfig{Enabled: true, Processes: []config.SimProcessConfig{

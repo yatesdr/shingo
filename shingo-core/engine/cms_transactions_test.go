@@ -56,15 +56,11 @@ func makeCMSBoundary(t *testing.T, db *store.DB, name string) (*nodes.Node, *nod
 
 // putManifest gives a bin a single-line manifest AND the payload template line
 // that says how to count it, so movement transactions have something to count.
-//
-// Both halves are needed and neither is optional. The bin manifest names the
-// part; the template line is what lets a movement count it, and a bin whose
-// payload has no template line for its part contributes no CMS rows at all.
-// Seeding one without the other produced a fixture that silently emitted
-// nothing.
-//
-// The template has one line, so the count the movement will carry is uop, the
-// bin's pieces, whatever perCycle is.
+// Both halves are needed: the bin manifest names the part, and a bin whose
+// payload has no template line for its part contributes no CMS rows at all, so
+// a fixture seeding one without the other emits nothing, silently. The template
+// has one line, so the count the movement carries is uop, the bin's pieces,
+// whatever perCycle is.
 func putManifest(t *testing.T, db *store.DB, binID int64, payloadCode, catID string, uop int, perCycle int64) {
 	t.Helper()
 	m := bins.Manifest{Items: []bins.ManifestEntry{{PartNumber: catID}}}
@@ -96,9 +92,7 @@ func TestFindCMSBoundary_LogsAtSyntheticRoot(t *testing.T) {
 	root, child := makeCMSBoundary(t, db, "AREA-A")
 
 	got, code, err := material.FindCMSBoundary(db, child.ID)
-	if err != nil {
-		t.Fatalf("boundary walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "boundary walk")
 	if got == nil {
 		t.Fatalf("expected boundary, got nil")
 	}
@@ -121,9 +115,7 @@ func TestFindCMSBoundary_NoBoundary_NonSyntheticChain(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateNode(n), "create node")
 
 	got, code, err := material.FindCMSBoundary(db, n.ID)
-	if err != nil {
-		t.Fatalf("boundary walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "boundary walk")
 	if got != nil || code != "" {
 		t.Errorf("expected nil boundary for plain node, got %+v / %q", got, code)
 	}
@@ -160,9 +152,7 @@ func TestRecordMovementTransactions_PersistsAndEmits(t *testing.T) {
 
 	// Two rows expected: one decrement at src boundary, one increment at dst.
 	srcRows, err := db.ListCMSTransactions(srcRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list src txns: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list src txns")
 	if len(srcRows) != 1 {
 		t.Errorf("src txns = %d, want 1: %+v", len(srcRows), srcRows)
 	} else if srcRows[0].Delta != -5 {
@@ -170,9 +160,7 @@ func TestRecordMovementTransactions_PersistsAndEmits(t *testing.T) {
 	}
 
 	dstRows, err := db.ListCMSTransactions(dstRoot.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("list dst txns: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list dst txns")
 	if len(dstRows) != 1 {
 		t.Errorf("dst txns = %d, want 1: %+v", len(dstRows), dstRows)
 	} else if dstRows[0].Delta != 5 {
@@ -283,14 +271,14 @@ func TestRecordMovementTransactions_NoOpWhenSameBoundary(t *testing.T) {
 
 // ── the mover: robot_id and order_id ────────────────────────────────────
 
-// TestOrdinaryDelivery_StampsRobotAndOrder is the round-1 finding as an
-// end-to-end regression pin, and it has to be end-to-end: the defect was not in
-// the builder but in WHERE the builder got its answer. It read bin.ClaimedBy,
-// and ApplyArrival releases that claim before the event fires — so order_id was
-// NULL on every ordinary AMR delivery, a write-only column that looked
-// populated in every unit test that set the claim by hand.
+// TestOrdinaryDelivery_StampsRobotAndOrder: an ordinary delivery's movement
+// rows carry its robot_id and order_id. It drives a real handleOrderDelivered,
+// so ApplyArrival releases the bin's claim before the event fires, as it does
+// in production.
 //
-// This drives a real handleOrderDelivered so the release happens for real.
+// Scar: the builder once read the order from bin.ClaimedBy, already released,
+// so order_id was NULL on every ordinary AMR delivery: a write-only column that
+// looked populated in every unit test that set the claim by hand.
 func TestOrdinaryDelivery_StampsRobotAndOrder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -305,7 +293,7 @@ func TestOrdinaryDelivery_StampsRobotAndOrder(t *testing.T) {
 
 	order := &orders.Order{
 		EdgeUUID:     "mover-1",
-		StationID:    "line-1",
+		StationUID:   "line-1",
 		OrderType:    "retrieve",
 		Status:       "delivered",
 		SourceNode:   srcRoot.Name + "." + srcSlot.Name,
@@ -318,7 +306,6 @@ func TestOrdinaryDelivery_StampsRobotAndOrder(t *testing.T) {
 	// the test would assert against an order that never had a robot.
 	testutil.MustNoErr(t, db.UpdateOrderRobotID(order.ID, "AMR-007"), "assign robot")
 	testdb.ClaimBinForTest(t, db, bin.ID, order.ID)
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, "delivered", "test: delivered"), "set delivered")
 	order, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "reload order")
 	if order.RobotID != "AMR-007" {
@@ -354,17 +341,12 @@ func TestOrdinaryDelivery_StampsRobotAndOrder(t *testing.T) {
 
 // ── the posting queue's filter ──────────────────────────────────────────
 
-// TestCMSPostingSubscriber_QueuesMovementsAndFiltersCorrections.
-//
-// The correction path that also emitted EventCMSTransaction is gone, so today
-// this filter removes nothing — which is exactly why it needs a test. A guard
-// with no live input is a guard nobody can tell is working, and the reason it
-// exists is the day someone reintroduces corrections: they should have to
-// decide, explicitly, whether an intra-bin manifest edit belongs on a
-// storeroom-TRANSFER feed, rather than arriving on it by inheritance.
-//
-// The movement half is not scenery either: without it a filter that dropped
-// everything would pass.
+// TestCMSPostingSubscriber_QueuesMovementsAndFiltersCorrections: the posting
+// queue takes movements and drops corrections. No live path emits a correction
+// as EventCMSTransaction, so the filter removes nothing today; a change that
+// brings corrections back should decide, explicitly, whether an intra-bin
+// manifest edit belongs on a storeroom-TRANSFER feed. The movement half keeps a
+// filter that drops everything from passing.
 func TestCMSPostingSubscriber_QueuesMovementsAndFiltersCorrections(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -393,9 +375,7 @@ func TestCMSPostingSubscriber_QueuesMovementsAndFiltersCorrections(t *testing.T)
 	countPostings := func() int {
 		t.Helper()
 		var n int
-		if err := db.QueryRow(`SELECT count(*) FROM cms_postings`).Scan(&n); err != nil {
-			t.Fatalf("count postings: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM cms_postings`).Scan(&n), "count postings")
 		return n
 	}
 
@@ -422,9 +402,7 @@ func TestCMSPostingSubscriber_QueuesMovementsAndFiltersCorrections(t *testing.T)
 
 	// And the posting must actually carry the rows, not just exist.
 	var attached int
-	if err := db.QueryRow(`SELECT count(*) FROM cms_transactions WHERE posting_id IS NOT NULL`).Scan(&attached); err != nil {
-		t.Fatalf("count attached: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM cms_transactions WHERE posting_id IS NOT NULL`).Scan(&attached), "count attached")
 	if attached != 2 {
 		t.Errorf("attached transactions = %d, want 2 (one per boundary)", attached)
 	}

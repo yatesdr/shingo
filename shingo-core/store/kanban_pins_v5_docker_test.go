@@ -17,8 +17,7 @@ import (
 )
 
 // kanban_pins_v5_docker_test.go — the family's numbers: found by place with its flight
-// arm and the spoken-for exclusion, cover from the claims, and the minimum pool. Taken
-// before the reads change. Prediction per pin: PINS.md, "BRIEF v5".
+// arm and the spoken-for exclusion, cover from the claims, and the minimum pool.
 
 // pinFamily is one (kanban, family) as a reader sees it.
 type pinFamily struct{ slot, line, window, flight, coming int }
@@ -87,7 +86,7 @@ func (r *loopRig) delivering(uuid string, cart int64, from, to string) *orders.O
 	r.t.Helper()
 	o := testdb.CreateOrder(r.t, r.db, func(o *orders.Order) {
 		o.EdgeUUID = uuid
-		o.StationID = "edge.1"
+		o.StationUID = "edge.1"
 		o.OrderType = "move"
 		o.OriginClass = protocol.OriginClassNoDemand
 		o.SourceNode = from
@@ -300,7 +299,7 @@ func TestKanbanPin_ACartOnARobotOnASwapCountsOnce(t *testing.T) {
 	testutil.MustNoErr(t, err, "the lift")
 	swap := testdb.CreateOrder(t, r.db, func(o *orders.Order) {
 		o.EdgeUUID = "loop-swap"
-		o.StationID = "edge.1"
+		o.StationUID = "edge.1"
 		o.OrderType = "complex"
 		o.OriginClass = protocol.OriginClassNoDemand
 		o.Status = protocol.StatusInTransit
@@ -325,7 +324,7 @@ func TestKanbanPin_ASwapsOldCartIsGoingToAWindow(t *testing.T) {
 	fresh := r.cart("LOOP-SWAP-FRESH", "PIC-SMALL", r.slot.ID)
 	swap := testdb.CreateOrder(t, r.db, func(o *orders.Order) {
 		o.EdgeUUID = "loop-swap-live"
-		o.StationID = "edge.1"
+		o.StationUID = "edge.1"
 		o.OrderType = "complex"
 		o.OriginClass = protocol.OriginClassNoDemand
 		o.SourceNode = r.position.Name
@@ -366,7 +365,7 @@ func TestKanbanPin_ACartOnARobotAfterItsSwapEndedStaysCounted(t *testing.T) {
 			onRobot := r.cart("LOOP-SWAP-END", "PIC-SMALL", r.slot.ID)
 			swap := testdb.CreateOrder(t, r.db, func(o *orders.Order) {
 				o.EdgeUUID = "loop-swap-end"
-				o.StationID = "edge.1"
+				o.StationUID = "edge.1"
 				o.OrderType = "complex"
 				o.OriginClass = protocol.OriginClassNoDemand
 				o.SourceNode = r.position.Name

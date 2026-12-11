@@ -24,9 +24,7 @@ import (
 func gateEntryIndexFor(t *testing.T, o *orders.Order) int {
 	t.Helper()
 	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(o.StepsJSON), &steps); err != nil {
-		t.Fatalf("gate entry index: steps_json: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(o.StepsJSON), &steps), "gate entry index: steps_json")
 	_, idx, _, ok := laneEntryAfterWait(steps, o.WaitIndex)
 	if !ok {
 		t.Fatalf("gate entry index: no actionable step after wait %d", o.WaitIndex)
@@ -50,51 +48,18 @@ func stageGatedStore(t *testing.T, db *store.DB, d *Dispatcher, line, slot *node
 		t.Fatalf("DispatchDirect for %s: %v", slot.Name, err)
 	}
 	reloaded, err := db.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	return reloaded
 }
 
-// stageDeeperBlocker forms the DEEPER store that walls a shallower one — the
-// fixture half of F-11, and the one thing in these tests that had to change when
-// the gated destination mouth row was retired.
-//
-// ── WHAT IT REPLACED ──────────────────────────────────────────────────────
-//
-// Every one of these fixtures used to build the blocker as
-//
-//	deep := CreateOrder(delivery=<deep slot>, status=in_transit)
-//	d.AcquireLanesForOrder(deep, line, <deep slot>, EntryFreshBin)   // takes the row
-//	db.UpdateOrderVendor(deep.ID, ...)                               // now dispatched
-//
-// which worked because the old witness read "dispatched AND holding no inbound
-// mouth row" as "it has placed": take the row, and the blocker counts. A gated
-// lane no longer WRITES that row — a robot at its group's waiting spot has not
-// chosen a slot, so a mouth reserved on its behalf holds a corridor against a
-// destination nobody committed to.
-//
-// ── WHY THE BLOCKER IS NOW UNDISPATCHED, AND WHAT THAT DOES NOT COVER ─────
-//
-// stillComingToLane keeps three kinds of order: not dispatched, standing at this
-// lane's mark, or inside the corridor. The blocker these fixtures need is one
-// that is still coming and is NOT in anybody's way yet, and only the first arm
-// is that: occupancy would wall the dig too (it refuses everything, which is
-// what it is for), and gate-staging cannot be arranged here because nothing
-// refuses the FIRST store into an empty lane — it is admitted immediately and
-// the append puts it in the corridor.
-//
-// So these fixtures state the blocker as a deeper store that has not reached the
-// fleet, which is an ordinary and frequent shape, and their assertions are
-// UNCHANGED: the same order at the same depth walls the same entrant for the
-// same Tier-2 reason.
-//
-// THE ARM THIS NO LONGER EXERCISES IS PINNED SEPARATELY. "Dispatched, still
-// coming, not in the corridor" is exactly a DWELLER, and that arm is what closes
-// the complex latent defect — see TestLaneEntry_DwellingCandidateStillBlocks,
-// which builds a real dwelling candidate and is RED without the gate-staged arm.
-// Splitting them is deliberate: one fixture that tries to be both ends up
-// asserting neither.
+// stageDeeperBlocker forms the deeper store that walls a shallower one: a
+// store not yet sent to the fleet, holding its deep slot. stillComingToLane
+// keeps three kinds of order (not dispatched, standing at this lane's mark,
+// inside the corridor), and only the first is still coming without being in
+// anybody's way: occupancy would wall a dig too, and gate-staging cannot be
+// arranged, since the first store into an empty lane is admitted at once. A
+// gated lane writes no destination mouth row, so no row states the blocker.
+// The dispatched-dweller arm is TestLaneEntry_DwellingCandidateStillBlocks's.
 func stageDeeperBlocker(t *testing.T, db *store.DB, d *Dispatcher, line, deepSlot *nodes.Node, vendor string) *orders.Order {
 	t.Helper()
 	_ = d
@@ -110,23 +75,15 @@ func stageDeeperBlocker(t *testing.T, db *store.DB, d *Dispatcher, line, deepSlo
 	return deep
 }
 
-// placeDeeperBlocker is the fixture's "it put its bin down" step, translated for
-// the derived witness.
-//
-// It used to be `d.ReleaseInboundLaneForOrder(deep.ID, slot)`: delete the mouth
-// row, and the old predicate's "dispatched AND no row" arm reads the order as
-// placed. A gated lane writes no such row now, so the fixture says the same
-// thing in the vocabulary stillComingToLane actually reads — the order is
-// DISPATCHED and is neither standing at a mark nor inside the corridor, which is
-// exactly what "it has placed" means to the witness.
-//
-// The order stays NON-TERMINAL, which is the property every caller is really
-// asserting: this is placement-release, not completion-release. A blocker that
-// went terminal would clear the lane for a reason the tests are not about.
+// placeDeeperBlocker is the fixture's "it put its bin down" step in the terms
+// stillComingToLane reads: the order is dispatched and neither standing at a
+// mark nor inside the corridor. It stays non-terminal: this is
+// placement-release, not completion-release, and a terminal blocker would clear
+// the lane for a reason the tests are not about.
 func placeDeeperBlocker(t *testing.T, db *store.DB, d *Dispatcher, orderID int64, slotName string) {
 	t.Helper()
-	// The row deletion stays, harmless and honest: an UNMARKED lane still writes
-	// one, and a fixture that skipped it would stop covering that half.
+	// The row deletion stays: an unmarked lane still writes one, and skipping
+	// it would stop covering that half.
 	d.ReleaseInboundLaneForOrder(orderID, slotName)
 	testutil.MustNoErr(t, db.UpdateOrderVendor(orderID, fmt.Sprintf("sg-placed-%d", orderID), "RUNNING", ""),
 		"the blocker reaches the fleet and places")
@@ -140,9 +97,7 @@ func placeDeeperBlocker(t *testing.T, db *store.DB, d *Dispatcher, orderID int64
 
 // candidateFor builds the gateCandidate a direct store release needs, from the
 // same durable state the evaluator's own walk reads: the entry step's node (the
-// pencil the release re-chooses) and the lane it stands in. It read
-// delivery_node until C2c, which is the press on a swap; the release now reads
-// the candidate's node as the slot the order's paper sits on.
+// pencil the release re-chooses) and the lane it stands in.
 func candidateFor(t *testing.T, db *store.DB, o *orders.Order, entryIndex int) gateCandidate {
 	t.Helper()
 	name := o.DeliveryNode
@@ -162,12 +117,11 @@ func candidateFor(t *testing.T, db *store.DB, o *orders.Order, entryIndex int) g
 }
 
 // releaseGatedStore is a direct release of one gate-staged store, the way the
-// group pass makes it (releaseStoreCandidate, C2c), for the tests that drove the
-// deleted releaseGatedOrder. lane is the lane the order waits for; as that
-// function did, it is not asked for its admission (the caller stands in for an
-// admitting classifier). It answers releaseGatedOrder's shape: the lane the
-// append left the order waiting at, ErrAppendNotOwed when it was no longer owed,
-// and an error naming the cause when the order was not released.
+// group pass makes it (releaseStoreCandidate). lane is the lane the order waits
+// for; it is not asked for its admission (the caller stands in for an admitting
+// classifier). It returns the lane the append left the order waiting at,
+// ErrAppendNotOwed when the append was no longer owed, and an error naming the
+// cause when the order was not released.
 func releaseGatedStore(d *Dispatcher, db *store.DB, order *orders.Order, lane *nodes.Node, c gateCandidate) (int64, error) {
 	c.lane = lane
 	group, err := db.GetNode(*lane.ParentID)
@@ -203,9 +157,7 @@ func markStaged(t *testing.T, db *store.DB, orderID int64) {
 func deepenLane(t *testing.T, db *store.DB, laneID int64, name string, slotCount int) {
 	t.Helper()
 	existing, err := db.ListLaneSlots(laneID)
-	if err != nil {
-		t.Fatalf("list slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list slots")
 	for i := len(existing); i < slotCount; i++ {
 		depth := i
 		n := &nodes.Node{Name: fmt.Sprintf("%s-S%d", name, i), Enabled: true, ParentID: &laneID, Depth: &depth}
@@ -219,9 +171,7 @@ func deepenLane(t *testing.T, db *store.DB, laneID int64, name string, slotCount
 func laneSlotsByDepth(t *testing.T, db *store.DB, laneID int64) []*nodes.Node {
 	t.Helper()
 	slots, err := db.ListLaneSlots(laneID)
-	if err != nil {
-		t.Fatalf("list slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list slots")
 	byDepth := map[int]*nodes.Node{}
 	maxD := -1
 	for _, s := range slots {
@@ -243,9 +193,8 @@ func laneSlotsByDepth(t *testing.T, db *store.DB, laneID int64) []*nodes.Node {
 }
 
 // TestGateRelease_ReleasesWhenLaneClears is the core evaluator loop: a contended
-// order dwells, and the moment its blocker PLACES (the blocker's inbound mouth row
-// is deleted — not when the blocker's order completes) the evaluator appends its
-// tail and seals it.
+// order dwells, and the moment its blocker places (not when the blocker's
+// order completes) the evaluator appends its tail and seals it.
 func TestGateRelease_ReleasesWhenLaneClears(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -255,13 +204,11 @@ func TestGateRelease_ReleasesWhenLaneClears(t *testing.T) {
 	laneID, s0, s1 := gateChoreoLane(t, db, "GRCLEAR", "GRCLEAR-WAIT")
 	line := lineNode(t, db, "GRCLEAR-LINE")
 
-	// Deeper blocker: dispatched, holding its inbound mouth row, not yet placed.
+	// Deeper blocker: queued, holding its slot, not yet placed.
 	deep := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.DeliveryNode = s1.Name
-		// STILL COMING, NOT YET DISPATCHED. See stageDeeperBlocker: a gated
-		// lane no longer writes a destination mouth row, so a blocker states
-		// itself through stillComingToLane's not-dispatched arm instead of
-		// through a row. Same order, same depth, same Tier-2 wall.
+		// Queued, not dispatched: stillComingToLane keeps it a wall
+		// (stageDeeperBlocker).
 		o.Status = "queued"
 	})
 	// A store that is coming holds its slot (a pending reservation): naming a
@@ -283,7 +230,7 @@ func TestGateRelease_ReleasesWhenLaneClears(t *testing.T) {
 		t.Fatalf("append calls = %d while still contended, want 0", n)
 	}
 
-	// The blocker PLACES. Its order stays non-terminal — only the mouth row goes.
+	// The blocker places. Its order stays non-terminal.
 	placeDeeperBlocker(t, db, d, deep.ID, s1.Name)
 	stillDeep, err := db.GetOrder(deep.ID)
 	testutil.MustNoErr(t, err, "db.GetOrder(deep.ID)")
@@ -321,27 +268,14 @@ func TestGateRelease_ReleasesWhenLaneClears(t *testing.T) {
 	}
 }
 
-// TestGateRelease_StaleCopyCannotDoubleAppend is the guard for the race that
-// actually matters, exercised deterministically.
-//
-// Two evaluator passes running concurrently each load the staged set BEFORE
-// either releases anything, so each holds its own *orders.Order with wait_index
-// still 0. The candidate filter cannot help — both orders looked staged when they
-// were read. Handing the same stale struct to releaseGatedOrder twice reproduces
-// that interleaving deterministically, without needing goroutines or a scheduler
-// to cooperate.
-//
-// Two things protect this, and the test covers both:
-//   - the RELOAD is what stops a second append — acting on the caller's stale
-//     struct would emit the same blockId twice, which SEER rejects outright;
-//   - the IsGateStaged RECHECK is what makes the loser a SILENT no-op. Without
-//     it, the reload still blocks the append but the pass errors out of
-//     splitSegment instead, and that error is counted as an append failure — so a
-//     benign race would eventually raise a fleet-unavailable queue code on a
-//     perfectly healthy order.
-//
-// The sequential 5×-firing test below covers the OTHER guard (the candidate
-// filter) and passes even with this one removed — which is why both exist.
+// TestGateRelease_StaleCopyCannotDoubleAppend: two concurrent evaluator passes
+// each load the staged set before either releases, so each holds a struct with
+// wait_index 0; handing one stale struct to the release twice reproduces that
+// deterministically. The reload stops the second append (the same blockId
+// twice, which SEER rejects), and the IsGateStaged recheck makes the loser a
+// silent no-op rather than an error out of splitSegment counted as an append
+// failure. TestGateRelease_DoubleFireAppendsOnce covers the candidate filter,
+// and passes with this guard removed.
 func TestGateRelease_StaleCopyCannotDoubleAppend(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -351,9 +285,7 @@ func TestGateRelease_StaleCopyCannotDoubleAppend(t *testing.T) {
 	laneID, s0, _ := gateChoreoLane(t, db, "GRSTALE", "GRSTALE-WAIT")
 	line := lineNode(t, db, "GRSTALE-LINE")
 	lane, err := db.GetNode(laneID)
-	if err != nil {
-		t.Fatalf("get lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get lane")
 
 	staged := stageGatedStore(t, db, d, line, s0, nil)
 	if IsGateStaged(staged) {
@@ -365,9 +297,7 @@ func TestGateRelease_StaleCopyCannotDoubleAppend(t *testing.T) {
 		t.Fatalf("rewind to staged: %v", err)
 	}
 	stale, err := db.GetOrder(staged.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if !IsGateStaged(stale) {
 		t.Fatalf("fixture: order should read gate-staged (wait=%d vendor=%q)", stale.WaitIndex, stale.VendorOrderID)
 	}
@@ -396,11 +326,10 @@ func TestGateRelease_StaleCopyCannotDoubleAppend(t *testing.T) {
 	}
 }
 
-// TestGateRelease_DoubleFireAppendsOnce covers the SEQUENTIAL guard: repeated
-// firings after a release must find nothing to do, because the candidate filter
-// (IsGateStaged over the freshly-read active set) no longer sees the order. This
-// one passes even with the stale-copy guard removed — see the test above for the
-// concurrent case.
+// TestGateRelease_DoubleFireAppendsOnce: repeated firings after a release find
+// nothing to do, because the candidate filter (IsGateStaged over the
+// freshly-read active set) no longer sees the order. The concurrent case is
+// TestGateRelease_StaleCopyCannotDoubleAppend's.
 func TestGateRelease_DoubleFireAppendsOnce(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -424,9 +353,7 @@ func TestGateRelease_DoubleFireAppendsOnce(t *testing.T) {
 	if adm, _, _, err := d.AcquireLanesForOrder(blocker, line, deepSlot, EntryFreshBin); err != nil || !adm {
 		t.Fatalf("blocker mouth row: adm=%v err=%v", adm, err)
 	}
-	if err := db.UpdateOrderVendor(blocker.ID, "sg-grdbl-deep", "RUNNING", ""); err != nil {
-		t.Fatalf("blocker vendor: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderVendor(blocker.ID, "sg-grdbl-deep", "RUNNING", ""), "blocker vendor")
 	if _, err := d.DispatchDirect(o, line, s0); err != nil {
 		t.Fatalf("DispatchDirect: %v", err)
 	}
@@ -447,19 +374,13 @@ func TestGateRelease_DoubleFireAppendsOnce(t *testing.T) {
 	}
 }
 
-// TestGateRelease_DeepestFirstAndTier1 pins the two ordering rules in one pass.
-//
-// Three staged orders behind a blocker: a deep cross-origin store and a
-// SAME-ORIGIN pair at the two shallower slots. When the lane clears, the deep one
-// must be appended before the shallower ones (or its target would be walled), and
-// the pair must go TOGETHER — both in this same pass, gated against neither each
-// other nor the deep one they share the lane with.
-//
-// Origin comes from the plant-claims mirror keyed on the order's process_node.
-// NOTE: plain orders do not populate process_node in production today (F1), so
-// Tier 1 is currently reachable only for orders that carry one. The evaluator
-// implements the rule correctly; whether a plain press pair resolves an origin is
-// a separate, tracked gap.
+// TestGateRelease_DeepestFirstAndTier1 pins the two ordering rules in one pass:
+// three staged orders behind a blocker, a deep cross-origin store and a
+// same-origin pair at the two shallower slots. When the lane clears, the deep
+// one is appended before the shallower ones (or its target would be walled),
+// and the pair goes together in the same pass. Origin comes from the
+// plant-claims mirror keyed on the order's process_node, so an order naming no
+// press has none and Tier 1 cannot reach it.
 func TestGateRelease_DeepestFirstAndTier1(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -483,10 +404,8 @@ func TestGateRelease_DeepestFirstAndTier1(t *testing.T) {
 	// The blocker occupies the deepest slot and has not placed.
 	blocker := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.DeliveryNode = slots[1].Name
-		// STILL COMING, NOT YET DISPATCHED. See stageDeeperBlocker: a gated
-		// lane no longer writes a destination mouth row, so a blocker states
-		// itself through stillComingToLane's not-dispatched arm instead of
-		// through a row. Same order, same depth, same Tier-2 wall.
+		// Queued, not dispatched: stillComingToLane keeps it a wall
+		// (stageDeeperBlocker).
 		o.Status = "queued"
 	})
 	testutil.MustNoErr(t, db.ReserveSlot(slots[1].ID, blocker.ID), "the deeper store holds its slot (a plan alone walls nothing)")
@@ -514,23 +433,18 @@ func TestGateRelease_DeepestFirstAndTier1(t *testing.T) {
 	}
 	// The origin must actually have resolved, or Tier 1 was never exercised.
 	origin, err := d.laneEntryOriginFor(rel)
-	if err != nil {
-		t.Fatalf("origin resolve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "origin resolve")
 	if origin == "" {
 		t.Error("origin did not resolve from the plant-claims mirror — Tier 1 cannot fire, so a same-origin pair would be depth-gated against itself")
 	}
 	t.Logf("origin for the press-fed store resolved to %q", origin)
 }
 
-// TestGateRelease_RebindKeepsItsOwnSlot is the owner-aware-resolver trap.
-//
-// Re-binding at release re-resolves the dropoff against the lane as it stands. If
-// that resolve used the OWNER-BLIND FindStoreSlotInLane, a staged order would be
-// invisible to itself — it holds the slot's claim, its reservation, and has
-// delivery_node pointing at it — so the resolver would skip its own (deep) slot
-// and hand back a SHALLOWER one, silently undoing back-to-front packing while
-// looking like it worked. This asserts the order keeps the slot it holds.
+// TestGateRelease_RebindKeepsItsOwnSlot: re-binding at release re-resolves the
+// dropoff against the lane as it stands, owner-aware. The owner-blind
+// FindStoreSlotInLane would not see a staged order's own slot (its claim, its
+// reservation and its delivery_node all point at it) and would hand back a
+// shallower one, undoing back-to-front packing. The order keeps its slot.
 func TestGateRelease_RebindKeepsItsOwnSlot(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -538,9 +452,8 @@ func TestGateRelease_RebindKeepsItsOwnSlot(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, backend)
 
 	laneID, _, _ := gateChoreoLane(t, db, "GRBIND", "GRBIND-WAIT")
-	// THREE slots. A two-slot lane cannot gate its own deepest order — nothing can
-	// be deeper than it — so the order would sail through the open valve and the
-	// re-bind path under test would never run at all.
+	// Three slots: a two-slot lane cannot gate its own deepest order, so the
+	// order would pass the open valve and the re-bind would never run.
 	deepenLane(t, db, laneID, "GRBIND", 3)
 	slots := laneSlotsByDepth(t, db, laneID) // S0 shallow … S2 deepest
 	line := lineNode(t, db, "GRBIND-LINE")
@@ -549,10 +462,8 @@ func TestGateRelease_RebindKeepsItsOwnSlot(t *testing.T) {
 	// slot) is gated behind it and must survive a re-bind when it is released.
 	blocker := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.DeliveryNode = slots[2].Name
-		// STILL COMING, NOT YET DISPATCHED. See stageDeeperBlocker: a gated
-		// lane no longer writes a destination mouth row, so a blocker states
-		// itself through stillComingToLane's not-dispatched arm instead of
-		// through a row. Same order, same depth, same Tier-2 wall.
+		// Queued, not dispatched: stillComingToLane keeps it a wall
+		// (stageDeeperBlocker).
 		o.Status = "queued"
 	})
 	// A store that is coming holds its slot (a pending reservation): naming a
@@ -568,27 +479,22 @@ func TestGateRelease_RebindKeepsItsOwnSlot(t *testing.T) {
 	if dest := d.ReserveStorageDropoff(deep); dest.Refused() {
 		t.Fatalf("reserve deep slot: %v (%s)", dest.Err, dest.Cause)
 	}
-	if err := d.confirmDropoffSlot(deep, slots[1]); err != nil {
-		t.Fatalf("confirm deep slot: %v", err)
-	}
+	testutil.MustNoErr(t, d.confirmDropoffSlot(deep, slots[1]), "confirm deep slot")
 
-	// Owner-BLIND resolve cannot see the order's own slot — this is the trap,
-	// asserted directly so the reason for the owner-aware variant is pinned.
+	// The owner-blind resolve cannot see the order's own slot, asserted directly.
 	if blind, err := db.FindStoreSlotInLane(laneID); err == nil && blind.ID == slots[1].ID {
 		t.Fatal("fixture is wrong: the blind resolver should NOT be able to return a slot this order already holds")
 	}
 	// Owner-AWARE resolve returns it.
 	aware, err := db.FindStoreSlotInLaneExcluding(laneID, deep.ID)
-	if err != nil {
-		t.Fatalf("owner-aware resolve found nothing — a staged order cannot see its own slot: %v", err)
-	}
+	testutil.MustNoErr(t, err, "owner-aware resolve found nothing — a staged order cannot see its own slot")
 	if aware.ID != slots[1].ID {
 		t.Fatalf("owner-aware resolve returned %s, want the order's own deep slot %s — re-binding would move it shallower",
 			aware.Name, slots[1].Name)
 	}
 
-	// And end to end. The order must actually STAGE (gated behind the deeper
-	// blocker), or the re-bind path is never reached and this proves nothing.
+	// End to end: the order stages behind the deeper blocker, or the re-bind
+	// path is never reached.
 	if _, err := d.DispatchDirect(deep, line, slots[1]); err != nil {
 		t.Fatalf("DispatchDirect: %v", err)
 	}
@@ -604,10 +510,9 @@ func TestGateRelease_RebindKeepsItsOwnSlot(t *testing.T) {
 
 	rel, err := db.GetOrder(deep.ID)
 	testutil.MustNoErr(t, err, "db.GetOrder(deep.ID)")
-	// It must actually have been RELEASED. With an owner-blind resolve this order
-	// can see no slot at all (its own is hidden by its own holds, the other is the
-	// blocker's), so the release is refused and delivery_node stays put for the
-	// wrong reason — asserting the release is what makes this test discriminating.
+	// It is released: owner-blind, this order sees no slot (its own is hidden
+	// by its own holds, the other is the blocker's) and the release is refused,
+	// so asserting the release is what discriminates.
 	if IsGateStaged(rel) {
 		t.Fatal("the order was never released — re-bind found no slot, which is what an owner-BLIND resolve does to an order that already holds one")
 	}
@@ -639,10 +544,8 @@ func TestGateRelease_AppendFailureStaysStaged(t *testing.T) {
 
 	blocker := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.DeliveryNode = s1.Name
-		// STILL COMING, NOT YET DISPATCHED. See stageDeeperBlocker: a gated
-		// lane no longer writes a destination mouth row, so a blocker states
-		// itself through stillComingToLane's not-dispatched arm instead of
-		// through a row. Same order, same depth, same Tier-2 wall.
+		// Queued, not dispatched: stillComingToLane keeps it a wall
+		// (stageDeeperBlocker).
 		o.Status = "queued"
 	})
 	testutil.MustNoErr(t, db.ReserveSlot(s1.ID, blocker.ID), "the deeper store holds its slot (a plan alone walls nothing)")
@@ -686,24 +589,8 @@ func TestGateRelease_AppendFailureStaysStaged(t *testing.T) {
 	}
 }
 
-// swapGateFixture builds the swap shape the two waybill tests share: store a
-// full bin in a gated lane, pick an empty out of it, return the empty to a press.
-//
-//	[wait station, pickup press, wait LANE, dropoff <lane>, pickup <empty>, dropoff <press>]
-//	                                        ^ index 3, the gate's leg          ^ index 5
-//
-// delivery_node names the FINAL destination — the press — which is the live
-// pre-rebind state on both rig specimens (orders 24 and 30, PLAN §R.5).
-//
-// ONE builder for both tests deliberately. They assert two DIFFERENT facts about
-// the SAME order — what Core remembers (steps_json) and what the fleet is handed
-// (the blocks) — and this branch has already paid for letting those two drift
-// apart while a query on one of them reported the other clean. A copy-pasted
-// fixture is how they would quietly stop describing the same swap.
-// swapGateCase is the fixture's handles. A struct rather than six returns
-// because the two waybill tests and the junction test each read a different
-// subset, and positional returns that nobody reads in the same order are how a
-// fixture starts being wrong for one of its callers without anyone noticing.
+// swapGateCase is swapGateFixture's handles: a struct, since the waybill
+// tests and the junction test each read a different subset.
 type swapGateCase struct {
 	order     *orders.Order
 	lane      *nodes.Node
@@ -714,6 +601,16 @@ type swapGateCase struct {
 	allocSlot *nodes.Node
 }
 
+// swapGateFixture builds the swap shape the two waybill tests share: store a
+// full bin in a gated lane, pick an empty out of it, return the empty to a press.
+//
+//	[wait station, pickup press, wait LANE, dropoff <lane>, pickup <empty>, dropoff <press>]
+//	                                        ^ index 3, the gate's leg          ^ index 5
+//
+// delivery_node names the final destination (the press), the live state
+// before a re-bind. One builder serves both tests: they assert what Core
+// remembers (steps_json) and what the fleet is handed (the blocks) about the
+// same order, and a copied fixture could let those drift.
 func swapGateFixture(t *testing.T, db *store.DB, tag string) swapGateCase {
 	t.Helper()
 	gateWait := tag + "-WAIT"
@@ -721,9 +618,7 @@ func swapGateFixture(t *testing.T, db *store.DB, tag string) swapGateCase {
 	deepenLane(t, db, laneID, tag, 3)
 	slots := laneSlotsByDepth(t, db, laneID) // S0 shallow … S2 deepest
 	lane, err := db.GetNode(laneID)
-	if err != nil {
-		t.Fatalf("load lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load lane")
 	press := lineNode(t, db, tag+"-PRESS")
 	emptySrc := lineNode(t, db, tag+"-EMPTIES")
 
@@ -759,26 +654,18 @@ func swapGateFixture(t *testing.T, db *store.DB, tag string) swapGateCase {
 	// THE CARTS, written the way the allocator writes them: one row per lift, its
 	// pick step and its drop step in the plan.
 	bt := &bins.BinType{Code: tag + "-BT", Description: "tote"}
-	if err := db.CreateBinType(bt); err != nil {
-		t.Fatalf("create bin type: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBinType(bt), "create bin type")
 	fullBin := &bins.Bin{BinTypeID: bt.ID, Label: tag + "-FULL", NodeID: &press.ID, Status: "available"}
-	if err := db.CreateBin(fullBin); err != nil {
-		t.Fatalf("create full bin: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBin(fullBin), "create full bin")
 	emptyBin := &bins.Bin{BinTypeID: bt.ID, Label: tag + "-EMPTY", NodeID: &emptySrc.ID, Status: "available"}
-	if err := db.CreateBin(emptyBin); err != nil {
-		t.Fatalf("create empty bin: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateBin(emptyBin), "create empty bin")
 	// step 1 = pickup at the press (the full bin) → step 3, the lane slot.
 	// step 4 = pickup at the empties node        → step 5, back at the press.
 	testdb.SeedCartRow(t, db, swap.ID, fullBin.ID, 1, 3)
 	testdb.SeedCartRow(t, db, swap.ID, emptyBin.ID, 4, 5)
 
 	swap, err = db.GetOrder(swap.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	return swapGateCase{
 		order: swap, lane: lane, press: press, emptySrc: emptySrc,
 		fullBin: fullBin, emptyBin: emptyBin, allocSlot: slots[0],
@@ -796,22 +683,16 @@ func destNodeFor(t *testing.T, db *store.DB, orderID, binID int64) string {
 	return drops[len(drops)-1]
 }
 
-// TestGateRebind_SwapPatchesLaneEntryNotFinalDropoff pins the fix for the swap
-// clobber (PLAN §R.5): the gate re-binds the dropoff it is SPEAKING FOR — the
-// lane entry — and leaves the plan's later legs alone.
+// TestGateRebind_SwapPatchesLaneEntryNotFinalDropoff: the gate re-binds the
+// dropoff it speaks for, the lane entry, and leaves the plan's later legs
+// alone. This is the ledger half; TestGateRelease_SwapBlocksKeepPressAsFinalDropoff
+// is the wire half.
 //
-// This is the LEDGER half. Its wire twin is
-// TestGateRelease_SwapBlocksKeepPressAsFinalDropoff below, and the pair exists
-// because passing this one alone is exactly the state the branch shipped in.
+// MUTATION: point patchChosenDrop at a last-dropoff scan; the index-5
+// assertion fires, the empty aimed at the lane slot.
 //
-// The old re-bind patched "the last dropoff" by backward scan and so overwrote
-// index 5, sending the empty into the lane and putting BOTH of the order's bins
-// in one slot. The press then starved waiting for an empty that had been driven
-// into a lane, and the ghost eviction was forced to evict an occupant Core's own
-// plan had made.
-//
-// Mutation: point patchChosenDrop back at a last-dropoff scan and the
-// index-5 assertion below fires — the empty is aimed at the lane slot again.
+// Scar: a re-bind patching "the last dropoff" once sent a swap's empty into
+// the lane, both its bins into one slot, and the press starved.
 func TestGateRebind_SwapPatchesLaneEntryNotFinalDropoff(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -830,9 +711,9 @@ func TestGateRebind_SwapPatchesLaneEntryNotFinalDropoff(t *testing.T) {
 			"the candidate walk no longer names the leg the gate speaks for", entryIdx)
 	}
 
-	// C2c: the in-lane re-bind is deleted; the release chooses the drop through
-	// the one chooser (releaseStoreCandidate) and patches the same step. The slot
-	// it bound is the one the entry step names after it.
+	// The release chooses the drop through the one chooser
+	// (releaseStoreCandidate) and patches the entry step; the slot it bound is
+	// the one that step names.
 	if _, err := releaseGatedStore(d, db, swap, lane, candidateFor(t, db, swap, entryIdx)); err != nil {
 		t.Fatalf("release: %v", err)
 	}
@@ -850,13 +731,9 @@ func TestGateRebind_SwapPatchesLaneEntryNotFinalDropoff(t *testing.T) {
 	}
 
 	reloaded, err := db.GetOrder(swap.ID)
-	if err != nil {
-		t.Fatalf("reload after rebind: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after rebind")
 	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(reloaded.StepsJSON), &steps); err != nil {
-		t.Fatalf("steps after rebind: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(reloaded.StepsJSON), &steps), "steps after rebind")
 	if len(steps) != 6 {
 		t.Fatalf("plan has %d steps after rebind, want 6 — the patch rewrote the plan's shape", len(steps))
 	}
@@ -866,7 +743,7 @@ func TestGateRebind_SwapPatchesLaneEntryNotFinalDropoff(t *testing.T) {
 		t.Errorf("lane-entry dropoff (step 3) = %s, want the re-bound slot %s — the gate patched a step it does not speak for",
 			steps[3].Node, rebound.Name)
 	}
-	// THE ASSERTION THE CLOBBER FAILED. The empty still goes back to the press.
+	// The empty still goes back to the press.
 	if steps[5].Node != press.Name {
 		t.Errorf("final dropoff (step 5) = %s, want the press %s — the re-bind clobbered the empty's "+
 			"return leg, which is what drove both of the order's bins into one lane slot (PLAN §R.5)",
@@ -878,11 +755,9 @@ func TestGateRebind_SwapPatchesLaneEntryNotFinalDropoff(t *testing.T) {
 			steps[4].Node, emptySrc.Name)
 	}
 
-	// ── NO THIRD COPY (D2) ────────────────────────────────────────────────
-	// order_bins.dest_node was written once at allocation and updated by hand,
-	// so the robot drove to the new slot while the ledger still named the old one
-	// and the whole-order settle placed the bin at the row's stale value. The row
-	// holds the drop step now, so the cart's set-down is the plan's.
+	// ── no third copy ─────────────────────────────────────────────────────
+	// order_bins holds the drop step, not a node, so the cart's set-down is the
+	// plan's.
 	if got := destNodeFor(t, db, swap.ID, tc.fullBin.ID); got != rebound.Name {
 		t.Errorf("full bin's set-down = %s, want the re-bound slot %s — the record still "+
 			"names the slot allocation picked, so the settle would place the bin where the robot "+
@@ -896,34 +771,18 @@ func TestGateRebind_SwapPatchesLaneEntryNotFinalDropoff(t *testing.T) {
 	}
 }
 
-// TestGateRelease_SwapBlocksKeepPressAsFinalDropoff pins the WAYBILL — the blocks
-// the fleet is actually handed — for the swap the test above pins in steps_json.
-//
-// ── WHY A SECOND TEST, AND WHY IT READS ReleaseCalls ──────────────────────
-// What Core remembers and what the robot is told are two facts, and this branch
-// was burned asserting one while reporting the other. 768a2985 fixed the plan on
-// disk and said "no backward scan survives on the gate path"; PLAN §R.8 verified
-// that with a steps_json query and recorded "0b CONFIRMED end-to-end". Meanwhile
-// appendGateTail went on calling patchRedirectSegments — a backward last-dropoff
-// scan keyed on order.DeliveryNode, which the rebind had just set to the lane
-// slot — and rewrote the empty's return-to-press leg IN MEMORY on the way to
-// stepsToBlocks. steps_json never carried the rewrite, so no query on steps_json
-// could ever have found it. That is the blind spot this test closes.
-//
-// Falsified on the rig before the call was deleted, against the running
-// 435a1741 stack: three firings of "complex release: patching segment dropoff
-// PLN_002 -> LSD_00x (redirect)" in a four-hour window, one per gated SWAP
-// re-bind (orders 24, 26 and 67 — the first two being §R.8's own "0b CONFIRMED"
-// specimens), each re-aiming the press leg at the lane slot that same order had
-// just filled. The four other re-binds in that window were plans whose last
-// dropoff already equalled the rebound node, so the scan rewrote a dropoff to
-// itself and said nothing — the happy path the patch's safety argument rested on,
-// and the reason the defect stayed invisible for the other four sevenths of the
-// population.
+// TestGateRelease_SwapBlocksKeepPressAsFinalDropoff pins the waybill, the
+// blocks the fleet is handed, for the swap whose plan the test above pins:
+// what Core remembers and what the robot is told are two facts, and no query
+// on steps_json can see a rewrite made in memory on the way to stepsToBlocks.
 //
 // MUTATION: restore d.patchRedirectSegments(segment, order, moreWaits) in
-// appendGateTail and the final-block assertion fires carrying the specimens'
-// exact signature — two JackUnload blocks naming one node.
+// appendGateTail; the final-block assertion fires: two JackUnload blocks
+// naming one node.
+//
+// Scar: with the plan on disk fixed, appendGateTail still re-aimed each swap's
+// press leg at the lane slot it had just filled, in memory; three gated swaps
+// on the rig did it in four hours while steps_json read clean.
 func TestGateRelease_SwapBlocksKeepPressAsFinalDropoff(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -947,22 +806,13 @@ func TestGateRelease_SwapBlocksKeepPressAsFinalDropoff(t *testing.T) {
 		t.Fatalf("blocks = %d, want 3 ([dropoff lane, pickup empty, dropoff press]): %+v", len(blocks), blocks)
 	}
 
-	// The re-bind's OWN record of the slot it chose, read back from the plan's
-	// entry step rather than recomputed here — so the test cannot agree with a
-	// re-bind that picked one slot and emitted another.
-	//
-	// FROM THE STEP, NOT FROM delivery_node. This read used to take the column,
-	// and so asserted the bug it is named against: the re-bind wrote the interior
-	// lane slot into the order's final destination (C2a A.5, D1). The column is
-	// the press now, and that is asserted below as the title says.
+	// The re-bind's own record of the slot it chose, read from the plan's entry
+	// step rather than recomputed or read from delivery_node, which is the
+	// press and is asserted below.
 	reloaded, err := db.GetOrder(swap.ID)
-	if err != nil {
-		t.Fatalf("reload after release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after release")
 	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(reloaded.StepsJSON), &steps); err != nil {
-		t.Fatalf("steps after release: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(reloaded.StepsJSON), &steps), "steps after release")
 	rebound := steps[entryIdx].Node
 	if reloaded.DeliveryNode != press.Name {
 		t.Errorf("delivery_node = %s, want the press %s — the re-bind wrote its interior lane drop into "+
@@ -978,7 +828,7 @@ func TestGateRelease_SwapBlocksKeepPressAsFinalDropoff(t *testing.T) {
 			blocks[1].Location, blocks[1].BinTask, emptySrc.Name)
 	}
 
-	// THE ASSERTION THE WAYBILL FAILED. The empty still goes back to the press.
+	// The empty still goes back to the press.
 	if blocks[2].Location != press.Name || blocks[2].BinTask != "JackUnload" {
 		t.Errorf("final block = %s/%s, want JackUnload at the press %s — the emit path re-aimed the "+
 			"empty's return leg at the lane slot, which is what drove both of the order's bins into one "+

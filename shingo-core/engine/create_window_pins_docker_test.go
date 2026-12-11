@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/dispatch"
 	"shingocore/fleet"
@@ -79,9 +80,7 @@ func cwAnomalies(t *testing.T, eng *Engine, orderID int64) []string {
 func cwAnomaliesFor(t *testing.T, eng *Engine, orderID int64) []*reconciliation.Anomaly {
 	t.Helper()
 	all, err := eng.Reconciliation().ListAnomalies()
-	if err != nil {
-		t.Fatalf("anomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "anomalies")
 	var out []*reconciliation.Anomaly
 	for _, a := range all {
 		if a.OrderID != nil && *a.OrderID == orderID {
@@ -91,23 +90,13 @@ func cwAnomaliesFor(t *testing.T, eng *Engine, orderID int64) []*reconciliation.
 	return out
 }
 
-// TestCrashInsideACreate_IsNamedAtBootAndAgedByTheStuckFlag: Core dies inside an
-// order's create, once before the fleet answers and once after the fleet took
-// the job. Either way the row is what the hand committed: its waiting status
-// (`pending` here), the ask naming the job it asked for, no vendor id, the bin
-// claimed. A restarted Core does not track it (no vendor id), does not scan it
-// (an ask is open, so it is not acquiring), and does not ask the fleet again.
-// Its boot names it: one anomaly, ask_open_at_boot, naming the asked id, from
-// the first moment, and the 30-minute stuck flag beside it later. After the
-// fleet took the job, the fleet holds a job Core names only by the ask. No
-// history row names the asked id: `dispatched` is the fleet's yes, which never
-// came.
-//
-// It also asks the one reader the reviews missed, isParkedOnDeckOrder, inside
-// the create: it reads the order as in flight.
-//
-// D3's flip: the restarted Core named the order in no anomaly until the stuck
-// flag found it 30 minutes on (it was TestCrashInsideACreate_IsFoundOnlyByTheStuckFlag).
+// TestCrashInsideACreate_IsNamedAtBootAndAgedByTheStuckFlag: Core dies inside
+// an order's create, before the fleet answers and after it took the job. Either
+// way the row is what the hand committed: its waiting status, the ask naming
+// the job, no vendor id, the bin claimed. A restarted Core does not track it,
+// scan it (an open ask is not acquiring) or ask the fleet again; its boot names
+// it at once (TakeBootAsks: one ask_open_at_boot anomaly naming the asked id),
+// and the 30-minute stuck flag later. isParkedOnDeckOrder reads it in flight.
 //
 // MUTATION (fires): drop the TakeBootAsks call from Engine.Start → no anomaly
 // names the order straight after the restart.
@@ -171,9 +160,7 @@ func TestCrashInsideACreate_IsNamedAtBootAndAgedByTheStuckFlag(t *testing.T) {
 				t.Errorf("the restarted Core asked the fleet again: %v", got)
 			}
 			tracked, err := db.ListTrackedVendorOrderIDs()
-			if err != nil {
-				t.Fatalf("tracked: %v", err)
-			}
+			testutil.MustNoErr(t, err, "tracked")
 			if len(tracked) != 0 {
 				t.Errorf("Core tracks %q; as built nothing names the job", tracked)
 			}
@@ -185,9 +172,7 @@ func TestCrashInsideACreate_IsNamedAtBootAndAgedByTheStuckFlag(t *testing.T) {
 				t.Errorf("the fleet holds %d job(s), want %d", got, wantHeld)
 			}
 			hist, err := db.ListOrderHistory(o.ID)
-			if err != nil {
-				t.Fatalf("history: %v", err)
-			}
+			testutil.MustNoErr(t, err, "history")
 			for _, h := range hist {
 				if h.Status == protocol.StatusDispatched {
 					t.Errorf("a `dispatched` history row (%q) for a job the fleet never confirmed", h.Detail)
@@ -213,9 +198,9 @@ func TestCrashInsideACreate_IsNamedAtBootAndAgedByTheStuckFlag(t *testing.T) {
 // order on every pass for more than half an hour. The first refusal parks it
 // `queued`; a refusal after that, under the same wait, writes no history row,
 // and the stuck flag ages an order by its newest history row, so it finds the
-// order 30 minutes after its first park. A FLEET pin: as built before, each pass
-// wrote the hand's `dispatched` row and the park's `queued` row, and the flag
-// never found an order the robot system had refused all along.
+// order 30 minutes after its first park. A pass that wrote a `dispatched` and a
+// `queued` row each time would keep the order young, and the flag would never
+// find an order the fleet refused all along.
 func TestRefusingFleet_TheStuckFlagAgesItFromTheFirstPark(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -276,9 +261,7 @@ func TestUnansweredCreate_IsAskedAgainUnderANewID(t *testing.T) {
 		t.Errorf("Core names %q, want the second job %q", o.VendorOrderID, asked[1])
 	}
 	tracked, err := db.ListTrackedVendorOrderIDs()
-	if err != nil {
-		t.Fatalf("tracked: %v", err)
-	}
+	testutil.MustNoErr(t, err, "tracked")
 	if strings.Join(tracked, ",") != asked[1] {
 		t.Errorf("Core tracks %v, want only %s", tracked, asked[1])
 	}
@@ -333,9 +316,7 @@ func TestBootAsk_AnEndedRowsAskGoesToTheTerminateChase(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	ended, err := db.ListEndedWithLiveVendorState(now.Add(-time.Hour), now.Add(time.Minute), 50)
-	if err != nil {
-		t.Fatalf("the chase's list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the chase's list")
 	found := false
 	for _, e := range ended {
 		found = found || e.ID == o.ID

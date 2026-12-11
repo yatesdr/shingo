@@ -27,13 +27,9 @@ func setupNodeGroup(t *testing.T, db *store.DB) (grp *nodes.Node, lanes []*nodes
 	t.Helper()
 	// Get node type IDs
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP node type")
 	lanType, err := db.GetNodeTypeByCode("LANE")
-	if err != nil {
-		t.Fatalf("get LANE node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE node type")
 
 	// Create payload template
 	bp = &payloads.Payload{Code: "WGA"}
@@ -86,16 +82,14 @@ func TestGroupResolveRetrieve_AccessibleFIFO(t *testing.T) {
 	// Place bin at lane 0, slot depth 1 (front/accessible) — older
 	older := createTestBinAtNode(t, db, bp.Code, slots[0][0].ID, "BIN-FIFO-OLD")
 
-	// KEEP: timestamp separation — distinct created_at for FIFO ordering.
+	// Distinct created_at values for FIFO ordering.
 	time.Sleep(10 * time.Millisecond)
 
 	// Place bin at lane 1, slot depth 1 (front/accessible) — newer
 	createTestBinAtNode(t, db, bp.Code, slots[1][0].ID, "BIN-FIFO-NEW")
 
 	result, err := gr.ResolveRetrieve(grp, bp.Code, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("ResolveRetrieve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveRetrieve")
 	if result.Bin == nil {
 		t.Fatal("expected bin in result")
 	}
@@ -143,9 +137,7 @@ func TestGroupResolveStore_BackToFront(t *testing.T) {
 	gr := &GroupResolver{DB: db}
 
 	result, err := gr.ResolveStore(grp, bp.Code, binresolver.UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("ResolveStore: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveStore")
 
 	// Should return the deepest slot (depth 3) of a lane
 	isDeepest := result.Node.ID == slots[0][2].ID || result.Node.ID == slots[1][2].ID
@@ -165,9 +157,7 @@ func TestGroupResolveStore_Consolidation(t *testing.T) {
 	createTestBinAtNode(t, db, bp.Code, slots[0][2].ID, "BIN-CONSOL")
 
 	result, err := gr.ResolveStore(grp, bp.Code, binresolver.UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("ResolveStore: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveStore")
 
 	// Should pick a slot in lane 0 (consolidation preference)
 	if result.Node.ParentID == nil || *result.Node.ParentID != lanes[0].ID {
@@ -189,9 +179,7 @@ func TestGroupResolveStore_FullLane(t *testing.T) {
 	}
 
 	result, err := gr.ResolveStore(grp, "", binresolver.UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("ResolveStore: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveStore")
 
 	// Should pick a slot in lane 1 since lane 0 is full
 	if result.Node.ParentID == nil || *result.Node.ParentID != lanes[1].ID {
@@ -210,11 +198,9 @@ func TestGroupResolveRetrieve_LockedLaneSkipped(t *testing.T) {
 	// Place bin at lane 0, slot depth 1
 	createTestBinAtNode(t, db, bp.Code, slots[0][0].ID, "BIN-LOCKED")
 
-	// Lock lane 0 with a REAL dig hold. The resolver no longer consults an
-	// in-memory lock object — ListChildNodesUnlocked filters dig-held lanes out
-	// of the candidate query — so the fixture has to create the durable row the
-	// query reads. It also needs a real owning order: reservations.order_id has
-	// a foreign key, which the old memory-only fixture never had to satisfy.
+	// Lock lane 0 with a real dig hold: ListChildNodesUnlocked filters dig-held
+	// lanes out of the candidate query, so the fixture creates the durable row
+	// it reads, with a real owning order (reservations.order_id is a foreign key).
 	digger := testdb.CreateOrder(t, db)
 	laneLock := NewLaneLockWithDB(db.DB)
 	if !laneLock.TryLock(lanes[0].ID, digger.ID) {
@@ -239,9 +225,7 @@ func TestNodeGroupResolveRetrieve_DirectChildren(t *testing.T) {
 	db := testDB(t)
 
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	bp := &payloads.Payload{Code: "PDC"}
 	db.CreatePayload(bp)
@@ -261,9 +245,7 @@ func TestNodeGroupResolveRetrieve_DirectChildren(t *testing.T) {
 
 	gr := &GroupResolver{DB: db}
 	result, err := gr.ResolveRetrieve(grp, bp.Code, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("ResolveRetrieve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveRetrieve")
 	if result.Bin.ID != b.ID {
 		t.Errorf("bin ID = %d, want %d", result.Bin.ID, b.ID)
 	}
@@ -284,7 +266,7 @@ func TestNodeGroupResolveRetrieve_Mixed(t *testing.T) {
 	// Place older bin at direct child
 	older := createTestBinAtNode(t, db, bp.Code, directChild.ID, "BIN-MIX-OLD")
 
-	// KEEP: timestamp separation — distinct created_at for FIFO ordering.
+	// Distinct created_at values for FIFO ordering.
 	time.Sleep(10 * time.Millisecond)
 
 	// Place newer bin at lane 0, slot 0
@@ -292,9 +274,7 @@ func TestNodeGroupResolveRetrieve_Mixed(t *testing.T) {
 
 	gr := &GroupResolver{DB: db}
 	result, err := gr.ResolveRetrieve(grp, bp.Code, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("ResolveRetrieve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveRetrieve")
 	// Should pick the older bin from the direct child
 	if result.Bin.ID != older.ID {
 		t.Errorf("bin ID = %d, want %d (FIFO should pick older from direct child)", result.Bin.ID, older.ID)
@@ -320,9 +300,7 @@ func TestNodeGroupResolveStore_DirectChildren(t *testing.T) {
 
 	gr := &GroupResolver{DB: db}
 	result, err := gr.ResolveStore(grp, bp.Code, binresolver.UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("ResolveStore: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveStore")
 	// Should pick one of the direct children
 	if result.Node.ID != child1.ID && result.Node.ID != child2.ID {
 		t.Errorf("expected direct child, got node %s (ID %d)", result.Node.Name, result.Node.ID)
@@ -358,9 +336,7 @@ func TestGroupResolveStore_BinTypeRestriction(t *testing.T) {
 
 	// Try to store a LARGE bin — should skip lane 0 and use lane 1
 	result, err := gr.ResolveStore(grp, bp.Code, binresolver.KnownBinType(btLarge.ID), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("ResolveStore: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveStore")
 
 	// Verify the slot is NOT in lane 0
 	if result.Node.ParentID != nil && *result.Node.ParentID == lane0.ID {
@@ -369,9 +345,7 @@ func TestGroupResolveStore_BinTypeRestriction(t *testing.T) {
 
 	// Try to store a SMALL bin — should use lane 0
 	result, err = gr.ResolveStore(grp, bp.Code, binresolver.KnownBinType(btSmall.ID), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("ResolveStore: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveStore")
 
 	// The result can be in any lane since SMALL is allowed in lane 0
 	_ = result
@@ -391,13 +365,9 @@ func setBinLoadedAt(t *testing.T, db *store.DB, binID int64, loadedAt time.Time)
 func setupNodeGroup3Lane(t *testing.T, db *store.DB) (grp *nodes.Node, lanes []*nodes.Node, slots [][]*nodes.Node, bp *payloads.Payload) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP node type")
 	lanType, err := db.GetNodeTypeByCode("LANE")
-	if err != nil {
-		t.Fatalf("get LANE node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE node type")
 
 	bp = &payloads.Payload{Code: "WGA"}
 	testutil.MustNoErr(t, db.CreatePayload(bp), "create payload")
@@ -516,9 +486,7 @@ func TestFIFOSelection_AccessibleOlderThanBuried(t *testing.T) {
 	createTestBinAtNode(t, db, blkPayload.Code, slots[2][0].ID, "BLK-1")
 
 	result, err := gr.ResolveRetrieve(grp, bp.Code, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("expected accessible result, got error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "expected accessible result, got error")
 	if result.Bin.ID != binOldAcc.ID {
 		t.Errorf("bin ID = %d, want %d (accessible bin is older, no reshuffle needed)", result.Bin.ID, binOldAcc.ID)
 	}
@@ -558,9 +526,7 @@ func TestCOSTSelection_IgnoresBuriedWhenAccessible(t *testing.T) {
 	setBinLoadedAt(t, db, binNew.ID, baseTime.Add(2*time.Second))
 
 	result, err := gr.ResolveRetrieve(grp, bp.Code, reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("COST mode should return accessible bin, got error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "COST mode should return accessible bin, got error")
 	if result.Bin.ID != binMid.ID {
 		t.Errorf("bin ID = %d, want %d (COST returns oldest accessible = BIN-MID)", result.Bin.ID, binMid.ID)
 	}
@@ -651,9 +617,7 @@ func TestFindEmptyCompatible_LaneUnawareStarvation(t *testing.T) {
 
 	// GAP PROOF 2: The returned bin is NOT accessible (buried behind full bins)
 	accessible, err := db.IsSlotAccessible(*found.NodeID)
-	if err != nil {
-		t.Fatalf("IsSlotAccessible: %v", err)
-	}
+	testutil.MustNoErr(t, err, "IsSlotAccessible")
 	if accessible {
 		t.Fatal("expected buried empty bin to be inaccessible, but IsSlotAccessible returned true")
 	}

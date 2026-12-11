@@ -8,30 +8,22 @@ import (
 	"shingocore/domain"
 )
 
-// demand_causes_view_test.go — the guards on Stage 5.2's cause column.
+// demand_causes_view_test.go — the guards on the demand browser's cause column.
 //
 // No build tag: pure functions, so they run on every push without Docker. That
 // is the whole reason the classification lives in Go rather than in a SQL CASE.
 
 // ── THE PROXY ────────────────────────────────────────────────────────────────
 
-// TestReArmProxySeparatesPreFromPostDispatchCancels is the test the re-arm
-// category exists or dies by.
-//
-// The category the plan asked for — "cancelled PRE-DISPATCH" — has no direct
-// field. There is no dispatched_at, no cancelled_at and no cancel_reason on
-// `orders`, and a cancelled order's current status is `cancelled`, so
-// protocol.IsPreDispatch cannot answer it either. The only discriminator is
-// whether the fleet vendor ever acknowledged the order.
-//
-// SO THIS TEST ASSERTS THE PROPERTY THAT MAKES THE PROXY WORTH HAVING, not the
-// weaker one it is easy to write by accident. The weak test — "a cancelled
-// order classifies as cancelled" — passes against a classifier that keys on
-// status ALONE, which is precisely the classifier that cannot tell re-arm churn
-// from a robot-side cancel and would report every cancelled order as churn.
-//
-// The property: TWO ORDERS AT THE SAME STATUS, differing only in whether the
-// vendor acknowledged them, MUST LAND IN DIFFERENT BUCKETS.
+// TestReArmProxySeparatesPreFromPostDispatchCancels pins the property the
+// re-arm category exists by: two orders at the same status, differing only in
+// whether the fleet vendor acknowledged them, land in different buckets.
+// `orders` has no dispatched_at, cancelled_at or cancel_reason, and a cancelled
+// order's status is `cancelled`, so protocol.IsPreDispatch cannot tell a
+// pre-dispatch cancel either: the vendor's acknowledgement is the one
+// discriminator. "A cancelled order classifies as cancelled" is the weaker
+// test: it passes against a classifier keyed on status alone, which reports
+// every cancelled order as re-arm churn.
 func TestReArmProxySeparatesPreFromPostDispatchCancels(t *testing.T) {
 	early := ClassifyChild(string(protocol.StatusCancelled), "")
 	late := ClassifyChild(string(protocol.StatusCancelled), "RDS-ORDER-771")
@@ -317,7 +309,7 @@ func TestFoldKeepsTheVendorSplit(t *testing.T) {
 
 // TestCauseTotalsEmitEveryClassIncludingZero guards the page-level strip.
 //
-// The style guide assigns 5.2's trend to SMALL MULTIPLES, not a stack: "four
+// The style guide assigns the cause trend to SMALL MULTIPLES, not a stack: "four
 // causes on one stack hide the one that is growing". A strip that drops
 // zero-count classes reads as "not applicable here" for a class that means
 // "measured, none" — and the class that just went from 5 to 0 is exactly the

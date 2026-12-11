@@ -20,31 +20,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// slot_chooser_drift_docker_test.go — no chooser offers a slot its own claim
-// door refuses.
-//
-// Every function that picks a destination slot before claiming it has to agree
-// with the claim about which slots are taken. When one does not, the refused
-// slot is offered again on the next ask, and a deterministic chooser offers it
-// for as long as the holder holds it — the shape of F6 (scripted sim
-// 2026-10-03), where the dig's shuffle walk offered a reserve-holding swap's
-// slot to nine dwellers for up to twelve minutes.
-//
-// The claim door is claimStoreSlot: no bin on the slot, and an exclusive slot
-// reservation (ReserveSlot) the claimant can take. A chooser whose callers
-// claim through ReserveSlot alone (the complex reserve) answers to the same
-// test, since claimStoreSlot is ReserveSlot plus the bin check.
-//
-// The fixture puts ONE candidate under ONE kind of hold, and asks each chooser.
-// Whatever a chooser returns must be claimable by the order that would claim
-// it. The "free" row is the control: with nothing held, every chooser must
-// return the candidate, or the rest of its rows prove nothing.
-//
-// The chooser in the engine package (the carried-bin return's) cannot be
-// called from here and carries the same table in
-// engine/slot_chooser_drift_docker_test.go. Stage 2's windows are here as one
-// row, and loader placement (loader_place.go) as two: the home a leg is
-// pointed at, and the buffer it falls back to.
+// slot_chooser_drift_docker_test.go — no chooser offers a slot its own claim door
+// refuses; a deterministic chooser would offer a refused slot for as long as the
+// holder holds it. The claim door is claimStoreSlot (no bin on the slot, and an
+// exclusive slot reservation, ReserveSlot, the claimant can take); a chooser whose
+// callers claim through ReserveSlot alone answers the same test. The fixture puts
+// one candidate under one kind of hold and asks each chooser; the "free" row is
+// the control. The engine's chooser (the carried-bin return's) has the same table
+// in engine/slot_chooser_drift_docker_test.go.
 
 type driftHold struct {
 	name string
@@ -61,7 +44,7 @@ type driftFixture struct {
 	claimant  *orders.Order
 	bp        *payloads.Payload
 	// byRank is the shuffle walk's word that it offered the candidate as a
-	// stranger's promise the dig outranks (C2b A.3).
+	// stranger's promise the dig outranks.
 	byRank bool
 	// stage2 is the pair's stage-2 loader, for the stage-2 window chooser.
 	stage2 int64
@@ -258,31 +241,26 @@ var driftChoosers = []driftChooser{
 		},
 	},
 	// Loader placement. The live-delivery-node row passes because the door
-	// accepts, on purpose: a loader does not take the clause about a live order
-	// merely naming the slot. For a loader the first to claim goes
-	// (CheckDropoffCapacity), because two returns waiting on one empty home each
-	// name it and counting the name keeps both off it, and a return that gives
-	// its home up to a refill merely naming it is link 2 of the 2026-08-26 chain
-	// (loader_place_picks_docker_test.go pins both).
+	// accepts, on purpose: for a loader the first to claim goes
+	// (CheckDropoffCapacity), so a live order merely naming the slot is no
+	// hold (loader_place_picks_docker_test.go pins why).
 	{name: "loader-place-home", flat: true, setup: loaderDriftHome(false), choose: loaderDriftChoice},
 	{name: "loader-place-buffer", flat: true, setup: loaderDriftHome(true), choose: loaderDriftChoice},
-	// Stage 2's window list (stage2Windows, freeWindows), the drain's predicate
-	// too. A loader home may not sit in a node group, so the window is a
-	// STOR-typed node of its own: that is what gives it a claim door.
+	// Stage 2's window list (stage2Windows, freeWindows), the drain's
+	// predicate too. The window is a STOR-typed node standing alone, which
+	// gives a parentless node a claim door (storageDropoffOf); a loader
+	// position in a node group (TestLoaderPark_EveryBuilderLeg) is not this row.
 	{name: "stage2-window", flat: true, setup: stage2DriftWindow, choose: stage2DriftChoice},
 }
 
 // loaderDriftHome makes the candidate a member of a dedicated loader: its home,
-// or, with asBuffer, its only buffer behind a home a bin stands on. The
-// candidate is a STOR-typed node standing alone, as a loader member does.
+// or, with asBuffer, its only buffer behind a home a bin stands on. The candidate
+// is a STOR-typed node standing alone, which gives it a claim door
+// (storageDropoffOf); the type is the test's, made before the rows.
 func loaderDriftHome(asBuffer bool) func(t *testing.T, db *store.DB, fx *driftFixture) {
 	return func(t *testing.T, db *store.DB, fx *driftFixture) {
-		storType := &nodes.NodeType{Code: protocol.NodeClassSTOR, Name: "Storage Slot"}
-		if nt, err := db.GetNodeTypeByCode(protocol.NodeClassSTOR); err == nil && nt != nil {
-			storType = nt
-		} else {
-			testutil.MustNoErr(t, db.CreateNodeType(storType), "create STOR type")
-		}
+		storType, err := db.GetNodeTypeByCode(protocol.NodeClassSTOR)
+		testutil.MustNoErr(t, err, "get STOR type")
 		fx.candidate = &nodes.Node{Name: fx.prefix + "-M", Enabled: true, NodeTypeID: &storType.ID}
 		testutil.MustNoErr(t, db.CreateNode(fx.candidate), "loader member")
 		loaderID, err := db.CreateLoader(store.Loader{Name: fx.prefix + "-LD", Role: "consume",
@@ -311,7 +289,7 @@ func loaderDriftChoice(t *testing.T, db *store.DB, d *Dispatcher, fx *driftFixtu
 	staging := &nodes.Node{Name: fx.prefix + "-STG", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(staging), "staging")
 	leg := testdb.CreateOrder(t, db, func(o *orders.Order) {
-		o.EdgeUUID, o.StationID, o.OrderType, o.Status = fx.prefix+"-LEG", "test", OrderTypeComplex, protocol.StatusPending
+		o.EdgeUUID, o.StationUID, o.OrderType, o.Status = fx.prefix+"-LEG", "test", OrderTypeComplex, protocol.StatusPending
 		o.SourceNode, o.DeliveryNode, o.PayloadCode = staging.Name, home.Name, fx.bp.Code
 	})
 	steps := []resolvedStep{vsWait(staging.Name), vsPick(staging.Name), vsDrop(home.Name)}
@@ -379,6 +357,9 @@ func stage2DriftChoice(t *testing.T, db *store.DB, d *Dispatcher, fx *driftFixtu
 
 // TestSlotChoosers_NeverOfferWhatTheClaimDoorRefuses is the drift guard.
 //
+// Scar: in a scripted sim the dig's shuffle walk offered a reserve-holding swap's
+// slot to nine dwellers for up to twelve minutes.
+//
 // MUTATION: drop the reservation clause from any chooser (for the group
 // resolver's direct arms, the SlotSpokenForByStranger check; for the shuffle
 // walk, the takeable test; for the stage-2 window, freeWindows' SlotSpokenForByStranger
@@ -389,6 +370,15 @@ func TestSlotChoosers_NeverOfferWhatTheClaimDoorRefuses(t *testing.T) {
 	db := testDBShared(t)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
+	// THE STOR TYPE IS MADE HERE, ONCE, BEFORE THE ROWS. The loader and stage-2
+	// rows give their candidate that type and the template does not ship it. The
+	// rows run in parallel on this one database, and node_types.code is unique, so
+	// a get-or-create in each row would race on it.
+	if nt, err := db.GetNodeTypeByCode(protocol.NodeClassSTOR); err != nil || nt == nil {
+		testutil.MustNoErr(t, db.CreateNodeType(&nodes.NodeType{Code: protocol.NodeClassSTOR, Name: "Storage Slot"}),
+			"create STOR type")
+	}
+
 	n := 0
 	for _, ch := range driftChoosers {
 		for _, hold := range driftHolds {
@@ -397,7 +387,11 @@ func TestSlotChoosers_NeverOfferWhatTheClaimDoorRefuses(t *testing.T) {
 			}
 			n++
 			prefix := fmt.Sprintf("DR%d", n)
+			// The rows run at once: each builds its own prefix's nodes, payload,
+			// loaders and orders, and a chooser should read only by node, group
+			// or loader.
 			t.Run(ch.name+"/"+hold.name, func(t *testing.T) {
+				t.Parallel()
 				fx := setupDriftFixture(t, db, prefix, ch)
 				if hold.apply != nil {
 					hold.apply(t, db, fx)
@@ -412,8 +406,8 @@ func TestSlotChoosers_NeverOfferWhatTheClaimDoorRefuses(t *testing.T) {
 				if got == nil {
 					return
 				}
-				// A slot the walk offered BY RANK is claimed by taking it (C2b A.3):
-				// that is the dwell's claim door, bindChosenDestination.
+				// A slot the walk offered by rank is claimed by taking it: the
+				// dwell's claim door, bindChosenDestination.
 				if err := claimStoreSlot(db, fx.claimant, got); err != nil &&
 					!(fx.byRank && errors.Is(err, ErrSlotContended) && d.takeSlotByRank(fx.claimant, got)) {
 					t.Errorf("%s offered %s under a %s, and the claim door refused it: %v. A deterministic "+

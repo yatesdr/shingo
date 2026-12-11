@@ -1,6 +1,6 @@
 package engine
 
-// operator_quality_hold.go — the operator side of quality containment (v100).
+// operator_quality_hold.go — the operator side of quality containment.
 //
 // Three verbs, all riding machinery that already exists:
 //
@@ -77,8 +77,8 @@ func (e *Engine) SendBinToQualityHold(nodeID int64, actor string) (*orders.Order
 	}
 
 	// The bin standing at the node, from the bins table the station screen
-	// draws (site 8 of the reads), under the decision rule: a table that may
-	// not be decided from refuses with its sentence. No bin, nothing to hold.
+	// draws, under the decision rule: a table that may not be decided from
+	// refuses with its sentence. No bin, nothing to hold.
 	bin, err := e.binsRowAt(node.CoreNodeName)
 	if err != nil {
 		return nil, err
@@ -110,10 +110,10 @@ func (e *Engine) SendBinToQualityHold(nodeID int64, actor string) (*orders.Order
 	nodeIDCopy := node.ID
 	var order *orders.Order
 	if curtained := e.curtainedCoreNodes(); curtained[node.CoreNodeName] {
-		// A bin lifted off a curtained node gets a station wait in front of the
-		// pickup (S7), so the order takes the complex shape: the same pickup and
-		// drop, the same payload and auto-confirm. The press of QUALITY HOLD is the
-		// operator's, remembered at the wait until the curtain clears.
+		// A bin lifted off a curtained node gets a station wait before the pickup
+		// (withCurtainWaits), so the order is complex: the same pickup and drop,
+		// payload and auto-confirm. The QUALITY HOLD press is remembered at the
+		// wait until the curtain clears.
 		steps, firstWait := withCurtainWaits([]protocol.ComplexOrderStep{
 			{Action: protocol.ActionPickup, Node: node.CoreNodeName},
 			{Action: protocol.ActionDropoff, Node: containment},
@@ -194,13 +194,11 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, binID int64,
 	if actor == "" {
 		actor = "operator"
 	}
-	// The claims whose containment route COVERS this node. A destination may
-	// be the node itself (a concrete hold spot) or a node GROUP — and a
-	// group's bins sit on the group's CHILDREN, whose names Core mints
-	// group-prefixed ("Quality Hold.PLK_X1"), so the match is membership,
-	// not equality. This is what the first release attempt taught: a claim
-	// pointing at the group and a tile named for its child never matched
-	// verbatim, and the release refused everything.
+	// The claims whose containment route covers this node: the node itself, or
+	// a node group whose child it is (containmentNodeMatches). A claim names
+	// the group while the tile is named for the child, so equality alone
+	// would refuse every release.
+	// PIN: TestContainmentNodeMatches_FromTheContainmentCopy
 	all, err := e.db.ListAllContainmentClaims()
 	if err != nil {
 		return nil, fmt.Errorf("read containment claims: %w", err)
@@ -212,14 +210,11 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, binID int64,
 		}
 	}
 
-	// THE BIN, EARLY: a shared hold group is legitimate — several producers
-	// route their contained bins to one spot with different FG drops — and
-	// the BIN'S PAYLOAD is what disambiguates whose outbound a release uses.
-	// So the bin is read before the claim set is narrowed, and only claims
-	// whose payload set covers the carried payload survive it. The bins at a
-	// containment node are the containment copy's (every destination with
-	// what stands on it and on its children), under the decision rule: a copy
-	// that may not be decided from refuses with its sentence.
+	// The bin, before the claims narrow: producers may share a hold spot with
+	// different FG drops, and its payload picks whose outbound it goes to. It
+	// is read from the containment copy under the decision rule (a copy that
+	// may not be decided from refuses with its sentence), the stale-screen
+	// guard too.
 	snap, err := e.containmentForDecision(containmentNodeName)
 	if err != nil {
 		return nil, err
@@ -262,10 +257,6 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, binID int64,
 			payloadCode, containmentNodeName, len(outbounds))
 	}
 	outbound := outbounds[0]
-
-	// (The bin's presence was verified above — the stale-screen guard already
-	// ran, before the claim narrowing, because the payload disambiguation
-	// needs the bin's payload.)
 
 	// The containment node's process node id (the move order is keyed on the
 	// source process node, like every operator move).
@@ -318,10 +309,10 @@ func (e *Engine) RecallContainedPayload(payloadCode, actor string) (int, []strin
 		if claim.OutboundDestination == "" {
 			continue
 		}
-		// The bin at the FG outbound, from its row in the bins table (site 10
-		// of the reads; the produce claims' outbound destinations are on the
-		// watch list). A table that cannot answer for it is that claim's
-		// refusal, with its sentence; the other claims still recall.
+		// The bin at the FG outbound, from its row in the bins table (the
+		// produce claims' outbound destinations are on the watch list). A table
+		// that cannot answer for it is that claim's refusal, with its sentence;
+		// the other claims still recall.
 		b, err := e.binsRowAt(claim.OutboundDestination)
 		if err != nil {
 			refusals = append(refusals, err.Error())

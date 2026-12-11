@@ -4,43 +4,36 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// TestVerifySchema_FreshDBSatisfiesManifest is the guard that keeps
-// requiredTables/requiredColumns honest. A database migrated by THIS build must
-// satisfy the manifest this build asserts; if it doesn't, the manifest names an
-// object no migration creates and every edge would refuse to start.
+// TestVerifySchema_FreshDBSatisfiesManifest keeps the check honest: a database
+// born by THIS build satisfies what this build asserts (the baseline's tables
+// and columns), or every edge would refuse to start.
 func TestVerifySchema_FreshDBSatisfiesManifest(t *testing.T) {
 	t.Parallel()
 
 	dbPath := filepath.Join(t.TempDir(), "fresh.db")
-	db, err := Open(dbPath) // Open runs migrate() then verifySchema()
-	if err != nil {
-		t.Fatalf("fresh DB must migrate and verify cleanly, got: %v", err)
-	}
+	db, err := Open(dbPath) // Open migrates, then runs verifySchema
+	testutil.MustNoErr(t, err, "fresh DB must migrate and verify cleanly, got")
 	defer db.Close()
 
-	if err := db.verifySchema(); err != nil {
-		t.Fatalf("verifySchema on a freshly migrated DB: %v", err)
-	}
+	testutil.MustNoErr(t, db.verifySchema(), "verifySchema on a freshly migrated DB")
 }
 
 // TestVerifySchema_ReportsMissingObjects proves the assertion actually fires and
 // that its message names what is missing — the property that matters during a
-// deploy. A dropped column stands in for the real-world cause (an old binary
-// whose migrations never created it).
+// deploy. A dropped column stands in for a partial restore or a hand change.
 func TestVerifySchema_ReportsMissingObjects(t *testing.T) {
 	t.Parallel()
 
 	dbPath := filepath.Join(t.TempDir(), "degraded.db")
 	db, err := Open(dbPath)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 
-	// Drop one asserted column and one asserted table, mimicking a schema that
-	// an older build would have produced.
+	// Drop one asserted column and one asserted table.
 	if _, err := db.Exec("ALTER TABLE orders DROP COLUMN queue_code"); err != nil {
 		t.Fatalf("drop column: %v", err)
 	}
@@ -75,19 +68,55 @@ func TestOpen_FailsWhenSchemaIncomplete(t *testing.T) {
 
 	dbPath := filepath.Join(t.TempDir(), "reopen.db")
 	db, err := Open(dbPath)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	if _, err := db.Exec("DROP TABLE sourcing_state"); err != nil {
 		t.Fatalf("drop table: %v", err)
 	}
 	db.Close()
 
-	// Re-open. migrate() recreates sourcing_state (it is in the DDL), so this
-	// must SUCCEED — the assertion must not fight a migration that self-heals.
+	// Re-open. Nothing creates a table again at a start, so this must fail,
+	// naming it.
 	db2, err := Open(dbPath)
-	if err != nil {
-		t.Fatalf("re-open must succeed once migrate() recreates the table, got: %v", err)
+	if err == nil {
+		db2.Close()
+		t.Fatal("re-open succeeded on a file without sourcing_state")
 	}
-	db2.Close()
+	if !strings.Contains(err.Error(), "table sourcing_state") {
+		t.Errorf("the failure does not name the table: %v", err)
+	}
+}
+
+// TestSchemaDrift_IsReportedAndRefusesNothing: a difference that is not a
+// missing table or column starts the Edge and is one line naming the object;
+// a born database reports none.
+func TestSchemaDrift_IsReportedAndRefusesNothing(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "drift.db")
+	db, err := Open(path)
+	testutil.MustNoErr(t, err, "open")
+	if drift := db.DriftAtBoot(); len(drift) != 0 {
+		t.Fatalf("a born database reports drift: %v", drift)
+	}
+	for _, stmt := range []string{
+		"DROP INDEX idx_orders_status",
+		"ALTER TABLE orders ADD COLUMN by_hand TEXT",
+		"CREATE TABLE left_over (id INTEGER)",
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	db.Close()
+
+	db2, err := Open(path)
+	testutil.MustNoErr(t, err, "drift refused the start")
+	defer db2.Close()
+	want := []string{
+		"schema drift: column orders.by_hand is in the database and not in this build's schema",
+		"schema drift: index idx_orders_status is missing (this build ships it)",
+		"schema drift: table left_over is in the database and not in this build's schema",
+	}
+	if got := strings.Join(db2.DriftAtBoot(), "\n"); got != strings.Join(want, "\n") {
+		t.Errorf("drift:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+	}
 }

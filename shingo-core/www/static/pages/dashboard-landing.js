@@ -1,17 +1,11 @@
-// dashboard-landing.js — the "/" Dashboard page, and the WALL-DISPLAY HUB
-// (consolidation refactor #3). You see, make, and open every wall display here,
-// in-core; the old standalone /dashboards Manage table is retired, and
-// /wall-displays redirects here rather than being a page of its own. Also wires
-// the "Re-sync edges" button (Q-034: ask edges to re-send their catalog).
-//
-// The nav label stays "Dashboard" (owner decision 11) — this page is the plant
-// dashboard AND the place wall displays are managed. The API and the stored
-// entity are still `dashboard`; only the page routes moved.
-//
-// Create/edit logic is ported from the old dashboards.js so the modal behaves
-// identically (kind picker + station-scope checkboxes). Edit/Delete only render
-// when authenticated — detected from the presence of the auth-gated "+ New"
-// button the template emits.
+// dashboard-landing.js — the "/" Dashboard page and the wall-display hub: every
+// wall display is seen, made and opened here (/wall-displays and /dashboards
+// redirect here). The nav label is "Dashboard": the page is the plant dashboard
+// and the place wall displays are managed; the API and the stored entity are
+// `dashboard`. It also wires "Re-sync edges" (ask the Edges to re-send their
+// catalog). The create/edit modal is a kind picker and station-scope
+// checkboxes; Edit and Delete render when signed in, read off the auth-gated
+// "+ New" button the template emits.
 
 import { installLiveDurations } from '/static/shared/clock.js';
 import { onSSE } from '/static/shared/bus.js';
@@ -32,7 +26,7 @@ const kindLabel = (k) => (KINDS.find((x) => x.value === k) || {}).label || k;
 const canEdit = !!document.getElementById('dash-new');
 let dashboards = [];
 
-// ── Re-sync edges button (Q-034) ────────────────────────────────────────────
+// ── Re-sync edges button ────────────────────────────────────────────────────
 const resync = document.getElementById('resync-edges');
 if (resync) {
     resync.addEventListener('click', () => {
@@ -146,12 +140,10 @@ function openModal(d) {
         el('span', { className: 'muted' }, 'Loading stations…'));
     apiGet('/api/stations').then((list) => renderPicker(list || [])).catch(() => renderPicker([]));
 
-    // WHAT GOES IN `selected` IS THE ID, ALWAYS. This Set is posted verbatim as
-    // `stations` and stored in dashboards.stations_json, and the board filter
-    // matches orders.station_id EXACTLY — so a display name in here scopes the
-    // board to nothing, silently, and does it by writing a mutable label into a
-    // data column. The label is rendered beside the checkbox and never read
-    // back.
+    // `selected` holds station ids: it is posted as `stations`
+    // (dashboards.stations_json), and the board filter matches an order's
+    // requester exactly, so a display name here would scope the board to
+    // nothing. The label is drawn beside the checkbox and not read back.
     function renderPicker(available) {
         pickerBox.innerHTML = '';
         const labels = {};
@@ -183,10 +175,8 @@ function openModal(d) {
         });
     }
 
-    // Heartbeat cell setup (refactor #4): which catalog cells show on this board
-    // + optional rename. Stored in the dashboard's config — this is "cell config
-    // tied to the dashboard menu" rather than a separate /admin/cells page. Only
-    // shown for the heartbeat kind.
+    // Heartbeat cell setup: which catalog cells show on this board, with an
+    // optional rename, stored in the dashboard's config. Heartbeat kind only.
     const cellRows = []; // { label, showCb, nameInput }
     const cellsBox = el('div', { className: 'form-input', style: { maxHeight: '200px', overflowY: 'auto', padding: '0.4rem 0.6rem' } },
         el('span', { className: 'muted' }, 'Loading cells…'));
@@ -236,15 +226,11 @@ function openModal(d) {
     const loaderSelect = el('select', { className: 'form-input' },
         [el('option', { value: '' }, 'Loading loaders\u2026')]);
     const loaderField = field('Loader', loaderSelect);
-    // Row grain — what each ROW of the kiosk is. A loader's layout decides
-    // this naturally (shared_window thinks in parts, dedicated_positions in
-    // places), but the layout is a property the operator configuring the
-    // dashboard did not choose - a two-stage unloader's stage 1 is created
-    // shared_window whether or not the wall should read as a per-position
-    // grid. Three states, so a select and not a checkbox: follow the layout
-    // (the default, what every dashboard did before the field existed),
-    // force positions, or force payloads. Stored in config_json.rows; the
-    // kiosk renders the row shape from what the server says it built.
+    // Row grain, what each row of the kiosk is: follow the loader's layout (the
+    // default; shared_window thinks in parts, dedicated_positions in places),
+    // force positions, or force payloads, since the layout is not the
+    // operator's choice (a two-stage unloader's stage 1 is shared_window). Stored
+    // in config_json.rows; the kiosk draws the shape the server says it built.
     const grainSelect = el('select', { className: 'form-input' }, [
         el('option', { value: '' }, 'Follow the loader\u2019s layout'),
         el('option', { value: 'positions' }, 'One row per position (the spot grid)'),
@@ -300,13 +286,13 @@ function openModal(d) {
 
     function doSave() {
         const name = nameInput.value.trim();
-        if (!name) { toast('Name is required', 'error'); return; }
+        if (!name) { toast('Name is required', 'warning'); return; }
         const kind = kindSelect.value;
         const payload = { name, kind, stations: kind !== 'node-report' ? Array.from(selected) : [], enabled: enabledInput.checked };
         if (kind === 'heartbeat') payload.config = buildConfig();
         if (kind === 'node-report') {
             const lid = parseInt(loaderSelect.value, 10);
-            if (!lid) { toast('Select a loader', 'error'); return; }
+            if (!lid) { toast('Select a loader', 'warning'); return; }
             payload.config = { loader_id: lid, rows: grainSelect.value || '' };
         }
         const req = isEdit ? apiPut('/api/dashboards/' + d.id, payload) : apiPost('/api/dashboards', payload);
@@ -318,13 +304,13 @@ function openModal(d) {
 
     function doSave() {
         const name = nameInput.value.trim();
-        if (!name) { toast('Name is required', 'error'); return; }
+        if (!name) { toast('Name is required', 'warning'); return; }
         const kind = kindSelect.value;
         const payload = { name, kind, stations: kind !== 'node-report' ? Array.from(selected) : [], enabled: enabledInput.checked };
         if (kind === 'heartbeat') payload.config = buildConfig();
         if (kind === 'node-report') {
             const lid = parseInt(loaderSelect.value, 10);
-            if (!lid) { toast('Select a loader', 'error'); return; }
+            if (!lid) { toast('Select a loader', 'warning'); return; }
             payload.config = { loader_id: lid, rows: grainSelect.value || '' };
         }
         const req = isEdit ? apiPut('/api/dashboards/' + d.id, payload) : apiPost('/api/dashboards', payload);
@@ -495,7 +481,7 @@ async function refreshCoreHealth() {
 const coreStrip = document.getElementById('core-strip');
 if (coreStrip) {
     // The first render is the server's own reading, carried on the strip: one
-    // health check per view, not a second one at load (LC10).
+    // health check per view, not a second one at load.
     try { renderCoreHealth(JSON.parse(coreStrip.dataset.healthJson)); } catch { refreshCoreHealth(); }
     setInterval(refreshCoreHealth, 15000);
 }
@@ -505,22 +491,20 @@ if (coreStrip) {
 // never ticks is worse here than anywhere else.
 installLiveDurations();
 
-// ── Active Orders card: live (W4) ────────────────────────────────────────────
-// The card is server-rendered by the partial "dashboard-active-orders"; on
-// order-update the page swaps it from GET /dashboard-active-orders (the same
-// partial, the same reads), on the Overview's 1500 ms debounce with a 10 s
-// max wait (see debounceMaxWait). The answer's
-// X-Active-Orders-Count header is the strip's "Active orders" figure, counted
-// off the same list, so the strip and the card never disagree. Nothing is
-// fetched in a hidden tab: an update that lands while hidden is remembered and
-// fetched once when the tab is shown again. A failed fetch keeps the card it
-// has (the server answers a failed read with a 500, never an empty card).
+// ── Active Orders card: live ─────────────────────────────────────────────────
+// The partial "dashboard-active-orders" draws the card; on order-update the
+// page swaps it from GET /dashboard-active-orders (the same partial and reads)
+// on a 1500 ms debounce with a 10 s max wait. The answer's X-Active-Orders-Count
+// header is the strip's "Active orders", counted off the same list. A hidden tab
+// fetches nothing and catches up once when shown; a failed fetch keeps the card
+// (the server answers a failed read with a 500, not an empty card).
+// PIN: TestPinWire_W4_DashboardActiveOrdersLive
+
 // debounceMaxWait is a trailing debounce that also fires at most maxMs after
-// the first call of a burst. A plain trailing debounce never fires while calls
-// keep arriving closer together than waitMs: under a steady order-update stream
-// the card went 30 s without a refresh. With sparse calls it behaves exactly
-// like the trailing debounce. Local to this page on purpose (the Overview has
-// its own schedule).
+// the first call of a burst: a plain one does not fire while calls keep coming
+// closer than waitMs, so a steady order-update stream would never refresh the
+// card. With sparse calls it is the trailing debounce. Local to this page (the
+// Overview has its own schedule). PIN: TestJSUnits/dashboard-landing.maxwait.test.js
 function debounceMaxWait(fn, waitMs, maxMs) {
     let trailing = null;
     let ceiling = null;

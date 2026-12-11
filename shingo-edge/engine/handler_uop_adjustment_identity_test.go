@@ -11,9 +11,7 @@ import (
 
 // A person's reset in Core (an admin Load Payload or Clear) names what the
 // carrier now holds, and the station records it as the carrier at the node, so
-// its counts carry that part. Hopkinsville 4x2, 2026-10-26: a line cart was
-// restamped in Core from one part to another, the station kept the old part,
-// and Core refused every count from it as a payload mismatch.
+// its counts carry that part.
 
 func identityNode(t *testing.T) (*Engine, int64) {
 	t.Helper()
@@ -38,6 +36,13 @@ func identityOf(t *testing.T, eng *Engine, nodeID int64) *processes.RuntimeState
 	return rt
 }
 
+// TestHandleUOPAdjustment_APersonsRestampNamesTheCarrier: a person's restamp
+// in Core names the bound carrier's part at the node; a count or a lifecycle
+// announcement names nothing and keeps it.
+//
+// Scar: at Hopkinsville's 4x2 a line cart was restamped in Core from one part
+// to another, the station kept the old part, and Core refused every count from
+// it as a payload mismatch.
 func TestHandleUOPAdjustment_APersonsRestampNamesTheCarrier(t *testing.T) {
 	t.Parallel()
 	eng, nodeID := identityNode(t)

@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: inventory listing lives in store/inventory/.
+// Delegate file: inventory listing lives in store/inventory/.
 // This file preserves the *store.DB method surface so external callers
 // don't need to change.
 
@@ -49,8 +49,9 @@ func (db *DB) SumLinesideBuckets() (int64, error) {
 	return sum, nil
 }
 
-// LoopBindings, LoopBins, LoopClaims, LoopLiveOrders and LoopNodeRates are the
-// /inventory page's reads (see store/inventory/loop.go).
+// LoopBindings lists every monitored binding with its cycles completed between
+// start and end (inventory.LoopBindings): the first of the /inventory page's
+// Loop reads, which service/inventory_loop.go lists.
 func (db *DB) LoopBindings(start, end time.Time) ([]inventory.Binding, error) {
 	return inventory.LoopBindings(db.DB, start, end)
 }

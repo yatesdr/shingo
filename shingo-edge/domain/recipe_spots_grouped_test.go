@@ -8,9 +8,9 @@ import (
 )
 
 // recipe_spots_grouped_test.go — what Press 6 cannot show of the grouped rule:
-// lanes (a group's list, or an enabled routing lane, D7), a sequential pair
-// moved as a pair, and a place no group holds. Press 6's own shape is pinned
-// through the router (www/handlers_flow_spots_test.go).
+// lanes (a group's list, or an enabled routing lane), a sequential pair moved
+// as a pair, and a place no group holds. Press 6's own shape is held through
+// the router (www/handlers_flow_spots_test.go).
 
 func groupedPositions(names ...string) []Node {
 	station := int64(1)

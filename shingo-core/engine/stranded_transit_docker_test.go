@@ -44,7 +44,7 @@ func seedStranded(t *testing.T, db *store.DB, robotID string) (*bins.Bin, *order
 	// order live would be testing a world that cannot happen — and would trip
 	// BinService.Move's orphaned-order guard, which is right to refuse it.
 	ord := &orders.Order{
-		EdgeUUID: "stranded-" + robotID, StationID: "edge.test", OrderType: "retrieve",
+		EdgeUUID: "stranded-" + robotID, StationUID: "edge.test", OrderType: "retrieve",
 		Status: protocol.StatusCancelled, Quantity: 1, SourceNode: "SRC", DeliveryNode: "DELV.1",
 		RobotID: robotID,
 	}
@@ -121,13 +121,12 @@ func binNodeName(t *testing.T, db *store.DB, binID int64) string {
 // Branch A: the robot is parked with an empty deck at a station that resolves
 // to a node. That is where it put the bin, and the operator has nothing to do.
 //
-// IT PASSES VIA THE SIMULATOR, AND PROVES NOTHING ABOUT THE PLANT. The fixture
+// It passes via the simulator and proves nothing about a plant: the fixture
 // publishes a Core node name as the robot's station, which is what
 // fleet/simulator does (parity.go) and what the resolver's IDENTITY path reads.
-// No live Springfield `robot_station` value has ever been a node name — nine
-// distinct values on 2026-08-24, all map furniture — so this test was green
-// through every month the plant's branch A resolved nothing at all. The plant's
-// case is the SCENE ALIAS, pinned in stranded_placement_docker_test.go.
+// A plant's `robot_station` values can be map furniture rather than node names,
+// so this test can stay green while a plant's branch A resolves nothing; the
+// plant's case is the SCENE ALIAS, in stranded_placement_docker_test.go.
 func TestStrandedTransit_BranchA_PlacesTheBinAtTheRobotsStation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

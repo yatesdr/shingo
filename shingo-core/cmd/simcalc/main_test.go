@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/plantspec"
 )
 
@@ -102,14 +103,10 @@ func TestLoadEdge_SeveralFilesTickTogether(t *testing.T) {
 		one: "sim:\n  processes:\n    - {plc_name: A, tag_name: A_C, tick_interval: 10s, uop_per_tick: 1}\n  operators:\n    loader_auto_load: 5s\n",
 		two: "sim:\n  processes:\n    - {plc_name: B, tag_name: B_C, tick_interval: 30s, uop_per_tick: 1}\n  operators:\n    loader_auto_load: 30s\n",
 	} {
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(path, []byte(body), 0o600), "")
 	}
 	edge, err := loadEdge(one + "," + two)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load")
 	rate := edgeRates(edge)
 	if rate["A"] != 6 || rate["B"] != 2 {
 		t.Errorf("rates = %v, want A 6/min and B 2/min", rate)
@@ -132,6 +129,28 @@ func TestProcessRates_APLCNamedForTheMachineRatesItsProcess(t *testing.T) {
 	rate := processRates(p, map[string]float64{"PRESS-10": 2, "PRESS-1": 3})
 	if rate["LINE-2"] != 2 || rate["PRESS-1"] != 3 || rate["PRESS-10"] != 2 {
 		t.Errorf("rates = %v, want LINE-2 at PRESS-10's 2/min and PRESS-1 at its own 3", rate)
+	}
+}
+
+// TestVerdict_ATickConsumerAndAnUnloaderAreContested pins the arm for a payload
+// a press makes, a weld consumes and an unloader also drains: the verdict is an
+// unhealthy CONTESTED, not the press-versus-weld parity, and the consume side
+// prints the unloader beside the weld. The fixture's press out-makes the weld,
+// the shape that read OVERFILL when the unloader was left out.
+//
+// Scar: on a demo plant whose two unloaders each out-took their press, the
+// check reported one payload OVERFILL and the other BALANCED, and the table
+// printed only the weld on the consume side, so the drain that took four times
+// the weld's carriers was on no line.
+func TestVerdict_ATickConsumerAndAnUnloaderAreContested(t *testing.T) {
+	t.Parallel()
+	f := flow{produce: 12, consume: 4, producers: []string{"PRESS-1"},
+		consumers: []string{"WELD-1"}, unloaders: []string{"UNLOADER-B"}}
+	if got, healthy, _ := f.verdict(12, 12); got != "CONTESTED" || healthy {
+		t.Errorf("verdict = %s (healthy %v), want an unhealthy CONTESTED", got, healthy)
+	}
+	if got := sideStr(f.consume, f.consumers, f.unloaders, "drain"); got != "4 (WELD-1) + drain (UNLOADER-B)" {
+		t.Errorf("consume side = %q, want the weld and the unloader both on it", got)
 	}
 }
 

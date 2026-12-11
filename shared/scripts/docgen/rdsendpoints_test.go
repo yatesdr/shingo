@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func rdsepFixture(t *testing.T, files map[string]string) string {
@@ -12,12 +14,8 @@ func rdsepFixture(t *testing.T, files map[string]string) string {
 	root := t.TempDir()
 	for name, body := range files {
 		p := filepath.Join(root, "shingo-core", filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	}
 	return root
 }
@@ -73,9 +71,7 @@ func (a *Adapter) Lidar() error { return a.client.Laser() }
 // client func.
 func TestRdsep_IndexFromFixture(t *testing.T) {
 	got, err := rdsepEmit(rdsepFixture(t, rdsepFixtureFiles))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{
 		"5 endpoints through 5 `rds` client funcs; the fleet adapter reaches 3 of the funcs (3 endpoints).",
 		"| `/binDetails` | GET | `Client.Bins` | no |",
@@ -106,22 +102,26 @@ func TestRdsep_RefusesAnEndpointWithNoMethod(t *testing.T) {
 }
 
 // On the real tree: the adapter's order path and its relay are marked, and
-// wrappers the adapter never reaches are not.
+// every client func that names an endpoint is one the adapter reaches. A
+// wrapper nothing reaches is a `no` row and fails here; the fixture test pins
+// how a `no` row is drawn.
 func TestRdsep_RealTree(t *testing.T) {
 	got, err := rdsepEmit(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{
 		"| `/setOrder` | POST | `Client.CreateOrder` | yes |",
-		"| `/setOrder` | POST | `Client.CreateJoinOrder` | no |",
 		"| `/orderDetails` | GET | `Client.GetOrderDetails` | yes |",
 		"| `/generalRobokitAPI` | POST | `Client.GeneralRobokitAPI` | yes |",
 		"| `/isFire` | GET | `Client.GetFireAlarmStatus` | yes |",
-		"| `/licInfo` | GET | `Client.GetLicenseInfo` | no |",
 	} {
 		if !strings.Contains(got, w) {
 			t.Errorf("missing %s", w)
+		}
+	}
+	for _, l := range strings.Split(got, "\n") {
+		if strings.HasSuffix(l, "| no |") {
+			t.Errorf("%s: shingo-core/fleet/seerrds does not reach this rds client func; "+
+				"call it from the adapter in the same change, or delete it with its tests", l)
 		}
 	}
 }

@@ -1,16 +1,12 @@
-// Package sourceability computes, for every configured (process, style), whether
-// the plant can source it right now — GREEN (every claim satisfiable), RED (at
-// least one payload has no available bin, with the missing list), or YELLOW (all
-// satisfiable but a needed line projects empty within the horizon).
-//
-// The whole package is a pure READ. It counts what is available and what is
-// held; it never acquires, reserves, or moves anything. "Available" is exactly
-// what dispatch could source today, because it is counted through the one
-// sourcing predicate — helpers.BinSourceableSQL, the same one FindSourceFIFO
-// asks. This package holds no spelling of it.
-//
-// Compute (this file) is pure — no database, no clock — so it is fixture-tested
-// directly. The DB reads that build its Inputs live in read.go.
+// Package sourceability computes, for every configured (process, style),
+// whether the plant can source it now: green (every claim satisfiable), red (a
+// payload with no available bin, listed), yellow (satisfiable, but a needed
+// line projects empty within the horizon) or not_configured. It is a pure read:
+// it counts what is available and held and acquires, reserves or moves
+// nothing. "Available" is counted through the one sourcing predicate,
+// helpers.BinSourceableSQL, the one bins.FindSourceFIFO asks; this package
+// holds no spelling of it. Compute (this file) takes no database and no clock,
+// so it is fixture-tested directly; read.go builds its Inputs.
 package sourceability
 
 import (
@@ -34,22 +30,18 @@ const (
 	// changed over to until the missing payloads are replenished.
 	StatusRed Status = "red"
 	// StatusNotConfigured: the style has no sourceability claims, so there is
-	// nothing to net the pool against and no verdict to give.
-	//
-	// This used to report GREEN. A style with zero claims trivially satisfied
-	// every claim it had — none — so it fell through the missing check and came
-	// out "can change over", which is the strongest claim the system makes,
-	// derived from the complete absence of configuration. An unconfigured
-	// process is not capable; it is unknown. It never reports green and is never
-	// selectable in the changeover picker.
+	// nothing to net the pool against and no verdict to give. It is not green,
+	// whatever the yellow gate, and the Edge's changeover picker blocks it
+	// (shingo-edge www styleSourcingViewFrom).
+	// PIN: TestCompute_StyleWithNoClaimsIsNotConfigured
+	// PIN: TestCompute_NoClaimsStaysNotConfiguredWithYellowEnabled
 	StatusNotConfigured Status = "not_configured"
 )
 
-// Config gates the at-risk (yellow) tier. The computation ALWAYS computes
-// time-to-empty and the at-risk lines; YellowEnabled only controls whether a
-// style is allowed to report YELLOW. It ships false so the plant sees green/red
-// only until the owner validates the consumption-rate window on real audit data,
-// then flips it on — no schema or recompute change, just the surfaced status.
+// Config gates the at-risk (yellow) tier. YellowEnabled decides whether a style
+// may report yellow and nothing else, so turning it on changes the surfaced
+// status and no schema or recompute; Core's config (Sourceability.EnableAtRisk)
+// has it off by default.
 type Config struct {
 	// YellowEnabled lets a satisfiable-but-at-risk style report YELLOW instead of
 	// GREEN. Default false (green/red only).
@@ -59,9 +51,8 @@ type Config struct {
 	Horizon time.Duration
 }
 
-// LineTTE is one claim's line-level time-to-empty projection. Computed for every
-// satisfiable line; used both for the yellow decision and (later) the
-// replenishment queue ordered by TimeToEmpty ascending.
+// LineTTE is one claim's line-level time-to-empty projection, for the yellow
+// decision and the kept samples (TTESample).
 type LineTTE struct {
 	NodeName     string
 	PayloadCode  string
@@ -73,9 +64,9 @@ type LineTTE struct {
 	RatePerSec float64
 	// RateGrain names which grain produced RatePerSec: "node" (per-node rate
 	// from RatePerNode) or "payload" (plant-wide fallback). Empty on a line
-	// with no projection (Known=false), where no rate was consulted. B6's
-	// sample records it so a scored forecast can tell a fresh per-node number
-	// from a stale plant-wide one.
+	// with no projection (Known=false), where no rate was consulted. The kept
+	// sample records it, so a scored forecast can tell a per-node number from
+	// a plant-wide one.
 	RateGrain string
 	// TimeToEmpty = UOPRemaining / RatePerSec. Meaningful only when Known is
 	// true; a line with nothing staged or no consumption history has no
@@ -89,33 +80,25 @@ type StyleState struct {
 	ProcessID string
 	StyleID   string
 	Status    Status
-	// Missing is the distinct set of payloads that no available bin could
-	// satisfy (populated for RED). Sorted for a stable feed/display.
-	//
-	// A PAYLOAD WITH FLAGGED STOCK IS STILL MISSING. It is unsourceable — every
-	// sourcing reader refuses a carrier the payload does not declare — so it
-	// belongs here; UndeclaredCarriers below says WHY, and removing it from this
-	// list would make the missing set incomplete for every reader of the wire.
+	// Missing is the distinct set of payloads no available bin could satisfy
+	// (red), sorted. A payload with flagged stock is still missing, since every
+	// sourcing reader refuses a carrier the payload does not declare;
+	// UndeclaredCarriers says why.
 	Missing []string
 
-	// UndeclaredCarriers names, for each MISSING payload that has any, how many
-	// bins are standing in a carrier that payload is not declared to travel in.
-	// Sorted by payload, and EMPTY on the ordinary plant.
-	//
-	// IT IS SCOPED TO THE MISSING SET on purpose. A payload with flagged stock
-	// that is nonetheless satisfiable has a shortage nobody is waiting on, and
-	// naming it in a changeover verdict would put a maintenance job in front of
-	// an operator who is trying to change over. The flagged carrier is still
-	// listed on /material-flags and counted on /inventory, which are the
-	// surfaces that belong to the person who fixes it.
+	// UndeclaredCarriers names, for each missing payload that has any, how many
+	// bins stand in a carrier that payload is not declared to travel in, sorted
+	// by payload. Scoped to the missing set: flagged stock of a satisfiable
+	// payload is a maintenance job, not a changeover's business, and is listed
+	// on /material-flags and counted on /inventory.
+	// PIN: TestCompute_FindingIsScopedToTheMissingSet
 	UndeclaredCarriers []PayloadCount
 
 	// Absent is the Missing payloads with no bin anywhere, free or spoken for
 	// (Inputs.Present zero). Sorted, a subset of Missing, nil unless RED.
 	Absent []string
-	// AtRisk is every line projecting empty within the horizon. It is part of
-	// the GATED output: populated only when the yellow tier is enabled, empty
-	// otherwise — so a dark plant emits GREEN with no at-risk anywhere.
+	// AtRisk is every line projecting empty within the horizon: gated output,
+	// populated when the yellow tier is enabled and empty otherwise.
 	AtRisk     []LineTTE
 	ComputedAt time.Time
 }
@@ -137,27 +120,24 @@ type Inputs struct {
 	Styles []plantclaims.ProcessKey
 	// Claims are the sourceability claims grouped by (process, style).
 	Claims map[plantclaims.ProcessKey][]plantclaims.ClaimRow
-	// Pool is the count of AVAILABLE bins per payload code, counted through
-	// bins.BinSourceableSQL — the one sourcing predicate, so this figure and
-	// what FindSourceFIFO would actually pick cannot disagree.
+	// Pool is the count of available bins per payload code, counted through
+	// helpers.BinSourceableSQL, the one sourcing predicate, so this figure and
+	// what FindSourceFIFO would pick agree.
 	Pool map[string]int
 	// UndeclaredCarrier is the count of bins per payload standing in a carrier
-	// that payload is not declared to travel in — stock that EXISTS, counts on
-	// every inventory surface, and that no sourcing reader will ever fetch.
-	// Disjoint from Pool by construction: the bin-type arm refuses exactly these
-	// bins. A payload with no findings is ABSENT from the map rather than
-	// present with a zero.
+	// that payload is not declared to travel in: stock that exists and that no
+	// sourcing reader fetches. Disjoint from Pool, whose bin-type arm refuses
+	// these bins. A payload with no findings is absent from the map, not zero.
 	UndeclaredCarrier map[string]int
 	// Present is the count of bins per payload that exist as stock at all
 	// (helpers.BinPresentSQL): free, spoken for, or riding a robot. A superset
 	// of Pool, OnLine and UndeclaredCarrier. Zero (or no key) is Absent.
 	Present map[string]int
-	// OnLine is the count of bins ALREADY INSIDE a process carrying what it needs
-	// but which dispatch cannot fetch (status='staged'), keyed process → payload.
-	// Disjoint from Pool by construction. A claim draws from here FIRST — a bin
-	// standing at the line is better than one a robot has to go and get, and
-	// spending it leaves the fetchable pool for whoever actually needs a delivery.
-	// See onLinePoolByProcess for why the scope is the process and not the node.
+	// OnLine is the count of bins already inside a process carrying what it
+	// needs that dispatch cannot fetch (status 'staged'), keyed process to
+	// payload, disjoint from Pool. A claim draws from here first: a bin at the
+	// line needs no robot, and spending it leaves the pool for a claim that
+	// needs a delivery. onLinePoolByProcess says why the scope is the process.
 	OnLine map[string]map[string]int
 	// LineUOP is the uop_remaining of the bin currently at a claim's node,
 	// keyed by node name. Absent = nothing staged at that line.
@@ -173,45 +153,38 @@ type Inputs struct {
 	RatePerNode map[nodePayload]float64
 	// ProduceRatePerSec and ProduceRatePerNode are the production velocities
 	// (produce_tick rows, UOP/sec, positive) at the same two grains, from the
-	// same scan (F6 a). They project a produce cell's need and nothing else.
+	// same scan. They project a produce cell's need and nothing else.
 	ProduceRatePerSec  map[string]float64
 	ProduceRatePerNode map[nodePayload]float64
-	// ActiveStyles is the style each process is currently RUNNING, keyed by
-	// process ID — the same map ActiveStyles() returns. It scopes the kept TTE
-	// samples and nothing else: no verdict reads it, because every configured
-	// style still gets a verdict whether or not it is the one running.
-	//
-	// A process absent from the map contributes no samples. That is deliberate
-	// and matches ActiveStyles' own rule — Core must not guess at a running
-	// style — and it fails to the safe side: a missing sample is a visible blind
-	// spot in the score, where a guessed one is a wrong number nothing flags.
+	// ActiveStyles is the style each process is running, keyed by process ID,
+	// as ActiveStyles() returns it. It scopes the kept TTE samples and nothing
+	// else: every configured style gets a verdict, running or not. A process
+	// absent from the map contributes no samples, since Core should not guess
+	// at a running style: a missing sample is a visible blind spot in the score,
+	// a guessed one a wrong number nothing flags.
+	// PIN: TestComputeWithSamples_NoActiveStyleSamplesNothing
 	ActiveStyles map[string]string
 }
 
 // TTESample is one claim's time-to-empty projection at one pass, kept so the
-// forecast can later be scored against the demand it predicted.
-//
-// IT IS TAKEN BEFORE THE VERDICT, for every claim of the running style,
-// INCLUDING THE CLAIMS OF A RED ONE. Compute returns early for RED, so a sample
-// set built from what Compute surfaced would hold only the lines that were
-// already fine — precisely the lines whose forecast nobody needs to check. The
-// line that ran dry is the one the score exists to grade.
-//
-// StyleStatus is stamped afterwards with the verdict that same pass reached, so
-// a sample carries the state of the world it was taken in.
+// forecast can be scored against the demand it predicted. It is taken before
+// the verdict, for every claim of the running style, a red one's included: a
+// sample set built from what Compute surfaced would hold only the lines
+// already fine, and the line that ran dry is the one the score grades.
+// StyleStatus is stamped with the verdict the same pass reached.
+// PIN: TestComputeWithSamples_RedStyleIsSampled
 type TTESample struct {
 	ProcessID    string
 	StyleID      string
 	Line         LineTTE
 	StyleStatus  Status
 	ReorderPoint int
-	// Kind names which kind of demand episode this sample is meant to be scored
-	// against, in demand_origins' own vocabulary. A cell sample is keyed on its
-	// process; a threshold sample on its node. ScoreTTE's two arms filter on it
-	// so a cell row that happens to share a node and payload with a monitored
-	// binding cannot be scored as that binding's forecast — they are projections
-	// about different stock, one line's staged bin against a payload's whole
-	// in-loop total, and averaging them would read as one number about neither.
+	// Kind names the kind of demand episode this sample is scored against, in
+	// demand_origins' vocabulary: a cell sample is keyed on its process, a
+	// threshold sample on its node. ScoreTTE's arms filter on it, so a cell row
+	// sharing a node and payload with a monitored binding is not scored as that
+	// binding's forecast: the two project different stock.
+	// PIN: TestScoreTTE_CellSampleIsNotScoredAsALoaderForecast
 	Kind string
 }
 
@@ -224,27 +197,14 @@ const (
 	SampleKindThreshold = protocol.EpisodeKindThreshold
 )
 
-// LoaderSample is the projection for one monitored loader binding: the payload's
-// whole in-loop total against the rate the plant burns it at.
-//
-// PURE, so the arithmetic is fixture-tested without a database — the same split
-// this package already keeps between Compute and read.go. The caller supplies
-// the two reads (the binding list and the system total); nothing here touches a
-// connection.
-//
-// IT IS A DIFFERENT PROJECTION FROM A CELL'S, deliberately. lineTTE asks "how
-// long until the bin standing at this line is empty" and divides one node's
-// stock by that node's rate. A loader binding has no staged bin and no node
-// rate: what it is monitoring is the payload's plant-wide in-loop total against
-// the threshold the loader replenishes at, so the total is the numerator and
-// the plant-wide payload rate is the denominator. RateGrain is "payload"
-// always, for that reason, and never "node".
-//
-// KNOWN IS FALSE ON THE SAME TWO CONDITIONS lineTTE uses — no stock, or no rate
-// — and for the same reason: neither is "about to run dry", both are "no
-// projection", and a zero would read as "empty right now", which is the
-// opposite. One scorer fix later therefore covers a loader row and a cell row
-// together, which is the point of giving them the same shape.
+// LoaderSample is the projection for one monitored loader binding: the
+// payload's whole in-loop total over the plant-wide payload rate, so RateGrain
+// is "payload". A cell's projection (lineTTE) divides one node's staged stock
+// by that node's rate; a binding has neither, and what it monitors is the
+// payload's in-loop total against the threshold the loader replenishes at.
+// Known is false on lineTTE's two conditions, no stock or no rate: "no
+// projection", which a zero would misread as "empty now". Pure: the caller
+// supplies the binding and the system total.
 func LoaderSample(nodeName, payloadCode string, totalUOP int, ratePerSec float64, reorderPoint int) TTESample {
 	lt := LineTTE{
 		NodeName: nodeName, PayloadCode: payloadCode,
@@ -264,37 +224,26 @@ func LoaderSample(nodeName, payloadCode string, totalUOP int, ratePerSec float64
 }
 
 // Compute nets the available pool against every style's claims and returns a
-// verdict per (process, style). Pure: no DB, no clock — now is passed in.
-//
-// Netting is greedy first-fit by claim sequence: each claim draws one available
-// bin of its payload, or failing that one of its allowed alternatives. A claim
-// that can draw nothing is unsatisfiable and its payload joins the missing set
-// (→ RED). All satisfiable → GREEN, upgraded to YELLOW (only when
-// cfg.YellowEnabled) if any line projects empty within cfg.Horizon.
-//
-// The greedy pass is deterministic (claims sorted by Seq) and models contention:
-// two claims needing the same payload draw two bins, so a pool of one leaves the
-// second unsatisfiable. It is not a maximum matching across allowed-sets — a
-// richer allocator can replace drawOne later without changing the verdict shape.
+// verdict per (process, style); now is passed in. Netting is greedy first-fit
+// by claim sequence (deterministic): each claim draws one bin of its payload,
+// else of an allowed alternative, in-process stock first, and a claim that
+// draws nothing puts its payload in the missing set (red). All satisfiable is
+// green, yellow when cfg.YellowEnabled and a line projects empty within
+// cfg.Horizon. It models contention (two claims on one payload draw two bins)
+// and is not a maximum matching across allowed sets.
+// PIN: TestCompute_ContentionNetsThePool
 func Compute(in Inputs, cfg Config, now time.Time) []StyleState {
 	states, _ := ComputeWithSamples(in, cfg, now)
 	return states
 }
 
-// ComputeWithSamples is Compute, plus the per-line time-to-empty projections it
-// computes on the way to the verdict.
-//
-// COMPUTE DELEGATES HERE rather than the two sharing a copied loop. There is one
-// netting pass in this package and one place a verdict is decided; a sibling
-// with its own copy would be a second spelling of the rule, free to drift from
-// the one every reader consumes, and the drift would show up as a score that
-// grades a forecast the plant never actually made.
-//
-// The samples are a SECOND RETURN and not a field on StyleState: they are a
-// different grain (one per claim, not per style), they are scoped to the running
-// style where the verdict covers every configured one, and StyleState is on the
-// wire — where nothing has asked for them and a new field would have to be
-// gated, versioned and explained to every reader.
+// ComputeWithSamples is Compute plus the per-line samples it takes on the way
+// (TTESample). Compute delegates here, so there is one netting pass and one
+// place a verdict is decided, and a score cannot grade a forecast the plant
+// never made. The samples are a second return, not a StyleState field: another
+// grain (per claim, running style only), and StyleState is on the wire, where
+// nothing asks for them.
+// PIN: TestComputeWithSamples_WireIsByteIdenticalToCompute
 func ComputeWithSamples(in Inputs, cfg Config, now time.Time) ([]StyleState, []TTESample) {
 	out := make([]StyleState, 0, len(in.Styles))
 	var samples []TTESample
@@ -386,10 +335,9 @@ func ComputeWithSamples(in Inputs, cfg Config, now time.Time) ([]StyleState, []T
 						PayloadCount{PayloadCode: p, Bins: n})
 				}
 			}
-			// THE THIRD FACT: which missing payloads have no bin at all. Missing
-			// is "no free bin", which is congestion as often as it is dry; only
-			// Absent has nothing to wait for, and the Edge's dry-source guard
-			// refuses a REQUEST on it alone.
+			// The third fact: which missing payloads have no bin at all. Missing
+			// is "no free bin", congestion as often as dry; Absent has nothing
+			// to wait for.
 			for _, p := range st.Missing {
 				if in.Present[p] == 0 {
 					st.Absent = append(st.Absent, p)
@@ -400,12 +348,10 @@ func ComputeWithSamples(in Inputs, cfg Config, now time.Time) ([]StyleState, []T
 			continue
 		}
 
-		// The at-risk tier is a GATED OUTPUT, not a per-reader choice. When the
-		// yellow tier is disabled a style reports GREEN with no at-risk lines at
-		// all — the identical gated result every reader (wire, Edge, Core page)
-		// consumes — so no two surfaces disagree and nobody sees a yellow the
-		// owner hasn't validated. Flip YellowEnabled on and every surface gains
-		// yellow together. (The TTE query still runs; only its surfacing is gated.)
+		// The at-risk tier is gated at the output: with yellow off a style is
+		// green with no at-risk lines, the one result every reader (wire, Edge,
+		// Core page) consumes, so no two surfaces disagree.
+		// PIN: TestCompute_YellowGatedAtOutput
 		if cfg.YellowEnabled {
 			for _, c := range claims {
 				line := lineTTE(c, in)
@@ -464,13 +410,12 @@ func pendingSamples(key plantclaims.ProcessKey, claims []plantclaims.ClaimRow, i
 }
 
 // lineTTE projects one line's time-to-empty from the bin staged there and the
-// rate at the grain that line actually burns: the NODE's rate when it has
-// rows in the window (its staged bin is one node's stock), else the plant-wide
-// payload rate (first cycle after a changeover; a node whose consumption has
-// only ever run through its lineside bucket until Fix 2 lands). Known is
-// false when nothing is staged, both rates are non-positive, or the line is
-// empty — none of which is "at risk", they are "no projection" — and
-// RateGrain is empty alongside it: no rate, no grain.
+// rate at the grain that line burns (lineRate): the node's when it has rows in
+// the window, since its staged bin is one node's stock, else the plant-wide
+// payload rate (the first cycle after a changeover). Known is false when
+// nothing is staged, the line is empty or the rate is not positive: "no
+// projection", not "at risk", and RateGrain is empty with it.
+// PIN: TestLineTTE_NoProjectionNamesNoGrain
 func lineTTE(c plantclaims.ClaimRow, in Inputs) LineTTE {
 	uop, staged := in.LineUOP[c.CoreNodeName]
 	rate, grain := lineRate(c, in)
@@ -512,7 +457,7 @@ func ProduceLineRate(c plantclaims.ClaimRow, in Inputs) float64 {
 	return in.ProduceRatePerSec[c.PayloadCode]
 }
 
-// LineRate is lineRate's figure, for the forecaster's projection (D2).
+// LineRate is lineRate's figure, for the forecaster's projection.
 func LineRate(c plantclaims.ClaimRow, in Inputs) float64 {
 	r, _ := lineRate(c, in)
 	return r

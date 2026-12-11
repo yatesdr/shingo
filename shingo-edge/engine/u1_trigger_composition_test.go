@@ -11,20 +11,13 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// The U1 side-cycle trigger: does a press-index produce pair actually fire it,
-// and does it fire AFTER the release rather than before?
-//
-// The disposition routing table pins which leg receives which disposition — the
-// decision that decides the trigger — but nothing pinned the trigger itself.
-// That is the one live behaviour change on this branch: under the positional
-// labels neither leg of a press-index pair satisfied (not supply) AND
-// capture_lineside, so a press-index press never fired the downstream unloader
-// full-in that a two_robot press fires on every swap. A label regression would
-// pass the routing table and silently kill the trigger again.
-//
-// The ORDERING half is the F3 family in its second location: the trigger creates
-// a real order at the unloader on the premise that a bin was just finished, and
-// it used to run before the release was enqueued.
+// The U1 side-cycle trigger: a press-index produce pair fires it, as a
+// two_robot press does on every swap, and fires it after the release, not
+// before. The disposition routing table pins which leg receives which
+// disposition; these pin the trigger itself, which a label regression would
+// otherwise kill silently ((not supply) and capture_lineside). The trigger
+// creates a real order at the unloader on the premise that a bin was just
+// finished, so it follows the release's enqueue.
 // ---------------------------------------------------------------------------
 
 // recordingLoaderStore answers LoaderForPayload and records what it was asked.
@@ -67,12 +60,12 @@ func mustNode(t *testing.T, db *store.DB, nodeID int64) *processes.Node {
 func seedStagedPressIndexPair(t *testing.T, uuidPrefix string) (*Engine, int64, int64, int64) {
 	t.Helper()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	disp, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build swap dispatch")
 
-	legA := mkSwapLeg(t, db, nodeID, uuidPrefix+"-a", disp.StepsA, "")
-	legB := mkSwapLeg(t, db, nodeID, uuidPrefix+"-b", disp.StepsB, "")
+	legA := mkSwapLeg(t, db, nodeID, uuidPrefix+"-a", disp.steps(0), "")
+	legB := mkSwapLeg(t, db, nodeID, uuidPrefix+"-b", disp.steps(1), "")
 	testutil.MustNoErr(t, db.LinkOrderSiblings(legA.ID, legB.ID), "link siblings")
 	for _, id := range []int64{legA.ID, legB.ID} {
 		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(protocol.StatusStaged)), "stage leg")
@@ -134,12 +127,12 @@ func TestReleaseOrderWithLineside_U1FiresAfterTheRelease(t *testing.T) {
 func TestReleaseOrderWithLineside_U1DoesNotFireForTheSupplyLeg(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	dispatch, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build swap dispatch")
 
-	legA := mkSwapLeg(t, db, nodeID, "uuid-u1s-a", dispatch.StepsA, "")
-	legB := mkSwapLeg(t, db, nodeID, "uuid-u1s-b", dispatch.StepsB, "")
+	legA := mkSwapLeg(t, db, nodeID, "uuid-u1s-a", dispatch.steps(0), "")
+	legB := mkSwapLeg(t, db, nodeID, "uuid-u1s-b", dispatch.steps(1), "")
 	testutil.MustNoErr(t, db.LinkOrderSiblings(legA.ID, legB.ID), "link siblings")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(legB.ID, string(protocol.StatusStaged)), "stage supply")
 	// The evac has already lifted the press's bin and finished: nothing is left

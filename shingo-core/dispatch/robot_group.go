@@ -1,25 +1,13 @@
 package dispatch
 
-// The capability decision: which robots may carry this order.
-//
-// A heavy payload used to be pinned to one robot group for the whole life of
-// its bins, so a 600kg robot was excluded from a bin that was nearly drained
-// and well inside its capacity. The plant teams asked for the smaller robots to
-// answer empty and near-empty pickups on payloads that only need the big ones
-// when full.
-//
-// SHINGO HAS NO WEIGHT MODEL and this does not add one. bin_types carries
-// dimensions and no tare; payloads carries a unit count and no mass. The
-// engineer configuring a payload supplies the threshold, because the engineer
-// is the one who knows what the part weighs. Nothing here reasons in kilograms.
-//
-// THE COUNT IS CORE'S, NEVER EDGE'S. bins.uop_remaining only moves on an
-// explicit delta, so a cell whose PLC counter is not wired leaves it at the
-// value the bin was loaded with — the bin reads FULL and the relaxation
-// silently never fires. Edge's RemainingUOPCached fails the other way: no ticks
-// leaves it at 0, which reads EMPTY, and that is how a 600 ends up under a full
-// bin. Both failures are real at Springfield today. Only one of them is safe,
-// and it is the one on this side of the seam.
+// The capability decision: which robots may carry this order. A payload's
+// robot group may relax for empty and near-empty bins, so a smaller robot
+// answers a pickup that only needs the big ones when full. Shingo has no weight
+// model: the engineer configuring the payload supplies the threshold, in
+// units. The count is Core's (bins.uop_remaining), never the Edge's cached
+// one: a counter that is not wired leaves Core's count at the loaded value,
+// which reads full and only fails to relax, while the Edge's reads empty, which
+// would put a small robot under a full bin.
 
 import (
 	"fmt"
@@ -78,17 +66,10 @@ func (r rule) String() string {
 	}
 }
 
-// groupFacts is every input to the capability decision.
-//
-// Plain data, gathered by the caller, so decideRobotGroup is a pure function
-// and its whole test surface is a table of struct literals — no database, no
-// fake, no Dispatcher. Every field arrives on a single joined bin read
-// (store/bins.BinJoinQuery already joins bin_types and payloads), so assembling
-// this costs nothing beyond the read dispatch was already doing.
-//
-// THE ZERO VALUE MUST DECIDE WHAT THE OLD CODE DECIDED: all-blank facts return
-// the payload's own group, which is "" — the vendor default. That is the
-// unconfigured plant, and it has to stay byte-identical.
+// groupFacts is every input to the capability decision: plain data from one
+// joined bin read (store/bins.BinJoinQuery joins bin_types and payloads), so
+// decideRobotGroup is a pure function tested by a table. The zero value returns
+// the payload's own group, "" (the vendor default).
 type groupFacts struct {
 	requiredGroup  string // bin_types.required_robot_group — a refusal, see below
 	payloadCode    string // bins.payload_code
@@ -100,44 +81,19 @@ type groupFacts struct {
 	thresholdPct   int    // payloads.near_empty_threshold_pct
 }
 
-// decideRobotGroup answers which SEER robot group may carry this bin, and which
-// branch said so.
-//
-// ── THE CARRIER GROUP IS A REFUSAL, NOT AN OVERRIDE ──────────────────────────
-//
-// bin_types.required_robot_group replaces the RELAXED outcome only. It does not
-// apply to a loaded bin, and that asymmetry is the whole point: a carrier can
-// make the decision heavier and never lighter. An empty FG rack goes to the
-// group its carrier names no matter what its payload permits; a full one goes
-// to the payload's group, which already accounts for the rack's own weight
-// because whoever set it was configuring a loaded move.
-//
-// Applying it at every fill level instead — the first draft of this — is wrong
-// in the direction that matters: a carrier misconfigured to a lighter group
-// would then take a FULL heavy load, which is the exact failure this feature
-// exists to prevent.
-//
-// It is also why "cap" is the wrong word for it. Robot groups are opaque
-// strings; nothing can know whether Group-002 contains Group-001, so "never
-// relaxed below it" would have no testable meaning. "Replaces the relaxed
-// outcome" does.
-//
-// ── A NEGATIVE COUNT IS TREATED AS DRAINED ──────────────────────────────────
-//
-// A count goes negative when ticks keep arriving against a bin that is not
-// really being consumed — a line that is not yet online still counting, for
-// one. The count then keeps falling long after the bin is empty, and holding
-// such a bin on the loaded group sent the heavy robots to fetch empties. So a
-// negative count takes the same relaxed outcome as zero. It is its own branch
-// only so the dispatch log keeps saying the count was negative.
+// decideRobotGroup answers which SEER robot group may carry this bin, and
+// which branch said so. bin_types.required_robot_group replaces the relaxed
+// outcome only, never a loaded bin's: a carrier can make the decision heavier,
+// never lighter (a full rack goes to its payload's group, which already counts
+// the rack). Robot groups are opaque strings, so "replaces" is the testable
+// word, not "caps". A negative count (ticks against a bin not really being
+// consumed) takes the relaxed outcome like zero, on its own branch so the log
+// says so.
+// PIN: TestDecideRobotGroup
 func decideRobotGroup(f groupFacts) (string, rule) {
-	// The relaxed outcome, decided once so every branch below agrees on it.
-	//
-	// A blank nearEmptyGroup under allowNearEmpty is LEGITIMATE and means the
-	// vendor-default pool — any robot. That is frequently what a plant wants,
-	// and it is why near_empty_enabled is a real column instead of being
-	// inferred from the group being non-empty: the flag is the only thing that
-	// can tell "relax to anybody" apart from "not configured".
+	// The relaxed outcome, decided once. A blank nearEmptyGroup under
+	// allowNearEmpty means the vendor default, any robot: near_empty_enabled
+	// is what tells "relax to anybody" from "not configured".
 	relaxed := f.payloadGroup
 	if f.allowNearEmpty {
 		relaxed = f.nearEmptyGroup
@@ -168,45 +124,15 @@ func decideRobotGroup(f groupFacts) (string, rule) {
 }
 
 // robotGroupForOrder resolves the SEER robot-dispatch group for an order and
-// logs which rule decided it.
-//
-// ONE SITE, BECAUSE THERE ARE THREE CALLERS AND THEY USED TO DISAGREE ABOUT
-// WHAT THEY LOGGED. The three fleet.CreateOrderRequest builders — plain
-// (dispatcher.go), complex (complex_dispatch.go) and gated
-// (lane_gate_dispatch.go, which serves the gated form of both) — each resolved
-// the group for themselves and only the plain one recorded it. A wrong-robot
-// report on a complex or gated leg was unreconstructable, which is the one
-// thing a capability decision must never be. The log line lives in here so a
-// fourth caller cannot be added without it.
-//
-// ── THE TWO DEGRADATIONS POINT OPPOSITE WAYS, ON PURPOSE ─────────────────────
-//
-// Resolving the payload has always degraded to "" — the vendor default, any
-// robot — because a config read must never stall material flow. That stays.
-//
-// The COUNT degrades the other way: if the bin cannot be read, the payload's
-// own group is used and the relaxation never fires. Relaxing on a failed read
-// is the one outcome that cannot be allowed, because the failure is silent and
-// the consequence is a 600 under a load it cannot lift.
-//
-// So an unreadable bin lands on the payload's group, and an unresolvable
-// payload lands on "" exactly as it did before this feature existed. They are
-// different failures with different answers, and the next reader is going to
-// want to "fix" one of them to match the other. Do not.
-//
-// ── EVERY CART THE ROBOT WILL LIFT, AND A STRICT VERDICT OUTRANKS ─────────────
-//
-// The decision is made per cart, over carts: the order's carts as the create
-// read them (capabilityBins, one statement), the same read the carrier keys
-// take their families from (orderBlocks), so a create reads its carts once. A
-// consume swap lifts the drained cart off the line (near-empty: the
-// relaxed group) and a full one from storage (the payload's own group), and one
-// robot does both, so it must be the one that can lift the full. A cart decided
-// by its payload's own group (above the threshold, or no capacity to judge by)
-// is STRICT; the order takes the first strict cart's group. Two strict carts
-// naming different groups is a configuration conflict: logged, never relaxed to
-// "" (the census lists it). With no strict cart, the first cart's relaxed group
-// stands. It used to read orders.bin_id alone, the drained cart (finding 1).
+// logs which rule decided it: the one site the plain, complex and gated
+// request builders share, so every create's decision is recorded. An
+// unresolvable payload degrades to "" (any robot: a config read must not stall
+// material flow); an unreadable bin degrades to the payload's own group (a
+// failed read must not relax). It decides per cart the robot will lift
+// (capabilityBins): a cart decided by its payload's own group is strict, and
+// the order takes the first strict cart's group; two strict carts naming
+// different groups is a configuration conflict, logged, never relaxed. With no
+// strict cart, the first cart's relaxed group stands.
 func (d *Dispatcher) robotGroupForOrder(order *orders.Order, carts []*bins.Bin) string {
 	if len(carts) == 0 {
 		// No cart to read. Fall back to the payload the ORDER names, which is
@@ -267,20 +193,12 @@ func cartGroupFacts(order *orders.Order, bin *bins.Bin) groupFacts {
 }
 
 // capabilityBins returns the order's carts, read fresh from its rows (one
-// statement), or the bin the order means when none is on record. A create
-// reads them once and hands them to the robot group decision
-// (robotGroupForOrder) and to the carrier keys (orderBlocks, createRun).
-//
-// The coordinated pair's evac leg is no exception, though its create sends
-// only wait(LINE) and its pickup is appended at release: the hand claims the
-// line cart and writes its rows (recordClaimedBins, from handFromComplexPlan)
-// before the fleet create, so the read finds it. Pinned by
-// TestCarrierKeysWire_TheTwoRobotSwap, whose evac create sends the line cart's
-// wait key. For an order with no cart on record, findFallbackBinAtSource is the
-// existing answer to "which bin does this order mean" — claim-first, then the
-// bin at the line node, preferring ProcessNode when several are present; the
-// carrier keys never read it (they size a step by its row). If it finds
-// nothing too, the caller degrades to the payload group.
+// statement), or the bin the order means when none is on record
+// (findFallbackBinAtSource). A create reads them once for the robot group
+// (robotGroupForOrder) and the carrier keys (orderBlocks, createRun). A
+// coordinated pair's evac leg has its line cart's rows written by the hand
+// before the fleet create, so the read finds it.
+// PIN: TestCarrierKeysWire_TheTwoRobotSwap
 func (d *Dispatcher) capabilityBins(order *orders.Order) []*bins.Bin {
 	carts, err := d.db.CartsOfOrder(order.ID)
 	if err == nil && len(carts) > 0 {

@@ -19,20 +19,15 @@ import (
 )
 
 // TestPinSimOperator_CoreHeldWaitIsNotReleased: a leg the Edge authored,
-// staged where Core says it holds the leg, is never pressed by the sim
-// operator. Core holds it two ways the Edge is told about in OrderStaged's
-// wait_kind: a lane wait, and a vacate hold (Core took the station's release
-// and appends the segment once a named bin has left the drop's node,
-// dispatch/vacate_hold.go). A kind this Edge does not know is Core's too
-// (protocol.IsCoreWaitKind). Core refuses a station release of any of them
-// (invalid_state), the Edge rolls the refusal back to staged, and an operator
-// that pressed it would press again on every sweep until the hold ended — the
-// LC7 loop (TestPinSimOperator_LaneHeldChildIsNotReleased) for a leg that is
-// not LaneHeld, since it carries the Edge's own steps.
-//
-// The station-kind row is the control: the same leg at a station wait IS
-// pressed, so a zero on the Core rows is the skip and not a fixture that
-// never reaches the press.
+// staged where Core says it holds the leg, is not pressed by the sim operator.
+// Core holds it two ways OrderStaged's wait_kind tells the Edge: a lane wait,
+// and a vacate hold (Core took the station's release and appends the segment
+// once a named bin has left the drop's node, dispatch/vacate_hold.go); a kind
+// this Edge does not know is Core's too (protocol.IsCoreWaitKind). Core refuses
+// a station release of any of them, the Edge rolls the refusal back to staged,
+// and a pressing operator would press again every sweep: the
+// TestPinSimOperator_LaneHeldChildIsNotReleased loop for a leg with the Edge's
+// own steps. The station-kind row is the control: the same leg is pressed.
 func TestPinSimOperator_CoreHeldWaitIsNotReleased(t *testing.T) {
 	for _, c := range []struct {
 		kind      string

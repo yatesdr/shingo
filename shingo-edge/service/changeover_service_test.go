@@ -15,11 +15,6 @@ import (
 // the full-fixture path: existing process node reused, new node auto-
 // created, station tasks inserted, runtime rows ensured, target
 // style + production state flipped on the process.
-//
-// Phase 6.4a moved the transaction body in from
-// store/process_changeovers.go's deleted (db *DB).CreateChangeover;
-// this test was previously TestProcessChangeovers_CreateAtomic in
-// store/store_coverage_test.go.
 
 func TestChangeover_CreateAtomic(t *testing.T) {
 	t.Parallel()
@@ -51,9 +46,7 @@ func TestChangeover_CreateAtomic(t *testing.T) {
 		},
 		existingNodes,
 	)
-	if err != nil {
-		t.Fatalf("create changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create changeover")
 	if cid == 0 {
 		t.Fatal("expected nonzero id")
 	}
@@ -104,20 +97,9 @@ func TestChangeover_CreateAtomic(t *testing.T) {
 	}
 }
 
-// TestChangeover_ListingExclusionByCompletedState exercises the
-// active-vs-completed split: ListProcessChangeovers returns all rows
-// regardless of state, while GetActiveProcessChangeover filters out
-// terminal rows at the SQL layer.
-//
-// Pre-refactor this test was TestChangeover_StateTransitionsAndListing
-// and included an arbitrary "phase_3" state update to test in-flight
-// CRUD round-trip. ChangeoverState is a typed three-value enum (active,
-// completed, cancelled) with no intermediate state, so "phase_3" was
-// a stale fixture with no Go producer; the update was removed during
-// the typed-state-machine migration. The remaining coverage —
-// active-vs-completed exclusion via GetActiveProcessChangeover, plus
-// completed_at population — is what this test still meaningfully
-// exercises; the name was updated to match.
+// TestChangeover_ListingExclusionByCompletedState: ListProcessChangeovers
+// returns every row whatever its state, GetActiveProcessChangeover filters the
+// terminal ones out in SQL, and a completed row carries completed_at.
 func TestChangeover_ListingExclusionByCompletedState(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -127,9 +109,7 @@ func TestChangeover_ListingExclusionByCompletedState(t *testing.T) {
 	toStyle, _ := db.CreateStyle("T", "", pid)
 
 	cid, err := svc.Create(pid, &fromStyle, toStyle, "x", "", nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 
 	// Second changeover to test listing and exclusion-by-state.
 	cid2, _ := svc.Create(pid, &fromStyle, toStyle, "y", "", nil, nil, nil, nil)
@@ -143,9 +123,7 @@ func TestChangeover_ListingExclusionByCompletedState(t *testing.T) {
 	// Mark first as completed → GetActive returns the remaining one only.
 	testutil.MustNoErr(t, db.UpdateProcessChangeoverState(cid, domain.ChangeoverCompleted), "complete")
 	active, err := db.GetActiveProcessChangeover(pid)
-	if err != nil {
-		t.Fatalf("get active after complete: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get active after complete")
 	if active.ID == cid {
 		t.Error("active still points at completed changeover")
 	}
@@ -167,10 +145,7 @@ func TestChangeover_ListingExclusionByCompletedState(t *testing.T) {
 // sibling for the other terminal state. Cancelled is the second terminal
 // in the ChangeoverState enum; GetActiveProcessChangeover excludes it at
 // the SQL layer via the same NOT IN clause, and completed_at populates
-// on the same transition path. Restores the coverage the typed-state-machine
-// migration lost when TestChangeover_StateTransitionsAndListing was deleted,
-// with its pre-refactor "phase_3" CRUD fixture, in `Typed state machines,
-// test closures, stale comment cleanup`.
+// on the same transition path.
 func TestChangeover_ListingExclusionByCancelledState(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -180,18 +155,14 @@ func TestChangeover_ListingExclusionByCancelledState(t *testing.T) {
 	toStyle, _ := db.CreateStyle("TC", "", pid)
 
 	cid, err := svc.Create(pid, &fromStyle, toStyle, "x", "", nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	cid2, _ := svc.Create(pid, &fromStyle, toStyle, "y", "", nil, nil, nil, nil)
 	_ = cid2
 
 	// Mark first as cancelled — GetActive returns the remaining one only.
 	testutil.MustNoErr(t, db.UpdateProcessChangeoverState(cid, domain.ChangeoverCancelled), "cancel")
 	active, err := db.GetActiveProcessChangeover(pid)
-	if err != nil {
-		t.Fatalf("get active after cancel: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get active after cancel")
 	if active.ID == cid {
 		t.Error("active still points at cancelled changeover")
 	}
@@ -232,15 +203,11 @@ func TestChangeover_NodeAndStationTaskMutations(t *testing.T) {
 		[]processes.NodeTaskInput{{ProcessID: pid, CoreNodeName: "N", Situation: "refill", State: "waiting"}},
 		nil,
 		existingNodes)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 
 	// Station task lookup + update.
 	st, err := db.GetChangeoverStationTaskByStation(cid, sid)
-	if err != nil {
-		t.Fatalf("get station task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get station task")
 	testutil.MustNoErr(t, db.UpdateChangeoverStationTaskState(st.ID, domain.StationTaskInProgress), "update station task")
 	st2, _ := db.GetChangeoverStationTaskByStation(cid, sid)
 	if st2.State != domain.StationTaskInProgress {
@@ -249,9 +216,7 @@ func TestChangeover_NodeAndStationTaskMutations(t *testing.T) {
 
 	// Node task lookup + update + link orders.
 	nt, err := db.GetChangeoverNodeTaskByNode(cid, nid)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	// Note: pre-NodeTaskState-typing this used "in_progress" as a CRUD
 	// fixture state, but no Go producer writes that value. Using a real
 	// NodeTaskState constant here makes the round-trip exercise representative
@@ -286,9 +251,7 @@ func TestChangeover_NodeAndStationTaskMutations(t *testing.T) {
 
 	// ListChangeoverNodeTasksByStation — only node tasks for nodes attached to sid.
 	byStation, err := db.ListChangeoverNodeTasksByStation(cid, sid)
-	if err != nil {
-		t.Fatalf("list by station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list by station")
 	if len(byStation) != 1 {
 		t.Errorf("by station = %d, want 1", len(byStation))
 	}

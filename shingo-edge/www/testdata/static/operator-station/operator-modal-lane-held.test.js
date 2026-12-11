@@ -1,22 +1,12 @@
-// Unit tests for isStationReleasable (operator-modal.js) — which staged orders
-// the RELEASE button is offered for.
-//
-// WHY THIS IS PINNED. A gate-held order is `staged` because Core wrote that
-// status: the robot reached the lane's wait point, RDS reported WAITING, and
-// MapState turned that into staged. So the board was INVITED to render RELEASE
-// for a wait whose precondition is a lane being safe — something nobody at a
-// station can observe or bring about. Core now refuses that release outright,
-// which means a surviving button would be one whose only correct outcome is an
-// error message.
-//
-// The distinction this pins is CONTROL versus STATUS. The order must still
-// render, with its status and its reason; only the button goes. Suppressing the
-// staged status instead would leave the tile claiming a parked robot is still
-// driving, which is worse than a useless button.
-//
-// Runs under plain Node (no npm): extracts the real isStationReleasable out of
-// operator-modal.js in a vm. Exit 0 = pass, 1 = any failure. Run via the Go
-// wrapper operator_modal_lane_held_test.go.
+// operator-modal-lane-held.test.js, a case of TestJSUnits: which staged
+// orders the RELEASE button is offered for (isStationReleasable,
+// operator-modal.js). A gate-held order is `staged` because the robot reached
+// the lane's wait point (RDS WAITING, which MapState turns into staged), and
+// its precondition is a lane being safe, which nobody at a station can see or
+// bring about; Core refuses that release. CONTROL versus STATUS: the order
+// still renders with its status and reason, and only the button goes, as a
+// hidden status would claim a parked robot is driving. The real
+// isStationReleasable runs in a vm.
 
 'use strict';
 

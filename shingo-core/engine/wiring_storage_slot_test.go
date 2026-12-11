@@ -12,11 +12,8 @@ import (
 	"shingocore/store/nodes"
 )
 
-// wiring_storage_slot_test.go — isStorageSlot coverage.
-//
-// The threshold demand-signal tests were deleted with the signal path itself — see the 2026-08 removal. What remains is the predicate
-// those tests happened to sit beside: isStorageSlot, now living in
-// wiring_staging.go and load-bearing for arrival staging.
+// isStorageSlot coverage: the predicate (wiring_staging.go) arrival staging
+// reads.
 
 // ── isStorageSlot — direct unit tests ───────────────────────────────
 
@@ -27,9 +24,7 @@ import (
 func seedLaneNodeType(t *testing.T, db *store.DB) {
 	t.Helper()
 	types, err := db.ListNodeTypes()
-	if err != nil {
-		t.Fatalf("list node types: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list node types")
 	for _, nt := range types {
 		if nt.Code == "LANE" {
 			return
@@ -104,9 +99,7 @@ func TestIsStorageSlot_MissingNode(t *testing.T) {
 func mustGetNodeTypeID(t *testing.T, db *store.DB, code string) int64 {
 	t.Helper()
 	types, err := db.ListNodeTypes()
-	if err != nil {
-		t.Fatalf("list node types: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list node types")
 	for _, nt := range types {
 		if nt.Code == code {
 			return nt.ID

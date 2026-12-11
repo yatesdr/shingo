@@ -273,9 +273,9 @@ func TestRecipe_RemovedPositionOrphansIt(t *testing.T) {
 	}
 }
 
-// TestRecipe_ASettingsChangeIsFollowed is the owner's bug (2026-10-30): change the
-// inbound source or the outbound destination in Settings and the recipe follows,
-// on the card, the preview and the minted claims, with no version and no re-save.
+// TestRecipe_ASettingsChangeIsFollowed: change the inbound source or the
+// outbound destination in Settings and the recipe follows, on the card, the
+// preview and the minted claims, with no version and no re-save.
 func TestRecipe_ASettingsChangeIsFollowed(t *testing.T) {
 	t.Parallel()
 	r := newRecipeRig(t, pressPositions,
@@ -404,5 +404,63 @@ func TestRecipe_ARemovalThatLeavesARecipeFollowingSaysNothing(t *testing.T) {
 	testutil.MustNoErr(t, err, "remove")
 	if removal.Warning != "" || len(removal.Recipes) != 0 {
 		t.Errorf("removal = %+v, want nothing orphaned", removal)
+	}
+}
+
+// TestRecipe_ANoStagingLineIsReadAsSaved: an engineer sets up a 2-Robot Swap
+// with No staging (the supply waits under the new cart at its source, a loader
+// home) on the Setup tab, which saves through flow/save, and saves the style
+// as a recipe; the process's routing set holds one staging lane, for its other
+// lines. Read back, the recipe is the line saved: No staging, not carried to
+// the lane. Both forms a save receives: blank, which the screens send, and the
+// source in the staging field, which a preset or an import sends. No staging
+// is stored blank, which ReadRecipe leaves alone (it rewrites a staging that
+// names no position to the set's one staging lane).
+func TestRecipe_ANoStagingLineIsReadAsSaved(t *testing.T) {
+	t.Parallel()
+	for name, staging := range map[string]string{"blank": "", "the source": "SYN_HOME_A"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			pid, err := db.CreateProcess("Line R", "recipe rig", "", "", false)
+			testutil.MustNoErr(t, err, "process")
+			_, err = db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: "SYN_LINE", Code: "SYN_LINE", Name: "SYN_LINE", Sequence: 1, Enabled: true})
+			testutil.MustNoErr(t, err, "position")
+			for _, r := range []domain.RoutingNodeInput{recipeRouting("SYN_HOME_A", domain.RoutingRoleSource, 0),
+				recipeRouting("SYN_STG_A", domain.RoutingRoleStaging, 0), recipeRouting("SYN_HOME_A", domain.RoutingRoleDestination, 0)} {
+				r.ProcessID = pid
+				_, err := db.UpsertRoutingNode(domain.CoreNodeKinds{}, r)
+				testutil.MustNoErr(t, err, "routing "+r.CoreNodeName)
+			}
+			styleID, err := db.CreateStyle("L-A", "", pid)
+			testutil.MustNoErr(t, err, "style")
+			eng := testEngine(t, db)
+			coreNeverAnswers(t, eng)
+			enableComposer(t, db, pid)
+
+			saved := domain.FlowCell{CoreNodeName: "SYN_LINE", Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
+				PayloadCode: "PART-A", InboundSource: "SYN_HOME_A", InboundStaging: staging, OutboundDestination: "SYN_HOME_A"}
+			fp, err := eng.FlowFingerprint(pid, styleID)
+			testutil.MustNoErr(t, err, "fingerprint")
+			_, err = eng.SaveFlow(pid, FlowSaveRequest{Source: domain.ClaimSourceAdmin, ToStyleID: styleID,
+				Cells: []domain.FlowCell{saved}, Fingerprint: fp, CalledBy: "engineer"})
+			testutil.MustNoErr(t, err, "save the line")
+			_, err = service.NewProcessService(db).CreateFromStyle(pid, styleID, "No staging", "engineer")
+			testutil.MustNoErr(t, err, "save it as a recipe")
+
+			data, err := eng.StationService().ComposerForProcess(pid)
+			testutil.MustNoErr(t, err, "composer")
+			if len(data.Presets) != 1 {
+				t.Fatalf("%d cards, want 1", len(data.Presets))
+			}
+			got := data.Presets[0].Cells["SYN_LINE"]
+			if got.InboundSource != "SYN_HOME_A" {
+				t.Errorf("the recipe's source is %q, want SYN_HOME_A", got.InboundSource)
+			}
+			if got.InboundStaging != "" && got.InboundStaging != got.InboundSource {
+				t.Errorf("the recipe reads the line staged at %q; the engineer saved No staging (the supply waits at %s)",
+					got.InboundStaging, got.InboundSource)
+			}
+		})
 	}
 }

@@ -1,19 +1,21 @@
 // nodes.escape-layer.test.js — Escape on a real Core page belongs to the one
-// overlay stack (shared/layer.js). Run by TestNodesEscapeLayerJS
-// (nodes_escape_layer_test.go). Exit 0 on pass, 1 on any failure.
-//
-// The Nodes page runs unmodified: nodes-supermarket.js (and what it imports:
-// nodes-detail.js, nodes-kanban.js, app.js, the shared modules) loads in the
-// helper pins' realm (shared/testdata/helper-pins-harness/world.js), one tab
-// with its own DOM, events and module instances, the layer included. Its
-// New node group modal is the template's markup, opened by its own button.
+// overlay stack (shared/layer.js). Run by TestJSUnits (jsunits_test.go); exit
+// 0 on pass. The Nodes page runs unmodified (nodes-supermarket.js and what it
+// imports) in the helper pins' realm (shared/testdata/helper-pins-harness/
+// world.js), one tab with its own DOM, events and modules, the layer included;
+// its New node group modal is the template's markup, opened by its button.
 //
 // What it holds, on that page:
+//   - the page loads on a fresh Core: a nil list (no Edge enrolled, or a failed
+//     read of the Edges or the bin types) writes `null` into #page-data's
+//     data-edges and data-bin-types (handlers_nodes.go handleNodes), and
+//     nodes-detail.js reads it as none, so the tile pop-ups and modals open;
 //   - Escape closes the innermost entry first: a confirm opened over the modal
-//     goes, and the modal stays, until the next Escape.
+//     goes, and the modal stays, until the next Escape;
 //   - Escape asks before it discards what was typed; Keep editing keeps it;
 //     Discard closes and the field goes back to its markup.
-// The page used to close its modals from its own document Escape handler,
+//
+// Scar: the page closed its modals from its own document Escape handler,
 // which ran before the layer's: one Escape shut the modal and the confirm
 // over it, and typed work went without a question.
 
@@ -31,7 +33,7 @@ function check(name, ok, detail) {
     else { failed++; console.log('FAIL ' + name + (detail ? '\n     ' + detail : '')); }
 }
 
-function page() {
+function page(data) {
     const r = makeRealm({ surface: 'core' });
     const d = r.doc;
     const mk = (tag, attrs, kids) => {
@@ -40,7 +42,7 @@ function page() {
         (kids || []).forEach((k) => e.appendChild(typeof k === 'string' ? d.createTextNode(k) : k));
         return e;
     };
-    d.body.appendChild(mk('div', { id: 'page-data', 'data-authenticated': 'true', 'data-bin-types': '[]', 'data-edges': '[]' }));
+    d.body.appendChild(mk('div', Object.assign({ id: 'page-data', 'data-authenticated': 'true', 'data-bin-types': '[]', 'data-edges': '[]' }, data || {})));
     const opener = mk('button', { type: 'button', id: 'ngrp-open', 'data-action': 'openNgrpModal' }, ['+ Node group']);
     // As nodes.html draws it (#ngrp-modal, data-backdrop-close).
     const modal = mk('div', { id: 'ngrp-modal', class: 'modal-overlay', 'data-backdrop-close': '' }, [
@@ -85,6 +87,19 @@ function watch(p) {
 }
 
 (async () => {
+    // A fresh Core: no Edge enrolled, no bin type, either read failed. The
+    // page loads, and its modal opens from its own button.
+    for (const [what, data] of [['no Edge enrolled', { 'data-edges': 'null' }],
+        ['no bin type', { 'data-bin-types': 'null' }],
+        ['neither', { 'data-edges': 'null', 'data-bin-types': 'null' }]]) {
+        let p = null, threw = '';
+        try { p = page(data); } catch (e) { threw = String(e && e.message || e); }
+        check(what + ': the Nodes page loads', !threw, threw);
+        if (!p) continue;
+        p.open();
+        check(what + ': the modal opens from its own button', p.isOpen());
+    }
+
     // Escape closes the innermost entry first.
     {
         const p = page();

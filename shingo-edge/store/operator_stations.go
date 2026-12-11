@@ -1,14 +1,9 @@
 package store
 
-// Phase 5b delegate file: operator_station CRUD lives in
-// store/stations/. This file preserves the *store.DB method surface
-// so external callers do not need to change.
-//
-// Phase 6.0b extracted SetStationNodes (cross-aggregate orchestration:
-// stations + processes + orders) to its own top-level file
-// station_nodes.go.
+// operator_stations.go: the *DB doors onto store/stations.
 
 import (
+	"shingoedge/store/processes"
 	"shingoedge/store/stations"
 )
 
@@ -23,9 +18,16 @@ func (db *DB) ListOperatorStationsByProcess(processID int64) ([]stations.Station
 	return stations.ListByProcess(db.DB, processID)
 }
 
-// GetOperatorStation returns one operator_station by id.
+// GetOperatorStation returns one operator_station by id, a tombstone included
+// (stations.Get).
 func (db *DB) GetOperatorStation(id int64) (*stations.Station, error) {
 	return stations.Get(db.DB, id)
+}
+
+// GetLiveOperatorStation is GetOperatorStation for a screen's own doors: a
+// tombstone is sql.ErrNoRows (stations.GetLive).
+func (db *DB) GetLiveOperatorStation(id int64) (*stations.Station, error) {
+	return stations.GetLive(db.DB, id)
 }
 
 // CreateOperatorStation inserts a station, generating code and
@@ -45,9 +47,15 @@ func (db *DB) SetOperatorStationLoader(id int64, loaderKey string) error {
 	return stations.SetLoader(db.DB, id, loaderKey)
 }
 
-// DeleteOperatorStation removes an operator_station.
+// DeleteOperatorStation removes an operator_station; its positions stay on no
+// screen (stations.Delete). A delete that moved positions publishes the node
+// generation, as every process_nodes writer does.
 func (db *DB) DeleteOperatorStation(id int64) error {
-	return stations.Delete(db.DB, id)
+	moved, err := stations.Delete(db.DB, id)
+	if err == nil && moved {
+		processes.BumpNodeGeneration()
+	}
+	return err
 }
 
 // TouchOperatorStation updates last_seen_at and health_status.
@@ -65,5 +73,3 @@ func (db *DB) MoveOperatorStation(id int64, direction string) error {
 func (db *DB) GetStationNodeNames(stationID int64) ([]string, error) {
 	return stations.GetNodeNames(db.DB, stationID)
 }
-
-// SetStationNodes lives at top-level store/station_nodes.go.

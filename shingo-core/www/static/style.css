@@ -656,9 +656,6 @@ textarea { resize: vertical; min-height: 60px; }
   background: var(--surface);
   z-index: var(--z-sticky);
 }
-.debug-row.debug-error { background: #fff5f5; color: #842029; }
-.debug-row.debug-warn { background: #fffbeb; color: #856404; }
-.debug-row.debug-debug { color: var(--text-muted); }
 
 /* Theme toggle */
 .theme-toggle {
@@ -716,9 +713,6 @@ textarea { resize: vertical; min-height: 60px; }
 [data-theme="dark"] .badge-robot-offline { background: #2d333b; color: #8b949e; }
 
 [data-theme="dark"] .alert-ok { background: #0d3321; color: #3fb950; }
-
-[data-theme="dark"] .debug-row.debug-error { background: #3b1219; color: #f85149; }
-[data-theme="dark"] .debug-row.debug-warn { background: #3d2e00; color: #d29922; }
 
 [data-theme="dark"] .modal { box-shadow: 0 8px 30px rgba(0,0,0,0.6); }
 /* .robot-battery dark override removed: the track is var(--bg-dark), which is
@@ -867,7 +861,8 @@ textarea { resize: vertical; min-height: 60px; }
 
 /* Bin flags column */
 .bin-flags { font-size:0.85rem; white-space:nowrap; }
-.bin-loc-note { max-width:18rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* The anomaly note's cap; the one-line cut is shared .cell-clip. */
+.bin-loc-note { max-width:18rem; }
 .bin-flags span { margin-right:0.2rem; cursor:help; }
 
 /* Clickable bin rows */
@@ -1013,8 +1008,6 @@ th.sort-desc::after { content: ' \2193'; color: var(--primary); }
 }
 .orders-subtext { font-size:var(--font-xs); color:var(--text-muted); }
 .orders-reason { max-width:22rem; white-space:normal; }
-/* An ended order's reason: one line on the board, the whole of it on hover. */
-.orders-reason-clip { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .orders-actions { white-space:nowrap; }
 
 .manifest-footer {
@@ -1077,18 +1070,7 @@ th.sort-desc::after { content: ' \2193'; color: var(--primary); }
 .to-btn-sm:hover { background:var(--bg); }
 .to-btn-danger { border-color:#dc3545; color:#dc3545; }
 .to-btn-danger:hover { background:#f8d7da; }
-.to-toast {
-  position:fixed; top:1rem; right:1rem; z-index:var(--z-toast);
-  padding:.75rem 1.25rem; border-radius:.5rem; font-size:.9rem; font-weight:500;
-  box-shadow:0 4px 12px rgba(0,0,0,.15); opacity:0; transform:translateX(100%);
-  transition:opacity .3s, transform .3s; max-width:450px;
-}
-.to-toast-visible { opacity:1; transform:translateX(0); }
-.to-toast-error { background:#f8d7da; color:#721c24; border:1px solid #f5c6cb; }
-.to-toast-info { background:#d1ecf1; color:#0c5460; border:1px solid #bee5eb; }
 [data-theme="dark"] .to-btn-danger:hover { background:#3b1219; }
-[data-theme="dark"] .to-toast-error { background:#3b1219; color:#f85149; border-color:#f8514933; }
-[data-theme="dark"] .to-toast-info { background:#0c2d6b; color:#58a6ff; border-color:#58a6ff33; }
 
 /* --- RDS Explorer page --- */
 .ep-item { display:flex; align-items:center; justify-content:space-between; }
@@ -1394,6 +1376,20 @@ th.sort-desc::after { content: ' \2193'; color: var(--primary); }
   background: var(--danger-bg, rgba(179, 69, 63, 0.12));
   white-space: nowrap;
   cursor: help;
+}
+
+/* A position the station's group leaves out because it stands in another
+   group (R289, R290): amber, the save went through and the fix is a move on
+   the nodes page, then a save here. One line each, full sentences. */
+.loader-left-out {
+  display: flex; flex-direction: column; gap: 0.25rem;
+  margin: -0.2rem 0 0.6rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 4px;
+  border: 1px solid var(--warn-border, #a97c2f);
+  color: var(--warn-text, #a97c2f);
+  background: var(--warn-bg, rgba(169, 124, 47, 0.12));
+  font-size: 0.8rem;
 }
 
 /* Slots. */
@@ -2721,3 +2717,17 @@ a.cs-fig { color: inherit; text-decoration: none; }
 .lb-verdict-banner.lb-banner-thin { opacity:.75; }
 .lb-verdict-banner .lb-plant-inline { display:block; font-size:.75rem; font-weight:400;
   color:var(--text-muted); margin-top:2px; }
+
+/* ?? Wiki ????????????????????????????????????????????????????????????????
+   The plant wiki's viewer: a reader, and the index. Clean lists, no cards;
+   the body reads like a page, not an app. */
+.wiki-body { max-width: 46rem; line-height: 1.65; }
+.wiki-body h1 { margin: 0 0 1rem; }
+.wiki-body h2 { margin: 2rem 0 .5rem; }
+.wiki-body pre { padding: .75rem 1rem; overflow-x: auto; }
+.wiki-body table { border-collapse: collapse; margin: 1rem 0; }
+.wiki-body th, .wiki-body td { border: 1px solid var(--border); padding: .4rem .7rem; text-align: left; }
+.wiki-body blockquote { border-left: 3px solid var(--border); margin: 1rem 0; padding: .25rem 1rem; }
+.wiki-folder { margin: 1.6rem 0 .4rem; font-size: 1.05rem; }
+.wiki-list { list-style: none; padding: 0; margin: 0; }
+.wiki-list li { padding: .15rem 0; }

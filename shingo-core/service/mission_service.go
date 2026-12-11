@@ -9,12 +9,8 @@ import (
 	"shingocore/store/telemetry"
 )
 
-// MissionService centralizes mission telemetry and statistics queries.
-// Handlers call MissionService instead of reaching through engine
-// passthroughs to *store.DB.
-//
-// Absorbed from engine_db_methods.go as part of the Phase 3a closeout
-// (PR 3a.6). Methods are thin delegates today.
+// MissionService centralizes mission telemetry and statistics queries, so
+// handlers call it rather than *store.DB.
 type MissionService struct {
 	db *store.DB
 }
@@ -28,7 +24,7 @@ func (s *MissionService) Stats(f telemetry.Filter) (*telemetry.Stats, error) {
 	return s.db.GetMissionStats(f)
 }
 
-// StatsV2 returns the corrected dashboard mission stats (plan §3.A / §8 #5):
+// StatsV2 returns the corrected dashboard mission stats:
 // success_rate = Confirmed/(Confirmed+Failed), cancelled + skipped excluded,
 // system stops counted as failures.
 func (s *MissionService) StatsV2(f telemetry.Filter) (*telemetry.StatsV2, error) {
@@ -36,27 +32,26 @@ func (s *MissionService) StatsV2(f telemetry.Filter) (*telemetry.StatsV2, error)
 }
 
 // Timeseries returns mission metrics bucketed by hour or day for the trend
-// charts (plan §3.B / §15.B).
+// charts.
 func (s *MissionService) Timeseries(f telemetry.Filter, bucket string, loc *time.Location) ([]telemetry.Bucket, error) {
 	return s.db.GetMissionTimeseries(f, bucket, loc)
 }
 
-// RobotMissionAggs returns per-robot mission count + busy time over the
-// window for the Robot Fleet section's utilization bars (plan §15.C). Busy
-// time includes open orders a robot is on, up to now.
+// RobotMissionAggs returns per-robot mission count and busy time over the
+// window for the Robot Fleet section's utilization bars. Busy time includes
+// open orders a robot is on, up to now.
 func (s *MissionService) RobotMissionAggs(f telemetry.Filter, now time.Time) ([]telemetry.RobotMissionAgg, error) {
 	return s.db.GetRobotMissionAggs(f, now)
 }
 
 // HourlyConcurrency returns one fleet-concurrency point per hour of the plant
-// day [dayStart, dayEnd) for the Fleet Load chart's single-day (Today) view
-// (plan §15.C).
+// day [dayStart, dayEnd) for the Fleet Load chart's single-day (Today) view.
 func (s *MissionService) HourlyConcurrency(dayStart, dayEnd, now time.Time, stationID string) ([]telemetry.HourConcurrency, error) {
 	return s.db.GetHourlyConcurrency(dayStart, dayEnd, now, stationID)
 }
 
 // DailyConcurrency returns per-day peak/avg fleet concurrency over [since,
-// until] for the Fleet Load chart's multi-day (7d/30d) view (plan §15.C), in
+// until] for the Fleet Load chart's multi-day (7d/30d) view, in
 // plant days of the IANA zone tz.
 func (s *MissionService) DailyConcurrency(since, until, now time.Time, tz, stationID string) ([]telemetry.DayConcurrency, error) {
 	return s.db.GetDailyConcurrency(since, until, now, tz, stationID)
@@ -68,15 +63,11 @@ func (s *MissionService) DailyConcurrency(since, until, now time.Time, tz, stati
 type OrderScope = orders.OrderScope
 
 // DwellStats returns p50/p95/count for each requested order_history
-// transition over [start, end] — the per-state dwell answer the missions page
-// needs: time-to-dispatch, transit, staged dwell, operator fill.
-//
-// Reads order_history, NOT mission_telemetry: 76.6% of terminal orders have no
-// mission_telemetry row (it is written only on a vendor terminal, so every
-// skip and most cancels never produce one). Dwell is a question about what
-// happened to the ORDERS, which is what order_history answers.
-//
-// Pass nil pairs for the standard set. An empty scope field means "all".
+// transition over [start, end], the per-state dwell the missions page needs:
+// time-to-dispatch, transit, staged dwell, operator fill. It reads
+// order_history, not mission_telemetry, which is written only on a vendor
+// terminal, so a skip and most cancels never have a row. Pass nil pairs for
+// the standard set; an empty scope field means "all".
 func (s *MissionService) DwellStats(pairs []domain.DwellPair, scope OrderScope, start, end time.Time) ([]domain.DwellStat, error) {
 	if len(pairs) == 0 {
 		pairs = domain.FlowDwellPairs()
@@ -85,35 +76,27 @@ func (s *MissionService) DwellStats(pairs []domain.DwellPair, scope OrderScope, 
 		orders.LeadTimeRange{Start: start, End: end})
 }
 
-// FaultStats returns the /missions Faults card over [start, end].
-//
-// NOT DwellStats pairs. DwellStats measures an order's OUTERMOST faulted→X span,
-// so an order that faulted twice would land in two outcome buckets and its
-// recovery dwell would span a fault it had already recovered from. The card
-// needs each faulted row paired with what actually followed it, which is a LEAD
-// window — see orders.GetFaultStats.
-//
-// noticeAfter is the config threshold. It is passed in rather than read here so
-// the card's split and every other fault surface use the same number.
-//
-// scope narrows it to one station's and/or one robot's orders ("" means all).
+// FaultStats returns the /missions Faults card over [start, end]. Not
+// DwellStats pairs: DwellStats measures an order's outermost faulted→X span,
+// so an order that faulted twice would land in two buckets; the card pairs
+// each faulted row with what followed it, a LEAD window (orders.GetFaultStats).
+// noticeAfter is the config threshold, passed in so the card and every other
+// fault surface use one number. scope narrows it to one station's and/or one
+// robot's orders ("" means all).
 func (s *MissionService) FaultStats(scope OrderScope, start, end time.Time, noticeAfter time.Duration, loc *time.Location) (*orders.FaultStats, error) {
 	return orders.GetFaultStatsScoped(s.db.DB, orders.LeadTimeRange{Start: start, End: end}, scope, noticeAfter, loc)
 }
 
-// Breakdown returns the top-10 mission groups by robot or route (plan §3.F).
+// Breakdown returns the top-10 mission groups by robot or route.
 func (s *MissionService) Breakdown(f telemetry.Filter, by string) ([]telemetry.BreakdownRow, error) {
 	return s.db.GetMissionBreakdown(f, by)
 }
 
-// BreakdownByRobot returns the by-robot breakdown with U3's route index attached,
-// and reports whether ANY route cleared minRouteSamples.
-//
-// The bool is not a nicety. "No route had enough missions to be a denominator"
-// and "this robot ran on none of the routes that did" are different facts and get
-// different UI — the first drops the column, the second dashes one cell — and
-// neither can be inferred from a nil index. A caller handed only the rows would
-// have to guess, and the guess it would make is the absence-as-value one.
+// BreakdownByRobot returns the by-robot breakdown with the route index
+// attached, and reports whether any route cleared minRouteSamples: "no route
+// had enough missions to be a denominator" (the column drops) and "this robot
+// ran on none of the routes that did" (one cell dashes) are different facts,
+// and neither can be inferred from a nil index.
 func (s *MissionService) BreakdownByRobot(f telemetry.Filter, minRouteSamples int) ([]telemetry.BreakdownRow, bool, error) {
 	rows, err := s.db.GetMissionBreakdown(f, "robot")
 	if err != nil {
@@ -134,7 +117,7 @@ func (s *MissionService) BreakdownByRobot(f telemetry.Filter, minRouteSamples in
 	return rows, qualifyingRoutes > 0, nil
 }
 
-// Failures returns the classified failure-reason Pareto (plan §3.G).
+// Failures returns the classified failure-reason Pareto.
 func (s *MissionService) Failures(f telemetry.Filter) ([]telemetry.FailureReason, error) {
 	return s.db.GetMissionFailures(f)
 }

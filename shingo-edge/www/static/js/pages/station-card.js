@@ -1,19 +1,13 @@
-// station-card.js — the Production counter section's live words and its two
-// list rows on the process's Settings tab: the MES slots and the station
-// counters (docs/ui-style-guide/33-settings-pages.md).
-//
-// The section title says what the process counts on, in words: the slot, its
-// CATID and the style that expects it, and the last stroke the slot watch saw
-// (titleHTML). The MES slots row shows the counted slot, each slot that is in
-// use on its own line, and folds the unused ones into one line (slotsField);
-// the slots are their own read (GET /api/processes/{id}/counting-slots). The
-// station counters row is a list: one row per counter with its tags, the
-// positions it counts, a one-line status (amber only when it is stopped while
-// the line produces, the list's stopped) and its verbs; then + Add.
-//
-// Which positions a counter counts is said on its row and picked under
-// Settings › Counted somewhere else, the one editor of a binding (the exception
-// list, shared/exceptions.js). A classic script, so its Node test loads it.
+// station-card.js: the Production counter section's live words and its two
+// list rows on the process's Settings tab, the MES slots and the station
+// counters (docs/ui-style-guide/33-settings-pages.md). The title says what the
+// process counts on: the slot, its CATID, the style expecting it and the last
+// stroke (titleHTML). The MES slots row folds the unused slots into one line
+// (slotsField; GET /api/processes/{id}/counting-slots). The station counters
+// row is one row per counter (tags, the positions it counts, a one-line
+// status, amber when stopped while the line produces, its verbs), then + Add.
+// Which positions a counter counts is picked under Settings › Counted
+// somewhere else (shared/exceptions.js). A classic script, for its Node test.
 (function () {
     'use strict';
 
@@ -138,12 +132,10 @@
     }
 
     // slotsField(v): the MES slots row. The counted slot first; each slot in
-    // use (a part, a count or rising) on its own line; the unused ones (no
-    // part, count 0, not rising) and the unread ones folded into a line each.
-    // A slot rising beside the counted one that the strip calls a second
-    // counter of the same stroke says so (v.items, the process's health
-    // items); any other rising slot naming a part carries the re-point the
-    // strip offers (ch-repoint). Hidden until the counter is wired.
+    // use (a part, a count or rising) on its own line; the unused and unread
+    // ones folded into a line each. A rising slot the strip calls a second
+    // counter of the stroke says so (v.items); another rising slot naming a
+    // part carries the strip's re-point (ch-repoint). Hidden until wired.
     function slotsField(v) {
         const p = v.process || {};
         if (!p.counter_plc_name || !p.counter_tag_name) return '';

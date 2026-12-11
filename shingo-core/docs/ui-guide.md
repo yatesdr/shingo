@@ -1,6 +1,6 @@
 # UI Guide
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 ShinGo Core provides a web-based management interface at `http://<host>:8083`. All pages support light and dark mode via the theme toggle in the navigation bar.
 
@@ -27,6 +27,7 @@ sections after it are the tour. The full route list, `/api` included, is in
 | `/inventory` | `inventory.html` | Inventory | public |
 | `/inventory/count-history` | `count-history.html` |  | public |
 | `/login` | `login.html` | Login | public |
+| `/maintenance-kiosk` | `kiosk-maintenance.html` | Maintenance | public |
 | `/material-flags` | `material-flags.html` | Material flags | public |
 | `/missions` | `missions.html` | Mission Telemetry | public |
 | `/missions/{orderID}` | `mission-detail.html` |  | public |
@@ -39,6 +40,9 @@ sections after it are the tour. The full route list, `/api` included, is in
 | `/sourcing` | `sourcing.html` | Sourcing | login |
 | `/test-orders` | `test-orders.html` | Test Orders | login |
 | `/wall-display/{id}` | `dashboard-display.html`, `dashboard-frame.html`, `dashboard-map.html`, `dashboard-node-report.html`, `heartbeat.html` |  | public |
+| `/wiki` | `wiki.html` | Wiki | public |
+| `/wiki/*` | `wiki.html` |  | public |
+| `/wiki/all` | `wiki.html` |  | public |
 
 <!-- /generated -->
 
@@ -105,7 +109,7 @@ refresh. Logged in, **Manual Order** submits a transport, staged or move-robot
 order.
 
 The modal's **Controls** (logged in) are offered only where the server says the
-action applies: **Terminate Order** (cancels with the fleet and releases its
+action applies: **Cancel Order** (cancels with the fleet and releases its
 bins), **Hard Release** (a wait Core owns), **Re-send Terminate** (the fleet
 still runs an order Core ended), **Force Confirm** (a delivered order), and
 **Set Priority**.
@@ -307,11 +311,15 @@ travel in.
 
 **Route:** `/edges` (login)
 
-One row per enrolled edge station: its name, uid, host, schema version (beside
-Core's own), status, the plant zone it reports, its clock offset from Core and
-its register conflicts. The **name** is yours to change (**Rename**) — it is
-read by nothing but a person and never travels on the wire. The **uid** is the
-identity everything is keyed on, fixed at enrollment.
+One row per enrolled edge station: its name, uid, host, the release it last
+registered with, its schema version (beside Core's own), status, the plant zone
+it reports, its clock offset from Core and its register conflicts. A release
+older than the oldest Edge this Core supports (`protocol.FloorEdge`) is marked
+**below floor**, and Core Health names that station; nothing is refused. A
+development build shows as it is, unjudged. The **name** is yours to change
+(**Rename**) — it is read by nothing but a person, and it travels on the wire
+only as a label, on each heartbeat ack, for the station to show. The **uid** is
+the identity everything is keyed on, fixed at enrollment.
 
 An edge that has never been configured mints its own uid and comes up working,
 listed as **Unclaimed**: **Name it** to make it an ordinary station. If the box
@@ -326,8 +334,23 @@ attached.
 Testing interface for submitting orders through different pathways:
 
 - **Kafka Orders** — simple and complex orders through the full Kafka messaging pipeline, as an edge station would send them
-- **Direct Orders** — simple and complex move orders straight to the RDS fleet backend, bypassing ShinGo's dispatch layer
+  (station `core-test`)
+- **Direct Orders** — simple and complex orders handed to Core's dispatcher in-process, without the Kafka round trip
+  (station `core-direct`)
 - **Robot Commands** — raw commands to the fleet backend for testing
+
+Both complex forms send a swap as the Edge builds it: the steady legs of `shared/parkvectors` for the chosen mode
+(Sequential A/B, 2‑Robot Swap, 1‑Robot Swap, Index Swap) and role (consume or produce), with the vectors' nodes put
+onto the form's fields (`buildPageSwap`, `handlers_test_orders_helpers.go`). Index Swap takes a Back Position.
+Sequential A/B sends Order A or Order B: the Edge makes Order B at Order A's release, so send it after releasing A.
+The source may be left to Core; every other field the swap names is required, the outbound destination included.
+Fields name different nodes, except that the source may be the destination (a loader's home that feeds the line and
+takes the old bin back). A swap the vectors do not hold is refused by name. Every leg opens on a station wait: a
+staged order's **Release** releases it through its own tab's route.
+
+What the forms cannot send: a staging that is the source (the Edge's swap from a home with no staging, which sends
+no fetch), a 2‑Robot Swap with No staging, a keep-staged spot, an A/B partner, an Index Swap's Robot 3 follow-on,
+a changeover's legs, and a release with a count (UOP disposition).
 
 ### Fleet Explorer
 

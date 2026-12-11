@@ -31,7 +31,7 @@ func TestPayloadSlots_MutualPairIsOneSlotAndASatelliteHasNone(t *testing.T) {
 	}
 }
 
-// R-D (owner, 2026-10-17).
+// TestMintedStyleName pins MintedStyleName's naming, one case per row.
 func TestMintedStyleName(t *testing.T) {
 	p, c := protocol.ClaimRoleProduce, protocol.ClaimRoleConsume
 	for _, tc := range []struct {

@@ -7,29 +7,22 @@ import (
 	"shingocore/plantspec"
 )
 
-// edge2_fixture_test.go — the master's [window] line (on EDGE 2) and its [4x2]
-// cell: their demand thresholds against the stock their own cells hold, and the
-// window line's loop on its own carriers.
-//
-// WHY. Core's threshold monitor compares a demand's threshold with the
-// plant-wide total of the payload, cells included. A threshold at or below what
-// the active cells can hold between them is met by the cells alone: once the
-// market is drawn down, the total freezes above the threshold as the cells stop
-// counting, and the loader never refires. Edge2's PART-W did exactly that (20
-// against three cells of 20: a stranded swap that nothing was coming for).
-//
-// It reads plants/master.yaml itself, not a fixture copy, for the reason
-// seed_demo_mg2_test.go gives: the shipped file is the thing under test.
+// The master's [window] line (on EDGE 2) and its [4x2] cell: their demand
+// thresholds against the stock their own cells hold, and the window line's
+// loop on its own carriers. It reads plants/master.yaml itself, as
+// seed_demo_mg2_test.go does: the shipped file is the thing under test.
 
-// TestEdge2Fixture_ThresholdCoversSeatStock: each section sized by this rule keeps it.
+// TestEdge2Fixture_ThresholdCoversSeatStock: each section's demand thresholds
+// exceed the stock its cells hold. Core's threshold monitor compares a
+// threshold with the plant-wide total, cells included, so a threshold the
+// cells alone meet freezes above it once the market is drawn down and the
+// loader never refires. The seats counted are every consume claim of each
+// style a process can change over to (an A/B pair's both halves), not only
+// the active style's: PART-X is claimed only by L2-B. A threshold of 0 is
+// informational (no loader push) and is skipped.
 //
-// The seats counted are every consume claim of each style a process can change
-// over to, the most any one of its styles holds of the payload, both halves of an
-// A/B pair included (both hold a carrier at once). The seed's active style alone
-// is not enough: PART-X is claimed only by L2-B, so it counted no seats and its
-// threshold of 20 passed while L2-B's three cells held 60, and its loader was
-// asked only once the cells were nearly dry. A threshold of 0 is informational
-// (no loader push) and is skipped.
+// Scar: Edge2's PART-W ran a threshold of 20 against three cells of 20, and
+// a stranded swap waited for a delivery nothing was coming to make.
 func TestEdge2Fixture_ThresholdCoversSeatStock(t *testing.T) {
 	t.Parallel()
 	for name, procs := range map[string][]string{"window": windowLine, "4x2": cell4x2} {
@@ -79,11 +72,10 @@ func thresholdsCoverSeats(t *testing.T, p *plantspec.Plant) {
 	}
 }
 
-// TestEdge2Fixture_LineTwoCarriesItsOwnCarrierType: line 2's loop is closed only
-// if no other plant on the same Core draws its carriers. Core's empties keeper
-// sources plant-wide by carrier type (by design), so while both plants named
-// their carrier STANDARD, line 1's press-empties keeper took line 2's empty
-// (TRACE-line2-empties §3). RED while line 2 rides STANDARD.
+// TestEdge2Fixture_LineTwoCarriesItsOwnCarrierType: line 2's loop is closed
+// only if no other plant on the same Core draws its carriers. Core's empties
+// keeper sources plant-wide by carrier type, by design, so with both plants'
+// carrier named STANDARD line 1's press-empties keeper took line 2's empty.
 func TestEdge2Fixture_LineTwoCarriesItsOwnCarrierType(t *testing.T) {
 	t.Parallel()
 	load := func(name string) *plantspec.Plant {
@@ -119,12 +111,11 @@ func TestEdge2Fixture_LineTwoCarriesItsOwnCarrierType(t *testing.T) {
 	}
 }
 
-// TestEdge2Fixture_ProduceClaimsAskAhead: a produce claim with no reorder point
-// asks only at full, and the line then waits out the whole delivery leg of its
-// empty with the bin full, every bin. The fixture's
-// weld asks ahead: every produce claim that is not a loader sets a reorder point
-// below its capacity, so the empty is staged before the bin is full
-// (RULINGS-D2-run2-and-the-pair §2.6). RED while WLD_010's claims set none.
+// TestEdge2Fixture_ProduceClaimsAskAhead: a produce claim with no reorder
+// point asks only at full, and the line then waits out its empty's whole
+// delivery leg with the bin full, every bin. Every produce claim of the
+// fixture that is not a loader sets a reorder point below its capacity, so the
+// empty is staged before the bin is full.
 func TestEdge2Fixture_ProduceClaimsAskAhead(t *testing.T) {
 	t.Parallel()
 	p := sectionOf(t, windowLine...)

@@ -9,7 +9,7 @@ import (
 )
 
 // stranded_source.go — the releaser at a chain's end: something live bringing
-// the waiter's resource (stranded.go, THE VERDICT).
+// the waiter's resource (followChain).
 
 // want is the resource a wait needs: an empty or a bin of a part at the place
 // it draws from, or room in the group it drops into. An empty's stated height

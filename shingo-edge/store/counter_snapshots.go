@@ -1,8 +1,7 @@
 package store
 
-// Phase 5b delegate file: counter_snapshots CRUD now lives in
-// store/counters/. This file preserves the *store.DB method surface so
-// external callers do not need to change.
+// counter_snapshots.go: the *DB doors onto store/counters' counter_snapshots
+// queries and the tick shipper's cursor.
 
 import (
 	"time"

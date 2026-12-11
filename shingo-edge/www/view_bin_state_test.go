@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/engine"
 )
@@ -45,9 +46,7 @@ func TestEnrichViewBinState_CopiesTheNodeBinsRow(t *testing.T) {
 		t.Errorf("bin_state = %+v", *bs)
 	}
 	raw, err := json.Marshal(bs)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var keys map[string]any
 	_ = json.Unmarshal(raw, &keys)
 	got := make([]string, 0, len(keys))
@@ -92,9 +91,9 @@ func TestEnrichViewBinState_BareCartCarriesNoMarkerCode(t *testing.T) {
 // TestEnrichViewBinState_ProductionTileJSONIsPinned holds the Production
 // page's JSON for a tile's bin (the template marshals BinState whole,
 // `{{json .BinState}}`) byte for byte: a tote cart with no parts, a partial
-// and a held partial. CHANGED from the HTTP read it replaced: no count
-// (uop_remaining is 0 but for a held partial's declared count), stocked and
-// partial in its place. Built twice and compared before the literal is.
+// and a held partial. It carries no count (uop_remaining is 0 but for a held
+// partial's declared count), stocked and partial in its place. Built twice
+// and compared before the literal is.
 func TestEnrichViewBinState_ProductionTileJSONIsPinned(t *testing.T) {
 	t.Parallel()
 	manifest := `{"items":[]}`
@@ -115,9 +114,7 @@ func TestEnrichViewBinState_ProductionTileJSONIsPinned(t *testing.T) {
 		var out []string
 		for _, n := range views[0].Nodes {
 			raw, err := json.Marshal(n.BinState)
-			if err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal")
 			out = append(out, string(raw))
 		}
 		return strings.Join(out, "\n")

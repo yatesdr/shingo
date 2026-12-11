@@ -9,21 +9,14 @@ import (
 )
 
 // ImportMap maps the plain URL of every module the entries can reach to its
-// hashed URL: the entries themselves, every static `import … from '…'`,
-// `import '…'` and `export … from '…'`, and every `import('…')` whose argument
-// is one string literal, followed through every mount the handler serves.
-//
-// WHY THE PLAIN URL IS THE KEY. A page's tags name modules by URL (hashed,
-// through URL), and modules import each other by their plain URLs, absolute
-// or relative. Mapping each plain URL to the hashed one makes a module reached
-// by a tag and by an import one URL, so one instance. A browser without import
-// maps (Chromium before 89) ignores the map and fetches the plain URLs, which
-// answer with the same bytes under ETag revalidation: no page may depend on
-// the map to resolve.
-//
-// An entry may be given plain or hashed. One the handler does not serve is
-// skipped, as is a specifier it does not serve (a bare name, a full URL, a
-// computed import).
+// hashed URL: the entries, every static import and export-from, and every
+// import() of one string literal, followed through every mount the handler
+// serves. Tags name modules by hashed URL and modules import by plain URL, so
+// keying on the plain URL makes both one URL and one instance. A browser
+// without import maps fetches the plain URLs, which answer the same bytes, so
+// no page should depend on the map to resolve. An entry may be plain or
+// hashed; an entry or specifier the handler does not serve is skipped.
+// PIN: TestImportMapCoversEveryReachableModule
 func (h *Handler) ImportMap(entries ...string) map[string]string {
 	seen := map[string]bool{}
 	var stack []string

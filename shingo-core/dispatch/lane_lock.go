@@ -12,57 +12,15 @@ import (
 	"shingocore/store/reservations"
 )
 
-// LaneLock prevents concurrent reshuffle operations on the same lane.
-//
-// IT LIVES IN dispatch, NOT binresolver (B1): it writes dig rows, and binresolver
-// is a part of the pure planner, which holds nothing. A production dig takes its
-// lane in the parent's hand (digLaneTake), not through TryLockFor.
-//
-// THE DURABLE ROW IS THE LOCK. There is no in-memory map: a lane is held iff a
-// dig mouth reservation row exists for it, and every question and every change
-// goes to that row. LaneLock is a named wrapper over those reads and writes,
-// kept because "does a dig hold this lane" reads better than an inline query at
-// the call sites that ask it.
-//
-// SINCE §R.101 THAT SENTENCE IS TWO QUESTIONS, and the methods below are split
-// accordingly: DigOwner / IsLocked / LockedBy ask whether the lane is held
-// EXCLUSIVELY, which is what every keep-out decision needs and what a source
-// hold answers yes to; ExcavationOwner asks whether what holds it is a
-// reshuffle, which is what a REPORT needs. See reservations.IsExcavation.
-//
-// It used to be a map with the rows mirrored alongside, memory authoritative for
-// the grant. That arrangement had TWO WRITERS FOR ONE FACT, and it failed
-// exactly the way two writers do: the per-block early release deleted a dig's
-// row at its first unbury leg while memory went on believing the lane was held,
-// and nothing noticed because memory was the one being asked. The fix for the
-// deletion was a mode exemption; the fix for the CLASS is this — one writer.
-//
-// The grant decision is now AcquireLanes' transaction, which takes a
-// transaction-scoped advisory lock on the lane before reading its rows. That is
-// strictly stronger than the mutex it replaces: the mutex serialized one
-// process, the advisory lock serializes every writer against the same row.
-//
-// Two consequences worth knowing at the call sites:
-//
-//   - A dig can now be refused by a NON-dig hold. The map only ever knew about
-//     digs, so a lane an ordinary order was inside looked free to it. Rows know
-//     about every mode, and AcquireLanes refuses dig-versus-anything. This is a
-//     behaviour change and it is the safe direction.
-//
-//   - Depth-1 lanes ARE NOW GATED LIKE ANY OTHER, and this bullet used to say
-//     the opposite: "Depth-1 lanes take no mouth row at all (AcquireLanes
-//     exempts them — a single-slot lane is already serialized by its slot
-//     reservation), so TryLock reports success and IsLocked then reports false.
-//     Digs never touch depth-1 lanes: nothing can be buried in a lane with one
-//     slot."
-//
-//     The last sentence is false. It is true of the lane a dig EXCAVATES and
-//     false of the lane it PARKS A BLOCKER IN — the lane-stress seed's LS_S1,
-//     LS_S2 and LS_S3 are single-slot lanes it calls "the cheapest shuffle
-//     destinations in the group". So digs touch them constantly, and every one
-//     of those visits was ungated. The consequence the bullet described is gone
-//     with it: TryLock on a single-slot lane now writes a row, and IsLocked
-//     then reports true.
+// LaneLock asks and changes the dig hold on a lane. The durable row is the
+// lock: a lane is held iff a dig-mode mouth reservation row exists for it, and
+// the grant is AcquireLanes' transaction, under a transaction-scoped advisory
+// lock on the lane. It lives in dispatch, not binresolver, because it writes
+// rows. A production dig takes its lane in the parent's hand (digLaneTake).
+// DigOwner, IsLocked and LockedBy ask whether the lane is held exclusively,
+// which a demand's source hold answers yes to; ExcavationOwner asks whether a
+// reshuffle holds it (reservations.IsExcavation). A dig is refused by any
+// other owner's hold, and a single-slot lane takes a row like any other.
 type LaneLock struct {
 	db *sql.DB
 }
@@ -73,30 +31,21 @@ func NewLaneLockWithDB(db *sql.DB) *LaneLock {
 	return &LaneLock{db: db}
 }
 
-// reservedBy tags the dig mouth rows the lane lock writes. It is no longer only
-// forensics: since §R.101 gave every demand's source hold the dig MODE, this tag
-// is what separates an excavation from a source lock, and reservations.
-// IsExcavation is the one reader of it. Every production dig takes its lane
-// through digLaneTake, so every excavation carries it.
+// mirrorReservedBy tags the dig mouth rows the lane lock writes. A demand's
+// source hold has the dig mode too, so this tag is what separates an excavation
+// from a source lock (reservations.IsExcavation reads it). Every production dig
+// takes its lane through digLaneTake, so every excavation carries it.
 const mirrorReservedBy = reservations.ByExcavation
 
-// digLaneTake is a dig's lane, taken IN THE PARENT'S HAND (v4 §2.6; SYNTH Fork
-// 1): the dig-mode mouth row is written in the transaction that writes the legs
-// (store.OpenCompoundTx), after the parent's row is read under lock. A
-// dig is started whole or not at all — there is no lane held by a dig whose legs
-// were refused, and no standalone lock transaction ahead of the legs.
-//
-// TWO PLANS ARE TWO BELIEFS (§2.3). The planner's DigAdmissible is the cheap
-// pre-check; the lane's advisory lock and admitMouth inside this transaction are
-// the arbiter, so of two digs planned against one lane exactly one commits and
-// the other's transaction rolls back holding nothing (digLaneRefused).
-//
-// asker and staged are what TryLockFor carried: the order the dig is raised for
-// (its own holds on the lane are upgraded, not refused) and the orders standing
-// at the lane's group marks, whose robots are outside the corridor.
-//
+// digLaneTake is a dig's lane, taken in the parent's hand: the dig-mode mouth
+// row is written in the transaction that writes the legs (store.OpenCompoundTx),
+// so a dig starts whole or not at all. The planner's DigAdmissible is the
+// pre-check; the lane's advisory lock and admitMouth in this transaction are
+// the arbiter, so of two digs planned against one lane exactly one commits
+// (digLaneRefused). asker is the order the dig is raised for (its own holds
+// are upgraded, not refused) and staged the orders at the lane's group marks.
 // aim, when not zero, is the bin a coordinated demand's own dig uncovers
-// (aimForDig). The demand soft-reserves it in the same transaction.
+// (aimForDig), soft-reserved by the demand in the same transaction.
 type digLaneTake struct {
 	laneID int64
 	asker  reservations.DigAsker
@@ -104,30 +53,13 @@ type digLaneTake struct {
 	aim    int64
 }
 
-// inTx is the lane step for ownerID's hand; nil for a nil take, which writes no
-// lane (a test fixture's compound). The lane is locked before the parent's row
-// and admitted after it (store.CompoundLanes).
-//
-// THE AIM IS THE DEMAND'S OWN SOFT HOLD, TAKEN ONE PASS EARLY (C2b A.1b). It is
-// the pending bin row the demand's next pass writes anyway (reserveComplexPlan,
-// through ReserveForDispatch: the same reservations.Acquire, the same tag), so
-// that pass finds it held and writes nothing. What it buys is the gap between
-// the dig's end and that pass: the burial guards read a live holder's pending row
-// as "coming for this bin" (helpers.ComingForBinSQL), so the slots the dig just
-// emptied cannot re-bury the bin, and the dig's lane row need not outlive the
-// dig (handOffDugLane). The owner is the parent, which holds the dig, so the
-// acquire's dig arm exempts it.
-//
-// A CONFLICT IS NOT A REFUSAL OF THE DIG. The bin already carries a live
-// holder's row, and that row protects it the same way, whoever owns it. It must
-// not surface either: digLaneRefused reads ErrReservationConflict as "the lane
-// is someone else's".
-//
-// AND THE VERDICT IS RE-ASKED HERE (SYNTH Shape 4, C2.1), when fit is not nil:
-// the facts the plan-time verdict passed on are read again on this transaction,
-// after the lane's advisory lock and the parent's row, and a dig whose mouth was
-// granted since, or whose group now owes running digs more than it did, is
-// refused here holding nothing (plan.DigStillFits). +1 SELECT per dig start.
+// inTx is the lane step for ownerID's hand; nil for a nil take (a test
+// fixture's compound). The lane is locked before the parent's row and admitted
+// after it (store.CompoundLanes). The aim is the demand's own soft hold one pass
+// early (the row its next pass writes anyway), so the slots the dig empties
+// cannot re-bury the bin (helpers.ComingForBinSQL); a conflict on it is not a
+// refusal of the dig. When fit is not nil the plan-time verdict is re-asked on
+// this transaction (plan.DigStillFits): +1 SELECT per dig start.
 func (t *digLaneTake) inTx(ownerID int64, fit *DigFit) *store.CompoundLanes {
 	if t == nil {
 		return nil
@@ -214,39 +146,22 @@ func (l *LaneLock) TryLockFor(laneID, orderID int64, beneficiary reservations.Di
 	return false
 }
 
-// Unlock releases the lane IF it is held by orderID. Owner-scoping is structural
-// rather than checked: ReleaseLane's WHERE names the owner, so a release aimed
-// at another order's lane deletes nothing. Releasing an unheld lane is a no-op.
-//
-// This is the ONE path allowed to drop a dig claim — ending the dig is its job.
-// The per-block early handoff goes through ReleaseLaneHandoff, which exempts the
-// dig mode precisely so it cannot do this by accident.
+// Unlock releases the lane if it is held by orderID: ReleaseLane's WHERE names
+// the owner, so a release aimed at another order's lane deletes nothing. It is
+// the one path that drops a dig claim; the per-block handoff
+// (ReleaseLaneHandoff) exempts the dig mode.
 func (l *LaneLock) Unlock(laneID, orderID int64) {
 	if err := reservations.ReleaseLane(l.db, orderID, laneID); err != nil {
 		log.Printf("lanelock: release failed for lane %d order %d: %v", laneID, orderID, err)
 	}
 }
 
-// UnlockByOwner releases every lane held by the given order, looked up by owner
-// rather than lane id, and RETURNS THE LANES IT FREED. Safe no-op if the order
-// holds none.
-//
-// The owner is the whole key on purpose. Resolving "which lane does this dig
-// hold" from anywhere else — the order's children, a column, a plan struct — is
-// deriving a fact the reservation row already IS, and the derivation was wrong
-// in two ways at once: it answered with the FIRST child's lane, so a compound
-// that took locks on more than one lane leaked the rest, and after a re-plan the
-// first child belongs to a superseded generation and names a lane the dig no
-// longer holds.
-//
-// The returned ids are what the caller must re-evaluate: a dropped lane lock is
-// a lane-clearing event, and it is the one event the gate's trigger set cannot
-// produce for itself (every other trigger fires from a bin or an order changing,
-// and all of those have already fired by the time a dig releases).
-//
-// On a read/write failure it returns nothing, which costs the dwellers a wake-up
-// rather than correctness — the rows are either gone or still there, and the
-// next release or event re-asks.
+// UnlockByOwner releases every lane held by the given order, looked up by
+// owner, and returns the lanes it freed (none on a failure). The owner is the
+// whole key: deriving the lane from the order's children or a plan named a
+// superseded lane after a re-plan and leaked the rest. The returned lanes are
+// the caller's to re-evaluate: a dropped dig lock is a lane-clearing event
+// nothing else produces.
 func (l *LaneLock) UnlockByOwner(orderID int64) []int64 {
 	freed, err := reservations.ReleaseLanesByOwner(l.db, orderID)
 	if err != nil {
@@ -288,19 +203,11 @@ func (l *LaneLock) DigOwner(laneID int64) (int64, error) {
 	return reservations.DigHoldOwner(l.db, laneID)
 }
 
-// ExcavationOwner returns the order whose EXCAVATION holds this lane, or 0 when
-// the lane's dig hold is §R.101's source lock (a demand owning the lane it
-// resolved onto) or there is none.
-//
-// IT IS NOT A KEEP-OUT READ AND MUST NOT BECOME ONE. DigOwner above answers
-// whether anything may enter, and a source lock excludes exactly as hard as a
-// reshuffle — that is §R.101's ruling and gating on this instead would reverse
-// it. This answers only what to CALL a refusal that has already been decided, at
-// the two sites that put a word in front of an engineer: admission's cause and
-// the lane-hold classifier. See reservations.IsExcavation.
-//
-// The read error is UNANSWERED, like DigOwner's, because both callers already
-// have a refusal in hand and want to choose a name rather than be handed one.
+// ExcavationOwner returns the order whose excavation holds this lane, or 0 when
+// the lane's dig hold is a demand's source lock or there is none. Not a
+// keep-out read: DigOwner answers whether anything may enter, and a source
+// lock excludes as hard as a reshuffle. This names a refusal already decided
+// (admission's cause, the lane-hold classifier). Its read error is returned.
 func (l *LaneLock) ExcavationOwner(laneID int64) (int64, error) {
 	return reservations.ExcavationOwner(l.db, laneID)
 }
@@ -321,38 +228,23 @@ func (l *LaneLock) IsLocked(laneID int64) bool {
 	return owner != 0
 }
 
-// CanTake reports whether TryLock would currently succeed for this lane.
-//
-// IT IS THE PRE-CHECK IsLocked WAS BEING USED AS AND IS NOT. IsLocked asks "does
-// a DIG hold this lane"; TryLock refuses on ANY other owner's mouth row. A caller
-// that gates on IsLocked and then does expensive, DURABLE work before TryLock —
-// the heal-dig path creates its parent order in between — pays that cost on every
-// attempt against a lane an ordinary order is holding, forever, because the
-// answer never changes. 16,947 cancelled orders and no dig at all, measured.
-//
-// FAILS CLOSED on a read error, like IsLocked and TryLock: "I could not tell"
-// must not read as "go ahead".
-//
-// It does NOT replace TryLock and must not be treated as a claim: AcquireLanes
-// under the lane's advisory lock is still the arbiter, and the window between
-// this and that is real. What it removes is the certainty of losing.
+// CanTake reports whether TryLock would currently succeed for this lane: the
+// pre-check a caller needs before durable work, which IsLocked is not
+// (IsLocked asks only whether a dig holds the lane; TryLock refuses any other
+// owner's row). It fails closed on a read error, and it is not a claim:
+// AcquireLanes under the advisory lock still arbitrates.
+// PIN: TestWindow3_OrdinaryMouthHoldRefusesTheHealBeforeMintingAParent
 func (l *LaneLock) CanTake(laneID int64) bool {
 	// nil beside Anyone — see TryLock. The pre-check and the acquire keep the
 	// same pairing in their blind forms as in their aware ones.
 	return l.CanTakeFor(laneID, reservations.Anyone, nil)
 }
 
-// CanTakeFor is CanTake for a dig raised to rescue a particular order — the
-// pre-check paired with the dig's lane step (digLaneTake), asking the same
-// question with the same exemption. Asking the blind one here and the aware one at the acquire would
-// leave the pre-check refusing digs the acquire would have admitted, which is
-// the 16,947 shape with the two answers swapped round.
-//
-// THAT IS WHY stagedOutside IS A PARAMETER HERE AND NOT A LOOKUP INSIDE. Both
-// halves of the pair take the set from the SAME caller, computed once for the
-// lane in question, so the pre-check and the acquire cannot be looking at two
-// different answers to "who is standing at the mark" — which is the same
-// drift, one layer down, that the paragraph above is about.
+// CanTakeFor is CanTake for a dig raised to rescue a particular order: the
+// pre-check paired with the dig's lane step (digLaneTake), with the same
+// exemption, so the pre-check does not refuse digs the acquire would admit.
+// stagedOutside is a parameter so both halves use the one set the caller
+// computed.
 func (l *LaneLock) CanTakeFor(laneID int64, beneficiary reservations.DigAsker, stagedOutside reservations.StagedOutside) bool {
 	ok, err := reservations.DigAdmissible(l.db, laneID, beneficiary, stagedOutside)
 	if err != nil {

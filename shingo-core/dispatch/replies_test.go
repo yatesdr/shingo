@@ -23,9 +23,7 @@ func TestReplySender_SendAck(t *testing.T) {
 	rs.SendAck(env, "order-uuid-1", 42, "STOR-A")
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) != 1 {
 		t.Fatalf("outbox messages = %d, want 1", len(msgs))
 	}
@@ -33,8 +31,8 @@ func TestReplySender_SendAck(t *testing.T) {
 	if msg.MsgType != "order.ack" {
 		t.Errorf("event_type = %q, want %q", msg.MsgType, "order.ack")
 	}
-	if msg.StationID != "line-1" {
-		t.Errorf("station_id = %q, want %q", msg.StationID, "line-1")
+	if msg.DstStation != "line-1" {
+		t.Errorf("dst_station = %q, want %q", msg.DstStation, "line-1")
 	}
 
 	var replyEnv protocol.Envelope
@@ -65,9 +63,7 @@ func TestReplySender_SendError(t *testing.T) {
 	rs.SendError(env, "order-uuid-2", "fleet_failed", "robot stuck")
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) != 1 {
 		t.Fatalf("outbox messages = %d, want 1", len(msgs))
 	}
@@ -100,9 +96,7 @@ func TestReplySender_SendCancelled(t *testing.T) {
 	rs.SendCancelled(env, "order-uuid-3", "operator cancelled")
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) != 1 {
 		t.Fatalf("outbox messages = %d, want 1", len(msgs))
 	}
@@ -131,14 +125,10 @@ func TestReplySender_SendReply_EnvelopeConstruction(t *testing.T) {
 		OrderUUID:     "test-uuid",
 		ShingoOrderID: 99,
 	})
-	if err != nil {
-		t.Fatalf("SendReply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SendReply")
 
 	msgs, err := db.ListPendingOutbox(10)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	if len(msgs) != 1 {
 		t.Fatalf("outbox messages = %d, want 1", len(msgs))
 	}
@@ -149,7 +139,7 @@ func TestReplySender_SendReply_EnvelopeConstruction(t *testing.T) {
 	if msg.MsgType != "order.custom" {
 		t.Errorf("event_type = %q, want %q", msg.MsgType, "order.custom")
 	}
-	if msg.StationID != "edge-station" {
-		t.Errorf("station_id = %q, want %q", msg.StationID, "edge-station")
+	if msg.DstStation != "edge-station" {
+		t.Errorf("dst_station = %q, want %q", msg.DstStation, "edge-station")
 	}
 }

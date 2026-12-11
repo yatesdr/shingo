@@ -10,17 +10,17 @@ import (
 	"shingocore/domain"
 )
 
-// ManifestEntry is the bin-manifest line-item domain type — one CatID
-// at a given quantity. Lives in shingocore/domain (Stage 2A); aliased
-// here so existing references to bins.ManifestEntry compile unchanged.
+// ManifestEntry is one line of a bin's manifest: a part number, with an
+// optional lot code and notes (domain.ManifestEntry).
 type ManifestEntry = domain.ManifestEntry
 
-// Manifest is the parsed form of a bin's manifest JSON field. Lives
-// in shingocore/domain (Stage 2A) along with Bin.ParseManifest; outer
-// store/ re-exports this as store.BinManifest for backward compat.
+// Manifest is the parsed form of a bin's manifest JSON field (domain.Manifest,
+// which Bin.ParseManifest returns).
 type Manifest = domain.Manifest
 
-// SetManifest populates a bin's contents from a payload template.
+// SetManifest writes a bin's payload code, manifest and count, and unconfirms
+// the manifest. Its callers are the dev seeder and test fixtures; a load goes
+// through service.BinManifestService.
 func SetManifest(db *sql.DB, binID int64, manifestJSON string, payloadCode string, uopRemaining int) error {
 	_, err := db.Exec(`UPDATE bins SET payload_code=$1, manifest=$2, uop_remaining=$3, manifest_confirmed=false, updated_at=$5 WHERE id=$4`,
 		payloadCode, manifestJSON, uopRemaining, binID, clock.Now().UTC())
@@ -63,29 +63,17 @@ const templateManifestSQL = `jsonb_build_object('items', COALESCE((
 		  JOIN payloads p ON p.id = pm.payload_id
 		 WHERE p.code = $1), '[]'::jsonb))`
 
-// RecordProducedTx is the produce writer: the one statement that records what
-// a station made onto the carrier in hand. Produce finalize
-// (service.RecordProducedBin) and the produce tick's bind
-// (uop.InventoryDeltaService.ApplyBinUOPDelta) both write through it.
-//
-// IT IS THE ONE EXEMPTION FROM THE HELD-CARRIER CHECK. Every LOAD door runs
-// service.refuseHeldCarrierTx before its write; this statement does not, on
-// purpose. The carrier in hand is routinely one an order is carrying away: the
-// station's own swap or removal order claims it at dispatch, and the record of
-// what the station put in it lands after that, often after the lift. Refusing
-// would write down that parts which are in the carrier are not.
-// service.TestBinContentsWriters_TheLoadWriteRunsTheCheck holds its callers to
-// those two.
-//
-// payload_code and the manifest are written together, as every payload_code
-// writer on bins writes them. undeclared_carrier_at follows the carrier rule
-// for the new payload: COALESCE keeps a standing stamp (the question it
-// answers is how long the carrier has been wrong), and the ELSE arm clears a
-// stale one when the carrier moves onto a payload it may hold.
-//
-// Never touched: delta_epoch. The tick's bind must not start a new generation
-// (the station's next count would arrive stamped with the old one and be
-// discarded); finalize bumps it itself, with the announcement a bump owes.
+// RecordProducedTx is the produce writer: the statement that records what a
+// station made onto the carrier in hand, for produce finalize
+// (service.RecordProducedBin) and the produce tick's bind (ApplyBinUOPDelta).
+// It is the one exemption from the held-carrier check every load door runs
+// (refuseHeldCarrierTx): the carrier in hand is routinely one the station's own
+// order has claimed, and the record lands after, often after the lift.
+// payload_code and the manifest are written together; undeclared_carrier_at
+// follows the carrier rule for the new payload, keeping a standing stamp and
+// clearing a stale one. delta_epoch is untouched: a bind must not start a new
+// generation (the station's next count would be discarded); finalize bumps it.
+// PIN: TestBinContentsWriters_TheLoadWriteRunsTheCheck
 func RecordProducedTx(tx *sql.Tx, binID int64, payloadCode string, p Produced) error {
 	_, err := tx.Exec(`UPDATE bins b SET payload_code=$1,
 		manifest=COALESCE($2::jsonb, `+templateManifestSQL+`),
@@ -99,17 +87,14 @@ func RecordProducedTx(tx *sql.Tx, binID int64, payloadCode string, p Produced) e
 	return err
 }
 
-// loadedAtLayouts are the timestamp layouts resolveLoadedAt accepts, tried
-// in order. Edge's wire contract is RFC3339 UTC (produce_plan.go builds
-// now.UTC().Format(time.RFC3339)), so that's first. The rest cover zoneless
-// inputs that legacy data, admin/manual paths, and tests still produce —
-// Postgres-style "2006-01-02 15:04:05" and the T-separated zoneless form,
-// each with optional fractional seconds. Go's time.Parse reads a zoneless
-// layout as UTC, which is exactly the intent: R20-1 was a zoneless value
-// being re-localized to the session TimeZone and skewing FIFO ordering.
-// Parsing it as UTC here — with the session TZ also pinned to UTC in
-// store.go — closes that gap from both directions instead of rejecting the
-// value and poisoning loaded_at with server time.
+// loadedAtLayouts are the timestamp layouts resolveLoadedAt accepts, tried in
+// order. The Edge sends RFC3339 UTC (protocol.OrderIngestRequest.ProducedAt),
+// so that is first; the rest are the zoneless forms admin paths, older data
+// and tests produce, each with optional fractional seconds. time.Parse reads a
+// zoneless layout as UTC, which is the intent: a zoneless value re-localized to
+// the session TimeZone skews FIFO order, and the session is pinned to UTC as
+// well (store's pgxConnConfig). Parsing beats stamping server time instead.
+// PIN: TestResolveLoadedAt
 var loadedAtLayouts = []string{
 	time.RFC3339Nano,                      // 2006-01-02T15:04:05[.frac]Z07:00 (subsumes RFC3339)
 	"2006-01-02T15:04:05.999999999",       // T-separated, zoneless -> UTC
@@ -117,16 +102,12 @@ var loadedAtLayouts = []string{
 	"2006-01-02 15:04:05.999999999",       // space-separated, zoneless -> UTC
 }
 
-// resolveLoadedAt converts Edge's producedAt into the instant to store in
-// loaded_at, always as a definite UTC time.Time. Empty is the normal "no
-// explicit timestamp" case and falls back to now. A non-empty value is
-// matched against loadedAtLayouts; zoneless layouts resolve as UTC so a
-// missing offset is never re-localized to the session TimeZone. Only a value
-// matching no layout falls back to now, returning an error so the caller can
-// surface the broken input rather than silently poisoning loaded_at.
-// Returning a time.Time (not a string) lets the driver bind a definite
+// resolveLoadedAt converts the Edge's producedAt into loaded_at, a definite UTC
+// instant. Empty falls back to now with no error; a value matching no
+// loadedAtLayouts entry falls back to now with an error, so the caller can
+// report the broken input. A time.Time, not a string, so the driver binds an
 // instant into TIMESTAMPTZ rather than a zoneless literal the session would
-// re-localize and skew FIFO ordering in FindSourceFIFO.
+// re-localize (FindSourceFIFO orders on it).
 func resolveLoadedAt(producedAt string, now time.Time) (time.Time, error) {
 	if producedAt == "" {
 		return now, nil
@@ -154,9 +135,8 @@ func ConfirmManifest(db *sql.DB, binID int64, producedAt string) error {
 
 // ConfirmManifestTx is ConfirmManifest inside a caller's transaction. Returns
 // the resolved loaded_at plus the bin's current uop_remaining and payload_code
-// so the caller can write a same-tx bin_uop_ledger row for the confirm event
-// (§16 PR 3 — confirm was previously a silent mutation). Reuses resolveLoadedAt
-// so producedAt parsing matches ConfirmManifest.
+// so the caller can write a same-tx bin_uop_ledger row for the confirm. It
+// parses producedAt as ConfirmManifest does (resolveLoadedAt).
 func ConfirmManifestTx(tx *sql.Tx, binID int64, producedAt string) (loadedAt time.Time, uop int, payloadCode string, err error) {
 	var perr error
 	loadedAt, perr = resolveLoadedAt(producedAt, clock.Now().UTC())
@@ -181,47 +161,20 @@ func GetManifest(db *sql.DB, binID int64) (*Manifest, error) {
 	return bin.ParseManifest()
 }
 
-// FindSourceFIFO finds the best unclaimed bin at an enabled storage node
-// matching the given payload code, using FIFO ordering.
-// FindSourceFIFO looks for the FIFO-oldest manifest-confirmed bin matching
-// payloadCode at an enabled storage node. excludeNodeID > 0 skips bins at
-// that node. Pass the order's destination node so a same-node retrieve is
-// impossible. See SHINGO_TODO.md "Same-node retrieve" entry.
+// FindSourceFIFO returns the FIFO-oldest sourceable bin of payloadCode (by
+// loaded_at, else created_at, then id), skipping bins at excludeNodeID when it
+// is non-zero: the caller passes the order's destination, so it asks no
+// same-node retrieve. sql.ErrNoRows when none matches or payloadCode is
+// empty. The eligibility is bins.BinSourceableSQL whole; this reader adds only
+// the order and the exclusion, and should spell no part of it.
+// PIN: TestSourcingReadersSpellNothingThemselves, TestB1_FIFOTieBreaksByID
 //
-// The whole eligibility question is bins.BinSourceableSQL; this reader adds
-// only FIFO order and the same-node exclusion. It has no private spelling of
-// status, holds, node liveness or the bin-type rule, and must not grow one. (It
-// spelled the quality hold by hand, which no other sourcing reader asked, until
-// the hold went into the stock half; TestSourcingReadersSpellNothingThemselves
-// now names the column.)
-//
-// ── THE OFF-SPEC STATUS WARNING NOW APPLIES PLANT-WIDE ────────────────────
-//
-// This query once carried a REJECT-LIST — `status NOT IN ('staged',
-// 'maintenance','flagged','retired', ...)`, plus a status value since retired
-// (v138) — which answers TRUE for any value it does not name. The status column carries no CHECK constraint
-// (domain.BinStatus says so, and write-time validation is deferred on purpose
-// so operators can set off-spec states during incident recovery), so a
-// hand-corrected row, or a seventh status added to the enum and not to the
-// list, was SOURCEABLE by default. It was converted to the allow-list first,
-// and for a while this was the only site where that changed behaviour.
-//
-// It is not any more. On 2026-09-14 the remaining four hand-spelled
-// reject-lists — the sourceability pool, the pool breakdown, the changeover
-// preflight and its presence count — were deleted in favour of the same
-// allow-list. Off-spec statuses now fail closed everywhere, which is the
-// intended direction: fail-closed is right for "should a robot drive to this
-// bin". But it means a plant carrying off-spec status values sees those bins
-// stop being sourced AND stop being counted, and it presents as a material
-// shortage rather than as a rejection. Worth a
-// `SELECT status, count(*) FROM bins GROUP BY 1` before deploying to a site.
+// BinSourceableSQL fails closed on a status it does not name, so a bin in an
+// off-spec status is neither sourced nor pooled: it reads as a shortage.
 func FindSourceFIFO(db *sql.DB, payloadCode string, excludeNodeID int64) (*Bin, error) {
-	// Empty payloadCode is always a bug here. After the bin-as-truth
-	// refactor, unattached bins store payload_code = "" instead of
-	// NULL, so `WHERE b.payload_code = $1` with $1 = "" silently
-	// matches every unattached bin. Reject at the boundary; mirror the
-	// no-match sentinel returned by ScanBin so callers don't need new
-	// error handling.
+	// An empty payloadCode is a caller's bug: an unattached bin stores
+	// payload_code '' (not NULL), so it would match every one of them. It is
+	// refused before the query, with the finders' none-found sentinel.
 	if payloadCode == "" {
 		return nil, sql.ErrNoRows
 	}

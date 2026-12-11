@@ -11,10 +11,9 @@ import (
 	"shingoedge/orders"
 )
 
-// Five reproduction tests pinning the v2-plan changeover-completion gate
-// (canCompleteChangeover) and its surrounding plumbing. Each test
-// reproduces a specific scenario from the 5/8 trial diagnostic data or
-// the round-4 review.
+// Reproduction tests for the changeover-completion gate
+// (canCompleteChangeover) and its surrounding plumbing, each a scenario seen
+// in a plant trial's data or in review.
 
 // TestChangeover_PrematureComplete_TasksNonTerminal_IsBlocked replicates
 // changeover 33's scenario: operator-driven cutover called while node
@@ -41,9 +40,7 @@ func TestChangeover_PrematureComplete_TasksNonTerminal_IsBlocked(t *testing.T) {
 	}
 
 	co, err := db.GetActiveProcessChangeover(processID)
-	if err != nil {
-		t.Fatalf("get active changeover after blocked cutover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get active changeover after blocked cutover")
 	if co == nil || co.State == domain.ChangeoverCompleted {
 		t.Fatalf("changeover should still be active after blocked cutover, got %+v", co)
 	}
@@ -96,23 +93,18 @@ func TestChangeover_PrematureComplete_OrdersInFlight_IsBlocked(t *testing.T) {
 	}
 }
 
-// TestChangeover_OrphanCancelStampsTask pins the orphan-cancellation
-// handler. When a linked order transitions to StatusCancelled outside
-// cancelProcessChangeoverInternal — e.g. via the operator's per-order
-// cancel button — the handler stamps the task ABANDONED, and crucially that
-// state must be TERMINAL.
+// TestChangeover_OrphanCancelStampsTask pins the orphan-cancellation handler:
+// when a linked order is cancelled outside cancelProcessChangeoverInternal (the
+// operator's per-order cancel button), the handler stamps the task ABANDONED, a
+// terminal state. The terminality assertion is the pin; the state name alone
+// would not catch it. NodeTaskCancelled is not terminal (IsTerminal assumes
+// only cancelProcessChangeoverInternal sets it), and this handler fires while
+// the changeover is still active.
 //
-// It used to stamp NodeTaskCancelled, which is deliberately excluded from
-// IsTerminal on the documented assumption that cancelled is "only set by
-// cancelProcessChangeoverInternal", where the changeover row goes to cancelled
-// and the completion gate is never consulted. This handler broke that
-// assumption — it fires while the changeover is still ACTIVE — so the gate did
-// reach a non-terminal task and blocked cutover forever with no operator route
-// out. Hopkinsville 2026-07-28: two evac orders cancelled to free robots parked
-// for an hour, and the changeover could not be finished afterwards.
-//
-// The terminality assertion below is the regression pin; the state name alone
-// would not have caught it.
+// Scar: at Hopkinsville two evac orders were cancelled from the per-order button
+// to free robots parked for an hour; the tasks were stamped cancelled, which is
+// not terminal, so the changeover could not be finished. A per-order cancel
+// lands the task abandoned.
 func TestChangeover_OrphanCancelStampsTask(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -131,21 +123,17 @@ func TestChangeover_OrphanCancelStampsTask(t *testing.T) {
 	// operator-cancelled order goes through StatusSubmitted → StatusCancelled).
 	db.UpdateOrderStatus(orderID, string(orders.StatusSubmitted))
 	db.UpdateOrderStatus(orderID, string(orders.StatusCancelled))
-	// Core's reason, as the mirror records it (HK 2026-11-04: RDS stopped it).
+	// Core's reason, as the mirror records it (at HK, RDS stopped it).
 	const why = "fleet order stopped — RDS error 60009: Cannot find path to new block target [PLN_05]"
-	if err := db.InsertOrderHistory(orderID, string(orders.StatusSubmitted), string(orders.StatusCancelled), why); err != nil {
-		t.Fatalf("seed cancel history: %v", err)
-	}
+	testutil.MustNoErr(t, db.InsertOrderHistory(orderID, string(orders.StatusSubmitted), string(orders.StatusCancelled), why), "seed cancel history")
 
 	order, _ := db.GetOrder(orderID)
 	emitOrderCompleted(eng, orderID, order.UUID, order.OrderType, &nodeID)
 
 	updated, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get task after orphan cancel: %v", err)
-	}
-	// The note says WHO from the order's own reason — never "by operator" for a
-	// cancel the fleet made (2026-11-05).
+	testutil.MustNoErr(t, err, "get task after orphan cancel")
+	// The note says WHO from the order's own reason: never "by operator" for a
+	// cancel the fleet made.
 	if want := fmt.Sprintf("order %d cancelled: %s", orderID, why); updated.SkipNote != want {
 		t.Errorf("skip note = %q, want %q", updated.SkipNote, want)
 	}
@@ -162,20 +150,15 @@ func TestChangeover_OrphanCancelStampsTask(t *testing.T) {
 	}
 }
 
-// TestChangeover_OrphanFailStampsTask pins the orphan handler's Failed
-// branch, the counterpart to TestChangeover_OrphanCancelStampsTask. When
-// a linked order transitions to StatusFailed and reaches the completion
-// dispatcher through EventOrderCompleted (i.e. via handleNodeOrderCompleted's
-// non-Confirmed dispatch to handleOrphanedTaskOrderCompleted, not via
-// EventOrderFailed → handleNodeOrderFailed), the handler must stamp the
-// task to "error" rather than "cancelled".
-//
-// Drives the path with emitOrderCompleted only (not emitOrderFailed) so
-// the assertion isolates the orphan handler's StatusFailed → "error"
-// mapping at wiring_completion.go:540-543. In production both events
-// generally fire together for failed orders; this test pins the orphan
-// handler's behavior independently so a future refactor that splits or
-// reorders the two paths can't silently regress this branch.
+// TestChangeover_OrphanFailStampsTask pins the orphan handler's Failed branch,
+// the counterpart to TestChangeover_OrphanCancelStampsTask: a linked order that
+// reaches StatusFailed through EventOrderCompleted (handleNodeOrderCompleted's
+// non-Confirmed dispatch to handleOrphanedTaskOrderCompleted, not
+// EventOrderFailed) stamps the task "error", not "cancelled". It drives
+// emitOrderCompleted alone, so the assertion isolates the orphan handler's
+// StatusFailed → "error" mapping (handleOrphanedTaskOrderCompleted,
+// wiring_completion.go); in production both events generally fire together
+// for failed orders.
 func TestChangeover_OrphanFailStampsTask(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -199,9 +182,7 @@ func TestChangeover_OrphanFailStampsTask(t *testing.T) {
 	emitOrderCompleted(eng, orderID, order.UUID, order.OrderType, &nodeID)
 
 	updated, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get task after orphan fail: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get task after orphan fail")
 	if updated.State != domain.NodeTaskError {
 		t.Errorf("expected task state error, got %s", updated.State)
 	}
@@ -239,9 +220,7 @@ func TestChangeover_FailedTaskInCompletedChangeover_NotStamped(t *testing.T) {
 	emitOrderFailed(eng, orderID, order.UUID, order.OrderType, "late failure")
 
 	final, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get task after late failure: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get task after late failure")
 	if final.State != domain.NodeTaskReleased {
 		t.Errorf("expected task to remain released, got %s — late failure stamped a finalized changeover", final.State)
 	}
@@ -267,9 +246,7 @@ func TestChangeover_Cutover_AutoConfirmsDeliveredLinkedOrder(t *testing.T) {
 	// Drive every node task terminal and every linked order to delivered —
 	// delivered is the exact non-terminal state the pre-pass must clear.
 	tasks, err := db.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list node tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list node tasks")
 	var deliveredOrderIDs []int64
 	for _, task := range tasks {
 		testutil.MustNoErr(t, db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskReleased), "release task")
@@ -287,9 +264,7 @@ func TestChangeover_Cutover_AutoConfirmsDeliveredLinkedOrder(t *testing.T) {
 		t.Fatal("scenario produced no linked orders to deliver")
 	}
 
-	if err := eng.CompleteProcessProductionCutover(processID); err != nil {
-		t.Fatalf("cutover should proceed after auto-confirming delivered orders, got: %v", err)
-	}
+	testutil.MustNoErr(t, eng.CompleteProcessProductionCutover(processID), "cutover should proceed after auto-confirming delivered orders, got")
 
 	// GetActiveProcessChangeover filters out completed rows — nil means done.
 	if co, _ := db.GetActiveProcessChangeover(processID); co != nil {

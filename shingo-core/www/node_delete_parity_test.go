@@ -10,11 +10,12 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 )
 
 // node_delete_parity_test.go — the nodes page's delete door answers like the
-// node-group door (I4): an NGRP that active orders still source from is
+// node-group door: an NGRP that active orders still source from is
 // refused, and deleting an NGRP tells the Edge its node structure changed.
 //
 // The form door has no force option, so the group door's force cascade is not
@@ -26,9 +27,7 @@ func TestHandleNodeDelete_NGRPWithActiveOrdersIsRefused(t *testing.T) {
 	// A bare group — no lane under it — so nothing but the order check stands
 	// between the request and the delete.
 	grpID, err := db.CreateNodeGroup("GRP-NDEL-BLOCK")
-	if err != nil {
-		t.Fatalf("create node group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node group")
 	testdb.MarkGroup(t, db, grpID)
 	blocking := createActiveOrderRefSource(t, db, "ndel-block-1", "line-1", "GRP-NDEL-BLOCK")
 
@@ -51,9 +50,7 @@ func TestHandleNodeDelete_NGRPNotifiesEdge(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
 	grpID, err := db.CreateNodeGroup("GRP-NDEL-NOTIFY")
-	if err != nil {
-		t.Fatalf("create node group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node group")
 	testdb.MarkGroup(t, db, grpID)
 
 	rec := postForm(t, h.handleNodeDelete, "/nodes/delete", url.Values{"id": {strconv.FormatInt(grpID, 10)}})

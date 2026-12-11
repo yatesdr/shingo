@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store"
 	"shingoedge/store/catalog"
@@ -20,9 +21,7 @@ import (
 func countingPublisherDB(t *testing.T) (*store.DB, *store.QueryCounter) {
 	t.Helper()
 	db, counter, err := store.OpenCounting(filepath.Join(t.TempDir(), "claims.db"))
-	if err != nil {
-		t.Fatalf("OpenCounting: %v", err)
-	}
+	testutil.MustNoErr(t, err, "OpenCounting")
 	t.Cleanup(func() { db.Close() })
 	return db, counter
 }
@@ -39,9 +38,7 @@ func seedClaimsProcess(t *testing.T, db *store.DB, name string, styles, claims i
 	ids := make([]int64, 0, styles)
 	for i := 0; i < styles; i++ {
 		sid, err := db.CreateStyle(fmt.Sprintf("%s-S-%03d", name, i), "", pid)
-		if err != nil {
-			t.Fatalf("create style: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create style")
 		ids = append(ids, sid)
 		for j := 0; j < claims; j++ {
 			if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
@@ -64,20 +61,14 @@ func seedClaimsProcess(t *testing.T, db *store.DB, name string, styles, claims i
 func decodeReport(t *testing.T, payload []byte) protocol.PlantClaimsReport {
 	t.Helper()
 	var env protocol.Envelope
-	if err := json.Unmarshal(payload, &env); err != nil {
-		t.Fatalf("unmarshal envelope: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(payload, &env), "unmarshal envelope")
 	var data protocol.Data
-	if err := env.DecodePayload(&data); err != nil {
-		t.Fatalf("decode data wrapper: %v", err)
-	}
+	testutil.MustNoErr(t, env.DecodePayload(&data), "decode data wrapper")
 	if data.Subject != protocol.SubjectPlantClaims {
 		t.Fatalf("data subject = %q, want %q", data.Subject, protocol.SubjectPlantClaims)
 	}
 	var report protocol.PlantClaimsReport
-	if err := json.Unmarshal(data.Body, &report); err != nil {
-		t.Fatalf("decode report: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(data.Body, &report), "decode report")
 	return report
 }
 
@@ -96,9 +87,7 @@ func TestPlantClaimsPublisher_BuildProcessQueryCountIsConstant(t *testing.T) {
 
 	pid, _ := seedClaimsProcess(t, db, "SMALL", 2, 2)
 	proc, err := processes.Get(db.DB, pid)
-	if err != nil {
-		t.Fatalf("get process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get process")
 	counter.Reset()
 	if _, err := p.buildProcess(*proc); err != nil {
 		t.Fatalf("build small: %v", err)
@@ -108,9 +97,7 @@ func TestPlantClaimsPublisher_BuildProcessQueryCountIsConstant(t *testing.T) {
 	// Six more styles on the same process. Same shape, four times the styles.
 	for i := 2; i < 8; i++ {
 		sid, err := db.CreateStyle(fmt.Sprintf("SMALL-S-%03d", i), "", pid)
-		if err != nil {
-			t.Fatalf("create style: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create style")
 		for j := 0; j < 2; j++ {
 			if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 				StyleID: sid, CoreNodeName: fmt.Sprintf("N-%d", j),
@@ -123,9 +110,7 @@ func TestPlantClaimsPublisher_BuildProcessQueryCountIsConstant(t *testing.T) {
 	}
 	counter.Reset()
 	data, err := p.buildProcess(*proc)
-	if err != nil {
-		t.Fatalf("build large: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build large")
 	large := counter.Count()
 
 	if large != small {
@@ -149,40 +134,28 @@ func TestPlantClaimsPublisher_BuildProcessReportShape(t *testing.T) {
 	p := NewPlantClaimsPublisher(db, "plant-a.line-1", 0)
 
 	pid, ids := seedClaimsProcess(t, db, "SHAPE", 3, 2)
-	// A loader claim on style 0 — must be excluded from the wire.
-	//
-	// SEEDED AS A LEGACY ROW, because manual_swap is retired as a PERSISTED
-	// mode: Core owns loader configuration and SynthClaim serves it, so
-	// UpsertStyleNodeClaim's allowlist refuses one. The READ paths that
-	// tolerate a stored row are still live — this publisher is one of them, and
-	// excluding such a row from the wire is what this test is about — so the
-	// row goes in the way the engine's own seam puts one in
-	// (engine/legacy_claim_seed_test.go's upsertClaimRetiredMode): a
-	// configurable placeholder past the allowlist, then the real mode written
-	// directly.
+	// A loader claim on style 0, kept off the wire. Seeded as a legacy row:
+	// the allowlist refuses manual_swap, a retired persisted mode, but a
+	// stored one still reaches this publisher, so it goes in as the engine's
+	// seam puts one in (upsertClaimRetiredMode): a placeholder mode past the
+	// allowlist, then the real mode written directly.
 	loaderID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: ids[0], CoreNodeName: "LOADER-1", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeSequential, PayloadCode: "LOADER-PART",
 		PairedCoreNode: "LOADER-B", InboundSource: "IN", OutboundDestination: "OUT",
 		AllowedPayloadCodes: []string{"X"},
 	})
-	if err != nil {
-		t.Fatalf("loader claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "loader claim")
 	if _, err := db.DB.Exec(`UPDATE style_node_claims SET swap_mode=? WHERE id=?`,
 		string(protocol.SwapModeManualSwap), loaderID); err != nil {
 		t.Fatalf("store the retired mode: %v", err)
 	}
-	// Style 1's wire order is (sequence, core_node_name), not insertion order:
-	// add A-FIRST last (it takes sequence 3), then push the seeded N-1
-	// (sequence 2) out to 9 through the update path. Insertion order would say
-	// N-0, N-1, A-FIRST; sequence order says N-0, A-FIRST, N-1.
-	// The capacity the wire must carry lives in the catalog, not on the claim:
-	// the publisher ships the resolved number, so this row is what makes the
-	// assertion below about resolution reaching the wire at all.
-	if err := db.UpsertPayloadCatalog(&catalog.CatalogEntry{ID: 1, Name: "First", Code: "FIRST", UOPCapacity: 10}); err != nil {
-		t.Fatalf("catalog: %v", err)
-	}
+	// Style 1's wire order is (sequence, core_node_name): A-FIRST goes in
+	// last (sequence 3) and N-1 moves from 2 to 9, so insertion order (N-0,
+	// N-1, A-FIRST) and sequence order (N-0, A-FIRST, N-1) differ. The
+	// capacity lives in the catalog, not on the claim: this row is what makes
+	// the assertion below about resolution reaching the wire.
+	testutil.MustNoErr(t, db.UpsertPayloadCatalog(&catalog.CatalogEntry{ID: 1, Name: "First", Code: "FIRST", UOPCapacity: 10}), "catalog")
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: ids[1], CoreNodeName: "A-FIRST", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeSequential, PayloadCode: "FIRST",
@@ -200,22 +173,14 @@ func TestPlantClaimsPublisher_BuildProcessReportShape(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("resequence N-1: %v", err)
 	}
-	if err := db.SetActiveStyle(pid, &ids[1]); err != nil {
-		t.Fatalf("set active: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &ids[1]), "set active")
 	// Retire style 2: it must vanish from the report.
-	if err := db.DeleteStyle(ids[2]); err != nil {
-		t.Fatalf("retire style: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyle(ids[2]), "retire style")
 
 	proc, err := processes.Get(db.DB, pid)
-	if err != nil {
-		t.Fatalf("get process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get process")
 	data, err := p.buildProcess(*proc)
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build")
 	got := decodeReport(t, data)
 
 	if got.ProcessID != "SHAPE" {
@@ -258,21 +223,16 @@ func claimNodes(claims []protocol.PlantClaim) []string {
 	return out
 }
 
-// plant_claims_publisher_test.go — the snapshot cadence is a safety net, not a
-// delivery mechanism.
+// TestPlantClaimsPublisher_SnapshotIntervalIsTheSafetyNet pins the snapshot
+// interval as a safety net, not delivery: the change-driven paths
+// (requestSpecChangePublish on every style and claim mutation, a full snapshot
+// on every register, Core's restart included) carry the spec, and this
+// interval is how long a plant runs on a stale mirror if one regresses.
 //
-// At 5 minutes this publisher emitted ~65 messages an hour at Springfield (one
-// per process, twelve times an hour) for plant config that changes a few times
-// a shift, and it became 66% of everything Core discarded for expiry — 181 a
-// day, each carrying config identical to the snapshot before it.
-//
-// Raising the interval is only safe because the change-driven paths are
-// complete: requestSpecChangePublish fires on every style and claim mutation
-// (apiCreateStyle and apiUpdateStyle were missing it until 2026-08-22, which
-// the 5-minute timer had been masking), and SubjectEdgeRegistered republishes a
-// full snapshot on every register — including the re-register Core asks for
-// after it restarts. If any of that regresses, this interval is how long a
-// plant runs on a stale mirror, so the number is pinned here deliberately.
+// Scar: at 5 minutes the snapshot sent about 65 messages an hour at
+// Springfield for config that changes a few times a shift, 66% of everything
+// Core discarded for expiry; the timer had masked two style handlers that
+// published nothing.
 func TestPlantClaimsPublisher_SnapshotIntervalIsTheSafetyNet(t *testing.T) {
 	t.Parallel()
 
@@ -297,9 +257,7 @@ func TestPlantClaimsPublisher_SnapshotIntervalIsTheSafetyNet(t *testing.T) {
 func unsentClaimsPayloads(t *testing.T, db *store.DB) (ids []int64, payloads [][]byte) {
 	t.Helper()
 	msgs, err := db.ListUnsentOutboxByType([]string{protocol.SubjectPlantClaims})
-	if err != nil {
-		t.Fatalf("list unsent: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list unsent")
 	for _, m := range msgs {
 		ids = append(ids, m.ID)
 		payloads = append(payloads, m.Payload)
@@ -326,9 +284,7 @@ func TestPlantClaimsPublisher_ChangedPublishesOnlyThatProcess(t *testing.T) {
 
 	// A pending full snapshot: one unsent row per process, as boot and the
 	// periodic timer leave it while Kafka is down.
-	if err := p.PublishAll(); err != nil {
-		t.Fatalf("PublishAll: %v", err)
-	}
+	testutil.MustNoErr(t, p.PublishAll(), "PublishAll")
 	beforeIDs, beforePayloads := unsentClaimsPayloads(t, db)
 	if len(beforeIDs) != 2 {
 		t.Fatalf("pending rows after PublishAll = %d, want 2 (one per process)", len(beforeIDs))
@@ -342,9 +298,7 @@ func TestPlantClaimsPublisher_ChangedPublishesOnlyThatProcess(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("upsert claim: %v", err)
 	}
-	if err := p.PublishChanged(pidA); err != nil {
-		t.Fatalf("PublishChanged: %v", err)
-	}
+	testutil.MustNoErr(t, p.PublishChanged(pidA), "PublishChanged")
 
 	afterIDs, afterPayloads := unsentClaimsPayloads(t, db)
 	var survived int
@@ -401,14 +355,10 @@ func TestPlantClaimsPublisher_ChangedMatchesAllForThatProcess(t *testing.T) {
 	p := NewPlantClaimsPublisher(db, "plant-a.line-1", 0)
 
 	pidA, idsA := seedClaimsProcess(t, db, "PRESS-4", 3, 2)
-	if err := db.SetActiveStyle(pidA, &idsA[1]); err != nil {
-		t.Fatalf("set active: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(pidA, &idsA[1]), "set active")
 	_, _ = seedClaimsProcess(t, db, "PRESS-6", 2, 1)
 
-	if err := p.PublishAll(); err != nil {
-		t.Fatalf("PublishAll: %v", err)
-	}
+	testutil.MustNoErr(t, p.PublishAll(), "PublishAll")
 	_, payloads := unsentClaimsPayloads(t, db)
 	var fromAll *protocol.PlantClaimsReport
 	for _, payload := range payloads {
@@ -420,9 +370,7 @@ func TestPlantClaimsPublisher_ChangedMatchesAllForThatProcess(t *testing.T) {
 		t.Fatalf("PublishAll produced no PRESS-4 report")
 	}
 
-	if err := p.PublishChanged(pidA); err != nil {
-		t.Fatalf("PublishChanged: %v", err)
-	}
+	testutil.MustNoErr(t, p.PublishChanged(pidA), "PublishChanged")
 	_, payloads = unsentClaimsPayloads(t, db)
 	fromChanged := decodeReport(t, payloads[len(payloads)-1])
 
@@ -434,21 +382,10 @@ func TestPlantClaimsPublisher_ChangedMatchesAllForThatProcess(t *testing.T) {
 	}
 }
 
-// ── THE CLAIM'S LEGS, AND WHETHER THEY REACH CORE ─────────────────────────
-//
-// An Edge NodeClaim names four nodes besides its own: where inbound material
-// is picked up from (InboundSource), where outbound is dropped off to
-// (OutboundDestination), and the paired positions of a two-robot cell
-// (PairedCoreNode, SecondPairedCoreNode). Together they are the arcs of the
-// material loop through the cell — the thing a loop compiler on Core has to
-// read to know that this press pulls from that supermarket.
-//
-// They used to stop here. protocol.PlantClaim carried the sourceability subset
-// only, so the four were dropped at the wire and Core's mirror had no column
-// for them — nothing broken, the feed answered the question it was built for,
-// but it is why the loop compiler had nothing to read. They cross now, and this
-// test is what says they arrive with the values the Edge row holds rather than
-// with plausible ones.
+// TestPlantClaimsPublisher_ClaimLegsOnTheWire: a claim's three other nodes
+// (InboundSource, OutboundDestination and PairedCoreNode, the arcs of the
+// material loop through the cell that Core's loop compiler reads) arrive with
+// the values the Edge row holds, not plausible ones.
 func TestPlantClaimsPublisher_ClaimLegsOnTheWire(t *testing.T) {
 	t.Parallel()
 	db, _ := countingPublisherDB(t)
@@ -459,23 +396,19 @@ func TestPlantClaimsPublisher_ClaimLegsOnTheWire(t *testing.T) {
 		StyleID: ids[0], CoreNodeName: "PLN_002", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "SYN-PART-A",
 		UOPCapacity: 120, ReorderPoint: 30,
-		// The four legs, all set, which is the heaviest shape a press cell
-		// configures: a three-position index that draws from one synthetic
-		// supermarket and ships to another.
+		// The three legs, all set, which is the heaviest shape a press cell
+		// configures: an index that draws from one synthetic supermarket and
+		// ships to another.
 		InboundSource: "SYN-SMN_001", OutboundDestination: "SYN-SMN_002",
-		PairedCoreNode: "PLN_003", SecondPairedCoreNode: "PLN_004",
+		PairedCoreNode: "PLN_003",
 	}); err != nil {
 		t.Fatalf("upsert claim: %v", err)
 	}
 
 	proc, err := processes.Get(db.DB, pid)
-	if err != nil {
-		t.Fatalf("get process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get process")
 	data, err := p.buildProcess(*proc)
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build")
 	got := decodeReport(t, data)
 	if len(got.Styles) != 1 || len(got.Styles[0].Claims) != 1 {
 		t.Fatalf("report = %+v, want one style with one claim", got.Styles)
@@ -486,15 +419,13 @@ func TestPlantClaimsPublisher_ClaimLegsOnTheWire(t *testing.T) {
 	// assertion below compares the wire against the SPEC rather than against
 	// the literals this test typed.
 	stored, err := processes.ListLiveClaimsByProcess(db.DB, pid)
-	if err != nil {
-		t.Fatalf("read the stored claim back: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the stored claim back")
 	if len(stored) != 1 {
 		t.Fatalf("stored claims = %d, want 1", len(stored))
 	}
 	src := stored[0]
 	if src.InboundSource == "" || src.OutboundDestination == "" ||
-		src.PairedCoreNode == "" || src.SecondPairedCoreNode == "" {
+		src.PairedCoreNode == "" {
 		t.Fatalf("the Edge row did not keep the legs, so this test proves nothing about the wire: %+v", src)
 	}
 
@@ -516,7 +447,6 @@ func assertPublishedLegs(t *testing.T, claim protocol.PlantClaim, src processes.
 		{"inbound_source", claim.InboundSource, src.InboundSource},
 		{"outbound_destination", claim.OutboundDestination, src.OutboundDestination},
 		{"paired_core_node", claim.PairedCoreNode, src.PairedCoreNode},
-		{"second_paired_core_node", claim.SecondPairedCoreNode, src.SecondPairedCoreNode},
 	} {
 		if leg.got != leg.want {
 			t.Errorf("wire %s = %q, want the stored claim's %q — the legs are the loop "+
@@ -537,26 +467,18 @@ func TestPlantClaimsPublisher_ClaimWithNoLegsPublishesNoLegKeys(t *testing.T) {
 
 	pid, _ := seedClaimsProcess(t, db, "NOLEGS", 1, 1)
 	proc, err := processes.Get(db.DB, pid)
-	if err != nil {
-		t.Fatalf("get process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get process")
 	data, err := p.buildProcess(*proc)
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build")
 	got := decodeReport(t, data)
 	if len(got.Styles) != 1 || len(got.Styles[0].Claims) != 1 {
 		t.Fatalf("report = %+v, want one style with one claim", got.Styles)
 	}
 	encoded, err := json.Marshal(got.Styles[0].Claims[0])
-	if err != nil {
-		t.Fatalf("marshal the wire claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal the wire claim")
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(encoded, &keys); err != nil {
-		t.Fatalf("unmarshal the wire claim into a key map: %v", err)
-	}
-	for _, leg := range []string{"inbound_source", "outbound_destination", "paired_core_node", "second_paired_core_node"} {
+	testutil.MustNoErr(t, json.Unmarshal(encoded, &keys), "unmarshal the wire claim into a key map")
+	for _, leg := range []string{"inbound_source", "outbound_destination", "paired_core_node"} {
 		if _, present := keys[leg]; present {
 			t.Errorf("a claim with no legs configured still publishes %q. Every claim at every "+
 				"plant is sent on every spec edit and every hourly snapshot, from a Pi — the "+

@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: edge-registry CRUD lives in store/registry/.
+// Delegate file: edge-registry CRUD lives in store/registry/.
 // This file preserves the *store.DB method surface so external callers
 // don't need to change.
 
@@ -14,8 +14,8 @@ import (
 // EnrollEdge mints a station: a Core-owned uid plus an operator-owned display
 // name. INSERT-only — see registry.Enroll for why minting and updating are
 // separate functions rather than one upsert.
-func (db *DB) EnrollEdge(uid, displayName, stationID string) (*registry.Edge, error) {
-	return registry.Enroll(db.DB, uid, displayName, stationID)
+func (db *DB) EnrollEdge(uid, displayName string) (*registry.Edge, error) {
+	return registry.Enroll(db.DB, uid, displayName)
 }
 
 // RegisterEdge records that an enrolled station is up and reports a binding
@@ -46,8 +46,9 @@ func (db *DB) RenameEdge(uid, displayName string) (bool, error) {
 // The timezone is the zone the edge process reports being on — written from
 // the wire on every heartbeat so the /edges table tracks a restart even when
 // no register follows it. clockOffsetMS is the edge's clock minus Core's as
-// the heartbeat implied it (nil leaves the last reading).
-func (db *DB) UpdateHeartbeat(uid, timezone string, lag TickLag, clockOffsetMS *int64) (found bool, err error) {
+// the heartbeat implied it (nil leaves the last reading). displayName is the
+// row's display_name, read back by the same statement for the ack.
+func (db *DB) UpdateHeartbeat(uid, timezone string, lag TickLag, clockOffsetMS *int64) (displayName string, found bool, err error) {
 	return registry.UpdateHeartbeat(db.DB, uid, timezone, lag, clockOffsetMS)
 }
 

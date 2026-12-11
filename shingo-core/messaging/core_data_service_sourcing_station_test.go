@@ -11,9 +11,8 @@ import (
 	"shingocore/service"
 )
 
-// TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot is FeedSourcing on
-// the heartbeat compare, which replaced the snapshot on every (re)registration
-// and the 30-minute snapshot to every station:
+// TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot pins FeedSourcing on
+// the heartbeat compare:
 //   - a registration sends no sourcing report (the boot burst's heartbeat,
 //     one round trip later, does the work);
 //   - a heartbeat quoting a digest other than Core's for the station's own
@@ -26,7 +25,7 @@ func TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	const st = "ST-SRC-SNAP"
-	_, err := db.EnrollEdge(st, "", st)
+	_, err := db.EnrollEdge(st, "")
 	testutil.MustNoErr(t, err, "enroll edge")
 
 	resp := &feedsPinResponder{}
@@ -53,7 +52,7 @@ func TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot(t *testing.T) {
 	beat := func(quoted string) *protocol.EdgeHeartbeatAck {
 		t.Helper()
 		resp.events = nil
-		svc.HandleEdgeHeartbeat(feedsPinEnv(st), &protocol.EdgeHeartbeat{StationID: st,
+		svc.HandleEdgeHeartbeat(feedsPinEnv(st), &protocol.EdgeHeartbeat{
 			Feeds: map[string]string{protocol.FeedSourcing: quoted}})
 		for _, e := range resp.events {
 			if e.kind == "reply" && e.subject == protocol.SubjectEdgeHeartbeatAck {
@@ -64,7 +63,7 @@ func TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot(t *testing.T) {
 		return nil
 	}
 
-	svc.HandleEdgeRegister(registerEnv(st), &protocol.EdgeRegister{StationID: st, Hostname: "h", Version: "v"})
+	svc.HandleEdgeRegister(registerEnv(st), &protocol.EdgeRegister{Hostname: "h", Version: "v"})
 	if got := sends(); len(got) != 0 || len(builtFor) != 0 {
 		t.Fatalf("registration sent sourcing to %v and built %v, want neither", got, builtFor)
 	}
@@ -91,10 +90,10 @@ func TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot(t *testing.T) {
 	}
 }
 
-// TestHandlePlantClaims_RecordsThePublishingStation: the plant.claims ingest
-// records the envelope's station against the process (process_styles.station_id,
-// owner ruling 2026-09-25), and a second station publishing the same process
-// becomes the recorded one — the last writer.
+// TestHandlePlantClaims_RecordsThePublishingStation pins that the plant.claims
+// ingest records the envelope's station against the process
+// (process_styles.station_uid), and that a second station publishing the same
+// process becomes the recorded one: the last writer.
 func TestHandlePlantClaims_RecordsThePublishingStation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

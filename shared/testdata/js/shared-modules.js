@@ -1,9 +1,6 @@
-// shared-modules.js — shared/'s ES modules in a node vm realm, loaded the way a
-// browser's module map loads them: each file once, in its own scope, its
-// imports from the other files bound to their exports.
-//
-// Not a test itself: it sits in testdata, outside the module's embed, so no
-// binary carries or serves it.
+// shared-modules.js loads shared/'s ES modules in a node vm realm as a
+// browser's module map does: each file once, in its own scope, its imports
+// bound to the other files' exports. In testdata, no binary serves it.
 //
 //   const { realm } = require('<repo>/shared/testdata/js/shared-modules.js');
 //   const load = realm();                       // a fresh realm, or realm(ctx)
@@ -11,11 +8,10 @@
 //   const { pathWorld } = load('scene-path.js');
 //
 // realm(ctx, real) loads the files named in `real` (default: the scene modules
-// below) for real. An import of any other shared file is dropped, and its names
-// are whatever the realm's globals hold: a page harness stubs dom.js, clock.js
-// and bus.js that way. bindImports(src, load) does the same to a page's own
-// source, so the page and the shared modules hold one instance of each module,
-// as they do in a browser.
+// below) for real; an import of any other shared file is dropped and its
+// names are the realm's globals (a page harness stubs dom.js, clock.js and
+// bus.js so). bindImports does the same to a page's own source, so the page
+// and the shared modules hold one instance of each module, as in a browser.
 
 'use strict';
 

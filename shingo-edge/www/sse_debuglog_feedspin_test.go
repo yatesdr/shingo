@@ -8,26 +8,16 @@ import (
 	"strings"
 	"testing"
 	"time"
-)
 
-// sse_debuglog_feedspin_test.go — who receives a debug-log frame on /events:
-// only a client that connected with ?debug=1 (HandleSSE sets sseClient.debug
-// from the query); durable topics still reach every client.
-//
-// Before "perf(edge): sourcing writes only what changed, status shows the Core
-// link, one stream per page" the topic was lossy (its own shallow queue) but
-// not opt-in, so every page holding /events open — Production, Manual Order,
-// Diagnostics, the station boards — received every debug line. The test's name
-// is that behaviour, which it was written to pin.
+	"shingo/protocol/testutil"
+)
 
 // sseEventNames opens /events on srv and streams the `event:` names it
 // receives until ctx ends.
 func sseEventNames(t *testing.T, ctx context.Context, url string) <-chan string {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		t.Fatalf("build request: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build request")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET %s: %v", url, err)
@@ -68,6 +58,12 @@ func waitEvent(ch <-chan string, want string, timeout time.Duration) bool {
 	}
 }
 
+// TestSSE_DebugLogReachesEveryClient_FeedsPin pins who takes a debug-log
+// frame on /events: only a client that connected with ?debug=1 (HandleSSE
+// sets sseClient.debug from the query), while durable topics still reach
+// every client. The name is the behaviour before the opt-in, when every page
+// holding /events open took every debug line; the test asserts the opt-in.
+// serial: real time: each frame must reach its client within 2 s; beside the parallel tests one did not
 func TestSSE_DebugLogReachesEveryClient_FeedsPin(t *testing.T) {
 	hub := NewEventHub()
 	hub.Start()
@@ -95,7 +91,7 @@ func TestSSE_DebugLogReachesEveryClient_FeedsPin(t *testing.T) {
 		event  string
 		want   bool
 	}{
-		{"/events", plain, "debug-log", false}, // was true
+		{"/events", plain, "debug-log", false},
 		{"/events?debug=1", debug, "debug-log", true},
 	}
 	for _, c := range cases {

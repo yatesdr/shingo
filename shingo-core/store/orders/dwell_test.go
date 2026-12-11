@@ -35,7 +35,7 @@ func TestDwellStats_PercentilesAndCounts(t *testing.T) {
 	}
 	seed := func(uuid, orderType, payload string, evs []ev) {
 		o := &domain.Order{
-			EdgeUUID: uuid, StationID: "line-1", OrderType: protocol.OrderType(orderType), Status: "pending",
+			EdgeUUID: uuid, StationUID: "line-1", OrderType: protocol.OrderType(orderType), Status: "pending",
 			Quantity: 1, PayloadCode: payload, DeliveryNode: "D", SourceNode: "S",
 		}
 		testutil.MustNoErr(t, orders.Create(db, o), "create "+uuid)
@@ -49,12 +49,9 @@ func TestDwellStats_PercentilesAndCounts(t *testing.T) {
 		}
 	}
 
-	// Four orders whose queued→dispatched durations are 10, 20, 30, 40s.
-	// p50 = 25, p95 = 38.5 (PERCENTILE_CONT interpolates).
-	//
-	// `dispatched`, not `acknowledged`: time_to_dispatch used to name a status
-	// Core never writes, so the pair could only ever report zero — see
-	// FlowDwellPairs. This fixture now walks the ladder a real order walks.
+	// Four orders whose queued→dispatched durations are 10, 20, 30, 40s:
+	// p50 = 25, p95 = 38.5 (PERCENTILE_CONT interpolates). The fixture walks
+	// the ladder a real order walks, to `dispatched` (FlowDwellPairs).
 	for i, gap := range []time.Duration{10 * s, 20 * s, 30 * s, 40 * s} {
 		off := time.Duration(i) * 10 * time.Minute
 		seed(string(rune('a'+i)), "retrieve", "PART-A", []ev{
@@ -139,7 +136,7 @@ func TestDwellStats_FiltersScopeTheResult(t *testing.T) {
 
 	seed := func(uuid, orderType, payload string, gap time.Duration) {
 		o := &domain.Order{
-			EdgeUUID: uuid, StationID: "line-1", OrderType: protocol.OrderType(orderType), Status: "pending",
+			EdgeUUID: uuid, StationUID: "line-1", OrderType: protocol.OrderType(orderType), Status: "pending",
 			Quantity: 1, PayloadCode: payload, DeliveryNode: "D", SourceNode: "S",
 		}
 		testutil.MustNoErr(t, orders.Create(db, o), "create "+uuid)

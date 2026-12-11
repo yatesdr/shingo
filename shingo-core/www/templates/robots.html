@@ -7,12 +7,13 @@
   </div>
 
   {{/* §22 tabs, the first Core implementation (shared/components.css, the
-       shared switchTab). Both added tabs always show: the Cleaning tab is
-       where the knife is set up, and with no points it reads off. */}}
+       shared switchTab). Both added tabs always show: the Maintenance tab is
+       where the call-over points are set up, and with no points a call-over
+       refuses by name. */}}
   <div class="tabs" role="tablist">
     <button type="button" class="tab active" data-tab="robots" data-action="switchTab:robots">Robots</button>
     <button type="button" class="tab" data-tab="fleet" data-action="switchTab:fleet">Fleet</button>
-    <button type="button" class="tab" data-tab="cleaning" data-action="switchTab:cleaning">Cleaning</button>
+    <button type="button" class="tab" data-tab="maintenance" data-action="switchTab:maintenance">Maintenance</button>
     <button type="button" class="tab" data-tab="deviceconfig" data-action="switchTab:deviceconfig">Device Config</button>
     <button type="button" class="tab" data-tab="globalparams" data-action="switchTab:globalparams">Global Parameters</button>
   </div>
@@ -172,53 +173,69 @@
     </div>
   </div>
 
-  <div class="tab-panel" id="tab-cleaning">
-    {{/* The knife is floor data: set up here and stored in Postgres, never in
-         yaml. One block, drafted and saved together (§33.10's exception to
-         save-on-change), because a half-typed point must never be applied. */}}
-    <div class="set-page set-ui" id="cleaning-setup">
-      <div class="set-sect"><h2>Clean mission</h2><span class="set-cnt" id="cleaning-words"><i></i><span></span></span></div>
+  <div class="tab-panel" id="tab-maintenance">
+    {{/* The call-over points are floor data: set up here and stored in
+         Postgres, never in yaml. One block, drafted and saved together
+         (§33.10's exception to save-on-change), because a half-typed point
+         must never be applied. A call-over is a person's act — there is no
+         schedule and no frequency. */}}
+    <div class="set-page set-ui" id="maintenance-setup">
+      <div class="set-sect"><h2>Call-over points</h2></div>
       <div class="set-fld">
-        <label>Move points<small>in order · the robot drives through each and the fleet returns it to park</small></label>
-        <div class="v col" id="cleaning-points">
-          <div class="v"><button type="button" class="set-btn" data-action="addCleaningPoint">Add point</button></div>
+        <label>Move points<small>the APs a call-over can pick from · saved with the setup, sent as the mission's destination when called</small></label>
+        <div class="v col" id="maintenance-points">
+          <div class="v"><button type="button" class="set-btn" data-action="addMaintenancePoint">Add point</button></div>
         </div>
       </div>
       <datalist id="scene-points"></datalist>
-      <div class="set-fld" data-needs-points>
-        <label id="cleaning-freq-l">Frequency<small>each robot at most once per this, counted from when it was last sent · around the clock</small></label>
-        <div class="v"><div class="set-seg" role="group" aria-labelledby="cleaning-freq-l" data-seg="frequency" data-field="frequency">
-          <button type="button" data-val="4h">4 h</button><button type="button" data-val="8h">8 h</button><button type="button" data-val="12h">12 h</button><button type="button" data-val="24h">24 h</button>
-        </div></div>
+      <div class="set-fld">
+        <label for="maintenance-battery">Minimum battery<small>percent · a robot below it is not called over</small></label>
+        <div class="v"><input class="set-inp" id="maintenance-battery" type="text" size="4" data-field="min_battery" placeholder="25"></div>
       </div>
-      <div class="set-fld" data-needs-points>
-        <label for="cleaning-battery">Minimum battery<small>percent · a robot below it is not sent</small></label>
-        <div class="v"><input class="set-inp" id="cleaning-battery" type="text" size="4" data-field="min_battery" placeholder="25"></div>
+      <div class="set-fld">
+        <label>Kiosk key<small>the wall page's write credential · the Kiosk link carries it once and the monitor keeps it · Regenerate revokes every monitor holding the old one</small></label>
+        <div class="v flex" style="gap: 10px; align-items: center;">
+          <code id="maintenance-kiosk-key" class="mono">…</code>
+          <button type="button" class="set-btn" data-action="regenerateKioskKey">Regenerate</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card p-0 mb-2 mt-2">
+      <div class="set-fld" style="padding: 12px 14px 0;">
+        <label>Call a robot over<small>the robot drives to the move point and stays out of service until released · recorded: who called, which robot, which point</small></label>
+      </div>
+      <div class="flex flex-wrap" style="gap: 10px; padding: 8px 14px 12px;">
+        <select id="maintenance-robot" class="set-inp" style="min-width: 140px;" aria-label="Robot"></select>
+        <select id="maintenance-point" class="set-inp" style="min-width: 140px;" aria-label="Move point"></select>
+        <button type="button" class="btn btn-primary" id="maintenance-call" data-action="maintenanceCallOver"{{if .Authenticated}} data-can-edit="1"{{end}}>CALL OVER</button>
+        <span class="text-muted text-sm" id="maintenance-call-words"></span>
       </div>
     </div>
 
     <div class="flex flex-between mb-1 mt-2">
       <h2>Robots</h2>
+      <a class="btn btn-sm" id="maintenance-kiosk-link" href="/maintenance-kiosk" target="_blank" rel="noopener" title="The Maintenance tab as a wall page at its own URL">Kiosk</a>
     </div>
     <div class="card p-0 mb-2">
       <table class="table-compact">
-        <thead><tr><th>Robot</th><th>Last cleaned</th><th class="col-num">Missions today</th><th>Last reason</th><th title="Sent through the knife on the interval">On schedule</th><th></th></tr></thead>
-        {{/* The robots' cleaning controls live here and only here: the
-             schedule switch and Clean on each row. Both doors are behind
-             sign-in (data-can-edit); signed out they show, disabled. */}}
-        <tbody id="cleaning-robots" class="set-ui"{{if .Authenticated}} data-can-edit="1"{{end}}><tr><td colspan="6" class="text-muted">Loading…</td></tr></tbody>
+        <thead><tr><th>Robot</th><th>State</th><th>Battery</th><th>In maintenance</th><th></th></tr></thead>
+        {{/* The robots' maintenance controls live here and only here: CALL
+             OVER and RELEASE on each row. Both doors are behind sign-in
+             (data-can-edit); signed out they show, disabled. */}}
+        <tbody id="maintenance-robots" class="set-ui"{{if .Authenticated}} data-can-edit="1"{{end}}><tr><td colspan="5" class="text-muted">Loading…</td></tr></tbody>
       </table>
     </div>
 
     <div class="flex flex-between mb-1">
-      <h2>Missions</h2>
-      <span class="text-muted text-sm" id="cleaning-since"></span>
+      <h2>Call-over log</h2>
+      <span class="text-muted text-sm" id="maintenance-since"></span>
     </div>
     <div class="card p-0">
       <div class="table-scroll-y">
         <table class="table-compact">
-          <thead><tr><th>Sent</th><th>Robot</th><th>Reason</th><th>State</th><th>Ended</th><th>Fleet order</th></tr></thead>
-          <tbody id="cleaning-missions"><tr><td colspan="6" class="text-muted">Loading…</td></tr></tbody>
+          <thead><tr><th>Called</th><th>Robot</th><th>Move point</th><th>Called by</th><th>Released by</th><th>Released</th></tr></thead>
+          <tbody id="maintenance-calls"><tr><td colspan="6" class="text-muted">Loading…</td></tr></tbody>
         </table>
       </div>
     </div>

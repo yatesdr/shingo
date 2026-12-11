@@ -11,18 +11,12 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// A refused RELEASE must not have shipped the departing bin's paperwork.
-//
-// ReleaseStagedOrders called produceIngestAtRelease — which ships the ingest
-// manifest to Core, clears active_bin_id and zeroes remaining_uop_cached, the
-// point its own comment calls the start of the hold-and-replay window — and
-// only then asked whether the release was allowed at all. The refusal is
-// advisory: "the other robot has not cleared the press yet, click again". By
-// then the press's count had been handed to a bin that has not left, the slot
-// had been zeroed, and the press was still making parts into it.
-//
-// The existing gate tests call refusePlacingLegWhileSiblingPending directly, so
-// nothing saw the ordering. These drive the whole function.
+// A refused RELEASE has shipped none of the departing bin's paperwork. The
+// refusal is advisory ("the other robot has not cleared the press yet, click
+// again"), so shipping the ingest manifest, clearing active_bin_id and zeroing
+// remaining_uop_cached before asking would hand the press's count to a bin
+// that has not left while the press still makes parts into it. The gate tests
+// call refusePlacingLegWhileSiblingPending directly; these drive the whole act.
 // ---------------------------------------------------------------------------
 
 // ingestManifestsQueued counts the ingest-manifest envelopes sitting in the
@@ -50,14 +44,13 @@ func remainingUOP(t *testing.T, db *store.DB, nodeID int64) int {
 	return rt.RemainingUOPCached
 }
 
-// TestReleaseStagedOrders_HeldReleaseSplitsAtThePress is the held press (S5).
-//
-// The supply leg is staged and the evac has not run, so the release holds: no
+// TestReleaseStagedOrders_HeldReleaseSplitsAtThePress is the held press. The
+// supply leg is staged and the evac has not run, so the release holds: no
 // robot moves, and each leg's intent is remembered. The operator's RELEASE is
 // still the declaration that the bin is full, so the departing bin's count
-// splits at the press — its ingest ships and the slot clears — whether the
-// robots go now or later (owner, 2026-09-30). A refusal, by contrast, leaves
-// no trace (TestReleasePathsGateBeforeSideEffects).
+// splits at the press (its ingest ships and the slot clears) whether the
+// robots go now or later. A refusal, by contrast, leaves no trace
+// (TestReleasePathsGateBeforeSideEffects).
 func TestReleaseStagedOrders_HeldReleaseSplitsAtThePress(t *testing.T) {
 	t.Parallel()
 	eng, nodeID, _, _ := seedSwapPairAt(t,

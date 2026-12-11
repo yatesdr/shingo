@@ -8,16 +8,10 @@ import (
 	"time"
 )
 
-// Scoring the kept forecast against the demand it predicted.
-//
-// A sample says "this line runs dry in N seconds". A demand episode opening at
-// that place is the plant saying "it is empty now". The distance between the
-// two is the forecast's error, and it is the only thing that can say whether
-// the near tier is worth building on.
-//
-// THE READER EXISTS IN THE SAME CHANGE AS THE SAMPLE. A recorded number with no
-// reader is a table that grows for a quarter and answers nothing; the point of
-// keeping the projection is to grade it.
+// Scoring the kept forecast against the demand it predicted. A sample says
+// "this line runs dry in N seconds"; a demand episode opening at that place is
+// the plant saying "it is empty now". The distance between the two is the
+// forecast's error, which says whether the near tier is worth building on.
 
 // TTEScore is one demand episode set beside the last forecast made about its
 // place before it opened.
@@ -54,29 +48,19 @@ type TTEScore struct {
 }
 
 // ScoreTTE pairs every cell and threshold episode opened since `since` with the
-// last projection made about its place before it opened.
+// last projection made about its place before it opened, in two arms, since
+// an OR across the kinds' keys would defeat both indexes on tte_samples:
 //
-// TWO ARMS, NOT ONE JOIN WITH AN OR, because the two kinds are keyed on
-// different things and an OR across them defeats both indexes on tte_samples.
-//
-//   - THRESHOLD episodes name a Core node: joined on (core_node_name,
+//   - threshold episodes name a Core node: joined on (core_node_name,
 //     payload_code).
-//   - CELL episodes name a PROCESS and no node at all — the grain of a cell
-//     episode is the process, see protocol.CellEpisodeKey — so they join on
-//     (process_id, payload_code).
+//   - cell episodes name a process and no node (protocol.CellEpisodeKey): joined
+//     on (process_id, payload_code), a plain equality, as both hold the Edge
+//     process name.
 //
-// THE PROCESS JOIN IS A PLAIN EQUALITY AND NEEDS NO TRANSLATION.
-// demand_origins.process_id holds the Edge process NAME, the same string as
-// style_claims.process_id, which is what a sample's ProcessID is copied from.
-// Migration v63 retyped the column from the Edge SQLite row id to the name for
-// exactly this reason and says so in its header; protocol.CellEpisodeKey
-// documents the same identity from the other side. Rows written before v63
-// would hold a number-as-string that joins nothing, and v63 records that no
-// plant had run v59 — so only a dev box or the sim can hold one.
-//
-// A LEFT JOIN, deliberately: an episode with no prior sample is a row in the
-// output with HasSample false, not a row that vanishes. Dropping them would
-// make the forecast look better the less of the plant it covered.
+// A LEFT JOIN: an episode with no prior sample is a row with HasSample false,
+// not a row that vanishes, which would flatter the forecast the less of the
+// plant it covered.
+// PIN: TestScoreTTE_HitLateHitEarlyAndBlind
 func ScoreTTE(db *sql.DB, since time.Time) ([]TTEScore, error) {
 	const arm = `
 		SELECT o.origin_id, o.episode_key, o.kind, o.process_id, o.core_node_name,
@@ -96,13 +80,10 @@ func ScoreTTE(db *sql.DB, since time.Time) ([]TTEScore, error) {
 		) s ON TRUE
 		WHERE o.opened_at >= $1 AND o.kind = '%s'`
 
-	// EACH ARM TAKES ONLY ITS OWN KIND OF SAMPLE (v122). Both kinds of row now
-	// exist, and a CELL sample standing at the same node as a monitored binding,
-	// carrying the same payload, satisfies the threshold arm's join key. Its
-	// number would be the wrong one: a cell's projection divides one node's
-	// staged bin by that node's rate, a loader's divides the payload's whole
-	// in-loop total by the plant-wide rate. Filtering on kind keeps each arm
-	// scoring the forecast that was actually made about its place.
+	// Each arm takes its own kind of sample (TTESample.Kind): a cell sample at
+	// a monitored binding's node, with its payload, would meet the threshold
+	// arm's join key with a projection about different stock.
+	// PIN: TestScoreTTE_CellSampleIsNotScoredAsALoaderForecast
 	q := fmt.Sprintf(arm, "t.core_node_name = o.core_node_name", SampleKindThreshold, SampleKindThreshold) +
 		"\nUNION ALL\n" +
 		fmt.Sprintf(arm, "t.process_id = o.process_id", SampleKindCell, SampleKindCell) +
@@ -140,15 +121,12 @@ func ScoreTTE(db *sql.DB, since time.Time) ([]TTEScore, error) {
 	return out, rows.Err()
 }
 
-// TTEScoreAggregate is the per-place summary the owner reads.
+// TTEScoreAggregate is the per-place summary of the scores.
 type TTEScoreAggregate struct {
-	// Place is the node for a threshold episode and the process for a cell one
-	// — whichever the episode's kind actually identifies.
-	//
-	// A CELL EPISODE MAY CARRY NO NODE. core_node_name on demand_origins
-	// defaults to '' and a cell episode names a process, so grouping every kind
-	// on the node alone would collapse every cell episode in the plant into one
-	// nameless bucket. Keyed on what the kind identifies instead.
+	// Place is the node for a threshold episode and the process for a cell
+	// one: a cell episode may carry no node (demand_origins.core_node_name
+	// defaults to ''), so keying every kind on the node would collapse every
+	// cell episode into one nameless bucket.
 	Place       string
 	Kind        string
 	PayloadCode string
@@ -167,11 +145,9 @@ type TTEScoreAggregate struct {
 	P90AbsErrorSeconds float64
 }
 
-// AggregateTTEScores summarises per (place, kind, payload).
-//
-// PURE, so it is fixture-tested without a database — the same split this
-// package already keeps between Compute and read.go. Percentiles are taken in
-// Go rather than SQL for the same reason.
+// AggregateTTEScores summarises per (place, kind, payload). Pure, so it is
+// fixture-tested without a database; percentiles are taken in Go for the same
+// reason.
 func AggregateTTEScores(scores []TTEScore) []TTEScoreAggregate {
 	type bucket struct {
 		agg  TTEScoreAggregate

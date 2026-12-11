@@ -18,8 +18,8 @@ func WithClock(c clock.Clock) Option {
 	return func(o *Options) { o.clk = c }
 }
 
-// WithCreateFailure causes all CreateTransportOrder and CreateStagedOrder
-// calls to return an error. Use this to test fleet-outage scenarios.
+// WithCreateFailure makes every CreateOrder return an error, for a test of a
+// fleet outage.
 func WithCreateFailure() Option {
 	return func(o *Options) { o.failOnCreate = true }
 }

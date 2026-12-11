@@ -1,22 +1,14 @@
-// node-picker.js — the node adapter over the picker's shell (style guide §34).
-// A page reads its node list ONCE (nodeSource) and every node field on it
-// draws from that one list through nodePicker, each with its own rule.
-//
-// THERE IS NO BLANKET RULE. A field says what it may not take and why
-// (field.rule, built from nodeWhy's pieces), and the picker draws the excluded
-// node greyed with that reason. The one node no field ever offers is
-// _TRANSIT: it is where a bin is while a robot carries it, not a place.
-//
-// THE TREE IS THE PLANT'S. Core's list names a parent by id (parent_id); the
-// Edge's names a member's group (group) or a group's members (members). A
-// container is drawn first in its section with every node under it, at any
-// depth, indented beneath it; a node two levels down reads "↳ name". A
-// container with no zone of its own sits with the first node under it that
-// has one. Names sort in code-unit order, the order Go's sort.Strings gives,
-// so a list drawn by Go and one drawn here agree.
-//
-// A ROW'S VALUE is the node's name, or its id (field.value: 'id') for a door
-// that takes ids.
+// node-picker.js is the node adapter over the picker's shell
+// (docs/ui-style-guide/34-picker.md). A page reads its node list once
+// (nodeSource), and every node field on it draws from that list through
+// nodePicker with its own rule: a field says what it may not take and why
+// (field.rule, from nodeWhy's pieces), and the node is drawn greyed with that
+// reason. No field offers _TRANSIT, where a bin is while a robot carries it.
+// The tree is the plant's (Core's parent_id, the Edge's group or members): a
+// container comes first in its section with every node under it indented, and
+// names sort in code-unit order, as Go's sort.Strings does. A row's value is
+// the node's name, or its id (field.value: 'id').
+// PIN: TestSharedComponentSpecs (testdata/components/node-picker.test.js)
 
 import { el } from '/static/shared/dom.js';
 import { createPicker } from '/static/shared/picker.js';
@@ -321,7 +313,8 @@ export function nodePicker(host, source, field, opts) {
     }, opts));
 }
 
-// mount is a picker over a source, for both adapters.
+// mountPicker is a picker over a source (null for a fixed list), whose rows
+// rowsFor makes from the source's list: the node and part adapters' mount.
 export function mountPicker(host, source, rowsFor, opts) {
     return mount(host, source, rowsFor, opts);
 }

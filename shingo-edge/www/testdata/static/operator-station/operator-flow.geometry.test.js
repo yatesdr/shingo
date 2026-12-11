@@ -1,29 +1,13 @@
-// operator-flow.geometry.test.js — the DISJOINTNESS pin for the cell picture,
-// run from a Go test (operator_flow_geometry_test.go) with no database: the
-// cells here are synthetic, so the pin can ask for shapes no seeded plant
-// carries.
-//
-// WHAT IT PINS, on every frame the picture is drawn at (640 to 1600 in steps
-// of 40, plus the station's 1280x560): every drawn card inside the frame (its
-// width by the height the picture reports), no two cards overlapping, and
-// every text fitting the card that drew it by a character budget computed
-// from that card's own width. This replaces the
-// whole-plant test's cardsOf, which hard-coded six cards and one frame.
-//
-// RED UNTIL THE MODULE PICTURE LANDS, AND COMMITTED WITH IT — the way a
-// fault's test is. At the pre-change tree the staging band grows its cards to
-// fit their words and lays them in one row whatever the frame (six grown
-// cards are 1242 units against a 1240 span at 1280, and off the frame at
-// 640), long names are drawn in full, and a nine-position row does not wrap.
-// The design sheet's numbers table (fixed 116-wide staging slots, module
-// wrap at frame width, names cut in the middle with the full name in the
-// tooltip) is the spec this pin holds the rewrite to.
-//
-// AND THE PICTURE BY RELATION (recipe groups, 2026-10-24), from "the picture
-// by relation" below: relationLayout's (c, r) tables over the real cells'
-// shapes on invented coordinates, the scope gate, and the relation picture's
-// cards, fading, chevrons, tags, band and fallback line, with the same frame,
-// overlap and text pins at every width plus the cap and the scroll.
+// operator-flow.geometry.test.js, a case of TestJSUnits: the DISJOINTNESS
+// pin for the cell picture, over synthetic cells (shapes no seeded plant
+// carries). On every frame the picture is drawn at (640 to 1600 in steps of
+// 40, and the station's 1280x560): every card inside the frame (its width by
+// the height the picture reports), no two overlapping, and every text fitting
+// its card by a character budget from the card's width; staging slots are
+// fixed 116 wide, modules wrap at the frame's width, and long names are cut
+// in the middle with the full name in the tooltip. "The picture by relation"
+// below holds relationLayout's (c, r) tables, the scope gate and the relation
+// picture's cards, fading, chevrons, tags, band and fallback line the same way.
 
 'use strict';
 
@@ -242,7 +226,7 @@ function overlaps(a, b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y
 
 // THE CHARACTER BUDGET, FROM THE CARD'S OWN WIDTH. Card text is fixed type —
 // a name at 13 px is about 6.6 units a character, a line at 12 px about 6.1
-// (the estimate stagingTextW already uses) — so "the text fits its card" is
+// — so "the text fits its card" is
 // a character count against the card's inner width. Whatever fixed width the
 // picture gives a card, its words must be cut to live inside it: that is the
 // middle-cut rule, and this is its measurable form.
@@ -371,19 +355,15 @@ console.log('press staging at back positions: slots, not cards');
         ['PLN_12', 'PLN_08'], ['PLN_12', 'PLN_11'], ['PLN_14', 'PLN_15']]) {
         check('press: ' + pos + "'s module draws " + st + ' as a slot', slotIn(moduleOf(pos), st) === 1);
     }
-    // The press index's inbound staging: a slot under the on-deck card, no
-    // chevron to it (no running leg reaches it), its tooltip saying what for.
-    {
-        const idx = moduleOf('PLN_01');
-        const deck = /<g class="node on deck[^"]*" data-pos="PLN_00"[^>]*transform="translate\(([-\d.]+),([-\d.]+)\)"/.exec(idx);
-        const slot = /<g class="stage on[^"]*" data-staging="PLN_16"[^>]*transform="translate\(([-\d.]+),([-\d.]+)\)">(<title>[^<]*<\/title>)?/.exec(idx);
-        check('press: the inbound staging PLN_16 of PLN_01 is a slot under its on-deck card',
-            !!deck && !!slot && +slot[2] >= +deck[2] + 56, JSON.stringify({ deck: deck && deck.slice(1), slot: slot && slot.slice(1) }));
-        check('press: no move joins PLN_16', !/data-(from|to)="PLN_16"/.test(svg));
-        check('press: the tooltip of PLN_16 says it is used at changeover',
-            !!slot && slot[3] === '<title>PLN_16 — inbound staging, used at changeover</title>', slot && slot[3]);
-    }
-    for (const n of ['PLN_02', 'PLN_05', 'PLN_08', 'PLN_11', 'PLN_16']) {
+    // The press index's inbound staging is read only by a tool change bringing
+    // the style in (a hold pick, the Advanced sheet's Tool change block's):
+    // no picture draws it (stagingShown), so PLN_16
+    // is no slot of PLN_01's module, no move joins it, and, a position with no
+    // claim of its own, it is a card of its own.
+    check('press: the inbound staging PLN_16 of PLN_01 is no slot', slotIn(moduleOf('PLN_01'), 'PLN_16') === 0);
+    check('press: no move joins PLN_16', !/data-(from|to)="PLN_16"/.test(svg));
+    check('press: PLN_16, slotted by no module, is a card of its own', card('PLN_16') === 1, String(card('PLN_16')));
+    for (const n of ['PLN_02', 'PLN_05', 'PLN_08', 'PLN_11']) {
         check('press: ' + n + ', staging with no claim of its own, has no card', card(n) === 0, String(card(n)));
     }
     check('press: PLN_15 runs its own claim, so keeps its own card', card('PLN_15') === 1, String(card('PLN_15')));
@@ -431,7 +411,7 @@ console.log('row words');
     }
 }
 
-// ── the picture by relation (recipe groups, SYNTH round 2 rows 12-20) ──────
+// ── the picture by relation ─────────────────────────────────────────────────
 //
 // A changeover cell is drawn BY RELATION: each position a card in a grid cell
 // of its own, the grid cut from the plan by its widest gaps, nothing to
@@ -445,8 +425,8 @@ const X0 = 100, Y0 = 200;
 const IO = { inbound_source: 'SYN_SM_IN', outbound_destination: 'SYN_SM_OUT' };
 const at = (n, seq, x, y, claim, kind) => Object.assign({ core_node_name: n, sequence: seq, kind: kind || 'front',
     x: X0 + x, y: Y0 + y }, claim ? { claim: claim } : {});
-const index = (paired, part, second) => Object.assign({ swap_mode: 'two_robot_press_index', payload_code: part || 'SYN-P1',
-    paired_core_node: paired }, second ? { second_paired_core_node: second } : {}, IO);
+const index = (paired, part) => Object.assign({ swap_mode: 'two_robot_press_index', payload_code: part || 'SYN-P1',
+    paired_core_node: paired }, IO);
 const two = (lane, part) => Object.assign({ swap_mode: 'two_robot', payload_code: part || 'SYN-P2', inbound_staging: lane }, IO);
 const single = (lin, lout) => Object.assign({ swap_mode: 'single_robot', payload_code: 'SYN-P3',
     inbound_staging: lin, outbound_staging: lout }, IO);
@@ -784,7 +764,7 @@ console.log('relation picture: cards in their cells');
         nodes.length + ' cards');
     // Columns at 188 + 22 and rows at a fixed pitch: the grid is the layout's,
     // read back off the cards' left edges and their rows' top edges.
-    const xOf = c => c, cols = [...new Set(nodes.map(c => c.x))].sort((a, b) => a - b);
+    const cols = [...new Set(nodes.map(c => c.x))].sort((a, b) => a - b);
     check('press 6: five columns, 210 apart', cols.length === 5 && cols.every((x, i) => !i || x - cols[i - 1] === 210), JSON.stringify(cols));
     for (const [n, cr] of Object.entries(PRESS6)) {
         const c = nodeCard(cards, n);
@@ -863,11 +843,6 @@ console.log('relation picture: chevrons on the card doing the action');
     check('Index Swap: the second spot a deck feeds draws alone, its deck\'s moves with it',
         cvs(nodeCard(one9, 'PLN_09')) === '2r' && cvs(nodeCard(one9, 'PLN_01')) === '1u 2r' && cvs(nodeCard(one9, 'PLN_05')) === '',
         [cvs(nodeCard(one9, 'PLN_09')), cvs(nodeCard(one9, 'PLN_01')), cvs(nodeCard(one9, 'PLN_05'))].join(' / '));
-    // With a third: the third carries Robot 1 up and Robot 2 toward the deck,
-    // and is drawn as a card of the deck's height in its own cell.
-    const third = parse(m.renderFlowPicture({ cell: press6({ PLN_05: index('PLN_01', 'SYN-P1', 'PLN_09') }), station: { name: 'PIN' } }, {}));
-    check('Index Swap with a third: the third carries Robot 1 up and Robot 2 toward the deck',
-        cvs(nodeCard(third, 'PLN_09')) === '1u 2l' && nodeCard(third, 'PLN_09').h === 76, cvs(nodeCard(third, 'PLN_09')));
     // 2-Robot Swap staging at back positions: the lane card Robot 1 up, the
     // spot Robot 1 from the lane's side.
     const hk = parse(m.renderFlowPicture({ cell: hkPress('swap'), station: { name: 'PIN' } }, {}));
@@ -894,6 +869,10 @@ console.log('relation picture: chevrons on the card doing the action');
         station: { name: 'PIN' } }, {}));
     check('Sequential A/B: B carries Robot 2 up, A none', cvs(nodeCard(sq, 'ALN_02')) === '2u' && cvs(nodeCard(sq, 'ALN_01')) === '',
         cvs(nodeCard(sq, 'ALN_02')) + ' / ' + cvs(nodeCard(sq, 'ALN_01')));
+    // A one-node line: its one card carries the B card's move, Robot 2 up.
+    const sq1 = parse(m.renderFlowPicture({ cell: weldDrift({ ALN_02: Object.assign({ swap_mode: 'sequential', payload_code: 'B' }, IO) }),
+        station: { name: 'PIN' } }, {}));
+    check('Sequential A/B, one node: its card carries Robot 2 up', cvs(nodeCard(sq1, 'ALN_02')) === '2u', cvs(nodeCard(sq1, 'ALN_02')));
     // ROBOT COLOUR FROM THE MODEL'S LEGS, never a template: the same cell with
     // the model's index leg made Robot 1's draws the index in Robot 1.
     if (m.sentencesFromView) {
@@ -1009,7 +988,6 @@ console.log('relation picture: frames, overlaps and text budgets');
         ['press 6 shape', press6()],
         ['press 6 shape, tagged and selected', press6(), { tags: { PLN_05: { letter: 'L', group: 1 }, PLN_07: { letter: 'R', group: 2 } },
             selected: 'PLN_05', selectCard: true, targets: ['PLN_06'], active: ['PLN_05', 'PLN_01'] }],
-        ['press 6 shape with a third', press6({ PLN_05: index('PLN_01', 'SYN-P1', 'PLN_09'), PLN_07: index('PLN_08', 'SYN-P2') })],
         ['hopkinsville index', hkPress('index')],
         ['hopkinsville swap', hkPress('swap')],
         ['drifting weld line', weldDrift()],

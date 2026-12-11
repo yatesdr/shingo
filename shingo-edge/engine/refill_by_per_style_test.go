@@ -11,11 +11,12 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TWO STYLES MAY BRING A PRESS ITS NEXT CARRIER WITH DIFFERENT ROBOTS
-// (owner, 2026-11-14: "thats the whole point of styles. it can change by
-// part"). The preview and the save said otherwise: a warning on the press,
-// "set it the same on every style". A press whose styles differ previews and
-// saves with no next-carrier finding at all.
+// TWO STYLES MAY BRING A PRESS ITS NEXT CARRIER WITH DIFFERENT ROBOTS: that is
+// what styles are for, and it can change by part. A press whose styles differ
+// previews and saves with no next-carrier finding at all.
+//
+// Scar: the preview and the save warned on such a press, "set it the same on
+// every style".
 func TestFlow_TwoStylesMayDifferOnTheNextCarrier(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

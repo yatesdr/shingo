@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 var releasersFixture = map[string]string{
@@ -65,13 +67,9 @@ var causeReleasers = []causeReleaser{
 func TestReleasers_RendersBothTables(t *testing.T) {
 	root := gosrcWriteTree(t, releasersFixture)
 	pops, err := releasersPopulations(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	causes, err := releasersCauses(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{
 		"| `PopAcquiring` (`acquiring`) | PopAcquiring is the waiting orders. | core | `fulfillment.Scanner.RunOnce` — RunOnce executes a single scan pass. | `EventBinUpdated`, `EventOrderFailed` | `fulfillment.Scanner.StartPeriodicSweep` (60s) |",
 		"| `PopStationWait` (`station-wait`) | PopStationWait is an order the station owns. | station | `Dispatcher.HandleOrderRelease` (station-initiated) — HandleOrderRelease processes a release. | `protocol.TypeOrderRelease` (from the station) | none: only the station can tell. |",
@@ -115,13 +113,9 @@ func TestReleasers_Refuses(t *testing.T) {
 // TestReleasers_TheRealTables pins two rows a reader leans on.
 func TestReleasers_TheRealTables(t *testing.T) {
 	pops, err := releasersPopulations(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	causes, err := releasersCauses(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !strings.Contains(pops, "| `PopStationWait` (`station-wait`) |") || !strings.Contains(pops, "| none: ") {
 		t.Errorf("the station-owned population is missing or floored:\n%s", pops)
 	}

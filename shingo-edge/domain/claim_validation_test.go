@@ -68,10 +68,6 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 		// Per-node changeover clearance. A marked node this claim does not hold
 		// is not an unlikely config — it is a reference to nothing, and the
 		// clearance it asks for silently never happens.
-		{"a node this claim dropped from its layout", func(c *NodeClaimInput) {
-			c.SecondPairedCoreNode = ""
-			c.ChangeoverEvacNodes = Ptr([]string{"INDEX-C"})
-		}, "changeover_evac_nodes"},
 		{"the back node marked after it was unset", func(c *NodeClaimInput) {
 			c.PairedCoreNode = ""
 			c.ChangeoverEvacNodes = Ptr([]string{"INDEX-B"})
@@ -84,15 +80,10 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 		{"a node belonging to nobody", func(c *NodeClaimInput) {
 			c.ChangeoverEvacNodes = Ptr([]string{"middle-ish"})
 		}, "changeover_evac_nodes"},
-		{"a tool change with no inbound staging", func(c *NodeClaimInput) {
-			c.ChangeoverEvacNodes = Ptr([]string{"PRESS"})
-		}, "inbound_staging"},
 
 		{"press-index without back position", func(c *NodeClaimInput) { c.PairedCoreNode = "" }, "paired_core_node"},
 		{"press-index without outbound", func(c *NodeClaimInput) { c.OutboundDestination = "" }, "outbound_destination"},
 		{"back position same as front", func(c *NodeClaimInput) { c.PairedCoreNode = "PRESS" }, "paired_core_node"},
-		{"third position same as front", func(c *NodeClaimInput) { c.SecondPairedCoreNode = "PRESS" }, "second_paired_core_node"},
-		{"third position same as back", func(c *NodeClaimInput) { c.SecondPairedCoreNode = "INDEX-B" }, "second_paired_core_node"},
 
 		{"single_robot without inbound staging", func(c *NodeClaimInput) {
 			c.SwapMode, c.OutboundStaging = protocol.SwapModeSingleRobot, "OUT"
@@ -100,22 +91,29 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 		{"single_robot without outbound staging", func(c *NodeClaimInput) {
 			c.SwapMode, c.InboundStaging = protocol.SwapModeSingleRobot, "IN"
 		}, "outbound_staging"},
-		{"two_robot without inbound staging", func(c *NodeClaimInput) {
-			c.SwapMode = protocol.SwapModeTwoRobot
+		// One node for both stagings: the new bin is set down on it, then the
+		// old one parked on it. Core's plant-spec check refuses
+		// the same claim (plantspec validate.go, the single_robot arm).
+		{"single_robot with its two stagings one node", func(c *NodeClaimInput) {
+			c.SwapMode, c.InboundStaging, c.OutboundStaging = protocol.SwapModeSingleRobot, "STG", "STG"
+		}, "outbound_staging"},
+		// No staging waits at the source: refused with no source
+		// to wait at, and beside a keep-staged spot. With a one-node source it
+		// saves (TestSaveFlow_NoStagingOnA2RobotSwap).
+		{"two_robot with no staging and no source", func(c *NodeClaimInput) {
+			c.SwapMode, c.InboundSource = protocol.SwapModeTwoRobot, ""
+		}, "inbound_staging"},
+		{"two_robot with no staging beside a keep-staged spot", func(c *NodeClaimInput) {
+			c.SwapMode, c.KeepStagedNode = protocol.SwapModeTwoRobot, Ptr("SPOT")
 		}, "inbound_staging"},
 		{"manual_swap without outbound destination", func(c *NodeClaimInput) {
 			c.SwapMode, c.OutboundDestination, c.PayloadCode = protocol.SwapModeManualSwap, "", ""
 		}, "outbound_destination"},
 
-		// SEQUENTIAL HAD NO ARM AT ALL. Every other mode's required routing is
-		// refused here, at the moment the operator saves the claim; sequential
-		// fell through the switch, so a claim missing its partner or its routing
-		// saved clean and failed at runtime as an empty dispatch — a changeover
-		// that plans, creates nothing, and leaves the node task in error with a
-		// message about the builder rather than about the field.
-		{"sequential without a paired position", func(c *NodeClaimInput) {
-			c.SwapMode, c.PairedCoreNode = protocol.SwapModeSequential, ""
-		}, "paired_core_node"},
+		// Sequential's routing is refused at the save, as every mode's is, not
+		// found at START as an empty dispatch. A claim with no partner is not
+		// among these: it is a one-node line
+		// (TestValidateNodeClaim_SequentialWithNoPartnerSaves).
 		{"sequential paired to itself", func(c *NodeClaimInput) {
 			c.SwapMode, c.PairedCoreNode = protocol.SwapModeSequential, "PRESS"
 		}, "paired_core_node"},
@@ -138,6 +136,51 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 				t.Errorf("error is not tagged %q — fields raised: %v", tc.field, fieldsOf(got, SeverityError))
 			}
 		})
+	}
+}
+
+// TestValidateNodeClaim_SequentialWithNoPartnerSaves: a Sequential A/B claim
+// with no paired position is a one-node line, and the save takes it with no
+// error, as the planner plans its changeover. It carries one warning on the
+// partner field naming the position; a claim with its partner carries none.
+func TestValidateNodeClaim_SequentialWithNoPartnerSaves(t *testing.T) {
+	t.Parallel()
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		c := validClaim()
+		c.Role, c.SwapMode, c.PairedCoreNode = role, protocol.SwapModeSequential, ""
+		got := ValidateNodeClaim(c, ClaimNodeContext{})
+		if HasErrors(got) {
+			t.Errorf("%s: a sequential claim with no partner was refused: %+v", role, got)
+		}
+		want := "PRESS has no partner: one node, empty from each lift until the next bin is set down"
+		if len(got) != 1 || got[0].Field != "paired_core_node" || got[0].Severity != SeverityWarning ||
+			got[0].Message != want || strings.Contains(got[0].Message, "\n") {
+			t.Errorf("%s: findings %+v, want one warning on paired_core_node: %q", role, got, want)
+		}
+		c.PairedCoreNode = "PARTNER"
+		if got := ValidateNodeClaim(c, ClaimNodeContext{}); len(got) != 0 {
+			t.Errorf("%s: a sequential claim with its partner has findings %+v, want none", role, got)
+		}
+	}
+}
+
+// TestValidateNodeClaim_AToolChangeWithNoPickSaves pins the owner's fifth
+// answers, rule 2: a claim with tool-change marks and no staging picked saves,
+// every swap type that takes marks: nothing picked means the new bin waits at
+// its source until Tooling done (engine toolChangeHoldAt). The save refused it
+// before, "Set inbound staging on this claim".
+func TestValidateNodeClaim_AToolChangeWithNoPickSaves(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []protocol.SwapMode{protocol.SwapModeTwoRobotPressIndex, protocol.SwapModeSequential,
+		protocol.SwapModeTwoRobot} {
+		c := validClaim()
+		c.SwapMode, c.InboundStaging = mode, ""
+		c.ChangeoverEvacNodes = Ptr(c.ToolChangePositions())
+		for _, f := range ValidateNodeClaim(c, ClaimNodeContext{}) {
+			if f.Field == "inbound_staging" {
+				t.Errorf("%s: a marked claim with no staging picked was refused on inbound_staging: %q", mode, f.Message)
+			}
+		}
 	}
 }
 
@@ -174,20 +217,18 @@ func TestValidateNodeClaim_SequenceAbsentOrZeroIsFine(t *testing.T) {
 var SwapModeForTest = protocol.SwapModeTwoRobot
 
 // A position selection the layout DOES have is accepted, including the whole set
-// on a 3-position press. Without this the rows above would pass with the check
+// of a press's positions. Without this the rows above would pass with the check
 // written as "any position selection is an error".
 func TestValidateNodeClaim_MarkedNodesMustBeThisClaimsNodes(t *testing.T) {
 	t.Parallel()
-	// validClaim() is PRESS + INDEX-B; the third node is added per case.
+	// validClaim() is PRESS + INDEX-B.
 	for _, marked := range [][]string{
 		nil,
 		{"PRESS"},
 		{"INDEX-B"},
 		{"PRESS", "INDEX-B"},
-		{"PRESS", "INDEX-B", "INDEX-C"},
 	} {
 		c := validClaim()
-		c.SecondPairedCoreNode = "INDEX-C"
 		c.InboundStaging = "IN-STAGE" // a claim with marks names where the new carrier waits
 		c.ChangeoverEvacNodes = &marked
 		if got := ValidateNodeClaim(c, ClaimNodeContext{}); HasErrors(got) {
@@ -219,21 +260,11 @@ func TestValidateNodeClaim_MarkedNodeNotOnThisClaimIsRefused(t *testing.T) {
 	}
 }
 
-// TestValidateNodeClaim_ManualSwapIsNotAConfigurableInput replaces
-// TestValidateNodeClaim_ManualSwapNeedsNoPayload, which asserted the opposite:
-// that a manual_swap claim with a blank payload was ACCEPTED, because Core owns
-// a loader's payload set and there was nothing for the Edge to require.
-//
-// The ownership move finished that argument in the other direction. Core owns
-// the whole loader, not only its payloads, and SynthClaim serves all six facts
-// from the aggregate — so there is no such thing as a loader claim to validate.
-// manual_swap has left protocol.ConfigurableSwapModes() and the input is now
-// refused outright.
-//
-// WHAT THE ASSERTION IS ABOUT IS WHICH FIELD THE REFUSAL NAMES. A person who
-// types this into the claim editor must be told the mode is not configurable,
-// not that they forgot a payload — the payload arm still exempts loaders, so
-// silence there is what leaves swap_mode as the only thing said.
+// TestValidateNodeClaim_ManualSwapIsNotAConfigurableInput: Core owns the
+// whole loader and Loader.SynthClaim serves a window's claim from the
+// aggregate, so manual_swap is not in protocol.ConfigurableSwapModes and the
+// input is refused. The refusal names swap_mode, not a missing payload: the
+// payload arm exempts loaders, so the mode is the only thing said.
 func TestValidateNodeClaim_ManualSwapIsNotAConfigurableInput(t *testing.T) {
 	t.Parallel()
 	c := validClaim()
@@ -335,38 +366,38 @@ func TestHasErrors_WarningsAloneAreNotErrors(t *testing.T) {
 
 // ── carry-over dispositions ─────────────────────────────────────────────
 
-// A cell that asks to park a carried-over part at outbound staging and has no
-// outbound staging node is refused AT SAVE TIME, by name.
-//
-// The two alternatives are both worse. Falling back to clearing means the
-// operator asked for a short hop, got a supermarket round-trip, and was never
-// told. Refusing at changeover time means finding out with the press down and
-// people standing around. The arm-gate doctrine says a configuration that
-// cannot work is refused where it is written.
+// TestValidateNodeClaim_OutboundStagingCarryoverNeedsAStagingNode: a cell that
+// asks to park a carried-over part at outbound staging and has no outbound
+// staging node is refused at the save, by name, rather than found at the
+// changeover with the press down. Every swap type alike: a 2-Robot Swap's and
+// a Sequential A/B's outbound staging is read by the carry-over alone, as an
+// Index Swap's is, and a blank one is refused the same way and saves once
+// picked.
 func TestValidateNodeClaim_OutboundStagingCarryoverNeedsAStagingNode(t *testing.T) {
 	t.Parallel()
 	disp := CarryoverOutboundStaging
 	marked := []string{"PRESS"}
+	for _, mode := range []protocol.SwapMode{protocol.SwapModeTwoRobotPressIndex, protocol.SwapModeTwoRobot, protocol.SwapModeSequential} {
+		c := validClaim()
+		c.SwapMode = mode
+		c.PairedCoreNode = map[protocol.SwapMode]string{protocol.SwapModeTwoRobotPressIndex: "INDEX-B"}[mode]
+		c.ChangeoverEvacNodes = &marked
+		c.ChangeoverCarryoverDisposition = &disp
+		c.InboundStaging = "IN-STAGE"
+		c.OutboundStaging = ""
+		findings := ValidateNodeClaim(c, ClaimNodeContext{})
+		if !HasErrors(findings) {
+			t.Fatalf("%s: outbound_staging carry-over accepted with no outbound staging node", mode)
+		}
+		if !findingOnField(findings, "changeover_carryover_disposition") {
+			t.Errorf("%s: the refusal does not name the field the operator has to fix: %+v", mode, findings)
+		}
 
-	c := validClaim()
-	c.SwapMode = protocol.SwapModeTwoRobotPressIndex
-	c.PairedCoreNode = "INDEX-B"
-	c.ChangeoverEvacNodes = &marked
-	c.ChangeoverCarryoverDisposition = &disp
-	c.InboundStaging = "IN-STAGE"
-	c.OutboundStaging = ""
-	findings := ValidateNodeClaim(c, ClaimNodeContext{})
-	if !HasErrors(findings) {
-		t.Fatal("outbound_staging carry-over accepted with no outbound staging node")
-	}
-	if !findingOnField(findings, "changeover_carryover_disposition") {
-		t.Errorf("the refusal does not name the field the operator has to fix: %+v", findings)
-	}
-
-	// With a staging node it is accepted.
-	c.OutboundStaging = "OUT-STAGE"
-	if got := ValidateNodeClaim(c, ClaimNodeContext{}); HasErrors(got) {
-		t.Errorf("outbound_staging carry-over refused despite a staging node; findings = %+v", got)
+		// With a staging node it is accepted.
+		c.OutboundStaging = "OUT-STAGE"
+		if got := ValidateNodeClaim(c, ClaimNodeContext{}); HasErrors(got) {
+			t.Errorf("%s: outbound_staging carry-over refused despite a staging node; findings = %+v", mode, got)
+		}
 	}
 }
 
@@ -422,9 +453,11 @@ func findingOnField(findings []FieldError, field string) bool {
 	return false
 }
 
-// TestValidateNodeClaim_KeepStagedFollowsTheMatrix: a keep-staged node is
-// accepted in all four swap modes and refused at ingress on a loader card,
-// whose flowspec row forbids it.
+// TestValidateNodeClaim_KeepStagedFollowsTheMatrix: a keep-staged node on the
+// claim's inbound staging is accepted in all four swap modes, and refused at
+// ingress on a loader card, whose flowspec row forbids it. A keep-staged node
+// that is not the claim's inbound staging is refused in every mode: keep
+// staged is a switch on the inbound staging (claimrules.KeptSpotRefused).
 func TestValidateNodeClaim_KeepStagedFollowsTheMatrix(t *testing.T) {
 	t.Parallel()
 	for _, role := range flowspec.Roles() {
@@ -436,9 +469,13 @@ func TestValidateNodeClaim_KeepStagedFollowsTheMatrix(t *testing.T) {
 			protocol.SwapModeManualSwap:         true,
 		} {
 			c := completeClaimFor(role, mode)
-			c.KeepStagedNode = Ptr("KS-SPOT")
+			c.InboundStaging, c.KeepStagedNode = "KS-SPOT", Ptr("KS-SPOT")
 			if got := hasField(ValidateNodeClaim(c, ClaimNodeContext{}), "keep_staged_node"); got != want {
-				t.Errorf("%s/%s keep_staged_node refused = %v, want %v", role, mode, got, want)
+				t.Errorf("%s/%s keep_staged_node on its inbound staging refused = %v, want %v", role, mode, got, want)
+			}
+			c.KeepStagedNode = Ptr("KS-OWN")
+			if !hasField(ValidateNodeClaim(c, ClaimNodeContext{}), "keep_staged_node") {
+				t.Errorf("%s/%s keep_staged_node beside its inbound staging was not refused", role, mode)
 			}
 		}
 	}
@@ -451,6 +488,18 @@ func completeClaimFor(role protocol.ClaimRole, mode protocol.SwapMode) NodeClaim
 	in := NodeClaimInput{StyleID: 1, CoreNodeName: "NODE", Role: role, SwapMode: mode}
 	for _, f := range flowspec.RequiredFields(flowspec.Steady(role, mode)) {
 		populateClaimInputField(&in, f)
+	}
+	// A 2-Robot Swap with No staging waits at its source, so a complete one
+	// names a source (NoStagingRefusal, a rule the table cannot say).
+	if (CoreNodeKinds{}).NoStagingRefusal(in, "", false) != "" {
+		populateClaimInputField(&in, flowspec.InboundSource)
+	}
+	// A 1-Robot Swap's stagings are both or neither (SingleRobotStagingRefusal,
+	// the other rule the table cannot say): a complete one names both, its
+	// usual shape.
+	if f, _ := SingleRobotStagingRefusal(in, ""); f != "" {
+		populateClaimInputField(&in, flowspec.InboundStaging)
+		populateClaimInputField(&in, flowspec.OutboundStaging)
 	}
 	return in
 }
@@ -475,12 +524,12 @@ func errorFieldSet(findings []FieldError) []string {
 }
 
 // serverEnforcedForbids are the Forbidden entries ValidateNodeClaim refuses
-// when populated IN EVERY MODE. For the strict modes (StrictSteadyModes:
-// single_robot and sequential, D4) every Forbidden entry is refused. For the
-// other modes every remaining Forbidden entry is the EDITOR's answer only: the
-// admin page clears the value at save and the server accepts it if it arrives
-// another way. That gap is pinned below as D7, mode by mode; a mode joins
-// StrictSteadyModes in the commit that gives the server the rule.
+// when populated in every mode. For the strict modes (StrictSteadyModes:
+// single_robot) every Forbidden entry is refused. For the others every
+// remaining Forbidden entry is the editor's answer only: the admin page
+// clears the value at save, and the server accepts it if it arrives another
+// way. TestFlowspecMatchesValidateNodeClaim holds that gap mode by mode; a
+// mode joins StrictSteadyModes in the commit that gives the server the rule.
 var serverEnforcedForbids = map[flowspec.Field]bool{
 	flowspec.ChangeoverEvacNodes:            true,
 	flowspec.RefillBy:                       true,
@@ -502,17 +551,12 @@ func serverEnforcesForbid(mode protocol.SwapMode, f flowspec.Field) bool {
 }
 
 // TestFlowspecMatchesValidateNodeClaim: the save-time validator and
-// flowspec.Steady agree, modulo the pinned disagreements.
-//
-// Required: a claim with every field blank is refused on exactly Steady's
-// Required fields, for every (role, configurable mode). No exceptions at U1 —
-// D1 and D2 are disagreements between Steady and Changeover, not between
-// Steady and this validator.
-//
-// Forbidden: a complete claim with one Forbidden field populated is refused on
-// that field when the server has the rule (serverEnforcedForbids) and ACCEPTED
-// otherwise (D7, the editor-only forbids). A case moving from the second list
-// to the first is a behaviour change and must be named in its commit.
+// flowspec.Steady agree, but for the editor-only forbids. Required: a claim
+// with every field blank is refused on exactly Steady's Required fields, for
+// every (role, configurable mode). Forbidden: a complete claim with one
+// Forbidden field populated is refused on that field when the server has the
+// rule (serverEnforcedForbids) and accepted otherwise. A case moving from
+// accepted to refused is a behaviour change, named in its commit.
 func TestFlowspecMatchesValidateNodeClaim(t *testing.T) {
 	t.Parallel()
 	for _, role := range flowspec.Roles() {
@@ -523,6 +567,18 @@ func TestFlowspecMatchesValidateNodeClaim(t *testing.T) {
 			var want []string
 			for _, f := range flowspec.RequiredFields(spec) {
 				want = append(want, string(f))
+			}
+			// The one cross-field rule: a 2-Robot Swap's staging is
+			// Used, and blank is refused where the supply has nowhere to wait,
+			// a blank source among them. "Staging or a one-node source" is not
+			// a need the table can hold, so the rule's own answer names it.
+			if (CoreNodeKinds{}).NoStagingRefusal(blank, "", false) != "" {
+				want = append(want, string(flowspec.InboundStaging))
+			}
+			// And a 1-Robot Swap's stagings, both or neither: with neither, the
+			// direct trip needs a source.
+			if f, _ := SingleRobotStagingRefusal(blank, ""); f != "" {
+				want = append(want, f)
 			}
 			sort.Strings(want)
 			if !reflect.DeepEqual(got, want) {
@@ -572,10 +628,10 @@ func TestRoutingRequiredMessagesAreTotal(t *testing.T) {
 	}
 }
 
-// TestValidateNodeClaim_SingleRobotRequiresOutboundDestination — D1 resolved.
-// The single_robot builder sends the old bin to the outgoing claim's outbound
-// destination and the planner has always refused a blank one; until this the
-// save path did not, so the refusal arrived after the operator pressed START.
+// TestValidateNodeClaim_SingleRobotRequiresOutboundDestination: the
+// single_robot builder sends the old bin to the outgoing claim's outbound
+// destination and the planner refuses a blank one, so the save refuses it
+// first, on the field, before the operator presses START.
 func TestValidateNodeClaim_SingleRobotRequiresOutboundDestination(t *testing.T) {
 	t.Parallel()
 	c := NodeClaimInput{
@@ -598,10 +654,10 @@ func TestValidateNodeClaim_SingleRobotRequiresOutboundDestination(t *testing.T) 
 	}
 }
 
-// TestValidateNodeClaim_TwoRobotRequiresOutboundDestination — D2 resolved.
-// Robot B takes the old bin straight to the outgoing claim's outbound
-// destination; the planner refused a blank one and the dispatcher refuses to
-// build the leg, both after START. The save path refuses it now, on the field.
+// TestValidateNodeClaim_TwoRobotRequiresOutboundDestination: Robot B takes
+// the old bin straight to the outgoing claim's outbound destination; the
+// planner and the dispatcher refuse a blank one after START, so the save
+// refuses it first, on the field.
 func TestValidateNodeClaim_TwoRobotRequiresOutboundDestination(t *testing.T) {
 	t.Parallel()
 	c := NodeClaimInput{
@@ -619,10 +675,9 @@ func TestValidateNodeClaim_TwoRobotRequiresOutboundDestination(t *testing.T) {
 	}
 }
 
-// TestValidateNodeClaim_StrictModesRefuseFieldsTheyDoNotUse — D4 resolved
-// at the API for single_robot: every field the table calls Forbidden is
-// refused when populated, not only the four the server always had rules for;
-// the store reads the same answer, so the two cannot drift.
+// TestValidateNodeClaim_StrictModesRefuseFieldsTheyDoNotUse: for single_robot
+// every field the table calls Forbidden is refused when populated, and the
+// store reads the same answer, so the two cannot drift.
 func TestValidateNodeClaim_StrictModesRefuseFieldsTheyDoNotUse(t *testing.T) {
 	t.Parallel()
 	sr := completeClaimFor(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot)
@@ -639,15 +694,15 @@ func TestValidateNodeClaim_StrictModesRefuseFieldsTheyDoNotUse(t *testing.T) {
 		}
 	}
 	// sequential was meant to be strict too and is held (see
-	// StrictSteadyModes); populated staging on one is still accepted here, and
-	// that is D7 for sequential, pinned above.
+	// StrictSteadyModes); populated staging on one is still accepted here, an
+	// editor-only forbid.
 	sq := completeClaimFor(protocol.ClaimRoleConsume, protocol.SwapModeSequential)
 	sq.InboundStaging = "IN"
 	if got := ValidateNodeClaim(sq, ClaimNodeContext{}); hasField(got, "inbound_staging") {
 		t.Errorf("sequential is not strict (held); inbound staging refused: %+v", got)
 	}
 	// A two_robot claim carrying outbound staging is NOT refused: two_robot is
-	// not a strict mode, and that is D7 for it, pinned above.
+	// not a strict mode, so its forbid is the editor's only.
 	tr := completeClaimFor(protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot)
 	tr.OutboundStaging = "OUT"
 	if got := ValidateNodeClaim(tr, ClaimNodeContext{}); hasField(got, "outbound_staging") {
@@ -757,8 +812,8 @@ func TestValidateNodeClaim_HoldLimitIsZeroOrMore(t *testing.T) {
 }
 
 // TestValidateNodeClaim_NegativeCountSettings: the save refuses a reorder point
-// or a lineside soft threshold below 0 by name, and takes 0 and above (owner,
-// 2026-11-19: a person can never type a negative).
+// or a lineside soft threshold below 0 by name, and takes 0 and above: each
+// is compared with a count, and a negative is a typo.
 func TestValidateNodeClaim_NegativeCountSettings(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

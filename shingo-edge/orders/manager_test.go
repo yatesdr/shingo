@@ -18,13 +18,13 @@ func (testEmitter) EmitOrderCreated(orderID int64, orderUUID string, orderType p
 }
 func (testEmitter) EmitOrderStatusChanged(orderID int64, orderUUID string, orderType protocol.OrderType, oldStatus, newStatus, eta string, payloadID, processNodeID *int64) {
 }
-func (testEmitter) EmitOrderCompleted(orderID int64, orderUUID string, orderType protocol.OrderType, payloadID, processNodeID *int64) {
+func (testEmitter) EmitOrderCompleted(orderID int64, orderUUID string, orderType protocol.OrderType, payloadID, processNodeID *int64, cancelBy string) {
 }
-func (testEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, binUOP *int, binPayloadCode *string, binEpoch int64, binDestNode, deliveryNode string, landingSent bool) {
+func (testEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, binDestNode, deliveryNode string, fromNotice bool) {
 }
-func (testEmitter) EmitOrderDeliveredFallback(binID int64, binUOP *int, binPayloadCode *string, binEpoch int64, deliveryNode string, landingSent bool) {
+func (testEmitter) EmitOrderDeliveredFallback(binID int64, deliveryNode string) {
 }
-func (testEmitter) EmitOrderFailed(orderID int64, orderUUID string, orderType protocol.OrderType, reason string) {
+func (testEmitter) EmitOrderFailed(orderID int64, orderUUID string, orderType protocol.OrderType, code, reason string) {
 }
 
 func testManagerDB(t *testing.T) *store.DB {
@@ -38,9 +38,7 @@ func TestConfirmDeliveryDoesNotTransitionWhenReceiptEnqueueFails(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-1", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusDelivered)), "set delivered status")
 
 	// Force enqueue failure by closing the DB before confirmation.
@@ -57,77 +55,63 @@ func TestAbortOrderDoesNotTransitionWhenCancelEnqueueFails(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-abort", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusSubmitted)), "set submitted status")
 
 	testutil.MustNoErr(t, db.Close(), "close db")
 
-	if err := mgr.AbortOrder(orderID); err == nil {
+	if err := mgr.CancelOrder(orderID); err == nil {
 		t.Fatalf("expected abort to fail when cancel enqueue fails")
 	}
 }
 
-// TestRollbackReleaseRejection_InTransitRollsBack pins scoped-B for the ALN_003
-// divergence: a Core release rejection (invalid_state) on an in_transit leg
-// rolls it back to staged so the operator can retry, instead of the mirror
-// dying terminally.
+// TestRollbackReleaseRejection_InTransitRollsBack: Core's refusal of a release
+// (invalid_state) on a version-0 in_transit leg rolls it back to staged for a
+// retry, and never fails the order.
+//
+// Scar: at Springfield a consolidated two-robot release fanned out to a leg
+// that was not releasable, Core refused it, and the Edge's mirror and Core's
+// view of the pair diverged.
 func TestRollbackReleaseRejection_InTransitRollsBack(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	id, err := db.CreateOrder("uuid-rr-intransit", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(StatusInTransit)), "set in_transit")
 
-	if err := mgr.RollbackReleaseRejection("uuid-rr-intransit", "release error, retry"); err != nil {
-		t.Fatalf("RollbackReleaseRejection: %v", err)
-	}
+	testutil.MustNoErr(t, mgr.RollbackReleaseRejection("uuid-rr-intransit", "release error, retry"), "RollbackReleaseRejection")
 
 	got, err := db.GetOrderByUUID("uuid-rr-intransit")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.Status != StatusStaged {
 		t.Errorf("Status = %q, want staged (in_transit rejection must roll back for retry)", got.Status)
 	}
 }
 
-// TestRollbackReleaseRejection_TerminalIgnored pins the other half of scoped-B:
-// a stray release rejection reaching an already-finished leg must NOT resurrect
-// or re-fail it — the status is left untouched.
+// TestRollbackReleaseRejection_TerminalIgnored: a stray release rejection
+// reaching a finished leg neither resurrects nor re-fails it.
 func TestRollbackReleaseRejection_TerminalIgnored(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	id, err := db.CreateOrder("uuid-rr-terminal", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(StatusDelivered)), "set delivered (terminal)")
 
-	if err := mgr.RollbackReleaseRejection("uuid-rr-terminal", "release error, retry"); err != nil {
-		t.Fatalf("RollbackReleaseRejection: %v", err)
-	}
+	testutil.MustNoErr(t, mgr.RollbackReleaseRejection("uuid-rr-terminal", "release error, retry"), "RollbackReleaseRejection")
 
 	got, err := db.GetOrderByUUID("uuid-rr-terminal")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.Status != StatusDelivered {
 		t.Errorf("Status = %q, want delivered (terminal leg must not be resurrected by a stray release rejection)", got.Status)
 	}
 }
 
-// --- Regression: Bug 5+6 — Terminal→terminal transition returns nil, not error ---
-// When an order is already in a terminal state (confirmed, cancelled, failed)
-// and a duplicate transition to the same or another terminal state arrives,
-// Transition should return nil (idempotent) instead of an error.
+// TestRegression_TerminalTransitionIdempotent: a transition to any status from
+// a terminal one (confirmed, cancelled, failed) returns nil, not an error.
 func TestRegression_TerminalTransitionIdempotent(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -135,9 +119,7 @@ func TestRegression_TerminalTransitionIdempotent(t *testing.T) {
 
 	// Create and move order to confirmed (terminal)
 	orderID, err := db.CreateOrder("uuid-term-1", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusDelivered)), "set delivered")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusConfirmed)), "set confirmed")
 
@@ -157,26 +139,20 @@ func TestRegression_TerminalTransitionIdempotent(t *testing.T) {
 	}
 }
 
-// Plant 2026-05-12 (ALN_002): Core marked the complex order Skipped via
-// SkipOrderAtomic on the no_source_bin path, but Edge's local view had
-// already advanced to Acknowledged by the time the OrderSkipped envelope
-// arrived. Pre-fix, HandleSkipped called TransitionOrder which validated
-// the transition against the protocol state machine — and Acknowledged →
-// Skipped is intentionally disallowed for client-initiated transitions
-// (don't let a stale client drop in-flight work). So Edge stayed at
-// Acknowledged while Core showed Skipped; the HMI faithfully rendered
-// Edge's stuck status. The fix routes HandleSkipped through
-// ForceTransition: Core's planner is authoritative for "the work was
-// never needed" and the local status machine must yield.
+// TestHandleSkipped_OverridesAcknowledged: Core's skip lands on a version-0
+// row already at acknowledged, though acknowledged -> skipped is no transition
+// (a stale client may not drop in-flight work; Core's skip is the authority).
+//
+// Scar: at a plant, Core skipped a complex order on the no_source_bin path
+// after the Edge's row had reached acknowledged; the validated transition was
+// refused, and the station showed acknowledged while Core showed skipped.
 func TestHandleSkipped_OverridesAcknowledged(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-skip-ack", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	// Walk to Acknowledged the way real flow would: pending → submitted →
 	// acknowledged. UpdateOrderStatus bypasses the state machine; that's
 	// fine here — we just need the row at acknowledged when HandleSkipped fires.
@@ -185,24 +161,21 @@ func TestHandleSkipped_OverridesAcknowledged(t *testing.T) {
 	testutil.MustNoErr(t, mgr.HandleSkipped("uuid-skip-ack", "no_source_bin", "every pickup empty"), "HandleSkipped")
 
 	got, err := db.GetOrder(orderID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.Status != StatusSkipped {
 		t.Errorf("status = %q, want %q (Core authority must override the state-machine rejection of acknowledged→skipped)", got.Status, StatusSkipped)
 	}
 }
 
-// Verify cancelled→cancelled is also idempotent (Bug 6 — cancel spam)
+// TestRegression_CancelledToCancelledIdempotent: cancelled -> cancelled
+// returns nil, so a repeated cancel is not an error.
 func TestRegression_CancelledToCancelledIdempotent(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-cancel-2", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusCancelled)), "set cancelled")
 
 	if err := mgr.lifecycle.Transition(orderID, StatusCancelled, "duplicate cancel"); err != nil {
@@ -210,25 +183,22 @@ func TestRegression_CancelledToCancelledIdempotent(t *testing.T) {
 	}
 }
 
-// Verify that valid transitions still work normally (non-regression)
+// TestRegression_ValidTransitionsStillWork: a legal transition still moves the
+// row.
 func TestRegression_ValidTransitionsStillWork(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-valid-1", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 
 	// pending → submitted is valid and should succeed
 	testutil.MustNoErr(t, mgr.lifecycle.Transition(orderID, StatusSubmitted, "test submit"), "pending→submitted should succeed, got")
 
 	// Verify status actually changed
 	order, err := db.GetOrder(orderID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if order.Status != StatusSubmitted {
 		t.Errorf("status = %q, want %q", order.Status, StatusSubmitted)
 	}
@@ -239,16 +209,14 @@ func TestRegression_ValidTransitionsStillWork(t *testing.T) {
 	}
 }
 
-// Verify failed→failed is idempotent (last uncovered terminal state)
+// TestRegression_FailedToFailedIdempotent: failed -> failed returns nil.
 func TestRegression_FailedToFailedIdempotent(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-failed-1", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusFailed)), "set failed")
 
 	if err := mgr.lifecycle.Transition(orderID, StatusFailed, "duplicate fail"); err != nil {
@@ -265,7 +233,7 @@ func (testEmitter) EmitOrderCancelledByCore(orderID int64, orderUUID string, ord
 }
 
 // TestHoldDroppedEnvelope_IsAnOutboxRowForCore pins the Edge half of the
-// hold-drop message (strict pack, lane P0) that the hold lanes enqueue inside
+// hold-drop message (strict pack) that the hold paths enqueue inside
 // their own transaction: a data envelope from this station to Core on
 // protocol.SubjectHoldDropped, with no expiry, whose msg type is the subject —
 // the outbox drainer keys its never-dead-letter treatment on it — and whose
@@ -353,6 +321,9 @@ func (testEmitter) EmitOrderTouched(int64, string, *int64) {}
 // TestFormatSkipNote pins the chip: the leg named is the one that was skipped
 // (not whichever leg the task happens to have), and "bin missing at <node>" is
 // said only of the evac, whose bin is the line's.
+//
+// Scar: the note once said "evac" whenever the task had an evac order, so a
+// skipped supply on a task with both legs read "evac skipped".
 func TestFormatSkipNote(t *testing.T) {
 	t.Parallel()
 	evac, supply := int64(10), int64(11)

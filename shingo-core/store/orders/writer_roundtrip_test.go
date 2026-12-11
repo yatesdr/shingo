@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
@@ -39,18 +40,14 @@ var writtenByTheWriterItself = map[string]string{
 
 // TestWriter_RoundTripsEveryFieldItWrites is the property behind the column
 // census: a value set on an Order before Create comes back off the table
-// unchanged.
+// unchanged. TestWriter_CoversEveryOrdersColumn proves only that the INSERT
+// mentions a column; this proves the column is bound to the field a caller
+// would expect, in the right position. Coverage is by reflection: every field
+// on domain.Order has a probe value here or is excluded by name with a reason,
+// so a field added to the struct without either fails here.
 //
-// TestWriter_CoversEveryOrdersColumn compares two strings and can only prove the
-// INSERT mentions a column. This proves the mention does something — that the
-// column is bound to the field a caller would expect, in the right position.
-// The five columns dropped from compound children were all mentioned somewhere;
-// what was missing was any test that read one back.
-//
-// Coverage is enforced by reflection: every field on domain.Order must have a
-// probe value here, or be excluded by name with a reason. Adding a field to the
-// struct without doing one or the other fails this test, which is the point —
-// the alternative is a hand-kanban list that quietly stops being total.
+// Scar: five columns dropped from compound children were all mentioned
+// somewhere; no test read one back.
 func TestWriter_RoundTripsEveryFieldItWrites(t *testing.T) {
 	// The probe row is born holding a cart (its row) and stamps a status because
 	// status is a column, and the pair happens to spell an acquiring order
@@ -73,8 +70,11 @@ func TestWriter_RoundTripsEveryFieldItWrites(t *testing.T) {
 	remainingUOP := 37
 	namedBin := int64(424242) // no foreign key: any id round-trips
 	probe := map[string]any{
-		"EdgeUUID":         "roundtrip-edge-uuid",
-		"StationID":        "roundtrip-station",
+		"EdgeUUID": "roundtrip-edge-uuid",
+		// One requester per order (orders_one_requester): the passes below set
+		// these two, a station's uid in one and a Core actor in the other.
+		"StationUID":       "",
+		"RequestedBy":      "",
 		"OrderType":        protocol.OrderType("move"),
 		"Status":           protocol.Status("queued"),
 		"Quantity":         int64(9),
@@ -109,7 +109,7 @@ func TestWriter_RoundTripsEveryFieldItWrites(t *testing.T) {
 		"StationUnaware": true,
 		// Blank is the default and projects to nobody; a named station is what
 		// a stage-2 pull writes (v146).
-		"ProjectsTo": "roundtrip-projected-station",
+		"ProjectsToStationUID": "roundtrip-projected-station",
 		// A birth fact on one door: a carried-bin recovery is pinned to the robot
 		// whose deck the bin rides, in the INSERT.
 		"RobotID": "roundtrip-robot",
@@ -177,94 +177,142 @@ func TestWriter_RoundTripsEveryFieldItWrites(t *testing.T) {
 		}
 	}
 
-	o := &orders.Order{}
-	rv := reflect.ValueOf(o).Elem()
-	rt := rv.Type()
+	// The round trip runs once per requester shape, each on its own born-held
+	// bin, so each pass reads its own column back off a value that is not the
+	// column's default.
+	bin2 := testdb.CreateBinAtNode(t, db, std.Payload.Code, std.StorageNode.ID, "RT-BIN-2")
+	for _, pass := range []struct {
+		name, uuid, station, actor string
+		binID                      int64
+	}{
+		{"a station's order", "roundtrip-edge-uuid", "roundtrip-station", "", bin.ID},
+		{"a Core actor's order", "roundtrip-edge-uuid-2", "", "core-test", bin2.ID},
+	} {
+		probe["EdgeUUID"] = pass.uuid
+		probe["StationUID"] = pass.station
+		probe["RequestedBy"] = pass.actor
+		o := &orders.Order{}
+		rv := reflect.ValueOf(o).Elem()
+		rt := rv.Type()
 
-	// Set the probe values, and fail on any field that has neither a probe nor
-	// an exclusion.
-	for i := range rt.NumField() {
-		name := rt.Field(i).Name
-		if _, ok := notFromTheStruct[name]; ok {
-			continue
+		// Set the probe values, and fail on any field that has neither a probe nor
+		// an exclusion.
+		for i := range rt.NumField() {
+			name := rt.Field(i).Name
+			if _, ok := notFromTheStruct[name]; ok {
+				continue
+			}
+			if _, ok := notAnOrdersColumn[name]; ok {
+				continue
+			}
+			want, ok := probe[name]
+			if !ok {
+				t.Fatalf("Order has field %s with no probe value and no exclusion.\n"+
+					"Add a distinctive value to probe (if Create should write it), or add the field to notFromTheStruct naming the column and who writes it instead.\n"+
+					"A field in neither place is one nothing checks.", name)
+			}
+			wv := reflect.ValueOf(want)
+			if !wv.Type().AssignableTo(rt.Field(i).Type) {
+				t.Fatalf("probe value for %s is %s, field is %s", name, wv.Type(), rt.Field(i).Type)
+			}
+			rv.Field(i).Set(wv)
 		}
-		if _, ok := notAnOrdersColumn[name]; ok {
-			continue
+
+		// Set an excluded field to a non-zero value too. Not to assert it survives —
+		// it must not — but so a future writer that starts binding one of these is
+		// caught by the read-back below instead of shipping silently.
+		o.QueueReason = "set at creation, and it should not stick"
+		o.VendorOrderID = "set at creation, and it should not stick"
+		o.CompletedAt = &completedAt
+		o.RemainingUOP = &remainingUOP
+
+		o.HoldFromBirth(pass.binID) // its born-held cart, written by Create as its row
+		if err := db.CreateOrder(o); err != nil {
+			t.Fatalf("%s: create order: %v", pass.name, err)
 		}
-		want, ok := probe[name]
-		if !ok {
-			t.Fatalf("Order has field %s with no probe value and no exclusion.\n"+
-				"Add a distinctive value to probe (if Create should write it), or add the field to notFromTheStruct naming the column and who writes it instead.\n"+
-				"A field in neither place is one nothing checks.", name)
+		if o.ID == 0 {
+			t.Fatal("Create did not write the new id back onto the struct")
 		}
-		wv := reflect.ValueOf(want)
-		if !wv.Type().AssignableTo(rt.Field(i).Type) {
-			t.Fatalf("probe value for %s is %s, field is %s", name, wv.Type(), rt.Field(i).Type)
+
+		got, err := db.GetOrder(o.ID)
+		if err != nil {
+			t.Fatalf("read order %d back: %v", o.ID, err)
 		}
-		rv.Field(i).Set(wv)
+
+		gv := reflect.ValueOf(got).Elem()
+		var lost []string
+		for i := range rt.NumField() {
+			name := rt.Field(i).Name
+			if _, ok := notFromTheStruct[name]; ok {
+				continue
+			}
+			if _, ok := notAnOrdersColumn[name]; ok {
+				continue
+			}
+			want := probe[name]
+			have := gv.Field(i).Interface()
+			if !equalMaybePointer(want, have) {
+				lost = append(lost, describeMismatch(name, want, have))
+			}
+		}
+		if len(lost) > 0 {
+			t.Errorf("values set before Create did not survive the round trip:\n  %s\n"+
+				"Each of these is a column the INSERT names but does not carry to the right field.",
+				strings.Join(lost, "\n  "))
+		}
+		// Carts: the born-held cart Create was handed is its one row, lifted at the
+		// plan's first pickup.
+		if len(got.Carts) != 1 || got.Carts[0].BinID != pass.binID {
+			t.Errorf("%s: carts after create = %+v, want the one born-held cart %d", pass.name, got.Carts, pass.binID)
+		}
+
+		// The exclusions, verified rather than assumed.
+		if got.QueueReason != "" {
+			t.Errorf("queue_reason = %q after create, want empty: it is written by the queueing transition (%s), not at creation. If that changed on purpose, move it out of deliberatelyNotWritten and give it a probe value.",
+				got.QueueReason, ownedByTransition["queue_reason"])
+		}
+		if got.VendorOrderID != "" {
+			t.Errorf("vendor_order_id = %q after create, want empty: it is minted at dispatch", got.VendorOrderID)
+		}
+		if got.CompletedAt != nil {
+			t.Errorf("completed_at = %v after create, want NULL: it is written at the terminal transition", got.CompletedAt)
+		}
+		if got.RemainingUOP != nil {
+			t.Errorf("remaining_uop = %v after create, want NULL: it is carried to the bin claim, not written here", *got.RemainingUOP)
+		}
+	}
+}
+
+// TestWriter_BornByTheColumnDefaults: three columns Create does not name are
+// born by their DEFAULT, and the order reads them back so. version is 1, so no
+// order Core holds puts a 0 on the wire, which a station reads as an older
+// Core; asked_vendor_order_id is blank, so no reader counts a new order as
+// spoken for, and it reads back what the hand writes there; block_actions is
+// '{}', empty and not NULL, since NULL means an order sent before the record,
+// read by block names for life.
+func TestWriter_BornByTheColumnDefaults(t *testing.T) {
+	testdb.ExpectAskLeftOpen(t, "the pin writes an ask to read it back")
+	db := testdb.Open(t)
+	born := testdb.CreateOrder(t, db)
+	got, err := db.GetOrder(born.ID)
+	testutil.MustNoErr(t, err, "read the order")
+	if got.Version != 1 {
+		t.Errorf("an order born now reads version %d, want 1", got.Version)
+	}
+	if got.AskedVendorOrderID != "" {
+		t.Errorf("an order born now reads ask %q, want blank", got.AskedVendorOrderID)
+	}
+	if got.BlockActions == nil || len(got.BlockActions) != 0 {
+		t.Errorf("an order born now reads BlockActions %v, want empty and not nil", got.BlockActions)
 	}
 
-	// Set an excluded field to a non-zero value too. Not to assert it survives —
-	// it must not — but so a future writer that starts binding one of these is
-	// caught by the read-back below instead of shipping silently.
-	o.QueueReason = "set at creation, and it should not stick"
-	o.VendorOrderID = "set at creation, and it should not stick"
-	o.CompletedAt = &completedAt
-	o.RemainingUOP = &remainingUOP
-
-	o.HoldFromBirth(bin.ID) // its born-held cart, written by Create as its row
-	if err := db.CreateOrder(o); err != nil {
-		t.Fatalf("create order: %v", err)
+	if _, err := db.Exec(`UPDATE orders SET asked_vendor_order_id='sg-pin-1' WHERE id=$1`, born.ID); err != nil {
+		t.Fatalf("write an ask: %v", err)
 	}
-	if o.ID == 0 {
-		t.Fatal("Create did not write the new id back onto the struct")
-	}
-
-	got, err := db.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("read order %d back: %v", o.ID, err)
-	}
-
-	gv := reflect.ValueOf(got).Elem()
-	var lost []string
-	for i := range rt.NumField() {
-		name := rt.Field(i).Name
-		if _, ok := notFromTheStruct[name]; ok {
-			continue
-		}
-		if _, ok := notAnOrdersColumn[name]; ok {
-			continue
-		}
-		want := probe[name]
-		have := gv.Field(i).Interface()
-		if !equalMaybePointer(want, have) {
-			lost = append(lost, describeMismatch(name, want, have))
-		}
-	}
-	if len(lost) > 0 {
-		t.Errorf("values set before Create did not survive the round trip:\n  %s\n"+
-			"Each of these is a column the INSERT names but does not carry to the right field.",
-			strings.Join(lost, "\n  "))
-	}
-	// Carts: the born-held cart Create was handed is its one row, lifted at the
-	// plan's first pickup.
-	if len(got.Carts) != 1 || got.Carts[0].BinID != bin.ID {
-		t.Errorf("carts after create = %+v, want the one born-held cart %d", got.Carts, bin.ID)
-	}
-
-	// The exclusions, verified rather than assumed.
-	if got.QueueReason != "" {
-		t.Errorf("queue_reason = %q after create, want empty: it is written by the queueing transition (%s), not at creation. If that changed on purpose, move it out of deliberatelyNotWritten and give it a probe value.",
-			got.QueueReason, ownedByTransition["queue_reason"])
-	}
-	if got.VendorOrderID != "" {
-		t.Errorf("vendor_order_id = %q after create, want empty: it is minted at dispatch", got.VendorOrderID)
-	}
-	if got.CompletedAt != nil {
-		t.Errorf("completed_at = %v after create, want NULL: it is written at the terminal transition", got.CompletedAt)
-	}
-	if got.RemainingUOP != nil {
-		t.Errorf("remaining_uop = %v after create, want NULL: it is carried to the bin claim, not written here", *got.RemainingUOP)
+	asked, err := db.GetOrder(born.ID)
+	testutil.MustNoErr(t, err, "read the order after the ask")
+	if asked.AskedVendorOrderID != "sg-pin-1" {
+		t.Errorf("the order reads ask %q after one was written, want sg-pin-1", asked.AskedVendorOrderID)
 	}
 }
 

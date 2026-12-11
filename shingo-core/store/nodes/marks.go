@@ -17,6 +17,7 @@ import (
 // cannot be created, or moved, into a group with no wait points, and a group's
 // last wait point cannot be removed while it has lanes. A database written
 // before this rule is refused at boot (UnmarkedLanes).
+// PIN: TestLane_NeverWithoutAMark
 
 // PropGroupWaitPoints is the node-property key, read on the NODE GROUP, naming
 // the map points where robots with work anywhere in that group stand while Core
@@ -24,9 +25,9 @@ import (
 // See dispatch.PropGroupWaitPoints for why the spots belong to the group.
 const PropGroupWaitPoints = "group_wait_points"
 
-// PropLaneGatePoint is the legacy per-lane key, read on the LANE node. It still
-// marks a lane where a human set it, and is scheduled for deletion; a new lane
-// is marked by its group.
+// PropLaneGatePoint is the legacy per-lane key, read on the LANE node. Where a
+// human set it, it still marks the lane and wins over the group's points
+// (dispatch's laneWaitPoints); a new lane is marked by its group.
 const PropLaneGatePoint = "lane_gate_point"
 
 // ParseWaitPoints splits a group's configured wait points, dropping blanks and

@@ -1,31 +1,30 @@
 package store
 
 import (
+	"encoding/json"
+	"maps"
+	"slices"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
-// seedStyleWithHistory stands up one process, one style, a claim, a reporting
-// point with snapshots, hourly counts and a changeover that used the style as
-// its TO style — i.e. the shape a style acquires by being run.
+// seedStyleWithHistory stands up one process and one style with a reporting
+// point and three snapshots, an hourly count and a changeover that used the
+// style as its TO style: the shape a style acquires by being run. It seeds no
+// claim.
 func seedStyleWithHistory(t *testing.T, db *DB, processName, styleName string) (processID, styleID int64) {
 	t.Helper()
 	res, err := db.Exec(`INSERT INTO processes (name) VALUES (?)`, processName)
-	if err != nil {
-		t.Fatalf("insert process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert process")
 	processID, _ = res.LastInsertId()
 
 	styleID, err = db.CreateStyle(styleName, "", processID)
-	if err != nil {
-		t.Fatalf("CreateStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle")
 
 	rpID, err := db.CreateReportingPoint("PLC-"+styleName, "TAG-"+styleName, styleID)
-	if err != nil {
-		t.Fatalf("CreateReportingPoint: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateReportingPoint")
 	for i := 0; i < 3; i++ {
 		if _, err := db.Exec(`INSERT INTO counter_snapshots (reporting_point_id, count_value) VALUES (?, ?)`, rpID, i); err != nil {
 			t.Fatalf("insert snapshot: %v", err)
@@ -42,38 +41,28 @@ func seedStyleWithHistory(t *testing.T, db *DB, processName, styleName string) (
 	return processID, styleID
 }
 
-// A retired style must not be selectable anywhere an operator picks one, and
-// must still resolve everywhere something renders what already happened.
+// TestDeleteStyle_RetiresWithoutRemoving: a retired style is absent from the
+// pickers (ListStyles, ListStylesByProcess) and still resolves where something
+// renders what already happened (GetStyle, changeover history); its rows
+// survive, its reporting point stops counting, its name is free again, and a
+// restore onto a taken name does not make two live styles. A second, live
+// style keeps the picker assertions from passing on an empty list.
 //
-// This is the assertion the whole soft-delete change exists to make true. Of
-// the 23 sites in shingo-edge that name the styles table, six filter and the
-// rest deliberately do not; getting that split wrong is silent in both
-// directions — a picker that offers a retired part number, or a changeover row
-// that renders a blank name.
-//
-// Verified red: with liveStyles removed from ListStyles the first subtest fails
-// with "ListStyles still offers retired style"; with it added to GetStyle the
-// third fails with "retired style must still resolve by id".
+// MUTATION: drop liveStyles from ListStyles; "absent from every picker" fails.
+// MUTATION: add liveStyles to GetStyle; "still resolves by id for display" fails.
 func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 	db := testDB(t)
 	processID, styleID := seedStyleWithHistory(t, db, "SoftDelLine", "RETIRE-ME")
 
-	// A second, live style so the pickers are asserted to still return
-	// something — a filter that returns nothing would pass a "not present" test.
+	// A second, live style, so a filter that returns nothing fails.
 	keepID, err := db.CreateStyle("KEEP-ME", "", processID)
-	if err != nil {
-		t.Fatalf("CreateStyle keep: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle keep")
 
-	if err := db.DeleteStyle(styleID); err != nil {
-		t.Fatalf("DeleteStyle: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyle(styleID), "DeleteStyle")
 
 	t.Run("absent from every picker", func(t *testing.T) {
 		all, err := db.ListStyles()
-		if err != nil {
-			t.Fatalf("ListStyles: %v", err)
-		}
+		testutil.MustNoErr(t, err, "ListStyles")
 		if containsStyle(all, styleID) {
 			t.Error("ListStyles still offers retired style")
 		}
@@ -82,9 +71,7 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 		}
 
 		byProc, err := db.ListStylesByProcess(processID)
-		if err != nil {
-			t.Fatalf("ListStylesByProcess: %v", err)
-		}
+		testutil.MustNoErr(t, err, "ListStylesByProcess")
 		if containsStyle(byProc, styleID) {
 			t.Error("ListStylesByProcess still offers retired style (this is the changeover target list)")
 		}
@@ -96,9 +83,7 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 
 	t.Run("still resolves by id for display", func(t *testing.T) {
 		s, err := db.GetStyle(styleID)
-		if err != nil {
-			t.Fatalf("retired style must still resolve by id: %v", err)
-		}
+		testutil.MustNoErr(t, err, "retired style must still resolve by id")
 		if s.Name != "RETIRE-ME" {
 			t.Errorf("retired style name = %q, want RETIRE-ME", s.Name)
 		}
@@ -108,12 +93,10 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 	})
 
 	t.Run("changeover history still renders the name", func(t *testing.T) {
-		// The eight LEFT JOIN styles in changeovers.go are the reason the row
-		// stays. Before soft delete this rendered blank.
+		// The changeover reads LEFT JOIN styles (processes/changeovers.go), so
+		// the name renders while the row stays.
 		cos, err := db.ListProcessChangeovers(processID)
-		if err != nil {
-			t.Fatalf("ListProcessChangeovers: %v", err)
-		}
+		testutil.MustNoErr(t, err, "ListProcessChangeovers")
 		if len(cos) == 0 {
 			t.Fatal("no changeovers")
 		}
@@ -147,21 +130,18 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 	})
 
 	t.Run("counting stops", func(t *testing.T) {
-		// The one piece of the old cascade worth keeping: a retired style must
-		// not go on polling its PLC. rp.enabled is the poll gate.
+		// A retired style should not go on polling its PLC; rp.enabled is the
+		// poll gate.
 		var enabled int
-		if err := db.QueryRow(`SELECT enabled FROM reporting_points WHERE style_id = ?`, styleID).Scan(&enabled); err != nil {
-			t.Fatalf("read rp.enabled: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT enabled FROM reporting_points WHERE style_id = ?`, styleID).Scan(&enabled), "read rp.enabled")
 		if enabled != 0 {
 			t.Error("retired style's reporting point is still enabled — it will keep counting")
 		}
 	})
 
 	t.Run("the name is free again", func(t *testing.T) {
-		// The old UNIQUE(process_id, name) was a TABLE constraint and covered
-		// tombstones, so this failed. The live-only partial index is what makes
-		// "retire and re-create" work.
+		// The unique name index is live-only (idx_styles_process_name_live), so
+		// a retired style's name can be re-created.
 		if _, err := db.CreateStyle("RETIRE-ME", "the replacement part", processID); err != nil {
 			t.Errorf("cannot re-create a retired style's name: %v\n"+
 				"the uniqueness constraint is still covering tombstones", err)
@@ -169,12 +149,8 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 	})
 
 	t.Run("restore puts it back", func(t *testing.T) {
-		// Reversibility is the argument for soft delete over cascade; an undo
-		// that does not exist cannot be cited as one.
-		//
-		// Note the name collision this now has with the replacement created
-		// above — restore is expected to FAIL here, and loudly, rather than
-		// produce two live styles sharing a name.
+		// The replacement above holds the name, so a restore here should fail
+		// rather than make two live styles sharing a name.
 		if err := db.RestoreStyle(styleID); err == nil {
 			var live int
 			db.QueryRow(`SELECT count(*) FROM styles WHERE process_id=? AND name='RETIRE-ME' AND deleted_at IS NULL`,
@@ -186,17 +162,15 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 	})
 }
 
-// The impact count must reach through BOTH cascade hops, because the volume is
-// all on the far side of the second one and nobody reading the styles table
-// would guess it.
+// TestStyleDeleteImpact_CountsTheWholeCascade: the impact count reaches
+// through both cascade hops, styles to reporting_points to counter_snapshots,
+// where the volume is.
 func TestStyleDeleteImpact_CountsTheWholeCascade(t *testing.T) {
 	db := testDB(t)
 	_, styleID := seedStyleWithHistory(t, db, "ImpactLine", "IMPACT-ME")
 
 	imp, err := db.StyleDeleteImpact(styleID)
-	if err != nil {
-		t.Fatalf("StyleDeleteImpact: %v", err)
-	}
+	testutil.MustNoErr(t, err, "StyleDeleteImpact")
 	if imp.ReportingPoints != 1 {
 		t.Errorf("reporting_points = %d, want 1", imp.ReportingPoints)
 	}
@@ -227,4 +201,22 @@ func containsStyle(list []processes.Style, id int64) bool {
 		}
 	}
 	return false
+}
+
+// TestStyleDeleteImpact_Keys pins the delete-impact route's JSON keys.
+func TestStyleDeleteImpact_Keys(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(processes.StyleImpact{})
+	testutil.MustNoErr(t, err, "marshal")
+	var keys map[string]any
+	testutil.MustNoErr(t, json.Unmarshal(raw, &keys), "unmarshal")
+	got := slices.Sorted(maps.Keys(keys))
+	want := []string{
+		"changeover_node_tasks", "changeover_participants", "changeover_station_tasks",
+		"changeovers_from_detached", "changeovers_to", "claims", "counter_snapshots", "hourly_counts",
+		"name", "parts_counted", "reporting_points", "retired", "style_id", "total_deleted",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("keys:\n got  %v\n want %v", got, want)
+	}
 }

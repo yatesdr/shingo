@@ -12,52 +12,40 @@ import (
 	"shingocore/store/bins"
 )
 
-// [S.4] HANDOFF: the carrier-handoff work's before-numbers, per Edge where the
-// row knows its Edge.
+// measureHandoff is [S.4] HANDOFF: the carrier handoff's numbers, per Edge where
+// the row knows its Edge. A carrier changes hands at a seat in three messages:
+// Core's landing (transit.bin_landed, addressed as
+// service.BinService.announceLanding says), the release that declares its
+// count at the seat (its generation ends at the lift, audit.OpLifted), and
+// Core's BinEpochRefresh when a count arrives for an ended generation. Core
+// purges a sent outbox row after outbox.MessageRetentionPeriod (wall), so a
+// and d are the run's whole count only for a run collected within a day of its
+// start.
 //
-// A carrier changes hands at a seat in three messages: Core's placement record
-// (a UOPAdjustment with Bound, the PLACEMENT RECORD half of a departure), the
-// release that ends the carrier's generation at the seat, and, when a count
-// arrives for the ended generation, Core's BinEpochRefresh. Every one of them is
-// broadcast (station "*"), so every Edge receives every placement, and an Edge
-// that does not model the node logs `process node "X" not found` and drops it.
-// The 2026-10-09 demo read 400 of 486 placements unowned. Each number here is
-// one the handoff work is meant to move:
-//
-//	a. placements per Edge, owned against unowned, by node class. Counted from
-//	   Core's outbox (the Bound messages Core enqueued, every one sent to every
-//	   Edge). An Edge owns a node it has a process node for: read from the
-//	   Edge's own process_nodes when -edge-db names it, otherwise from Core's
-//	   plant-claims mirror (style_claims through process_styles, the rows
-//	   plantclaims.StationsClaimingNode reads, plus demand_registry). Class is
-//	   the node name up to its first '_', with the node type's code after a '/'
-//	   where Core has one.
-//	b. stale-epoch drops per station: bin_uop_exception kind stale_epoch, whose
-//	   actor is the counting station (kept forever, unlike the ledger).
+//	a. landings per Edge, owned against unowned, by node class (nodeClass),
+//	   from Core's outbox, each against the Edge it was addressed to. An Edge
+//	   owns a node it has a process node for: read from its own process_nodes
+//	   when -edge-db names it, otherwise from Core's mirror (claimsMirror).
+//	b. stale-epoch drops per counting station: bin_uop_exception kind
+//	   stale_epoch, kept forever, unlike the ledger's delta rows.
 //	c. releases whose after_uop differs from before_uop, per op.
-//	d. epoch refreshes per target node, and how many named _TRANSIT (a carrier
-//	   riding a robot, where no station models it).
-//	e. labelled carriers at 0 (or below) at rest: a payload code and no stock
-//	   (a count of 0, or an overpack below it), at a node other than _TRANSIT,
-//	   at the collect.
+//	d. epoch refreshes per target node, and how many named _TRANSIT, where no
+//	   station models a carrier (repairEpoch sends none for a carrier at no seat).
+//	e. labelled carriers with no stock (bins.StockSQL: 0, or an overpack below
+//	   it) at a node other than _TRANSIT, at the collect.
 //	f. consume ticks Core applied to a carrier after its release and before
 //	   its next generation (the next EpochBumpOps or manifest_confirmed row on
 //	   the bin): a seat still counting into a carrier it has let go.
-//	g. ticks held and replayed: Edge-only (see edge.go).
-//	h. landings sent by the last arm (no claiming station, no order station):
-//	   the landing's address for a seat nothing names, the plant's only Edge or
-//	   every Edge (RULINGS-C2c-run-through §4). Expected about 0 a run. Counted
-//	   from core.log ("bin_landing: last arm", one line per landing), so n/a
-//	   without -log: no outbox row says which arm addressed it.
-//
-// THE OUTBOX IS PURGED 24 h (wall) after a row is sent
-// (outbox.MessageRetentionPeriod), so a and d are the run's whole count only for
-// a run collected within a day of its start.
+//	g. ticks held and replayed: Edge-only (measureEdgeStarve).
+//	h. last-arm sends (no station claims the seat and no order names one:
+//	   every Edge, each addressed), counted from core.log's "bin_landing: last
+//	   arm" lines, a landing's and a lifecycle announcement's alike; n/a without
+//	   -log, since no outbox row says which arm addressed it. Expected about 0.
 const measureHandoff = "[S.4] HANDOFF"
 
 var (
-	msgTypeUOPAdjustment = "data." + protocol.SubjectUOPAdjustment
-	msgTypeEpochRefresh  = "data." + protocol.SubjectBinEpochRefresh
+	msgTypeBinLanded    = "data." + protocol.SubjectBinLanded
+	msgTypeEpochRefresh = "data." + protocol.SubjectBinEpochRefresh
 	// handoffReleaseOps are the release click's ops: the operator let the
 	// carrier go. clear_for_reuse (a clear) and released_capture_empty (a
 	// pull-parts count reaching zero) are not a seat letting a carrier go.
@@ -68,6 +56,7 @@ var (
 // nodeCount is a count at one node, with the node's class.
 type nodeCount struct {
 	node, class string
+	station     string // the addressee, where the count is per station
 	n           int
 }
 
@@ -114,7 +103,7 @@ type handoffCore struct {
 func readHandoff(db *sql.DB) (*handoffCore, error) {
 	h := &handoffCore{}
 	var err error
-	if h.placements, err = outboxByNode(db, msgTypeUOPAdjustment, true); err != nil {
+	if h.placements, err = outboxByNode(db, msgTypeBinLanded, true); err != nil {
 		return nil, fmt.Errorf("handoff placements: %w", err)
 	}
 	if h.stations, h.claims, err = claimsMirror(db); err != nil {
@@ -139,19 +128,19 @@ func readHandoff(db *sql.DB) (*handoffCore, error) {
 }
 
 // outboxByNode counts Core's outbox rows of msgType per target node (the body's
-// core_node_name), only the Bound ones when bound. The payload is the encoded
-// envelope: the body is p.data.
-func outboxByNode(db *sql.DB, msgType string, bound bool) ([]nodeCount, error) {
+// core_node_name), and per addressee when byStation. The payload is the
+// encoded envelope: the body is p.data.
+func outboxByNode(db *sql.DB, msgType string, byStation bool) ([]nodeCount, error) {
 	rows, err := db.Query(`
 		WITH m AS (
-			SELECT convert_from(payload, 'UTF8')::jsonb #> '{p,data}' AS b
+			SELECT convert_from(payload, 'UTF8')::jsonb #> '{p,data}' AS b,
+			       CASE WHEN $2::boolean THEN dst_station ELSE '' END AS dst
 			FROM outbox WHERE msg_type = $1)
-		SELECT m.b->>'core_node_name', COALESCE(MAX(nt.code), ''), COUNT(*)
+		SELECT m.b->>'core_node_name', COALESCE(MAX(nt.code), ''), m.dst, COUNT(*)
 		FROM m
 		LEFT JOIN nodes n ON n.name = m.b->>'core_node_name'
 		LEFT JOIN node_types nt ON nt.id = n.node_type_id
-		WHERE NOT $2::boolean OR (m.b->>'bound')::boolean IS TRUE
-		GROUP BY 1 ORDER BY 3 DESC, 1`, msgType, bound)
+		GROUP BY 1, 3 ORDER BY 4 DESC, 1, 3`, msgType, byStation)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +150,7 @@ func outboxByNode(db *sql.DB, msgType string, bound bool) ([]nodeCount, error) {
 		var c nodeCount
 		var name sql.NullString
 		var typeCode string
-		if err := rows.Scan(&name, &typeCode, &c.n); err != nil {
+		if err := rows.Scan(&name, &typeCode, &c.station, &c.n); err != nil {
 			return nil, err
 		}
 		c.node = name.String
@@ -172,14 +161,18 @@ func outboxByNode(db *sql.DB, msgType string, bound bool) ([]nodeCount, error) {
 }
 
 // claimsMirror is every Edge Core knows (edge_registry, and every station the
-// mirror names) and, per station, the nodes Core's mirror says it models.
+// mirror names) and, per station, the nodes Core's mirror says it models: each
+// style claim's own node through process_styles, and demand_registry. Unlike
+// plantclaims.ClaimingStationsSQL, the landing's address read, it takes no
+// paired node and no process_positions row, so a position a station publishes
+// (a loader window or home) reads unowned here.
 func claimsMirror(db *sql.DB) ([]string, map[string]map[string]bool, error) {
 	rows, err := db.Query(`
-		SELECT ps.station_id, sc.core_node_name FROM style_claims sc
+		SELECT ps.station_uid, sc.core_node_name FROM style_claims sc
 		  JOIN process_styles ps ON ps.process_id = sc.process_id AND ps.style_id = sc.style_id
-		  WHERE ps.station_id IS NOT NULL AND ps.station_id <> ''
-		UNION SELECT station_id, core_node_name FROM demand_registry
-		UNION SELECT station_id, '' FROM edge_registry WHERE station_id <> ''`)
+		  WHERE ps.station_uid IS NOT NULL AND ps.station_uid <> ''
+		UNION SELECT station_uid, core_node_name FROM demand_registry
+		UNION SELECT station_uid, '' FROM edge_registry WHERE station_uid <> ''`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -209,9 +202,9 @@ func claimsMirror(db *sql.DB) ([]string, map[string]map[string]bool, error) {
 // they carried (the applier's detail.delta).
 func staleEpochDrops(db *sql.DB) ([]staleDrops, error) {
 	rows, err := db.Query(`
-		SELECT actor, COUNT(*), COALESCE(SUM(ABS((detail->>'delta')::numeric)), 0)::bigint
+		SELECT station_uid, COUNT(*), COALESCE(SUM(ABS((detail->>'delta')::numeric)), 0)::bigint
 		FROM bin_uop_exception WHERE kind = $1
-		GROUP BY actor ORDER BY actor`, audit.ExcStaleEpoch)
+		GROUP BY station_uid ORDER BY station_uid`, audit.ExcStaleEpoch)
 	if err != nil {
 		return nil, err
 	}
@@ -289,6 +282,8 @@ func labelledAtZero(db *sql.DB) ([]nodeCount, error) {
 // after it (ledger id order) and before the bin's next generation starts. One
 // statement; rows are (release, counting station, ticks, units), plus one row
 // per release with no tick (station NULL) so the releases are all counted.
+// The counting station is the tick row's station_uid, where the delta writer
+// (uop/applier.go, op bin_uop_delta) puts it.
 func ticksAfterReleases(db *sql.DB) (ticksAfterRelease, error) {
 	next := sqlStrings(append(append([]string{}, audit.EpochBumpOps...), audit.OpManifestConfirmed))
 	rows, err := db.Query(`
@@ -297,11 +292,11 @@ func ticksAfterReleases(db *sql.DB) (ticksAfterRelease, error) {
 			       (SELECT MIN(x.id) FROM bin_uop_ledger x
 			         WHERE x.bin_id = l.bin_id AND x.id > l.id AND x.op IN (` + next + `)) AS next_id
 			FROM bin_uop_ledger l WHERE l.op IN (` + sqlStrings(handoffReleaseOps) + `))
-		SELECT r.id, r.bin_id, t.station, COUNT(t.id), COALESCE(SUM(ABS(t.after_uop - COALESCE(t.before_uop, t.after_uop))), 0)
+		SELECT r.id, r.bin_id, t.station_uid, COUNT(t.id), COALESCE(SUM(ABS(t.after_uop - COALESCE(t.before_uop, t.after_uop))), 0)
 		FROM rel r LEFT JOIN bin_uop_ledger t
 		  ON t.bin_id = r.bin_id AND t.id > r.id AND (r.next_id IS NULL OR t.id < r.next_id)
 		 AND t.reason = 'consume_tick'
-		GROUP BY r.id, r.bin_id, t.station`)
+		GROUP BY r.id, r.bin_id, t.station_uid`)
 	if err != nil {
 		return ticksAfterRelease{}, err
 	}
@@ -337,17 +332,17 @@ func ticksAfterReleases(db *sql.DB) (ticksAfterRelease, error) {
 
 // placementSplit is one Edge's placements, owned against unowned, per class.
 type placementSplit struct {
-	station, ownedBy      string // ownedBy: "edge-db" or "core-mirror"
-	owned, unowned        int
-	unownedByClass        map[string]int
-	ownedByClass          map[string]int
-	logNotFound, logBound int // -1 when no Edge log was read
+	station, ownedBy string // ownedBy: "edge-db" or "core-mirror"
+	owned, unowned   int
+	unownedByClass   map[string]int
+	ownedByClass     map[string]int
+	logNotFound      int // -1 when no Edge log was read
 }
 
-// splitPlacements divides every placement between owned and unowned for each
-// Edge: by the Edge's own process nodes where an Edge DB names the station,
-// else by Core's mirror. An Edge DB whose station Core does not know still
-// gets a row: it received every broadcast too.
+// splitPlacements divides each Edge's placements (those addressed to it, and
+// broadcasts) between owned and unowned: by the Edge's own process nodes where
+// an Edge DB names the station, else by Core's mirror. An Edge DB whose station
+// Core does not know still gets a row: it received every broadcast too.
 func splitPlacements(h *handoffCore, edges []*edgeReading) []placementSplit {
 	byStation := map[string]*edgeReading{}
 	stations := append([]string{}, h.stations...)
@@ -364,15 +359,18 @@ func splitPlacements(h *handoffCore, edges []*edgeReading) []placementSplit {
 	var out []placementSplit
 	for _, s := range stations {
 		p := placementSplit{station: s, ownedBy: "core-mirror", unownedByClass: map[string]int{},
-			ownedByClass: map[string]int{}, logNotFound: -1, logBound: -1}
+			ownedByClass: map[string]int{}, logNotFound: -1}
 		owns := h.claims[s]
 		if e := byStation[s]; e != nil {
 			p.ownedBy, owns = "edge-db", e.owned
 			if e.logRead {
-				p.logNotFound, p.logBound = e.logNotFound, e.logBound
+				p.logNotFound = e.logNotFound
 			}
 		}
 		for _, c := range h.placements {
+			if c.station != s && c.station != protocol.StationBroadcast {
+				continue // addressed to another Edge
+			}
 			if owns[c.node] {
 				p.owned += c.n
 				p.ownedByClass[c.class] += c.n
@@ -440,13 +438,13 @@ func printHandoff(h *handoffCore, edges []*edgeReading, logs *logStats, unrun bo
 		return
 	}
 	fmt.Println("  the carrier-handoff before-numbers (class = name prefix, /node type where Core has one)")
-	fmt.Printf("        a. placements (Bound adjustments, each broadcast to every Edge): %d\n", sumCounts(h.placements))
+	fmt.Printf("        a. placements (landings, each against the Edge it was addressed to): %d\n", sumCounts(h.placements))
 	fmt.Printf("           %-14s %-11s %7s %8s  %s\n", "station", "owns-by", "owned", "unowned", "unowned by class")
 	for _, p := range splitPlacements(h, edges) {
 		fmt.Printf("           %-14s %-11s %7d %8d  %s\n", p.station, p.ownedBy, p.owned, p.unowned, classText(p.unownedByClass))
 		if p.logNotFound >= 0 {
-			fmt.Printf("           %-14s edge log: %d `process node not found` (every adjustment kind), %d bound\n",
-				"", p.logNotFound, p.logBound)
+			fmt.Printf("           %-14s edge log: %d `process node not found` (every adjustment kind)\n",
+				"", p.logNotFound)
 		}
 	}
 	staleN, staleU := 0, 0

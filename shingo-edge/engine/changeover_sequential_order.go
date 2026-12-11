@@ -1,4 +1,4 @@
-// changeover_sequential_order.go — a sequential pair's changeover legs, in the
+// changeover_sequential_order.go: a sequential pair's changeover legs, in the
 // order the release gate already requires.
 
 package engine
@@ -13,31 +13,17 @@ import (
 	"shingoedge/store/processes"
 )
 
-// ── THE PULLING SIDE'S LEG WAITS FOR THE OTHER SIDE'S ─────────────────────
-//
-// On a sequential pair the line pulls from one position, and the release of
-// that position moves the line onto its partner, so the release gate
-// (flipTargetReady) refuses it until the partner's changeover leg has
-// delivered. The pulling side's leg used to be created at the start beside the
-// partner's, and Core claims every pickup bin of a leg at dispatch: parked at
-// its station wait, it hard-claimed the incoming part's mouth bin for a pickup
-// it could not reach until the partner delivered. When the partner's own bin
-// of that part sat behind that mouth bin, the partner queued on a dig Core
-// would not plan, and neither moved (FINDINGS-ab-strand-press10-2026-10-20).
-//
-// So the pulling side's leg is created when the partner's leg delivers, the
-// order the gate already enforces. Its
-// robot would have stood at the gate until then anyway. Only the partner's
-// delivery creates it, never its failure: a failed partner is recovered by a
-// retried leg, and a pulling leg created before that retry would claim its
-// bins ahead of it and could form the same cycle. The
-// retried leg that delivers creates it then; a cancelled changeover takes both
-// sides as it always has.
-//
-// The held task keeps the state it was created in, with no order, so it reads
-// as a swap still to request. The leg is created from the partner's status
-// change; an Edge that stops between recording that change and creating the
-// leg leaves the task so, for the operator's REQUEST on the node.
+// The pulling side's leg waits for the other side's. On a sequential pair the
+// release of the pulling position moves the line onto its partner, so the
+// release gate (flipTargetReady) refuses it until the partner's changeover leg
+// has delivered. The pulling side's leg is created then, not at START: Core
+// claims a leg's pickup bins at dispatch, so a leg parked at its wait would
+// hold bins the partner may need. A partner's failure creates nothing; its
+// retried leg's delivery does (created before the retry, the pulling leg would
+// claim its bins ahead of it). The held task keeps its state with no order, so
+// it reads as a swap still to request, and an Edge that stops before creating
+// the leg leaves it so for the operator's REQUEST on the node.
+// PIN: TestSequentialChangeover_ThePullingLegWaitsForThePartnersDelivery, TestSequentialChangeover_AFailedPartnerHoldsThePullingLegUntilItsRetryDelivers
 
 // pullingSideHeld reports whether action is the pulling side of a sequential
 // pair whose partner's leg, created by this plan, has not delivered. plan is
@@ -54,9 +40,13 @@ func (e *Engine) pullingSideHeld(co *processes.Changeover, plan changeover.Plan,
 			partnerPlanned = true
 		}
 	}
-	if !partnerPlanned {
-		return false
-	}
+	return partnerPlanned && e.partnerLegUndelivered(co, partner)
+}
+
+// partnerLegUndelivered reports whether partner's task in co has a
+// next-material leg that has not delivered: what holds the pulling side's leg,
+// at START (pullingSideHeld) and at a Retry (ReplanChangeoverNode).
+func (e *Engine) partnerLegUndelivered(co *processes.Changeover, partner *processes.Node) bool {
 	task, err := e.db.GetChangeoverNodeTaskByNode(co.ID, partner.ID)
 	if err != nil || task == nil || task.NextMaterialOrderID == nil {
 		return false
@@ -77,7 +67,7 @@ func (e *Engine) sequentialPartnerToHoldFor(action changeover.NodeAction) (*proc
 		return nil, false
 	}
 	claim := e.claimAtNode(node)
-	if claim == nil || claim.SwapMode != protocol.SwapModeSequential || claim.PairedCoreNode == "" {
+	if claim.ABPartner() == "" {
 		return nil, false
 	}
 	partner := e.processNodeByCore(node.ProcessID, claim.PairedCoreNode)
@@ -132,7 +122,7 @@ func (e *Engine) heldLegAfterDelivery(orderID int64, processNodeID *int64, why s
 		return
 	}
 	claim := e.claimAtNode(node)
-	if claim == nil || claim.SwapMode != protocol.SwapModeSequential || claim.PairedCoreNode == "" {
+	if claim.ABPartner() == "" {
 		return
 	}
 	pulling := e.processNodeByCore(node.ProcessID, claim.PairedCoreNode)
@@ -169,7 +159,8 @@ func (e *Engine) planHeldPullingLeg(co *processes.Changeover, held *processes.No
 	}
 	diff := ChangeoverNodeDiff{CoreNodeName: pullingCore, Situation: SituationSwap, FromClaim: from, ToClaim: to}
 	plan := BuildChangeoverPlan([]ChangeoverNodeDiff{diff}, nodes, e.cfg.AutoConfirm(),
-		map[string]bool{pullingCore: true, partnerCore: false}, planToolingChangeover(fromClaims, toClaims))
+		map[string]bool{pullingCore: true, partnerCore: false}, planToolingChangeover(fromClaims, toClaims),
+		e.changeoverPlaces(fromClaims, toClaims))
 	if len(plan.Actions) != 1 || plan.Actions[0].Err != nil {
 		log.Printf("changeover: %s's held leg did not plan: %+v", pullingCore, plan.Actions)
 		return changeover.NodeAction{}, false

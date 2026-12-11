@@ -5,8 +5,10 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 	"shingoedge/store/processes"
+	"shingoedge/store/stations"
 )
 
 // process_delete_test.go — deleting a process closes its demands.
@@ -51,19 +53,16 @@ func newProcess(t *testing.T, db *store.DB, name string) int64 {
 	return id
 }
 
-// THE LANE. A deleted process's episodes reach Core as CLOSED, with a reason
-// that says what happened.
+// TestDeleteProcess_ClosesEveryOpenEpisode: a deleted process's episodes reach
+// Core as closed, reason claim_removed (the need did not recover; it stopped
+// being asked) and closed_by notification (the operator's delete told us,
+// unlike the reconciler finding the same fact by sweeping). Dropped without a
+// close, Core would hold them open until its childless pass aged them out as
+// unattributed, a reason that says nothing about a deleted process.
 //
-// Before this, the delete dropped the open rows inside its own transaction and
-// sent nothing, so Core held every one of those episodes open against a process
-// that no longer existed until its childless pass aged them out `unattributed` —
-// a reason that means "this episode never had an order" and describes nothing
-// about a process being deleted.
-//
-// claim_removed is the honest reason: the need did not recover, it stopped being
-// asked. closed_by is `notification` because an event told us — the operator's
-// delete — which is what separates this from the reconciler finding the same
-// fact by sweeping.
+// Scar: the process delete once dropped these rows inside its own transaction
+// and told Core nothing, so Core's copy of each episode stayed open with the
+// only row that could close it already gone.
 func TestDeleteProcess_ClosesEveryOpenEpisode(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -76,24 +75,18 @@ func TestDeleteProcess_ClosesEveryOpenEpisode(t *testing.T) {
 	newProcess(t, db, "DEL-BYSTANDER")
 	bystander := openEpisodesFor(t, db, "DEL-BYSTANDER", 1)
 
-	if err := eng.DeleteProcess(pid); err != nil {
-		t.Fatalf("DeleteProcess: %v", err)
-	}
+	testutil.MustNoErr(t, eng.DeleteProcess(pid), "DeleteProcess")
 
-	if _, err := db.GetProcess(pid); err == nil {
+	if _, err := db.GetLiveProcess(pid); err == nil { // a tombstone stays (Edge v64); no door acts on it
 		t.Error("the process row survived its own delete")
 	}
 	left, err := db.ListOpenDemandOriginsForProcess("DEL-PROC")
-	if err != nil {
-		t.Fatalf("list open episodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list open episodes")
 	if len(left) != 0 {
 		t.Errorf("%d episode(s) still open for a process that is gone", len(left))
 	}
 	others, err := db.ListOpenDemandOriginsForProcess("DEL-BYSTANDER")
-	if err != nil {
-		t.Fatalf("list bystander episodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list bystander episodes")
 	if len(others) != 1 {
 		t.Errorf("another process's episodes went with it: %d left, want 1", len(others))
 	}
@@ -138,12 +131,9 @@ func TestDeleteProcess_ClosesEveryOpenEpisode(t *testing.T) {
 	}
 }
 
-// A PILE NO LONGER BLOCKS THE DELETE. The process's episodes close, the
-// process goes, and its lineside pile goes with it.
-// Flipped under the brief's U3 (EnsureNoLinesideStock is deleted; deleting a
-// process deletes its piles): this was TestDeleteProcess_
-// RefusedWhileStockedClosesNothing, which pinned ErrProcessHasStock refusing the
-// delete before any close.
+// TestDeleteProcess_DeletesItsPilesAndClosesItsEpisodes: a pile does not block
+// the delete. The process's episodes close, the process goes, and its lineside
+// pile goes with it.
 func TestDeleteProcess_DeletesItsPilesAndClosesItsEpisodes(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -152,9 +142,7 @@ func TestDeleteProcess_DeletesItsPilesAndClosesItsEpisodes(t *testing.T) {
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: pid, CoreNodeName: "SYN_NODE01", Code: "N1", Name: "N1", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err := db.CaptureLinesideBucket(nodeID, "SYN-PANEL-A", 240); err != nil {
 		t.Fatalf("capture pile: %v", err)
 	}
@@ -163,37 +151,28 @@ func TestDeleteProcess_DeletesItsPilesAndClosesItsEpisodes(t *testing.T) {
 	if err := eng.DeleteProcess(pid); err != nil {
 		t.Fatalf("DeleteProcess = %v, want nil: a pile is deleted with its process", err)
 	}
-	if _, err := db.GetProcess(pid); err == nil {
+	if _, err := db.GetLiveProcess(pid); err == nil { // a tombstone stays (Edge v64); no door acts on it
 		t.Error("the process survived its delete")
 	}
 	open, err := db.ListOpenDemandOriginsForProcess("DEL-STOCKED")
-	if err != nil {
-		t.Fatalf("list open episodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list open episodes")
 	if len(open) != 0 {
 		t.Errorf("%d episode(s) still open after the delete, want 0", len(open))
 	}
 	rows, err := db.ListLinesideBuckets(nodeID)
-	if err != nil {
-		t.Fatalf("list piles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list piles")
 	if len(rows) != 0 {
 		t.Errorf("piles after the delete = %+v, want none", rows)
 	}
 }
 
-// A CLOSE THAT NEVER REACHED THE OUTBOX MUST NOT TAKE THE PROCESS WITH IT.
-//
-// closeEpisode keeps the open row when the enqueue fails, precisely so the
-// reconciling sweep can close it again later. Deleting the process anyway would
-// destroy that row inside the delete's own transaction and lose the close
-// outright — with no sweep able to notice, because the sweep reads that table
-// and the claims it would re-derive the close from are gone too.
-//
-// So the delete refuses, and what is left is a state the plant already
-// understands: the episode open, the process alive, the operator's retry able to
-// finish the job. Dropping the outbox table is the bluntest genuine enqueue
-// failure available and needs no injection seam.
+// TestDeleteProcess_RefusesWhenTheCloseCannotBeEnqueued: closeEpisode keeps the
+// open row when the enqueue fails, so the sweep can close it later; deleting
+// the process anyway would destroy that row and the claims the close is
+// re-derived from. So the delete refuses, leaving a state the plant
+// understands: the episode open, the process alive, the operator's retry able
+// to finish. Dropping the outbox table is a real enqueue failure that needs no
+// injection seam.
 func TestDeleteProcess_RefusesWhenTheCloseCannotBeEnqueued(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -211,9 +190,7 @@ func TestDeleteProcess_RefusesWhenTheCloseCannotBeEnqueued(t *testing.T) {
 		t.Errorf("the process was deleted anyway: %v", err)
 	}
 	open, err := db.ListOpenDemandOriginsForProcess("DEL-ENQFAIL")
-	if err != nil {
-		t.Fatalf("list open episodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list open episodes")
 	if len(open) != 1 {
 		t.Fatalf("%d episode(s) open, want the one whose close never got enqueued", len(open))
 	}
@@ -228,32 +205,22 @@ func TestDeleteProcess_MissingIsSilent(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
 
-	if err := eng.DeleteProcess(99999); err != nil {
-		t.Fatalf("deleting a missing process: %v", err)
-	}
+	testutil.MustNoErr(t, eng.DeleteProcess(99999), "deleting a missing process")
 	if states := decodeOriginStates(t, db); len(states) != 0 {
 		t.Errorf("deleting a missing process put %d message(s) on the outbox, want 0", len(states))
 	}
 }
 
-// THE EDGE IS A PI AND THE STORE IS PINNED TO ONE CONNECTION (store.Open sets
-// MaxOpenConns(1)), so the number of statements a path issues is what an
-// operator feels as a hang — every other reader is behind them.
-//
-// This is a delete-time cost and only a delete-time cost: one list for the
+// TestDeleteProcess_StatementCount: the Edge store is pinned to one connection
+// (store.Open sets MaxOpenConns(1)), so a path's statements are what an
+// operator feels as a hang. This is a delete-time cost only: one list for the
 // process, then four statements per open episode (the revision bump, the row
 // read, the outbox INSERT, the open-row DELETE), and nothing on any tick.
-//
-// The two reads before them are the ordering this lane needs. The stock COUNT is
-// asked here as well as inside the delete, so a refusal lands before the first
-// close rather than after it; the name is read because the episodes are keyed on
-// it. Both are at a config action — a process is deleted by hand, rarely — and
-// both are indexed single-row reads.
-//
-// The numbers are pinned rather than bounded so that a per-episode read appearing
-// anywhere on this path fails the gate instead of being absorbed.
+// Before them the name (episodes are keyed on it), then the node and station
+// counter lists the retires walk. The numbers are pinned, not bounded, so a
+// per-episode read appearing anywhere on this path fails.
 func TestDeleteProcess_StatementCount(t *testing.T) {
-	baseline := 15 // 11 in the store's delete (its claims retire with its styles) + the stock precheck, the name, the node list, the station counter list
+	baseline := 17 // 13 in the store's delete (its claims retire with its styles; its routing and payload rows go) + the name, the node list, the station counter list, the open-episode list
 	perEpisode := 4
 
 	for _, episodes := range []int{0, 1, 5} {
@@ -265,9 +232,7 @@ func TestDeleteProcess_StatementCount(t *testing.T) {
 			openEpisodesFor(t, db, name, episodes)
 
 			counter.Reset()
-			if err := eng.DeleteProcess(pid); err != nil {
-				t.Fatalf("DeleteProcess: %v", err)
-			}
+			testutil.MustNoErr(t, eng.DeleteProcess(pid), "DeleteProcess")
 
 			want := int64(baseline + perEpisode*episodes)
 			if got := counter.Count(); got != want {
@@ -275,4 +240,72 @@ func TestDeleteProcess_StatementCount(t *testing.T) {
 			}
 		})
 	}
+}
+
+// fkRowsByClass is PRAGMA foreign_key_check counted by "child -> parent".
+func fkRowsByClass(t *testing.T, db *store.DB) map[string]int {
+	t.Helper()
+	rows, err := db.Query(`SELECT "table", parent, count(*) FROM pragma_foreign_key_check GROUP BY 1, 2`)
+	testutil.MustNoErr(t, err, "foreign_key_check")
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var child, parent string
+		var n int
+		testutil.MustNoErr(t, rows.Scan(&child, &parent, &n), "")
+		out[child+" -> "+parent] = n
+	}
+	testutil.MustNoErr(t, rows.Err(), "")
+	return out
+}
+
+// TestDeleteProcess_ThroughTheEngineLeavesNoOrphan: deleting a process through
+// the one door a person uses (Engine.DeleteProcess) leaves no row naming a
+// parent that is gone. Its routing and payload rows go, its nodes lose their
+// station pointers, and the process and its stations are tombstoned rather
+// than deleted, so the history the delete keeps on purpose (its changeovers,
+// their station tasks, its counts) and its own retired styles and nodes still
+// name rows that exist. The process leaves the list, and its name is free.
+func TestDeleteProcess_ThroughTheEngineLeavesNoOrphan(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	eng := testEngine(t, db)
+	pid := newProcess(t, db, "SYN-DEL-HIST")
+	sid, err := db.CreateStyle("SYN-DEL-STYLE", "", pid)
+	testutil.MustNoErr(t, err, "style")
+	st, err := db.CreateOperatorStation(stations.Input{ProcessID: pid, Name: "SYN-DEL-SCREEN", Enabled: true})
+	testutil.MustNoErr(t, err, "station")
+	nid, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, OperatorStationID: &st,
+		CoreNodeName: "SYN-DEL-NODE", Name: "SYN-DEL-NODE", Enabled: true})
+	testutil.MustNoErr(t, err, "node")
+	for _, s := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO process_routing_nodes (process_id, core_node_name, role) VALUES (?, 'SYN-DEL-SRC', 'source')`, []any{pid}},
+		{`INSERT INTO process_payloads (process_id, payload_code) VALUES (?, 'SYN-DEL-PART')`, []any{pid}},
+		{`INSERT INTO process_changeovers (id, process_id, to_style_id, state) VALUES (9001, ?, ?, 'completed')`, []any{pid, sid}},
+		{`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id) VALUES (9001, ?)`, []any{nid}},
+		{`INSERT INTO changeover_station_tasks (process_changeover_id, operator_station_id) VALUES (9001, ?)`, []any{st}},
+		{`INSERT INTO hourly_counts (process_id, style_id, bucket_start, delta) VALUES (?, ?, 1787734800, 7)`, []any{pid, sid}},
+	} {
+		if _, err := db.Exec(s.q, s.args...); err != nil {
+			t.Fatalf("%s: %v", s.q, err)
+		}
+	}
+
+	testutil.MustNoErr(t, eng.DeleteProcess(pid), "the delete")
+
+	for class, n := range fkRowsByClass(t, db) {
+		t.Errorf("%d %s row(s) name a parent that is gone after the delete", n, class)
+	}
+	live, err := db.ListProcesses()
+	testutil.MustNoErr(t, err, "the process list")
+	for _, p := range live {
+		if p.ID == pid {
+			t.Errorf("the deleted process is still listed: %+v", p)
+		}
+	}
+	_, err = db.CreateProcess("SYN-DEL-HIST", "", "", "", false)
+	testutil.MustNoErr(t, err, "a new process under the deleted one's name")
 }

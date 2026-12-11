@@ -1,4 +1,4 @@
-// The Core picker pins (census rows #50-#71). Run by TestCorePickerPins
+// The Core picker pins. Run by TestCorePickerPins
 // (core_pickers_pins_test.go) as `node pins.test.js <fixture.json>`; prints
 // {"goldens": {name: text}} on stdout and nothing else.
 //
@@ -166,7 +166,7 @@ function seedSelects(doc, rel) {
 }
 
 // ============================================================================
-// Core Orders · Manual order (census #53-#57, C4 C5 C6; bugs #6, #7)
+// Core Orders · Manual order
 // ============================================================================
 
 function ordersPage() {
@@ -350,7 +350,7 @@ async function ordersPins() {
         t.doc.getElementById('manual-order-submit-btn').disabled = false;
     }
 
-    // --- census #7 ------------------------------------------------------
+    // --- the first /api/nodes read fails ---------------------------------
     L.push('', '== census #7 fixed: the first /api/nodes read fails');
     t = ordersPage();
     t.net.on('GET', '/api/nodes', answer('json.500'))
@@ -380,7 +380,7 @@ async function ordersPins() {
 }
 
 // ============================================================================
-// Core Bins · bin pop-up Move and Load, Create bin's label check (census #50-#52, C2 C3)
+// Core Bins · bin pop-up Move and Load, Create bin's label check
 // ============================================================================
 
 function binsPage() {
@@ -543,7 +543,7 @@ async function binsPins() {
 }
 
 // ============================================================================
-// Core Nodes · node pop-up · kanban Overflow and Sources (census #63-#64, C9 C10)
+// Core Nodes · node pop-up · kanban Overflow and Sources
 // ============================================================================
 
 // pageTiles are the Nodes page's tiles as nodes.html draws them: every node
@@ -674,8 +674,8 @@ async function kanbanPins() {
 }
 
 // ============================================================================
-// Core Nodes · stations (census #65-#69, C11 tap-to-assign, C12 drag-drop,
-// C13 payloadSelect/fillPayloadSelect, C14 payloadChipsHtml)
+// Core Nodes · stations: tap-to-assign, drag-drop, payloadSelect and
+// fillPayloadSelect, payloadChipsHtml
 // ============================================================================
 
 // Two stations: UNL-A, an unloader with shared windows (window GRP-A-L1-S1,
@@ -825,7 +825,7 @@ async function loadersPins() {
     L.push('', '== refresh() re-reads /api/nodes, /api/loader/list and, signed in, /api/edges (the catalogue, /api/payloads, once a page); called ' + calls.length + ' times, from:');
     L.push('  ' + calls.join(', '));
 
-    // --- C11: what each armed slot lights --------------------------------
+    // --- what each armed slot lights --------------------------------
     t = await stationsReady();
     for (const a of [[20, 'windows', 'UNL-A Windows'], [20, 'inbound', 'UNL-A "Fulls come from"'],
         [20, 'outbound', 'UNL-A "Empties go to"'], [21, 'windows', 'LDR-B Windows (one spot per part)']]) {
@@ -871,7 +871,7 @@ async function loadersPins() {
     L.push('-- UNL-A "Fulls come from", tap GRP-B (already here: dimmed as current)');
     flush(L, t.net, t.rec);
 
-    // --- C12: drag and drop --------------------------------------------------
+    // --- drag and drop --------------------------------------------------
     L.push('', '== drag and drop (C12)');
     t = await stationsReady();
     let b = box(20, [3]);
@@ -901,7 +901,7 @@ async function loadersPins() {
         flush(L, t.net, t.rec);
     }
 
-    // --- C13 and C14: the part pickers ---------------------------------------
+    // --- the part pickers ---------------------------------------
     L.push('', '== C13: LDR-B\'s per-spot part picker (payloadSelect at rest, fillPayloadSelect on open)');
     L.push('  at rest, PART-C picked: ' + t.p.run('payloadSelect("PART-C")'));
     L.push('  at rest, none picked:   ' + t.p.run('payloadSelect("")'));
@@ -999,7 +999,7 @@ async function loadersPins() {
 }
 
 // ============================================================================
-// Core Nodes · supermarket drag into a group or lane (census #70, C15): bodies only
+// Core Nodes · supermarket drag into a group or lane: bodies only
 // ============================================================================
 
 function supermarketPage() {
@@ -1081,7 +1081,7 @@ async function supermarketPins() {
 }
 
 // ============================================================================
-// Core RDS explorer · block builder Location (census #71, C16): the body only
+// Core RDS explorer · block builder Location: the body only
 // ============================================================================
 
 async function rdsPins() {
@@ -1121,7 +1121,7 @@ async function rdsPins() {
 }
 
 // ============================================================================
-// Core Test orders · the submits (census #58-#62, C7 C8): what the served selects send
+// Core Test orders · the submits: what the served selects send
 // ============================================================================
 
 function testOrdersPage() {
@@ -1130,18 +1130,19 @@ function testOrdersPage() {
     const net = D.makeNet();
     // As handleTestOrders renders #page-data: the node and part lists once.
     doc.getElementById('page-data').dataset = { authenticated: 'true', nodes: JSON.stringify(fx.nodes), payloads: JSON.stringify(fx.payloads) };
-    ['k-source-node', 'k-delivery-node', 'kc-location', 'kc-staging1', 'kc-staging2', 'cx-location', 'cx-staging1', 'cx-staging2',
+    // The selects start on their first option, as the browser starts them.
+    seedSelects(doc, 'templates/test-orders.html');
+    ['k-source-node', 'k-delivery-node', 'kc-location', 'kc-paired', 'kc-staging1', 'kc-staging2', 'kc-outgoing',
+        'cx-location', 'cx-paired', 'cx-staging1', 'cx-staging2', 'cx-outgoing',
         'd-from-node', 'd-to-node'].forEach((id) => { doc.getElementById(id).dataset = { placeholder: '-- select --' }; });
-    ['kc-full-source', 'kc-outgoing', 'cx-full-source', 'cx-outgoing'].forEach((id) => { doc.getElementById(id).dataset = { placeholder: 'Core Decides' }; });
+    ['kc-full-source', 'cx-full-source'].forEach((id) => { doc.getElementById(id).dataset = { placeholder: 'Core Decides' }; });
     doc.getElementById('k-payload').dataset = { placeholder: '-- select payload --' };
     ['kc-payload', 'cx-payload'].forEach((id) => { doc.getElementById(id).dataset = { placeholder: '-- optional --' }; });
-    const p = D.loadPage('static/pages/test-orders.js', baseGlobals(doc, net, rec), lender(rec, doc));
-    return { p, doc, net, rec };
-}
-
-// shownToasts is what test-orders.js's own showToast appended to the body.
-function shownToasts(L, t) {
-    t.doc.body.children.splice(0).forEach((c) => L.push('  showToast ' + c.className + ': ' + D.normal(c.textContent)));
+    // The page's stream handlers, by event, as the bus would hold them.
+    const sse = {};
+    const p = D.loadPage('static/pages/test-orders.js', baseGlobals(doc, net, rec),
+        lender(rec, doc, { onSSE(type, fn) { sse[type] = fn; } }));
+    return { p, doc, net, rec, sse };
 }
 
 async function testOrdersPins() {
@@ -1192,8 +1193,10 @@ async function testOrdersPins() {
     const complex = (prefix) => {
         val(prefix + '-cycle-mode', modes[1]); val(prefix + '-location', 'GRP-A-L1-S1'); val(prefix + '-payload', 'PART-A');
         val(prefix + '-full-source', ''); val(prefix + '-staging1', 'SPOT-9'); val(prefix + '-staging2', '');
-        val(prefix + '-outgoing', 'GRP-B'); val(prefix + '-priority', '0');
+        val(prefix + '-outgoing', 'GRP-B'); val(prefix + '-priority', '0'); val(prefix + '-leg', ''); val(prefix + '-paired', '');
     };
+    // The Index Swap as the template offers it, or a line saying it does not.
+    const index = modes.find((m) => m === 'two_robot_press_index') || '(no Index Swap offered)';
     const cases = [
         ['Kafka order: move GRP-A -> LINE-1, PART-A', () => { kafka(); t.p.run('submitKafkaOrder()'); }],
         ['Kafka order, no payload', () => { kafka(); val('k-payload', ''); t.p.run('submitKafkaOrder()'); }],
@@ -1202,6 +1205,10 @@ async function testOrdersPins() {
         ['Direct order: from GRP-B-N1 (id 6) to LINE-1 (id 8)', () => { val('d-from-node', '6'); val('d-to-node', '8'); val('d-priority', '0'); t.p.run('submitDirectOrder()'); }],
         ['Direct order, no "to"', () => { val('d-from-node', '6'); val('d-to-node', ''); t.p.run('submitDirectOrder()'); }],
         ['Direct complex, the same five as the Kafka one', () => { complex('cx'); t.p.run('submitComplexOrder()'); }],
+        ['Kafka complex, ' + modes[0] + ' Order B at GRP-A-L1-S1, from GRP-B-N1',
+            () => { complex('kc'); val('kc-cycle-mode', modes[0]); val('kc-leg', 'backfill'); val('kc-full-source', 'GRP-B-N1'); t.p.run('submitKafkaComplexOrder()'); }],
+        ['Direct complex, ' + index + ' at GRP-A-L1-S1, back position GRP-A-L1-S2',
+            () => { complex('cx'); val('cx-cycle-mode', index); val('cx-paired', 'GRP-A-L1-S2'); t.p.run('submitComplexOrder()'); }],
     ];
     L.push('== the body each pick sends (an answer of 200)');
     for (const c of cases) {
@@ -1209,7 +1216,19 @@ async function testOrdersPins() {
         await D.settle();
         L.push('-- ' + c[0]);
         flush(L, t.net, t.rec);
-        shownToasts(L, t);
+    }
+
+    // Which optional fields each swap shows (showSwapFields); the rest hide.
+    L.push('', '== the fields each swap shows, both forms');
+    for (const m of modes) {
+        const shown = (prefix) => {
+            val(prefix + '-cycle-mode', m);
+            t.p.run(prefix === 'kc' ? 'updateKafkaComplexFields()' : 'updateComplexFields()');
+            return ['leg', 'paired', 'staging1', 'staging2']
+                .filter((f) => !t.doc.getElementById(prefix + '-' + f + '-wrap').classList.contains('hide')).join(', ') || 'none';
+        };
+        const kc = shown('kc'), cx = shown('cx');
+        L.push('  ' + m + ': ' + kc + (cx === kc ? '' : '  (the direct form: ' + cx + ')'));
     }
 
     L.push('', '== refusals: Kafka order');
@@ -1229,7 +1248,6 @@ async function testOrdersPins() {
         await D.settle();
         L.push('-- ' + refusalTitle(key));
         flush(L, t.net, t.rec);
-        shownToasts(L, t);
     }
     L.push('', '== refusals: Direct order');
     for (const key of ['json.409', 'reject']) {
@@ -1240,6 +1258,44 @@ async function testOrdersPins() {
         L.push('-- ' + refusalTitle(key));
         flush(L, t.net, t.rec);
     }
+    // Release, from each table's own button (renderOrdersTable): a staged
+    // order's Release posts to the route of the tab that sent it, as its
+    // Receipt does (openReceipt); Core owns an order by its sender, so a
+    // Kafka order released through the direct route is refused.
+    L.push('', "== Release, from each table's staged order");
+    const staged = (uuid) => ({ json: [{ id: 9, edge_uuid: uuid, order_type: 'complex', status: 'staged' }] });
+    t.net.on('GET', '/api/test-orders', staged('k-9'))
+        .on('GET', '/api/test-orders/direct', staged('d-9'))
+        .on('POST', '/api/test-orders/release', { json: { status: 'release sent', order_uuid: 'k-9' } })
+        .on('POST', '/api/test-orders/direct/release', { json: { status: 'released', order_uuid: 'd-9' } });
+    for (const [table, refresh] of [['kafka-orders-table', 'refreshKafkaOrders()'], ['direct-orders-table', 'refreshDirectOrders()']]) {
+        t.p.run(refresh);
+        await D.settle();
+        t.net.clear();
+        const m = /data-action="(releaseComplexOrder:[^"]*)"/.exec(t.doc.getElementById(table).innerHTML);
+        L.push('-- ' + table + ': ' + (m ? m[1] : 'no Release button'));
+        if (m) {
+            const parts = m[1].split(':');
+            t.p.run(parts[0] + '(' + parts.slice(1).map((a) => JSON.stringify(a)).join(', ') + ')');
+            await D.settle();
+        }
+        flush(L, t.net, t.rec);
+    }
+    L.push('', '== refusals: Release, from the Kafka table');
+    for (const key of ['test-orders.release.400', 'reject']) {
+        t.net.on('POST', '/api/test-orders/release', answer(key));
+        t.p.run("releaseComplexOrder('k-9', 'true')");
+        await D.settle();
+        L.push('-- ' + refusalTitle(key));
+        flush(L, t.net, t.rec);
+    }
+
+    // An order Core reports failed, on the stream: nobody on the page asked,
+    // so the toast stays until its × (docs/ui-style-guide/11-dialog-ux-confirmation-prompt-toast.md).
+    L.push('', '== the stream says an order failed');
+    t.sse['order-update']({ type: 'failed', order_id: 7, detail: 'no bin of PART-A in storage' });
+    await D.settle();
+    flush(L, t.net, t.rec);
     goldens['test-orders-page.txt'] = L.join('\n') + '\n';
 }
 

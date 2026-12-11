@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -18,20 +20,12 @@ import (
 )
 
 // ═══════════════════════════════════════════════════════════════════════
-// Test router — mirrors the routes from router.go that bind to
-// handlers_api_orders.go. Routes unrelated to this file are deliberately
-// omitted. Tests use this router exclusively.
-//
-// Every order endpoint is registered under /api. This harness deliberately
-// registers them WITHOUT the auth group: these are handler tests, and auth is
+// Test router — the routes from router.go that bind to handlers_api_orders.go,
+// under /api and WITHOUT the auth group: these are handler tests, and auth is
 // route wiring. Threading a session through forty of them would test the
-// session store forty times and the handlers no better.
-//
-// The auth split itself is pinned separately and on purpose, by
-// TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot below, on the
-// router production builds (NewRouter). This file used to say "all endpoints
-// are public, so there is no auth gating to test here" — that was true when
-// written, and it was the gap.
+// session store forty times and the handlers no better. The auth split is
+// held on the router production builds (NewRouter).
+// PIN: TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot
 // ═══════════════════════════════════════════════════════════════════════
 
 func newApiOrdersRouter(t *testing.T) (*Handlers, *chi.Mux) {
@@ -51,30 +45,26 @@ func newApiOrdersRouter(t *testing.T) (*Handlers, *chi.Mux) {
 		// Order lifecycle
 		r.Post("/orders/{orderID}/release", h.apiReleaseOrder)
 		r.Post("/orders/{orderID}/submit", h.apiSubmitOrder)
+		r.Post("/orders/{orderID}/cancel", h.apiCancelOrder)
 		r.Post("/orders/{orderID}/abort", h.apiCancelOrder)
 	})
 
 	return h, r
 }
 
-// TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot pins the auth split, on
-// the router production builds (NewRouter). Until 2026-11-14 it built a copy
-// of the routes by hand, which a change to router.go could not fail.
+// TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot pins the auth
+// split on the router production builds (NewRouter): the four creation routes,
+// submit and cancel (and its old /abort) need a session; release does not,
+// because the operator station, a shop-floor monitor with no login, posts it
+// (operator-modal.js, a staged order's RELEASE). Cancel writes a person's
+// pause on the position's auto-reorder (orders.CancelOrderByPerson). Both
+// directions are asserted so a "tidy the routes" pass cannot move one alone.
 //
-// The four creation routes sat in the public group, so anything that could
-// reach the Edge could make robots move by POSTing a body. Nobody has been
-// able to say who calls them in production, which is the reason to bound them
-// rather than a reason to wait.
-//
-// The other half matters just as much: the operator station is a shop-floor
-// monitor with no login, so gating a door it posts would take the floor's own
-// buttons away. Of the lifecycle it posts release alone (operator-modal.js, a
-// staged order's RELEASE); submit and abort are the Orders page's (orders.js)
-// and need a session, abort because it writes a person's pause on the
-// position's auto-reorder (orders.AbortOrderByPerson). Changed 2026-11-14:
-// submit and abort were public. Both directions are asserted so a later "tidy
-// the routes" pass cannot move one without noticing the other.
+// Scar: the creation routes, and later submit and cancel, sat in the public
+// group: anything that could reach the Edge could make robots move by POSTing
+// a body, and nobody could say who called them in production.
 func TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot(t *testing.T) {
+	t.Parallel()
 	h, r, _ := realFlowRouterEngine(t, testdb.Open(t))
 
 	for _, path := range []string{
@@ -83,6 +73,7 @@ func TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot(t *testing.T) {
 		"/api/orders/complex",
 		"/api/orders/ingest",
 		"/api/orders/1/submit",
+		"/api/orders/1/cancel",
 		"/api/orders/1/abort",
 	} {
 		resp := doRequest(t, r, "POST", path, map[string]any{}, nil)
@@ -92,7 +83,7 @@ func TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot(t *testing.T) {
 	}
 
 	admin := authCookie(t, h)
-	for _, path := range []string{"/api/orders/retrieve", "/api/orders/move", "/api/orders/1/submit", "/api/orders/1/abort"} {
+	for _, path := range []string{"/api/orders/retrieve", "/api/orders/move", "/api/orders/1/submit", "/api/orders/1/cancel", "/api/orders/1/abort"} {
 		resp := doRequest(t, r, "POST", path, map[string]any{}, admin)
 		if resp.StatusCode == http.StatusSeeOther {
 			t.Errorf("authenticated POST %s was still redirected — the gate must let the /manual-order and Orders pages through", path)
@@ -107,17 +98,12 @@ func TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Order creation — apiCreateRetrieveOrder, apiCreateMoveOrder,
-// apiCreateComplexOrder, apiCreateIngestOrder
-//
-// All four endpoints share the same parse-body → call-engine → return-order
-// shape. The table-driven TestApiOrders_CreateOrder_InvalidJSON covers the
-// decode-error path for every endpoint in one sweep; per-endpoint tests
-// exercise the happy path plus any endpoint-specific validation.
-//
-// DB call sites exercised: DB.CreateOrder (x4 types),
-// DB.UpdateOrderStepsJSON (complex), DB.GetOrder (auto-submit),
-// DB.EnqueueOutbox (auto-submit), DB.UpdateOrderStatus (auto-submit
-// transition), DB.InsertOrderHistory (auto-submit).
+// apiCreateComplexOrder, apiCreateIngestOrder. The table-driven
+// TestApiOrders_CreateOrder_InvalidJSON covers the decode-error path of all
+// four; per-endpoint tests the happy path and endpoint-specific validation.
+// DB call sites exercised: DB.CreateOrder, DB.UpdateOrderStepsJSON (complex),
+// and on auto-submit DB.GetOrder, DB.EnqueueOutbox, DB.UpdateOrderStatus and
+// DB.InsertOrderHistory.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestApiOrders_CreateRetrieveOrder_Success(t *testing.T) {
@@ -147,9 +133,7 @@ func TestApiOrders_CreateRetrieveOrder_Success(t *testing.T) {
 
 	// Verify DB state: auto-submit transitioned pending → submitted.
 	stored, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("GetOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrder")
 	if stored.Status != orders.StatusSubmitted {
 		t.Errorf("status after create: got %q, want %q (auto-submit)",
 			stored.Status, orders.StatusSubmitted)
@@ -309,16 +293,14 @@ func TestApiOrders_CreateComplexOrder_Success(t *testing.T) {
 // TestApiOrders_CreateComplexOrder_NamesItsNodesPress: a multi-step order
 // posted for a claimed process node names that node's press on the wire, by
 // the plain funnels' rule (orders.Manager.PressOf); posted for none, it names
-// none. It sent a blank press for both.
+// none.
 func TestApiOrders_CreateComplexOrder_NamesItsNodesPress(t *testing.T) {
 	t.Parallel()
 	h, router := newApiOrdersRouter(t)
 	db := dbOf(h)
 	pid := seedProcess(t, db, "API-PRESS-LINE")
 	sid := seedStyle(t, db, "API-PRESS-STYLE", pid)
-	if err := db.SetActiveStyle(pid, &sid); err != nil {
-		t.Fatalf("active style: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &sid), "active style")
 	nodeID := seedProcessNode(t, db, pid, 0, "API-PRESS")
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "API-PRESS", Role: protocol.ClaimRoleConsume,
@@ -332,9 +314,7 @@ func TestApiOrders_CreateComplexOrder_NamesItsNodesPress(t *testing.T) {
 	wire := func(uuid string) protocol.ComplexOrderRequest {
 		t.Helper()
 		msgs, err := db.ListPendingOutbox(100)
-		if err != nil {
-			t.Fatalf("outbox: %v", err)
-		}
+		testutil.MustNoErr(t, err, "outbox")
 		for _, m := range msgs {
 			var env protocol.Envelope
 			var req protocol.ComplexOrderRequest
@@ -430,8 +410,8 @@ func TestApiOrders_CreateIngestOrder_MissingBinLabel(t *testing.T) {
 	assertJSONPath(t, resp, "error", "bin_label is required")
 }
 
-// The typed count is required and never negative: an absent quantity used to
-// book the payload's capacity at Core (owner, 2026-11-19: 0 means empty).
+// The typed count is required and never negative: 0 means an empty bin, and an
+// absent quantity is refused rather than booking the payload's capacity at Core.
 func TestApiOrders_CreateIngestOrder_QuantityRequiredNotNegative(t *testing.T) {
 	t.Parallel()
 	_, router := newApiOrdersRouter(t)
@@ -451,15 +431,15 @@ func TestApiOrders_CreateIngestOrder_QuantityRequiredNotNegative(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 }
 
-// TestApiOrders_CreateOrder_InvalidJSON drives all five create endpoints with
+// TestApiOrders_CreateOrder_InvalidJSON drives all four create endpoints with
 // a syntactically valid body whose field has the wrong type, forcing the
 // json.Decoder to fail. Each handler returns 400.
 func TestApiOrders_CreateOrder_InvalidJSON(t *testing.T) {
 	t.Parallel()
 	_, router := newApiOrdersRouter(t)
 
-	// quantity is int64 on every create-order request struct, so a string
-	// value triggers a decode error consistently.
+	// quantity is a number on every create-order request struct (*int64 on
+	// ingest), so a string value triggers a decode error consistently.
 	cases := []struct {
 		name string
 		path string
@@ -500,9 +480,7 @@ func TestApiOrders_ConfirmDelivery_Success(t *testing.T) {
 
 	// Verify DB state: transitioned to confirmed with final_count=42.
 	stored, err := db.GetOrder(orderID)
-	if err != nil {
-		t.Fatalf("GetOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrder")
 	if stored.Status != orders.StatusConfirmed {
 		t.Errorf("status: got %q, want %q", stored.Status, orders.StatusConfirmed)
 	}
@@ -580,10 +558,9 @@ func TestApiOrders_ReleaseOrder_Success(t *testing.T) {
 	}
 }
 
-// TestApiOrders_ReleaseOrder_RejectsBareBody verifies the post-2026-04-27
-// guard: a release POST with no body (ContentLength == 0) is rejected as
-// 400. Empty called_by is now defaulted (2026-04-29 hotfix) instead of
-// rejected — the audit trail remains attributable.
+// TestApiOrders_ReleaseOrder_RejectsBareBody: a release POST with no body
+// (ContentLength == 0) is a 400 through the router (parseReleaseRequest; a
+// blank called_by in a JSON body is defaulted, not refused).
 func TestApiOrders_ReleaseOrder_RejectsBareBody(t *testing.T) {
 	t.Parallel()
 	h, router := newApiOrdersRouter(t)
@@ -621,12 +598,12 @@ func TestApiOrders_ReleaseOrder_WrongStatus(t *testing.T) {
 }
 
 // TestApiOrders_ReleaseOrder_UnknownDispositionFallsBackToNoOp verifies the
-// default branch in buildReleaseDisposition: an unknown disposition string
+// default branch in releaseDispositionForMode: an unknown disposition string
 // (typo, version drift, future API value) maps to ReleaseDisposition{}
 // (Mode == "") which produces nil remainingUOP — Core leaves the bin's
 // manifest alone. The handler still succeeds; only the disposition is
-// downgraded. CalledBy still flows for audit. Pairs with the log.Printf
-// in buildReleaseDisposition that catches typos.
+// downgraded. CalledBy still flows for audit, and the same branch logs the
+// unknown value.
 func TestApiOrders_ReleaseOrder_UnknownDispositionFallsBackToNoOp(t *testing.T) {
 	t.Parallel()
 	h, router := newApiOrdersRouter(t)
@@ -654,9 +631,9 @@ func TestApiOrders_ReleaseOrder_UnknownDispositionFallsBackToNoOp(t *testing.T) 
 	}
 }
 
-// TestApiOrders_ReleaseOrder_CaptureLinesideDispositionFlows verifies that
-// the explicit capture_lineside disposition from the NOTHING PULLED button
-// or per-part qty submission is correctly mapped to the engine.
+// TestApiOrders_ReleaseOrder_CaptureLinesideDispositionFlows verifies that a
+// capture_lineside disposition with per-part counts (the release prompt's
+// PULL PARTS LINESIDE) reaches the engine with its counts.
 func TestApiOrders_ReleaseOrder_CaptureLinesideDispositionFlows(t *testing.T) {
 	t.Parallel()
 	h, router := newApiOrdersRouter(t)
@@ -685,8 +662,9 @@ func TestApiOrders_ReleaseOrder_CaptureLinesideDispositionFlows(t *testing.T) {
 }
 
 // TestApiOrders_ReleaseOrder_SendPartialBackDispositionFlows verifies the
-// SEND PARTIAL BACK button's submission path: disposition arrives at the
-// engine, qty_by_part is dropped (no capture for partial-back), CalledBy
+// partial release's path (send_partial_back, from the release prompt's
+// RELEASE PARTIAL and the Orders page's count): the disposition arrives at
+// the engine, qty_by_part is dropped (no capture for partial-back), CalledBy
 // flows through.
 func TestApiOrders_ReleaseOrder_SendPartialBackDispositionFlows(t *testing.T) {
 	t.Parallel()
@@ -788,8 +766,8 @@ func TestApiOrders_SubmitOrder_MissingOrder(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// Abort — apiCancelOrder (the /cancel alias was dropped 2026-09-27; the
-// orders page posts /abort)
+// Cancel — apiCancelOrder, at /cancel (the Orders page posts it) and at
+// /abort, the cancel's old route, kept one release (router.go)
 // DB call sites: DB.GetOrder, DB.EnqueueOutbox (sender.Queue),
 // DB.UpdateOrderStatus + DB.InsertOrderHistory (TransitionOrder to cancelled).
 // ═══════════════════════════════════════════════════════════════════════
@@ -799,15 +777,17 @@ func TestApiOrders_AbortOrder_Success(t *testing.T) {
 	h, router := newApiOrdersRouter(t)
 	db := dbOf(h)
 
-	orderID := seedOrder(t, db, orders.TypeRetrieve, orders.StatusSubmitted)
+	for _, route := range []string{"cancel", "abort"} {
+		orderID := seedOrder(t, db, orders.TypeRetrieve, orders.StatusSubmitted)
 
-	resp := doRequest(t, router, "POST", "/api/orders/"+itoa(orderID)+"/abort", nil, nil)
-	assertStatus(t, resp, http.StatusOK)
+		resp := doRequest(t, router, "POST", "/api/orders/"+itoa(orderID)+"/"+route, nil, nil)
+		assertStatus(t, resp, http.StatusOK)
 
-	stored, _ := db.GetOrder(orderID)
-	if stored.Status != orders.StatusCancelled {
-		t.Errorf("status after abort: got %q, want %q",
-			stored.Status, orders.StatusCancelled)
+		stored, _ := db.GetOrder(orderID)
+		if stored.Status != orders.StatusCancelled {
+			t.Errorf("status after the cancel at /%s: got %q, want %q", route,
+				stored.Status, orders.StatusCancelled)
+		}
 	}
 }
 
@@ -815,7 +795,7 @@ func TestApiOrders_AbortOrder_InvalidID(t *testing.T) {
 	t.Parallel()
 	_, router := newApiOrdersRouter(t)
 
-	resp := doRequest(t, router, "POST", "/api/orders/bad/abort", nil, nil)
+	resp := doRequest(t, router, "POST", "/api/orders/bad/cancel", nil, nil)
 	assertStatus(t, resp, http.StatusBadRequest)
 	assertJSONPath(t, resp, "error", "invalid order ID")
 }
@@ -825,19 +805,37 @@ func TestApiOrders_AbortOrder_AlreadyTerminal(t *testing.T) {
 	h, router := newApiOrdersRouter(t)
 	db := dbOf(h)
 
-	// Cancelled (terminal) orders cannot be aborted again.
+	// Cancelled (terminal) orders cannot be cancelled again.
 	orderID := seedOrder(t, db, orders.TypeRetrieve, orders.StatusCancelled)
 
-	resp := doRequest(t, router, "POST", "/api/orders/"+itoa(orderID)+"/abort", nil, nil)
+	resp := doRequest(t, router, "POST", "/api/orders/"+itoa(orderID)+"/cancel", nil, nil)
 	assertStatus(t, resp, http.StatusBadRequest)
 }
 
+// TestApiOrders_AbortOrder_Delivered: the Orders page's cancel of a delivered
+// order is refused, with the words its toast shows ("Error: "
+// and the refusal), and the order stays delivered for its Confirm.
+func TestApiOrders_AbortOrder_Delivered(t *testing.T) {
+	t.Parallel()
+	h, router := newApiOrdersRouter(t)
+	db := dbOf(h)
+
+	orderID := seedOrder(t, db, orders.TypeRetrieve, orders.StatusDelivered)
+
+	resp := doRequest(t, router, "POST", "/api/orders/"+itoa(orderID)+"/cancel", nil, nil)
+	assertStatus(t, resp, http.StatusBadRequest)
+	assertJSONPath(t, resp, "error", "order "+itoa(orderID)+" is "+orders.ErrDelivered.Error())
+	stored, err := db.GetOrder(orderID)
+	testutil.MustNoErr(t, err, "read the order")
+	if stored.Status != orders.StatusDelivered {
+		t.Errorf("status after the refused abort: got %q, want delivered", stored.Status)
+	}
+}
+
 // ═══════════════════════════════════════════════════════════════════════
-// Smoke check — json.RawMessage sanity for body decoding.
-// The handlers_api_orders.go file uses stdlib json.Decoder. This test
-// documents the invariant called out in the PR gotchas: for InvalidJSON
-// cases we send syntactically valid JSON with a wrong field type, not
-// malformed bytes.
+// Smoke check — json.RawMessage sanity for body decoding. The handlers
+// decode with stdlib json.Decoder; the InvalidJSON cases send syntactically
+// valid JSON with a wrong field type, not malformed bytes.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestApiOrders_DecodeHelper_StringInsteadOfInt(t *testing.T) {
@@ -845,9 +843,7 @@ func TestApiOrders_DecodeHelper_StringInsteadOfInt(t *testing.T) {
 	// Sanity: {"quantity":"x"} is syntactically valid JSON — it fails at
 	// decode-time, not marshal-time.
 	b, err := json.Marshal(map[string]any{"quantity": "x"})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var target struct {
 		Quantity int64 `json:"quantity"`
 	}
@@ -856,42 +852,95 @@ func TestApiOrders_DecodeHelper_StringInsteadOfInt(t *testing.T) {
 	}
 }
 
-// TestApiOrders_AbortPausesThePositionsAutoReorder: the Orders page's abort is
-// the HMI abort door. It cancels the order and pauses its position's
-// auto-reorder (orders.Manager.AbortOrderByPerson), so the sweep does not ask
+// TestApiOrders_AbortPausesThePositionsAutoReorder: the Orders page's cancel
+// is a person's cancel door. It cancels the order and pauses its position's
+// auto-reorder (orders.Manager.CancelOrderByPerson), so the sweep does not ask
 // again a minute after a person said stop.
 func TestApiOrders_AbortPausesThePositionsAutoReorder(t *testing.T) {
 	t.Parallel()
 	h, r := newTestHandlers(t)
-	r.Post("/api/orders/{orderID}/abort", h.apiCancelOrder)
+	r.Post("/api/orders/{orderID}/cancel", h.apiCancelOrder)
 	db := dbOf(h)
 	procID, err := db.CreateProcess("ABORT-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: procID, CoreNodeName: "ABORT_N",
 		Code: "A1", Name: "ABORT_N", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
 	orderID, err := db.CreateOrder("abort-door", orders.TypeRetrieve, &nodeID, false, 1, "ABORT_N", "", "MARKET",
 		protocol.Height{}, false, "PART", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 
-	resp := doRequest(t, r, "POST", "/api/orders/"+strconv.FormatInt(orderID, 10)+"/abort", map[string]any{}, nil)
+	resp := doRequest(t, r, "POST", "/api/orders/"+strconv.FormatInt(orderID, 10)+"/cancel", map[string]any{}, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("abort: status %d", resp.StatusCode)
 	}
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("read runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read runtime")
 	if rt.ReorderHold != domain.ReorderHoldPaused {
 		t.Errorf("after a person's abort the position holds %q, want paused", rt.ReorderHold)
+	}
+}
+
+// TestApiOrders_ACancelAsksCoreAndAnswersAsTheAsksDo: the Orders page's Cancel
+// of an order whose status is Core's versioned word asks Core and waits up to
+// engine.AskWait, answering as the asks do: 200 when Core's
+// word ends it cancelled inside the wait, 409 with Core's sentence when Core
+// refuses, 202 pending with "Cancel sent; Core has not answered yet" when Core
+// says nothing, the order still live and its cancel out.
+func TestApiOrders_ACancelAsksCoreAndAnswersAsTheAsksDo(t *testing.T) {
+	t.Parallel()
+	h, router := newApiOrdersRouter(t)
+	db := dbOf(h)
+	mgr := h.engine.OrderManager()
+	const sentence = "The cart was set down at DELIVERY. CONFIRM it at the station."
+	for _, tc := range []struct {
+		name   string
+		answer func(uuid, env string)
+		status int
+		key    string
+		want   string
+	}{
+		{"Core's word cancels it", func(uuid, env string) {
+			if err := mgr.ApplyCoreWord(uuid, orders.CoreWord{Status: orders.StatusCancelled, Version: 3}); err != nil {
+				t.Errorf("Core's word: %v", err)
+			}
+		}, http.StatusOK, "status", "ok"},
+		{"Core refuses it", func(uuid, env string) { mgr.RefuseCancel(env, uuid, sentence) },
+			http.StatusConflict, "error", sentence},
+		{"Core says nothing", nil, http.StatusAccepted, "notice", orders.CancelPendingNotice},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			id := seedOrder(t, db, orders.TypeRetrieve, orders.StatusInTransit)
+			if _, err := db.DB.Exec(`UPDATE orders SET core_version = 2 WHERE id = ?`, id); err != nil {
+				t.Fatalf("Core's version: %v", err)
+			}
+			if tc.answer != nil {
+				go func() {
+					for deadline := time.Now().Add(engine.AskWait); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+						o, err := db.GetOrder(id)
+						if err != nil || !o.CancelSent {
+							continue
+						}
+						in, err := domain.DecodeCancelIntent(o.CancelIntent)
+						if err == nil && in != nil {
+							tc.answer(o.UUID, in.Env)
+							return
+						}
+					}
+				}()
+			}
+			resp := doRequest(t, router, "POST", "/api/orders/"+itoa(id)+"/cancel", nil, nil)
+			assertStatus(t, resp, tc.status)
+			assertJSONPath(t, resp, tc.key, tc.want)
+			stored, err := db.GetOrder(id)
+			testutil.MustNoErr(t, err, "read the order")
+			if pending := tc.status == http.StatusAccepted; pending != stored.CancelSent {
+				t.Errorf("after the answer the row reads cancel sent %v, want %v", stored.CancelSent, pending)
+			}
+		})
 	}
 }

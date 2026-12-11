@@ -35,7 +35,7 @@ func r10Fixture(t *testing.T, prefix string) (db *store.DB, storage, line *nodes
 	storage, line, bp := testdb.SetupTestData(t, db)
 	bin = createTestBinAtNode(t, db, bp.Code, line.ID, prefix+"-BIN")
 	o = testdb.CreateOrder(t, db, func(o *orders.Order) {
-		o.EdgeUUID, o.StationID, o.Status = strings.ToLower(prefix), "line-1", "in_transit"
+		o.EdgeUUID, o.StationUID, o.Status = strings.ToLower(prefix), "line-1", "in_transit"
 		o.SourceNode = storage.Name // its row lifts the cart at storage
 	})
 	testdb.HoldCart(t, db, o.ID, bin.ID)
@@ -68,6 +68,10 @@ func TestReplayedPickup_SingleBinFallbackAsksWhereTheBinIs(t *testing.T) {
 // completes at storage for an order whose bin is recorded on the line. The
 // bin does not move, last_lift_at stays unwritten, EventBinEnteredTransit is
 // not emitted, and the refusal is logged naming the bin and both nodes.
+//
+// Scar: on the demo plant a re-pickup at inbound staging resolved to the spent
+// carrier parked at outbound staging, put it on the line with its own count,
+// and wedged the cell.
 func TestPickupBlock_FallbackDoesNotLiftABinRecordedElsewhere(t *testing.T) {
 	t.Parallel()
 	db, storage, line, bin, o := r10Fixture(t, "SYN-FL")

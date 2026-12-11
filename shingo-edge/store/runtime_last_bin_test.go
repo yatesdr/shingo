@@ -8,14 +8,12 @@ import (
 	"shingoedge/store/processes"
 )
 
-// runtime_last_bin_test.go — every statement that can empty a slot remembers
-// the bin it held and that bin's stamp, in the same statement.
-
 // TestEmptyingASlotRemembersTheBinThatLeft is the store half of the empty-slot
-// guard. Each writer that can set active_bin_id to NULL records the departing
-// bin and its active_bin_epoch in last_bin_id / last_bin_epoch, costs exactly
-// the one statement it cost before, and a second emptying of an already empty
-// slot keeps the record.
+// guard: each of the five writers here that sets active_bin_id to NULL records
+// the departing bin and its active_bin_epoch in last_bin_id / last_bin_epoch
+// (processes.rememberDepartedBin) in its one statement, and a second emptying
+// of an already empty slot keeps the record. ClearProcessNodeCarrierIfBound and
+// LeaveProcessNodeAtPickup write the same columns and are not exercised here.
 func TestEmptyingASlotRemembersTheBinThatLeft(t *testing.T) {
 	t.Parallel()
 	writers := map[string]func(db *DB, node int64) error{

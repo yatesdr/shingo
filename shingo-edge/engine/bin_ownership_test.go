@@ -37,9 +37,7 @@ func TestBinOwnership_BinAtNodeReadsRuntimeActiveBinID(t *testing.T) {
 	const orderBin int64 = 9999
 	orderID, err := db.CreateOrder("uuid-own-ban", orders.TypeRetrieve,
 		&nodeID, false, 1, "OWN-BAN-NODE", "", "", protocol.Height{}, false, "PART-OWN", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	stale := orderBin
 	_ = db.UpdateOrderBinID(orderID, &stale)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
@@ -86,9 +84,7 @@ func TestBinOwnership_PickupClearsActiveBinID(t *testing.T) {
 	bid := binID
 	orderID, err := db.CreateOrder(orderUUID, orders.TypeRetrieve,
 		&nodeID, false, 1, "OWN-PICK-NODE", "", "", protocol.Height{}, false, "PART-PICK", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bid, 50), "seed runtime with bin")
@@ -134,9 +130,7 @@ func TestBinOwnership_DeliveryThenTickThenPickup(t *testing.T) {
 	bid := binID
 	orderID, err := db.CreateOrder(orderUUID, orders.TypeRetrieve,
 		&nodeID, false, 1, "OWN-RT-NODE", "", "", protocol.Height{}, false, "PART-RT", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)

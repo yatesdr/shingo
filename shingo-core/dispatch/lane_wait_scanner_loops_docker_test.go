@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
@@ -13,30 +14,18 @@ import (
 	"shingocore/store/reservations"
 )
 
-// lane_wait_scanner_loops_docker_test.go — the two per-tick loops learn that not
-// every wait is the operator's.
-//
-// Both loops predate lane gating and both keyed on "is this step a wait", which
-// was a complete question while every wait was a station's. The splice inserts
-// Core-owned waits into plans that previously had none, so both had to learn the
-// difference or silently change behaviour on the plans the splice produces.
+// The two per-tick loops tell a lane wait (Core's) from an operator's wait:
+// the splice inserts Core-owned waits into plans, and a loop keyed only on "is
+// this step a wait" would change behaviour on every spliced plan.
 
-// TestReResolve_LaneWaitIsExemptEvenWhenItsNameCollides is the sharp half.
+// TestReResolve_LaneWaitIsExemptEvenWhenItsNameCollides: a gate point is an RDS
+// map point, not a Core node, and its name is free text, so it can collide
+// with an NGRP's name; reResolveComplexStepsFor exempts a lane wait by its
+// WaitKind, or it would re-resolve the robot's dwell point into a storage slot
+// and the gate would stop being a gate.
 //
-// A gate point is an RDS map point, not a Core node, so the lookup in
-// reResolveComplexStepsFor cannot find it and a lane wait would ride the "node
-// vanished — unrecoverable" arm. That reaches the right OUTCOME by a branch that
-// means something else, which is worth fixing on its own; but it also leaves a
-// real hazard, which is what this pins.
-//
-// Nothing stops a plant naming a gate point the same as an existing node — the
-// property is free text, set through a generic endpoint. If that name happens to
-// be an NGRP, the old code would look it up, find a synthetic group, and
-// RE-RESOLVE the wait into a concrete storage slot: the robot's dwell point
-// silently becomes a lane slot, and the gate stops being a gate.
-//
-// MUTATION (verified): remove the WaitKind exemption. This test fires — the
-// wait's node comes back rewritten to a storage slot.
+// MUTATION: remove the WaitKind exemption; the wait's node comes back rewritten
+// to a storage slot.
 func TestReResolve_LaneWaitIsExemptEvenWhenItsNameCollides(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -45,17 +34,11 @@ func TestReResolve_LaneWaitIsExemptEvenWhenItsNameCollides(t *testing.T) {
 
 	// An NGRP whose name is ALSO what somebody configured as a gate point.
 	ngrpType, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 	grp := &nodes.Node{Name: "COLLIDE-GRP", IsSynthetic: true, Enabled: true, NodeTypeID: &ngrpType.ID}
-	if err := db.CreateNode(grp); err != nil {
-		t.Fatalf("create group: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
 	child := &nodes.Node{Name: "COLLIDE-SLOT", Enabled: true, ParentID: &grp.ID}
-	if err := db.CreateNode(child); err != nil {
-		t.Fatalf("create child: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(child), "create child")
 
 	steps := []resolvedStep{
 		{Action: protocol.ActionPickup, Node: sd.StorageNode.Name},
@@ -63,9 +46,7 @@ func TestReResolve_LaneWaitIsExemptEvenWhenItsNameCollides(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: sd.LineNode.Name},
 	}
 	out, _, err := d.pure.ReComplexSteps(steps, plan.Need{PayloadCode: sd.Payload.Code, Asker: reservations.Anyone})
-	if err != nil {
-		t.Fatalf("ReComplexSteps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReComplexSteps")
 	if out[1].Node != grp.Name {
 		t.Fatalf("the lane wait's node was re-resolved from %q to %q. A gate point is an RDS map "+
 			"point, not a Core node — re-resolving it moves the robot's dwell point into the lane "+
@@ -92,9 +73,7 @@ func TestReResolve_OperatorWaitStillPassesThrough(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: sd.LineNode.Name},
 	}
 	out, changed, err := d.pure.ReComplexSteps(steps, plan.Need{PayloadCode: sd.Payload.Code, Asker: reservations.Anyone})
-	if err != nil {
-		t.Fatalf("ReComplexSteps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReComplexSteps")
 	if changed {
 		t.Error("a plan of concrete nodes reported changed; nothing here references an NGRP")
 	}
@@ -105,27 +84,16 @@ func TestReResolve_OperatorWaitStillPassesThrough(t *testing.T) {
 	}
 }
 
-// TestWiden_DoesNotStopAtALaneWait is the other loop.
+// TestWiden_DoesNotStopAtALaneWait: widenSupplyPickups re-anchors every
+// full-material supply pickup each tick and stops at the first operator wait,
+// since steps after it run against a world an operator is about to create. A
+// lane wait is not that boundary (the pools on both sides are the same), so a
+// supply pickup after one is still examined. A dry anchor makes "the loop
+// reached the pickup" unambiguous: widening a dry need returns a hold, and a
+// loop that broke at the wait returns none.
 //
-// widenSupplyPickups re-anchors every full-material supply pickup through the
-// node-local finder each tick, and it STOPS at the first wait because post-wait
-// steps execute against a future world state an operator is about to create.
-// A lane wait is not that kind of boundary — Core is deciding when a corridor is
-// free, and the pools on both sides of it are the same pools.
-//
-// So a supply pickup AFTER a lane wait must still be examined. Without this the
-// splice would silently un-widen every such pickup, which is the SPR-74379
-// failure this function exists to fix.
-//
-// WHAT IS OBSERVED, and why it is a dry pool rather than a successful rewrite:
-// "the loop reached the pickup" is the property under test, and a DRY anchor
-// makes it unambiguous — widening a dry supply need returns a hold, and a loop
-// that broke at the wait returns none. A successful rewrite would test the
-// finder's pool logic as well, which is not what changed here.
-//
-// MUTATION (verified): drop the `&& step.WaitKind != WaitKindLane` term. The
-// loop breaks at the lane wait, the pickup is never examined, and hold comes
-// back nil.
+// MUTATION: drop the `&& step.WaitKind != WaitKindLane` term; hold comes back
+// nil.
 func TestWiden_DoesNotStopAtALaneWait(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -134,12 +102,10 @@ func TestWiden_DoesNotStopAtALaneWait(t *testing.T) {
 
 	// A concrete supply anchor with NO bin of the payload: a dry pool.
 	dry := &nodes.Node{Name: "WIDEN-DRY", Enabled: true}
-	if err := db.CreateNode(dry); err != nil {
-		t.Fatalf("create anchor: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(dry), "create anchor")
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "widen-lane-wait"
-		o.StationID = "line-1"
+		o.StationUID = "line-1"
 		o.PayloadCode = sd.Payload.Code
 		o.ProcessNode = sd.LineNode.Name
 		o.DeliveryNode = sd.LineNode.Name
@@ -173,12 +139,10 @@ func TestWiden_StillStopsAtAnOperatorWait(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	dry := &nodes.Node{Name: "WIDEN2-DRY", Enabled: true}
-	if err := db.CreateNode(dry); err != nil {
-		t.Fatalf("create anchor: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(dry), "create anchor")
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "widen-operator-wait"
-		o.StationID = "line-1"
+		o.StationUID = "line-1"
 		o.PayloadCode = sd.Payload.Code
 		o.ProcessNode = sd.LineNode.Name
 		o.DeliveryNode = sd.LineNode.Name
@@ -199,35 +163,26 @@ func TestWiden_StillStopsAtAnOperatorWait(t *testing.T) {
 
 // TestReResolve_StationWaitAtAGroupKeepsItsKind: a station wait whose node is
 // an NGRP goes through the group arm of the re-resolve, and the rebuilt step
-// keeps WaitKind. The rebuild used to drop it, so the wait came back untagged
-// and owned by the station only through the drain-window default (S3,
-// complex_steps.go).
+// keeps WaitKind, so the wait stays the station's by its tag rather than by
+// the drain-window default (complex_steps.go).
 func TestReResolve_StationWaitAtAGroupKeepsItsKind(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	sd := testdb.SetupStandardData(t, db)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	ngrpType, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 	grp := &nodes.Node{Name: "SYN-WAIT-GRP", IsSynthetic: true, Enabled: true, NodeTypeID: &ngrpType.ID}
-	if err := db.CreateNode(grp); err != nil {
-		t.Fatalf("create group: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
 	child := &nodes.Node{Name: "SYN-WAIT-SLOT", Enabled: true, ParentID: &grp.ID}
-	if err := db.CreateNode(child); err != nil {
-		t.Fatalf("create child: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(child), "create child")
 	steps := []resolvedStep{
 		{Action: protocol.ActionPickup, Node: sd.StorageNode.Name},
 		{Action: protocol.ActionWait, Node: grp.Name, WaitKind: WaitKindStation},
 		{Action: protocol.ActionDropoff, Node: sd.LineNode.Name},
 	}
 	out, _, err := d.pure.ReComplexSteps(steps, plan.Need{PayloadCode: sd.Payload.Code, Asker: reservations.Anyone})
-	if err != nil {
-		t.Fatalf("ReComplexSteps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReComplexSteps")
 	if out[1].WaitKind != WaitKindStation {
 		t.Errorf("the station wait lost its kind in re-resolution: %+v", out[1])
 	}

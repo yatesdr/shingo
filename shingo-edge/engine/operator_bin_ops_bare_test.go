@@ -137,9 +137,9 @@ func TestClearBin_BinTypeCodeAtACoreOwnedUnloader(t *testing.T) {
 
 // TestClearBin_LogsClearedBinTypeCode: Core's clear answer names the cart's
 // type as an operator knows it (cleared_bin_type_code — the carrier, never a
-// marker), and the board's CLEAR log line is where it is read. Pin: the line
-// carries type="<code>". Blank from a Core that predates the field is fine;
-// a present code that is thrown away is what this test catches.
+// marker), and the board's CLEAR log line is where it is read. It asserts the
+// line carries type="<code>". Blank from a Core that predates the field is
+// fine; a present code that is thrown away is what this test catches.
 func TestClearBin_LogsClearedBinTypeCode(t *testing.T) {
 	// No t.Parallel — stdlib log.SetOutput is global.
 	eng := testEngine(t, testEngineDB(t))

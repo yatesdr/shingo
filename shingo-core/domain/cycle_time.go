@@ -8,80 +8,33 @@ import (
 	"shingo/protocol"
 )
 
-// cycle_time.go — cycle time from the BinUOPDelta truth path (Stage 5.10).
+// Cycle time from the truth path: bin_uop_ledger's bin_uop_delta rows, written
+// where uop.InventoryDeltaService.ApplyBinUOPDelta moves bins.uop_remaining and
+// read by audit.ListCycleEvents (cell_part_events has no payload column, so it
+// cannot attribute a cycle to a part). Everything here is a pure function of
+// the events and the caller's parameters, tested without Postgres. A cycle is
+// one gap between consecutive ticks of one key; an unpartitioned stream's
+// median reads the Edge's flush cadence (protocol.InventoryDeltaFlushWindow).
 //
-// The queries live in store/audit/cycle_time.go. Everything here is a PURE
-// FUNCTION of (events, constants): no database, no clock, no template. The
-// rules below are the ones most likely to be got wrong and least likely to be
-// noticed, so they have to be testable without Postgres.
-//
-// ── WHAT A CYCLE IS HERE ─────────────────────────────────────────────────────
-//
-// One interval between consecutive produce (or consume) ticks at the same
-// place, for the same part. The source is bin_uop_ledger rows written by
-// uop.(*InventoryDeltaService).ApplyBinUOPDelta — the path that actually moved
-// bins.uop_remaining. cell_part_events is NOT used, and the usual reason given
-// (at-most-once delivery) is not the disqualifier: its payload_code is EMPTY ON
-// EVERY ROW, so it cannot attribute a cycle to a part number at all.
-//
-// ── THE PARTITION IS THE MEASUREMENT ─────────────────────────────────────────
-//
-// A naive median over the whole audit stream reads 4.99 s at Springfield. That
-// is not a cycle — it is the Edge accumulator's five-second flush cadence
-// (shingo-edge/uop/accumulator.go, defaultInventoryDeltaInterval) seen through a
-// stream that interleaves every bin on the site. Partitioning by
-// (station, payload, direction) BEFORE differencing is what turns the stream
-// into a takt; it is not an aggregation convenience. Everything below assumes
-// the partition has already happened, which is why BuildCycleSeries is the only
-// way to get a gap.
-//
-// ── NO DEDUP PASS, DELIBERATELY ──────────────────────────────────────────────
-//
-// The plan specifies one ("~1,779/day stale-epoch drops + ~1,779/day replays
-// produce phantom gaps"). It must not be built, for two independent reasons:
-//
-//  1. The two figures were ONE POPULATION COUNTED TWICE. The stale-epoch branch
-//     logs "BinUOPDelta stale epoch DROPPED" and then returns
-//     ErrInventoryDeltaSkipped, whose caller logged every skip as "replay —
-//     already applied". Every drop emitted both lines, so the counts were
-//     necessarily equal, and adding them invented a replay population that did
-//     not exist. (The caller's line now prints the applier's reason instead.)
-//
-//  2. A GENUINE REPLAY WRITES NO AUDIT ROW AT ALL. The applier returns before
-//     the INSERT when the dedup sequence has already been consumed. Replays are
-//     therefore unobservable in bin_uop_ledger BY CONSTRUCTION, and a dedup pass
-//     over rows that are all first applications would discard real events and
-//     manufacture the very gaps it was meant to remove.
-//
-// Dropped deltas DO leave a hole in the series — that is real, and it is part of
-// what the tail measures. It is not fixable by deduplication.
+// There is no dedup pass: a replayed delta writes no row (PIN:
+// TestRunningNet_DuplicateIsANoOp), so a pass would discard real events.
 
 // ── The grain ────────────────────────────────────────────────────────────────
 
-// Cycle directions, DERIVED FROM THE WIRE VOCABULARY rather than restated. A
-// second spelling of "produce_tick" in this package would be a string that
-// drifts silently the day the protocol renames one, and the drift would show up
-// as an empty page rather than as a compile error.
-//
-// ONLY THESE TWO ARE CYCLES. capture_reduction is an operator pulling parts,
-// operator_correction is an admin fixing a count, and ab_fallthrough is a
-// carrier artefact — none of them is a part crossing a station on its own
-// cadence, and mixing any of them in would put a human decision inside a
-// machine's takt.
+// The cycle directions, taken from the wire's reasons so that a protocol
+// rename is a compile error rather than an empty page. These two are the
+// cycles audit.ListCycleEvents reads: capture_reduction, operator_correction
+// and ab_fallthrough are a person's or a carrier's act, not a part crossing a
+// station on its own cadence.
 const (
 	CycleDirectionProduce = string(protocol.ReasonProduceTick)
 	CycleDirectionConsume = string(protocol.ReasonConsumeTick)
 )
 
-// CycleKey is what a distribution is drawn per.
-//
-// STATION, NOT NODE — and this is a gap worth knowing about. The style guide
-// assigns 5.10 a distribution per (node, payload). The truth-path INSERT in
-// uop.applier writes neither node_id nor the station column: it names
-// (bin_id, before_uop, after_uop, op, source, payload_code, actor, metadata)
-// and puts the station string in ACTOR. So node is not recoverable from this
-// stream for delta rows, historically or going forward, and the honest grain is
-// the one below.
+// CycleKey is what a distribution is drawn per. Its grain is the station, not
+// the node: the ledger's node_id is NULL on every row written before the node
+// stamp, so a node grain would put that history under one null key
+// (audit.ListCycleEvents).
 type CycleKey struct {
 	Station string
 	Payload string
@@ -110,19 +63,13 @@ type CycleSeries struct {
 	First, Last time.Time
 }
 
-// BuildCycleSeries partitions events by key and differences each partition.
+// BuildCycleSeries partitions events by key, sorts each partition by time and
+// differences it. It returns the series in key order and the number of events
+// it could not attribute (a blank station, payload or direction): those are
+// counted, never bucketed or folded into a neighbour, because the count is a
+// finding about the ingest path (PIN: TestBlankPayloadIsReportedNotBucketed).
 //
-// Returns the series plus the number of events it could not attribute. An event
-// with a blank payload code is NOT silently dropped into an "unknown" bucket and
-// NOT folded into a neighbouring key: it is counted and reported, because the
-// number of rows the page could not use is a finding about the ingest path and
-// the page has to be able to say it. Blank payloads are real — the first-delta
-// identity bind fires on a produce bin at exactly zero count.
-//
-// A GAP NEVER CROSSES A KEY BOUNDARY. That is the one invariant here that a
-// SQL-side LAG() would also give and that a careless Go loop over a globally
-// sorted slice would silently break, which is exactly why the differencing is in
-// a tested function rather than inline in a handler.
+// A gap never crosses a key boundary (PIN: TestGapsNeverCrossAKeyBoundary).
 func BuildCycleSeries(events []CycleEvent) (series []CycleSeries, unattributable int) {
 	byKey := map[CycleKey][]time.Time{}
 	for _, e := range events {
@@ -166,20 +113,14 @@ func BuildCycleSeries(events []CycleEvent) (series []CycleSeries, unattributable
 
 // ── Quantiles ────────────────────────────────────────────────────────────────
 
-// Quantile returns the nearest-rank quantile of an ascending-sorted slice.
+// Quantile returns the nearest-rank quantile of an ascending-sorted slice, and
+// false for an empty slice or a q outside (0, 1], so an absent quantile never
+// reads as a zero duration (PIN: TestQuantileOfNothingHasNoValue).
 //
-// NEAREST RANK, NOT INTERPOLATION, and the reason is in this data specifically.
-// Springfield's cycle times are strongly trimodal: 25 s, 30 s and 20 s account
-// for roughly 57% of all intervals in three one-second bands. Linear
-// interpolation between two order statistics straddling those modes returns a
-// value like 27.3 s — a duration that essentially never occurs — and prints it
-// as though it had been observed. An order statistic is always a measurement
-// that actually happened, which is the only kind of number this page should
-// contain.
-//
-// The bool is not decoration: a quantile of an empty slice has no value, and
-// returning a zero Duration for it would be the coalesce-absence-into-zero bug
-// at the arithmetic layer instead of the display layer.
+// Nearest rank, not interpolation: between the modes of a multimodal
+// distribution interpolation returns durations that never occurred, and an
+// order statistic is one that did (PIN:
+// TestQuantileIsAnObservationNotAnInterpolation).
 func Quantile(sorted []time.Duration, q float64) (time.Duration, bool) {
 	n := len(sorted)
 	if n == 0 || q <= 0 || q > 1 {
@@ -197,21 +138,11 @@ func Quantile(sorted []time.Duration, q float64) (time.Duration, bool) {
 
 // ── The distribution ─────────────────────────────────────────────────────────
 
-// CycleBand is one bucket of the distribution, in MULTIPLES OF THE KEY'S OWN
-// MEDIAN rather than in absolute seconds.
-//
-// WHY RELATIVE. There is no single Springfield takt; there are at least two
-// families. Eighteen payloads run a 20–31 s median and three run 70–80 s. One
-// absolute bucket set renders the fast family inside two buckets and smears the
-// slow family across the whole axis, so neither shape is readable and the two
-// cannot be compared. Normalising each key by its own median puts every
-// distribution on one axis where 1.0 means "this key's normal", which is the
-// comparison a reader of this page is actually making.
-//
-// AND NEVER INTEGER BUCKETING. Only 29 of 219,465 measured intervals are exact
-// multiples of five seconds — the modes are 24.995826 and 29.999909, not 25 and
-// 30. Anything that rounds, truncates or tests equality finds nothing. Bands are
-// half-open float ranges for exactly that reason.
+// CycleBand is one bucket of a key's distribution, in multiples of the key's
+// own median rather than in seconds, so keys with different takts share one
+// axis on which 1.0 is "this key's normal". Bands are half-open float ranges:
+// measured gaps sit just off whole seconds, so rounding or an equality test
+// would find nothing (PIN: TestBandWidthSeparatesTheThreeMeasuredModes).
 type CycleBand struct {
 	// LoMul and HiMul are the band's edges as multiples of the key's median.
 	// HiMul is +Inf on the top band. The range is half-open: [LoMul, HiMul).
@@ -223,9 +154,8 @@ type CycleBand struct {
 
 	Count int
 
-	// HoldsMedian marks the band containing 1.0. THE MEDIAN IS ANNOTATED ON THE
-	// DISTRIBUTION, which is what the style guide asks for and what a median
-	// printed only in a neighbouring column does not do.
+	// HoldsMedian marks the band holding 1.0, so the median is marked on the
+	// distribution itself.
 	HoldsMedian bool
 
 	OpenLow, OpenHigh bool
@@ -252,9 +182,9 @@ type CycleStats struct {
 	// different claim from absent.
 	Underpowered bool
 
-	// P90 and P99 need minSamples. Below that the nearest-rank p90 IS the
-	// maximum (for n <= 9, ceil(0.9n) == n), so reporting it would be printing
-	// the largest observed gap under a label saying nine in ten are below it.
+	// P90 and P99 need minSamples gaps. At n <= 9 the nearest-rank p90 is the
+	// maximum (ceil(0.9n) == n), the largest gap under a p90's label (PIN:
+	// TestP90IsWithheldBelowTheSampleFloor).
 	P90, P99          time.Duration
 	HaveTailQuantiles bool
 
@@ -283,35 +213,16 @@ type CycleStats struct {
 	HaveBands bool
 }
 
-// CycleTailCut is where the tail begins, for one key: Median + k × (P90 − Median).
+// CycleTailCut is where one key's tail begins, Median + k × (P90 − Median), or
+// false and the reason when it cannot be computed. The spread term is the key's
+// own dispersion, so one constant widens the cut on a noisy line and tightens it
+// on a steady one, where a percentage of takt over-triggers on the first and
+// under-triggers on the second (PIN: TestTailCutAdaptsToTheKeysOwnDispersion).
+// A quantile cut would flag the same share of every key and never read zero.
 //
-// ── WHY NOT A PERCENTAGE OF TAKT ─────────────────────────────────────────────
-//
-// Because dispersion INVERTS between Springfield's two families, so a relative
-// tolerance mis-fires at both ends. The slow family is the STEADIEST (CV
-// 0.27–0.32); the fast family is the noisiest (CV 0.42–0.86). A cut at
-// "median × 1.5" sits at roughly median + 0.8σ on a fast payload — flagging
-// something like a fifth of all cycles — and at median + 1.7σ on a slow one,
-// flagging almost nothing. Same constant, opposite failure at each end.
-//
-// The (P90 − Median) term is the fix, and it is not a trick: it is a dispersion
-// estimate taken FROM THE KEY'S OWN HISTORY, so the cut widens on a noisy line
-// and tightens on a steady one without anybody keying a constant per payload.
-// This is why the constant can honestly stay a single scalar.
-//
-// ── AND WHY NOT A QUANTILE ───────────────────────────────────────────────────
-//
-// "Flag the slowest 5% of this key's cycles" is dispersion-adaptive too, and it
-// is useless: it flags exactly 5% of every key by construction, so the count
-// carries no information at all. A tail number has to be able to read zero on a
-// good line and climb on a bad one.
-//
-// ── THE DEGENERATE CASE IS NOT ZERO ──────────────────────────────────────────
-//
-// When P90 == Median the key has no measurable dispersion in this window and the
-// cut collapses onto the median, which would flag about half of all cycles. That
-// is reported as NOT COMPUTABLE, never as "no long cycles" — a check must know
-// whether it had the input to check.
+// With P90 == Median there is no spread and the cut would flag about half the
+// cycles, so it is not computable rather than zero (PIN:
+// TestTailCutIsNotComputableWithoutSpread).
 func CycleTailCut(median, p90 time.Duration, multiple float64) (time.Duration, bool, string) {
 	if median <= 0 {
 		return 0, false, "the median cycle is zero, so there is no scale to measure a tail against"
@@ -327,22 +238,13 @@ func CycleTailCut(median, p90 time.Duration, multiple float64) (time.Duration, b
 	return median + time.Duration(multiple*float64(spread)), true, ""
 }
 
-// CycleBands builds the band edges for one key.
-//
-// SYMMETRIC ABOUT THE MEDIAN, and that is structural rather than chosen: a
-// distribution drawn in units of its own median is only readable if 1.0 sits at
-// the CENTRE of a band rather than on an edge, and durations cannot be negative,
-// so the window is 1.0 ± 1.0 and the number of bands each side of centre follows
-// from the width alone. TestCycleBandsAreSymmetricAboutTheMedian holds it.
-//
-// Tiling from zero instead would put 1.0 on an edge, and at width 0.25 that
-// alone would merge two of Springfield's three modes (25 s and 30 s both land in
-// [1.00,1.25) when the edges are 0, 0.25, 0.50 …) — the trimodality would
-// disappear into the bucketing.
-//
-// Width is the ONE free number. At 0.25 the three modes land in three different
-// bands: 20/25 = 0.8 in [0.625,0.875), 25/25 = 1.0 in [0.875,1.125), and
-// 30/25 = 1.2 in [1.125,1.375).
+// CycleBands builds one key's band edges: a centre band holding 1.0, as many
+// whole bands of the given width below it as fit above zero and as many above,
+// and an open band at each end; nil for a non-positive median or width. 1.0
+// sits mid-band, never on an edge (PIN:
+// TestCycleBandsAreSymmetricAboutTheMedian): tiled from zero at width 0.25,
+// 1.0× and 1.2× would share [1.00,1.25) (PIN:
+// TestBandWidthSeparatesTheThreeMeasuredModes).
 func CycleBands(median time.Duration, width float64) []CycleBand {
 	if median <= 0 || width <= 0 {
 		return nil
@@ -389,14 +291,10 @@ func CycleBands(median time.Duration, width float64) []CycleBand {
 	return bands
 }
 
-// SummarizeCycles computes one key's whole distribution.
-//
-// minSamples, spreadMultiple, bandWidth and flushInterval all arrive as
-// parameters. THIS PACKAGE HOLDS NO DISPLAY CONSTANT: every one of them is
-// config with a recorded provenance note (config/provenance.go), and a default
-// baked in here would be a literal at a use site with nowhere to attach that
-// record to. Passing them in is also what makes the behavioural anti-hardcoding
-// tests possible — retuning a constant has to change the output.
+// SummarizeCycles computes one key's whole distribution. minSamples,
+// spreadMultiple, bandWidth and flushInterval are parameters, not constants
+// here: each is display config with its provenance in config/provenance.go,
+// and retuning one changes the output (PIN: TestSummarizeIsDrivenByItsConstants).
 func SummarizeCycles(s CycleSeries, minSamples int, spreadMultiple, bandWidth float64, flushInterval time.Duration) CycleStats {
 	st := CycleStats{
 		Key:     s.Key,

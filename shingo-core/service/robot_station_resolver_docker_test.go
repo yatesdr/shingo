@@ -12,11 +12,10 @@ import (
 	"shingocore/store/nodes"
 )
 
-// A robot reports the point it is standing at. At Springfield that has NEVER
-// been a Core node name — nine distinct live values, all map furniture — so
-// branch A's identity lookup missed every time and 69 log lines said the deck
-// emptied somewhere Core could not name. These pin the alias that answers it,
-// and every refusal it must still make.
+// A robot reports the point it is standing at, which at a plant is map
+// furniture, not a Core node name, so the identity lookup alone would miss
+// every time. These pin the scene alias that answers it, and every refusal it
+// must still make.
 
 func mustNode(t *testing.T, db *store.DB, name string, enabled bool) *nodes.Node {
 	t.Helper()
@@ -25,8 +24,12 @@ func mustNode(t *testing.T, db *store.DB, name string, enabled bool) *nodes.Node
 	return n
 }
 
-// THE INCIDENT'S RESOLUTION. AP102 is not a node; scene_points says it is the
-// action point of SMN_007, and that is the station the bin was set down at.
+// TestResolveReportedPoints_ResolvesAnActionPointThroughTheSceneAlias: AP102
+// is not a node; scene_points says it is the action point of SMN_007, the
+// station the bin was set down at.
+//
+// Scar: at Springfield none of the nine live values was ever a Core node name,
+// and 69 log lines said the deck emptied somewhere Core could not name.
 func TestResolveReportedPoints_ResolvesAnActionPointThroughTheSceneAlias(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -200,10 +203,12 @@ func TestDescribeUnresolvedPoints_NeverSyncedSaysSo(t *testing.T) {
 	}
 }
 
-// NO DISTANCES, ANYWHERE. 25 Springfield station pairs sit within 2.0 m and the
-// bin-37 drop was 2.094 m from a station its order had nothing to do with. A
-// figure that looks like evidence and is not is worse than no figure, so this
-// asserts the absence.
+// TestDescribeUnresolvedPoints_CarriesNoDistanceFigure pins that the note
+// gives no distance and no nearest station: a figure that looks like evidence
+// and is not is worse than none, so this asserts the absence.
+//
+// Scar: 25 Springfield station pairs stand within 2.0 m of each other, and one
+// drop was 2.094 m from a station its order had nothing to do with.
 func TestDescribeUnresolvedPoints_CarriesNoDistanceFigure(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

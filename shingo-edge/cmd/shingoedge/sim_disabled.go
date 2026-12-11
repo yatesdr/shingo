@@ -11,9 +11,9 @@ import (
 	"shingoedge/store"
 )
 
-// simGuard in a non-sim build: sim.enabled is a misconfiguration — a production
-// binary physically contains no sim code, so refuse loudly rather than silently
-// ignoring the flag (brief D6).
+// simGuard in a non-sim build: sim.enabled is a misconfiguration, since a
+// production binary contains no sim code, so it refuses loudly rather than
+// ignoring the flag.
 func simGuard() {
 	log.Fatal("[sim] sim.enabled=true but this binary was built without -tags sim; rebuild with -tags sim to use simulation mode")
 }

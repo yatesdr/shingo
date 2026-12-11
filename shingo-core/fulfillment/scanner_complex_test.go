@@ -1,6 +1,9 @@
 package fulfillment
 
 import (
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -17,6 +20,7 @@ import (
 type stubDispatcher struct {
 	preparedCalls []int64 // order IDs DispatchPreparedComplex was called with
 	preparedErr   error   // returned from every DispatchPreparedComplex call
+	waitLines     dispatch.WaitLines
 }
 
 func (s *stubDispatcher) DispatchDirect(*orders.Order, *nodes.Node, *nodes.Node) (string, error) {
@@ -25,6 +29,10 @@ func (s *stubDispatcher) DispatchDirect(*orders.Order, *nodes.Node, *nodes.Node)
 func (s *stubDispatcher) DispatchPreparedComplex(o *orders.Order) error {
 	s.preparedCalls = append(s.preparedCalls, o.ID)
 	return s.preparedErr
+}
+func (s *stubDispatcher) WaitLines() *dispatch.WaitLines { return &s.waitLines }
+func (s *stubDispatcher) BackToGroupOnSlotBlock(*orders.Order, dispatch.CapacityBlock) string {
+	return ""
 }
 func (s *stubDispatcher) ReserveStorageDropoff(o *orders.Order) dispatch.StorageDropoff {
 	return dispatch.StorageDropoff{Node: &nodes.Node{Name: o.DeliveryNode}}
@@ -58,10 +66,10 @@ func newTestScannerWithDispatcher(t *testing.T, f *fakeStore, d Dispatcher) *Sca
 	)
 }
 
-// TestScanner_ComplexOrder_DispatchedWhenCapacityGreen locks down the
-// happy-path Phase 4 wiring: a queued complex order with an empty
-// dropoff node hits the type-switch, calls
-// dispatcher.DispatchPreparedComplex exactly once, and returns true.
+// TestScanner_ComplexOrder_DispatchedWhenCapacityGreen pins the happy path: a
+// queued coordinated order with an empty dropoff node takes the coordinated
+// branch (dispatch.IsCoordinated), calls DispatchPreparedComplex exactly once,
+// and returns true.
 func TestScanner_ComplexOrder_DispatchedWhenCapacityGreen(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -76,7 +84,7 @@ func TestScanner_ComplexOrder_DispatchedWhenCapacityGreen(t *testing.T) {
 		ID:        42,
 		Status:    protocol.StatusQueued,
 		OrderType: protocol.OrderTypeComplex,
-		// Production complex orders are stamped coordinated at intake; the Stage-3
+		// Production complex orders are stamped coordinated at intake; the
 		// discriminator (IsCoordinated) reads the Coordinated column, not StepsJSON.
 		Coordinated:  true,
 		StepsJSON:    `[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"LINE_01"}]`,
@@ -96,20 +104,15 @@ func TestScanner_ComplexOrder_DispatchedWhenCapacityGreen(t *testing.T) {
 	}
 }
 
-// TestScanner_ComplexOrder_BypassesCapacityGate is the negative twin
-// of TestScanner_ComplexOrder_DispatchedWhenCapacityGreen and the
-// regression that pins the 2026-05 gate-removal: complex orders now
-// dispatch even when the delivery node has bins sitting on it. The
-// step planner already accounts for destination state during
-// resolution (two-robot supply legs deliver to nodes their evac
-// siblings are about to clear; press-index, single-robot swap, etc.
-// follow the same pattern), so a blanket capacity gate at the
-// scanner layer wrongly blocked them.
+// TestScanner_ComplexOrder_BypassesCapacityGate is the negative twin of
+// TestScanner_ComplexOrder_DispatchedWhenCapacityGreen: a coordinated order
+// dispatches even when its delivery node has bins on it, since the step planner
+// accounts for the destination's state (a two-robot supply leg delivers to a
+// node its evac sibling is about to clear). The capacity gate is on
+// Scanner.fulfill's plain path.
 //
-// Pre-fix this test asserted the opposite: capacity blocked → queued
-// with queue_reason set. The test was rewritten when the gate was
-// scoped to simple orders only. See scanner.go:181-190 for the
-// invariant.
+// Scar: a blanket capacity gate once blocked coordinated orders, and a swap
+// bypass for it covered one order's own swap but not two-robot supply.
 func TestScanner_ComplexOrder_BypassesCapacityGate(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -127,7 +130,7 @@ func TestScanner_ComplexOrder_BypassesCapacityGate(t *testing.T) {
 		ID:        99,
 		Status:    protocol.StatusQueued,
 		OrderType: protocol.OrderTypeComplex,
-		// Production complex orders are stamped coordinated at intake; the Stage-3
+		// Production complex orders are stamped coordinated at intake; the
 		// discriminator (IsCoordinated) reads the Coordinated column, not StepsJSON.
 		Coordinated:  true,
 		StepsJSON:    `[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"LINE_01"}]`,
@@ -159,4 +162,46 @@ func (s *stubDispatcher) ChooseWindowPush(*orders.Order, *nodes.Node, plan.PushR
 }
 func (s *stubDispatcher) ReserveChosenPush(o *orders.Order, _ *nodes.Node) dispatch.StorageDropoff {
 	return s.ReserveStorageDropoff(o)
+}
+
+// TestScanner_ACoordinatedWaitSaysItsLineOncePerWait pins the scanner's half of
+// dispatch.WaitLines: a coordinated order refused the same way on every pass
+// says its line once, says it again under a new wait, and again after a pass
+// that does not list it (the scanner's Keep) when it comes back.
+func TestScanner_ACoordinatedWaitSaysItsLineOncePerWait(t *testing.T) {
+	t.Parallel()
+	f := newFakeStore()
+	d := &stubDispatcher{preparedErr: errors.New("complex order 7 reserve incomplete")}
+	var said int
+	s := NewScanner(f, d, stubLifecycle{db: f}, nil, f, func(string, string, any) error { return nil },
+		func(int64, string, string) {}, t.Logf, func(format string, args ...any) {
+			if strings.Contains(fmt.Sprintf(format, args...), "coordinated order 7 dispatch failed") {
+				said++
+			}
+		})
+	order := &orders.Order{ID: 7, Status: protocol.StatusQueued, OrderType: protocol.OrderTypeComplex,
+		Coordinated: true, StepsJSON: `[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"LINE_01"}]`,
+		DeliveryNode: "LINE_01", PayloadCode: "PN-X",
+		QueueCode: string(protocol.QueueWaitingForMaterial), QueueCause: string(dispatch.CauseReserveHolding)}
+	f.queued, f.ordersByID[7] = []*orders.Order{order}, order
+
+	passes := func(n, want int, when string) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			s.RunOnce()
+		}
+		if said != want {
+			t.Fatalf("%s: the line was said %d times in all, want %d", when, said, want)
+		}
+	}
+	passes(5, 1, "five passes on one wait")
+	order.QueueCause = string(dispatch.CauseDropoffOccupied)
+	passes(3, 2, "a new wait, then three passes on it")
+	f.queued = nil
+	passes(1, 2, "a pass that does not list it")
+	f.queued = []*orders.Order{order}
+	passes(3, 3, "back in the waiting set for three passes")
+	if len(d.preparedCalls) != 11 {
+		t.Errorf("the dispatcher was asked %d times, want 11: once per pass that listed the order", len(d.preparedCalls))
+	}
 }

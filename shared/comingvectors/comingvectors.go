@@ -1,27 +1,14 @@
-// Package comingvectors holds the checked-in cases that pin "a carrier is
-// coming to X" across the wire: every leg shape the Edge's step builders write,
-// and the plain orders, each with its protocol.OrderPlacesBinAt answer at every
-// node the leg names. Two more pin that the type decides, not whether steps are
-// present: a plain order carrying the plan Core persists places at its
-// delivery node alone, and a complex row whose steps were never stored (a row
-// Core projected down) reads as placing at every node asked.
+// Package comingvectors holds the checked-in cases for "a carrier is coming to
+// X" across the wire: every leg shape the Edge's step builders write, and the
+// plain orders, each with its protocol.OrderPlacesBinAt answer at every node
+// it names. Two more say the type decides, not the steps: a plain order
+// carrying Core's persisted plan places at its delivery node alone, and a
+// complex row with no stored steps (projected down) places at every node.
+// The Edge writes the file from its builders and runs its readers over it;
+// Core runs orders.CarrierComingTo and its window readers over stored rows,
+// but the projected row, which it never holds. Steps stay as built JSON.
 //
-// The Edge writes the file from its own builders (shingo-edge/engine
-// TestComingVectors_AreTheBuildersShapes, which fails when the file is stale and
-// says how to regenerate it) and runs its three readers over it
-// (TestComingVectors_TheEdgesReadersAgree: store PlacingAt, the SEND BACK
-// line's placing fact, orderPlacesBinAtAny); Core reads it in a docker test
-// over stored rows (shingo-core/store TestComingVectors_CoreAgreesOverStoredRows),
-// so Core's one statement (orders.CarrierComingTo: its SQL prefilter and its Go
-// decision) gives every answer the Edge's builders imply. Core skips the
-// projected row, which it never holds.
-//
-// It lives in shared/ for the reason loadervectors does: the one module both
-// shingo-core and shingo-edge import. Embedding rather than reading a path
-// keeps both tests independent of where they run, and makes a missing file a
-// compile error instead of a skipped test. A leg's steps are kept as the JSON
-// the Edge's builders wrote and Core stores as steps_json, so this package
-// needs no protocol import (shared builds alone, GOWORK=off).
+// PIN: TestComingVectors_AreTheBuildersShapes, TestComingVectors_TheEdgesReadersAgree, TestComingVectors_CoreAgreesOverStoredRows, TestComingVectors_TheWindowReadersAgree
 package comingvectors
 
 import (

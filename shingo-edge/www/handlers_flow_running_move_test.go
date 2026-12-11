@@ -10,6 +10,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/config"
 	"shingoedge/domain"
@@ -19,23 +20,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// handlers_flow_running_move_test.go — the running-position refusal, through
-// the real engine and the real router, at BOTH doors.
-//
-// WHY NOT THE STUB. handlers_flow_test.go pins the status mapping by handing
-// the seam a sentinel error, which proves 409 and proves the handler passes
-// the seam's words through. It cannot prove the words. The sentence an
-// engineer actually reads — "PLN_01 holds BIN-1. Move the bin in Core first
-// (Bins → Move to PLN_03), then change the position here." — is built in
-// engine.refuseRunningPositionMove out of the bins copy and the two position
-// sets, and a stub never runs it.
-//
-// Saving a flow is the desktop's alone, behind login: the station mints and
-// never saves. This refusal is not HMI setup's gate (which refuses only the
-// station's writes); it is about what the press is running, which is true
-// whoever is typing.
+// handlers_flow_running_move_test.go — the running-position refusal through
+// the real engine and router, at flow/save (the desktop's door; the station
+// mints and never saves). handlers_flow_test.go pins the status mapping with a
+// sentinel error and cannot prove the words: the sentence an engineer reads is
+// built by the engine's refuseRunningPositionMove from the bins copy and the
+// two position sets. The refusal is not HMI setup's gate: it is about what the
+// press is running, whoever is typing.
 
 func TestSaveFlow_RunningPositionMoveRefusesByName(t *testing.T) {
+	t.Parallel()
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, scenefixtures.A(), "Press A1")
 
@@ -44,21 +38,15 @@ func TestSaveFlow_RunningPositionMoveRefusesByName(t *testing.T) {
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
 
 	process, err := db.GetProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("GetProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcess")
 	if process.ActiveStyleID == nil || *process.ActiveStyleID == 0 {
 		t.Fatal("the fixture's press is running nothing — this test has no running style to refuse for")
 	}
 	runningID := *process.ActiveStyleID
 	style, err := db.GetStyle(runningID)
-	if err != nil {
-		t.Fatalf("GetStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetStyle")
 	stored, err := db.ListStyleNodeClaims(runningID)
-	if err != nil {
-		t.Fatalf("ListStyleNodeClaims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStyleNodeClaims")
 	if len(stored) < 2 {
 		t.Fatalf("the running style has %d positions; a move needs one to leave and one to arrive", len(stored))
 	}
@@ -132,9 +120,7 @@ func TestSaveFlow_RunningPositionMoveRefusesByName(t *testing.T) {
 	// AND NOTHING MOVED. A refusal that had written half the flow first would
 	// be worse than the move it refused.
 	after, err := db.ListStyleNodeClaims(runningID)
-	if err != nil {
-		t.Fatalf("ListStyleNodeClaims after: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStyleNodeClaims after")
 	if len(after) != len(stored) {
 		t.Fatalf("the running style has %d positions after a refused save, had %d", len(after), len(stored))
 	}
@@ -151,9 +137,7 @@ func TestSaveFlow_RunningPositionMoveRefusesByName(t *testing.T) {
 func freePositionName(t *testing.T, db *store.DB, processID int64, claims []processes.NodeClaim) string {
 	t.Helper()
 	nodes, err := db.ListProcessNodesByProcess(processID)
-	if err != nil {
-		t.Fatalf("ListProcessNodesByProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListProcessNodesByProcess")
 	used := map[string]bool{}
 	for _, c := range claims {
 		used[c.CoreNodeName] = true
@@ -196,9 +180,7 @@ func realFlowRouterEngine(t *testing.T, db *store.DB) (*Handlers, *chi.Mux, *eng
 	}
 	eng.SetPayloadBinTypes(pbt)
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	h, router, stop := NewRouter(eng, dbg, nil)
 	t.Cleanup(stop)
 	mux, ok := router.(*chi.Mux)
@@ -219,9 +201,7 @@ func holdRunningMoveBins(t *testing.T, eng *engine.Engine, leaving string, extra
 	for i := 0; i < 50; i++ {
 		watched := eng.StationService().WatchedBinNodes()
 		listDigest, err := protocol.BinWatchDigest(watched)
-		if err != nil {
-			t.Fatalf("watch digest: %v", err)
-		}
+		testutil.MustNoErr(t, err, "watch digest")
 		snap := protocol.NodeBinsSnapshot{ListDigest: listDigest, Groups: []protocol.NodeBinsGroup{}}
 		for _, n := range append(append([]string(nil), watched...), extra...) {
 			row := protocol.NodeBinsRow{Node: n, State: protocol.BinsStateEmpty}
@@ -233,13 +213,12 @@ func holdRunningMoveBins(t *testing.T, eng *engine.Engine, leaving string, extra
 		if snap.Digest, err = protocol.NodeBinsDigest(snap); err != nil {
 			t.Fatalf("digest: %v", err)
 		}
-		if err := eng.ApplyNodeBinsSnapshot(snap); err != nil {
-			t.Fatalf("apply the bins copy: %v", err)
-		}
+		testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "apply the bins copy")
 		// The ack quotes the copy's digest, as Core's does once it holds the
 		// same snapshot: that confirms the copy at the ack, whatever the clock's
 		// resolution (Actable).
-		eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: snap.Digest}, BinWatch: &listDigest})
+		eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: snap.Digest}, Owned: map[string]protocol.OwnedAnswer{
+			protocol.OwnedBinWatch: {Digest: "core-holds-the-list", Members: protocol.OwnedSingleton(listDigest, false)}}})
 		var ok bool
 		if ok, why = eng.BinsActable(); ok {
 			return

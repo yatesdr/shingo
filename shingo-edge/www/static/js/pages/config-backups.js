@@ -1,14 +1,10 @@
-// config-backups.js — the Configuration page's backup list, restore action
-// and the Backups section's live words, built from explicit inputs so a node
-// test can drive them (config_backups_js_test.go). No imports: the page passes
-// in el / formatClock / the request and prompt functions it already has.
-//
-// E5. The restore button used to be built as
-//     data-action="stageRestore:"<key>")"
-// so the handler received the key with its quotes and a stray bracket, and a
-// restore posted a key that matched no backup. The key now rides in data-key,
-// set through the DOM (never through an HTML string), and the handler reads
-// it from the element it was clicked on.
+// config-backups.js: the Configuration page's backup list, restore action and
+// the Backups section's live words, built from explicit inputs so a node test
+// can drive them (PIN: TestJSUnits/config-backups.test.js). No imports: the
+// page passes in el, formatClock and the request and prompt functions. A
+// Restore button's key rides in data-key, set through the DOM rather than an
+// HTML string, and the handler reads it from the element clicked, so a key
+// with quotes or brackets in it posts as itself.
 
 // formatBytes: 1536 → "1.5 KB".
 export function formatBytes(bytes) {
@@ -45,15 +41,15 @@ export function backupRow(item, el, fmt) {
 // post(url, body) → Promise<{ok, body, shown}>, done(message, ok). shown: the
 // HTTP door already put the failure on the notice (a lapsed session's
 // "Signed out" with its Sign-in link), so the message adds nothing to it.
-// The typed-station-ID confirmation stays (U3).
+// The typed-station-ID confirmation stays.
 export function makeStageRestore(deps) {
     return async function stageRestore(...args) {
         // delegateActions passes (…verb args, element, event).
         const node = args.length >= 2 ? args[args.length - 2] : this;
         const key = node && node.dataset ? node.dataset.key : '';
         if (!key) return null;
-        // As before U3: the box opens holding the station ID, and anything
-        // else typed (or Cancel) stops the restore.
+        // The box opens holding the station ID, and anything else typed (or
+        // Cancel) stops the restore.
         const typed = await deps.prompt('Type the station ID to confirm restore.', { value: deps.stationID });
         if (typed !== deps.stationID) {
             deps.done('Restore cancelled: station ID mismatch.', false);
@@ -87,24 +83,4 @@ export function backupWords(status, clock) {
     if (failedLast) parts.push('last run failed');
     if (status.stale || failedLast) cls = 'warn';
     return { text: parts.join(' · '), cls: cls };
-}
-
-// ─── The Station section's wire body (lead ruling on E1, 2026-10-07) ─────
-//
-// A legacy-only Edge (Messaging.StationID set, no Station UID) must still be
-// able to save its timezone and auto-confirm. The page has no field for the
-// legacy id: it is rendered into the page's data and carried UNCHANGED in the
-// station body, so the door sees "either one set" (E1) and saves. It is sent
-// only while the config has no UID; once a UID is typed it is the UID alone.
-
-// stationErrors: the client half of E1 — a UID, or a legacy id to carry.
-export function stationErrors(d, legacyID) {
-    return (d.station_uid || legacyID) ? null : { station_uid: 'Station UID is required.' };
-}
-
-// stationBody: what the page sends for the Station section.
-export function stationBody(d, legacyID) {
-    const body = { station_uid: d.station_uid, timezone: d.timezone, auto_confirm: d.auto_confirm };
-    if (legacyID) body.station_id = legacyID;
-    return body;
 }

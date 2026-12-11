@@ -16,36 +16,15 @@ import (
 	"shingocore/store/nodes"
 )
 
-// THE ONE-SPELLING PROPERTY, asserted rather than trusted.
-//
-// CountEmptyOfTypeInGroup and FindEmptyOfTypeInGroup interpolate the same
-// EmptyOfTypeInGroupWhere, so they agree by construction — but "by construction"
-// is a claim about today's code, and the failure it prevents is silent and
-// expensive: a keeper that counts six carriers the press finder cannot see
-// decides the group is stocked while every pull queues for want of one. So the
-// equivalence is checked directly, across the states that actually diverge.
-//
-// find != nil ⟺ count > 0, over the same fixture, after each mutation.
-//
-// ── ONE DELIBERATE EXCEPTION, AS OF MG3-1b ──────────────────────────────────
-//
-// THEY AGREE EXCEPT UNDER A LIVE FOREIGN DIG. The find side gained a dig
-// exclusion; the count side did not, and will not. So a carrier standing in a
-// lane somebody else is digging is COUNTED and not FOUND, and that divergence
-// is the design rather than a gap in it.
-//
-// The asymmetry is about how long each mistake lasts. A find/count divergence
-// under a dig is transient and self-heals the moment the dig ends. A COUNT that
-// hid a dug-lane resident would tell the keeper the group is short of a carrier
-// it is standing on, and the keeper would order another — a real extra order
-// that nothing ever cancels. Permanent overfill, arriving through the count,
-// which is the 241-duplicates shape at a new grain. And a per-asker count would
-// make the level flap with every dig, manufacturing phantom shortfalls that
-// fight the dig that caused them.
-//
-// STATED LOUDLY RATHER THAN DISCOVERED RED. Splitting two readers silently is
-// not a design; the split is asserted below, in its own subtest, so a future
-// reader meets it as a decision and not as a failing test they have to explain.
+// TestEmptyOfTypeInGroup_CountAndFindAgree asserts the one-spelling property
+// rather than trusting it: CountEmptyOfTypeInGroup and FindEmptyOfTypeInGroup
+// interpolate the same EmptyOfTypeInGroupWhere, and find != nil ⟺ count > 0
+// over one fixture after each state a naive count would disagree on. A keeper
+// that counts a carrier the finder cannot see decides the group is stocked
+// while every pull queues for want of one. The two part only under a live
+// foreign dig, a find-side arm whose divergence is transient where a count
+// that hid the resident would order a carrier nothing cancels:
+// TestEmptyOfTypeInGroup_TheyPartOnlyUnderAForeignDig asserts that split.
 func TestEmptyOfTypeInGroup_CountAndFindAgree(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -120,7 +99,7 @@ func TestEmptyOfTypeInGroup_CountAndFindAgree(t *testing.T) {
 	// lose it too, or the keeper counts stock that is already spoken for.
 	var orderID int64
 	testutil.MustNoErr(t, sdb.QueryRow(
-		`INSERT INTO orders (edge_uuid, station_id, order_type, status, quantity)
+		`INSERT INTO orders (edge_uuid, station_uid, order_type, status, quantity)
 		 VALUES ('agree-reserver','line-1','retrieve','pending',1) RETURNING id`).Scan(&orderID),
 		"insert reserving order")
 	_, err = sdb.Exec(
@@ -164,12 +143,11 @@ func TestEmptyOfTypeInGroup_CountAndFindAgree(t *testing.T) {
 	}
 }
 
-// THE ONE PLACE THE TWO READERS PART, asserted so it reads as a decision.
-//
-// A carrier in a lane a FOREIGN dig holds is counted and not found. Both halves
-// are checked, because either one alone is satisfiable by the wrong thing: a
-// find that returns nothing could be a broken query, and a count that returns
-// one could be a query that ignored the fixture.
+// TestEmptyOfTypeInGroup_TheyPartOnlyUnderAForeignDig asserts the one place the
+// two readers part, as a decision: a carrier in a lane a foreign dig holds is
+// counted and not found. Both halves are checked, because either alone is
+// satisfiable by the wrong thing: a find that returns nothing could be a broken
+// query, and a count that returns one could be a query that ignored the fixture.
 func TestEmptyOfTypeInGroup_TheyPartOnlyUnderAForeignDig(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -209,7 +187,7 @@ func TestEmptyOfTypeInGroup_TheyPartOnlyUnderAForeignDig(t *testing.T) {
 	// source-lock shape, where nothing else would hide it.
 	var digOrder int64
 	testutil.MustNoErr(t, sdb.QueryRow(
-		`INSERT INTO orders (edge_uuid, station_id, order_type, status, quantity)
+		`INSERT INTO orders (edge_uuid, station_uid, order_type, status, quantity)
 		 VALUES ('part-dig','line-1','retrieve','reshuffling',1) RETURNING id`).Scan(&digOrder), "dig order")
 	_, err = sdb.Exec(
 		`INSERT INTO reservations (resource_kind, node_id, order_id, state, mode)

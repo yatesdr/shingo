@@ -4,6 +4,7 @@ package www
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -19,14 +21,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// lane_f_pins_test.go — P0 pins for lane F's Core handler items, taken at
-// 5c0beb74. Predicted values after the lane lands are in the evidence folder's
-// predictions/p0-bins-f.md.
+// lane_f_pins_test.go pins Core handler answers the pages depend on: a field
+// a form does not post, a filter a read must honour, a failure a page shows.
 
 // TestPinNodes_UpdateWithoutZoneKeepsIt: templates/nodes.html posts no zone
-// field. Before lane F, handleNodeUpdate wrote r.FormValue("zone") and every
-// save from the page blanked the zone. AFTER (lane F, node zone bug): a save
-// that does not send zone leaves it.
+// field, and a save that does not send zone leaves it.
+//
+// Scar: handleNodeUpdate wrote r.FormValue("zone"), and every save from the
+// page blanked the zone.
 func TestPinNodes_UpdateWithoutZoneKeepsIt(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -54,7 +56,7 @@ func TestPinNodes_UpdateWithoutZoneKeepsIt(t *testing.T) {
 // in_transit again at t0+40s, delivered at t0+dur.
 func pinSeedMissionOrder(t *testing.T, db *store.DB, station, robot string, t0 time.Time, dur time.Duration) {
 	t.Helper()
-	o := testdb.CreateOrder(t, db, func(o *orders.Order) { o.StationID = station })
+	o := testdb.CreateOrder(t, db, func(o *orders.Order) { o.StationUID = station })
 	_, err := db.Exec(`UPDATE orders SET robot_id = $1 WHERE id = $2`, robot, o.ID)
 	testutil.MustNoErr(t, err, "robot")
 	for _, r := range []struct {
@@ -82,12 +84,13 @@ func pinGet(t *testing.T, handler http.HandlerFunc, path string) string {
 	return rec.Body.String()
 }
 
-// TestPinMissions_DwellAndFaultsHonourStationAndRobot: before lane F,
-// apiMissionDwell and apiMissionFaults parsed the filter but passed neither
-// station_id nor robot_id on, so a filtered answer was byte for byte the
-// unfiltered one. AFTER (lane F, Missions filters bug): two orders, one per
-// station and robot; unfiltered counts both, each of ?station_id= /
+// TestPinMissions_DwellAndFaultsHonourStationAndRobot: two orders, one per
+// station and robot; unfiltered counts both, and each of ?station_id= /
 // ?robot_id= / both counts the one order that matches.
+//
+// Scar: apiMissionDwell and apiMissionFaults parsed the filter but passed
+// neither station_id nor robot_id on, so a filtered answer was byte for byte
+// the unfiltered one.
 func TestPinMissions_DwellAndFaultsHonourStationAndRobot(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -149,11 +152,13 @@ func TestPinMissions_DwellAndFaultsHonourStationAndRobot(t *testing.T) {
 	}
 }
 
-// TestPinTestOrders_ReleaseOfUnknownOrderAnswersNotFound: before lane F,
-// apiDirectOrderRelease called the dispatcher, which refused on the wire (an
-// outbox order.error), and then wrote 200 "released" regardless, so the page
-// toasted "Released" for an order Core does not have. AFTER (lane F, Test
-// Orders release bug): 404 {"error":"order not found"}; the page shows it.
+// TestPinTestOrders_ReleaseOfUnknownOrderAnswersNotFound: the release of an
+// order Core does not have is a 404 {"error":"order not found"}, which the
+// page shows.
+//
+// Scar: apiDirectOrderRelease called the dispatcher, which refused on the wire
+// (an outbox order.error), then wrote 200 "released" regardless, so the page
+// toasted "Released" for an order Core does not have.
 func TestPinTestOrders_ReleaseOfUnknownOrderAnswersNotFound(t *testing.T) {
 	t.Parallel()
 	h, _ := testHandlers(t)
@@ -166,11 +171,13 @@ func TestPinTestOrders_ReleaseOfUnknownOrderAnswersNotFound(t *testing.T) {
 	}
 }
 
-// TestPinTestOrders_ComplexSubmitWithNoRowAnswersFailure: before lane F, the
-// direct complex submit answered 200 with the uuids it made up whether or not
-// an order was created. AFTER (lane F, complex submit bug): a sequential submit
-// naming nodes that do not exist creates no row and answers 409 with the
-// dispatcher's refusal ("not created: sequential: <detail>").
+// TestPinTestOrders_ComplexSubmitWithNoRowAnswersFailure: a sequential direct
+// complex submit naming nodes that do not exist creates no row and answers 409
+// with the dispatcher's refusal ("not created: evac: <detail>": Order A, the
+// leg that takes the line's bin away, labelled by its steps).
+//
+// Scar: the submit answered 200 with the uuids it made up whether or not an
+// order was created.
 func TestPinTestOrders_ComplexSubmitWithNoRowAnswersFailure(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -187,7 +194,7 @@ func TestPinTestOrders_ComplexSubmitWithNoRowAnswersFailure(t *testing.T) {
 		Error string `json:"error"`
 	}
 	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &resp), "decode")
-	const prefix = "not created: sequential: "
+	const prefix = "not created: evac: "
 	if !strings.HasPrefix(resp.Error, prefix) || len(resp.Error) == len(prefix) || resp.Error == prefix+"no order was created" {
 		t.Errorf("error = %q, want %q followed by the dispatcher's refusal", resp.Error, prefix)
 	}
@@ -197,23 +204,83 @@ func TestPinTestOrders_ComplexSubmitWithNoRowAnswersFailure(t *testing.T) {
 	}
 }
 
-// TestPinOrders_TerminateFailureAnswers: the Orders row Cancel posts
-// /api/orders/terminate (orders.js:85-93) and only console.errors a failure.
-// The server answers the failure; it is the row that hides it. TODAY: an unknown
-// order and a finished one are each a 500 with the reason.
-func TestPinOrders_TerminateFailureAnswers(t *testing.T) {
+// TestPinOrders_CancelFailureAnswers: the Orders row Cancel posts
+// /api/orders/cancel (orders.js cancelOrderFromRow) and toasts the server's
+// answer to a failure. The server answers the failure: an unknown order is a
+// 500 with the reason; a finished one (delivered, confirmed or terminal) is a
+// refusal, not a fault: 409, its sentence saying the cart is set down or the
+// order has ended, with the word cancel.
+func TestPinOrders_CancelFailureAnswers(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
 
-	rec := postJSON(t, h.apiTerminateOrder, "/api/orders/terminate", map[string]any{"order_id": 999999})
+	rec := postJSON(t, h.apiCancelOrder, "/api/orders/cancel", map[string]any{"order_id": 999999})
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != "{\"error\":\"order not found\"}\n" {
 		t.Errorf("unknown order = %d %q, want 500 order not found", rec.Code, rec.Body.String())
 	}
 
-	done := testdb.CreateOrder(t, db, func(o *orders.Order) { o.Status = "confirmed" })
-	rec = postJSON(t, h.apiTerminateOrder, "/api/orders/terminate", map[string]any{"order_id": done.ID})
-	want := "{\"error\":\"cannot terminate order in status \\\"confirmed\\\"\"}\n"
-	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
-		t.Errorf("confirmed order = %d %q, want 500 %q", rec.Code, rec.Body.String(), want)
+	for _, status := range []protocol.Status{protocol.StatusDelivered, protocol.StatusConfirmed, protocol.StatusFailed} {
+		done := testdb.CreateOrder(t, db, func(o *orders.Order) { o.Status = status })
+		rec = postJSON(t, h.apiCancelOrder, "/api/orders/cancel", map[string]any{"order_id": done.ID})
+		var resp struct {
+			Error string `json:"error"`
+		}
+		testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &resp), "decode")
+		want := fmt.Sprintf("cannot cancel this order: it has already ended (%s)", status)
+		if status == protocol.StatusDelivered {
+			want = "cannot cancel this order: its cart is already set down"
+		}
+		if rec.Code != http.StatusConflict || resp.Error != want {
+			t.Errorf("%s order = %d %q, want 409 %q", status, rec.Code, resp.Error, want)
+		}
+	}
+}
+
+// TestPinOrders_CancelRefusesAnOrderWhoseCartIsSetDown: the Orders page
+// cancel's refusal is keyed on where the order's cart is, not
+// on its status alone. An order that has set its cart down at its drop, its
+// claim released, still reads in_transit until its delivered write lands (the
+// landed half), and is refused like a delivered one: 409, nothing written. An
+// order whose robot is carrying its cart is still cancelled: a person can stop
+// a carrying robot.
+func TestPinOrders_CancelRefusesAnOrderWhoseCartIsSetDown(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	sd := testdb.SetupStandardData(t, db)
+	transit, err := db.GetNodeByName("_TRANSIT")
+	testutil.MustNoErr(t, err, "find _TRANSIT")
+	order := func(uuid string, at *nodes.Node, claimed bool) *orders.Order {
+		o := testdb.CreateOrder(t, db, func(o *orders.Order) {
+			o.EdgeUUID, o.Status = uuid, protocol.StatusInTransit
+			o.SourceNode, o.DeliveryNode = sd.StorageNode.Name, sd.LineNode.Name
+		})
+		b := testdb.CreateBinAtNode(t, db, sd.Payload.Code, at.ID, uuid+"-BIN")
+		testdb.SeedCartRow(t, db, o.ID, b.ID, 0, 1)
+		if claimed {
+			testdb.ClaimBinForTest(t, db, b.ID, o.ID)
+		}
+		return o
+	}
+
+	landed := order("term-landed", sd.LineNode, false)
+	rec := postJSON(t, h.apiCancelOrder, "/api/orders/cancel", map[string]any{"order_id": landed.ID})
+	var resp struct {
+		Error string `json:"error"`
+	}
+	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &resp), "decode")
+	after, err := db.GetOrder(landed.ID)
+	testutil.MustNoErr(t, err, "reload the landed order")
+	const want = "cannot cancel this order: its cart is already set down"
+	if rec.Code != http.StatusConflict || resp.Error != want || after.Status != protocol.StatusInTransit {
+		t.Errorf("landed order = %d %q, then %q; want 409 %q and the order untouched", rec.Code, resp.Error,
+			after.Status, want)
+	}
+
+	carried := order("term-carried", transit, true)
+	rec = postJSON(t, h.apiCancelOrder, "/api/orders/cancel", map[string]any{"order_id": carried.ID})
+	after, err = db.GetOrder(carried.ID)
+	testutil.MustNoErr(t, err, "reload the carried order")
+	if rec.Code != http.StatusOK || after.Status != protocol.StatusCancelled {
+		t.Errorf("carried order = %d %s, then %q; want 200 and cancelled", rec.Code, rec.Body.String(), after.Status)
 	}
 }

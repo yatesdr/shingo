@@ -11,33 +11,18 @@ import (
 	"shingocore/store"
 )
 
-// plan_read_outage_docker_test.go — the PLANNING site of the read/absence split,
-// driven against a database that really does stop answering.
-//
-// read_vs_missing_test.go pins the predicate and the FINDER's arm. The dig
-// PLANNER has the same three-way split (planning_service.go planBuriedReshuffle)
-// and had no test at all, which matters more here than at the finder: the finder
-// is choosing between sources, while this site decides whether the demand behind
-// a buried bin lives. Filing an unanswered SELECT as terminal kills it.
-//
-// And the disposition is only half a disposition without the other half. A park
-// is a promise that the work resumes when the condition clears, so the outage
-// ENDING has to be tested too — a park nothing re-drives is a stall wearing a
-// queue reason, and the two are indistinguishable from the assertions on the
-// parked row alone.
+// plan_read_outage_docker_test.go — the dig planner's read/absence split
+// (planBuriedReshuffle), against a database that stops answering;
+// read_vs_missing_test.go pins the predicate and the finder's arm. Here an
+// unanswered SELECT filed as terminal kills the demand behind a buried bin, and a
+// park nothing re-drives is a stall wearing a queue reason, so the outage ending
+// is tested too.
 
 // breakNodeReads makes every read of the nodes table fail the way a transport
-// error does — an error that is not sql.ErrNoRows — and returns the function
-// that ends the outage.
-//
-// Renaming a column the node reader selects, rather than stopping the server:
-// the store's node getters are the thing under test, testdb hands each test its
-// own database (so the blast radius is this test), and the same mechanism is
-// already how compound_dberror_test.go and fleet_handover_test.go inject a real
-// DB error. Only `nodes` is broken — the dig planner's other reads (the lane's
-// dig hold, in `reservations`, and the queue-reason write, in `orders`) must
-// keep working or the test would be asserting against a dead database rather
-// than an unreadable node.
+// error does (not sql.ErrNoRows) by renaming a column the node reader selects, and
+// returns the function that ends the outage. testdb gives each test its own
+// database, so only this test sees it; only `nodes` is broken, since the planner's
+// other reads (the lane's dig hold, the queue-reason write) must keep working.
 func breakNodeReads(t *testing.T, db *store.DB) (heal func()) {
 	t.Helper()
 	if _, err := db.DB.Exec(`ALTER TABLE nodes RENAME COLUMN zone TO zone_during_outage`); err != nil {
@@ -57,18 +42,13 @@ func breakNodeReads(t *testing.T, db *store.DB) (heal func()) {
 	return heal
 }
 
-// TestPlanBuriedReshuffle_UnreadableLane_ParksUnderTheReadCause is the planning
-// site of the split, and the assertion that matters is the disposition rather
-// than the code: a dig that terminates because one SELECT did not answer takes
-// the retrieve behind it with it.
+// TestPlanBuriedReshuffle_UnreadableLane_ParksUnderTheReadCause pins the
+// disposition: a dig that terminates because one SELECT did not answer takes the
+// retrieve behind it with it.
 //
-// MUTATION (verified): in planning_service.go planBuriedReshuffle, delete the
-// `if readFailed(err)` arm so the read error falls through to `if err != nil ||
-// lane == nil`. The refusal comes back as invalid_node carrying "config failure:
-// lane node id 3 does not exist" — a message sending someone to fix a lane that
-// is configured perfectly well — and the code assertion below stops the test
-// there. The Transient() assertion behind it is the one that says what the code
-// costs: invalid_node is terminal, so the retrieve behind the dig is dead.
+// MUTATION: delete the `if readFailed(err)` arm in planning_service.go
+// planBuriedReshuffle: the refusal comes back invalid_node ("config failure: lane
+// node id 3 does not exist"), terminal, and the code assertion fires.
 func TestPlanBuriedReshuffle_UnreadableLane_ParksUnderTheReadCause(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -124,20 +104,13 @@ func TestPlanBuriedReshuffle_UnreadableLane_ParksUnderTheReadCause(t *testing.T)
 	}
 }
 
-// TestPlanBuriedReshuffle_ReadRecovers_ThenDigs is the other half of the row,
-// and the half that makes the park mean anything: the outage ends and the same
-// order digs.
+// TestPlanBuriedReshuffle_ReadRecovers_ThenDigs pins that the outage ends and the
+// same order digs, with nothing reset or subscribed between the attempts: a failed
+// attempt that left a lock, a half-built compound or a queue reason the planner
+// refused to plan over would break "the ordinary retry loop re-drives it".
 //
-// No state is reset between the two attempts and nothing new is subscribed —
-// which is the claim in the production comment ("the ordinary retry loop
-// re-drives it"), and the claim that would silently stop being true if the
-// failed attempt left a lock, a half-built compound, or a queue reason the
-// planner then refused to plan over. Only the database changed.
-//
-// MUTATION (verified): make the park leave the lane locked — take
-// s.laneLock.TryLock(buried.LaneID, order.ID) before the GetNode in
-// planBuriedReshuffle. The first attempt still parks, and the second refuses
-// with lane_locked: the wait acquires no releaser, so it never ends.
+// MUTATION: take s.laneLock.TryLock(buried.LaneID, order.ID) before the GetNode in
+// planBuriedReshuffle: the second attempt refuses with lane_locked.
 func TestPlanBuriedReshuffle_ReadRecovers_ThenDigs(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

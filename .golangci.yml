@@ -58,10 +58,21 @@ linters:
       # raw `staticcheck` run with every check enabled), per this file's "enable
       # explicitly; don't block on pre-existing findings" philosophy. A follow-up
       # PR can enable ST/QF and clear that backlog as tracked work.
+      #
+      # The doc-comment checks are on: ST1000 (a package comment), ST1020 to
+      # ST1022 (a doc on an exported func, type, var or const opens with its
+      # name). The directories that fail them today are excluded below, one
+      # line each; a line goes when its directory joins
+      # shared/scripts/repolint/comment-scope.txt (docs/ground-rules.md,
+      # "Comments and scars"), and a directory with no line is held now.
       checks:
         - all
-        - -ST1*
         - -QF1*
+        - -ST1*
+        - ST1000
+        - ST1020
+        - ST1021
+        - ST1022
     funlen:
       # STATEMENTS, NOT LINES — and the distinction is the whole point.
       #
@@ -72,7 +83,7 @@ linters:
       # maintainable. That is an actively harmful incentive, so lines is off.
       #
       # Statements also auto-exempt the flat registries, which is the right
-      # answer for a different reason: shingo-edge/store/migrations.go's
+      # answer for a different reason: shingo-core/store/migrations.go's
       # migrationList is one statement across ~931 lines, and both NewRouter
       # functions and wireEventHandlers pass comfortably. A registry read
       # top-to-bottom is the point of a registry; splitting one to satisfy a
@@ -99,8 +110,6 @@ linters:
       forbid:
         - pattern: 'db\.UpdateOrderStatus'
           msg: "Direct UpdateOrderStatus calls bypass the state machine. Use dispatch.LifecycleService typed methods (CancelOrder, ConfirmReceipt, Release, Acknowledge, Park, Dispatch, MarkInTransit, MarkStaged, MarkDelivered, MarkFaulted, MarkFaultedRecovered, Fail, FailWithRef, Skip, BeginReshuffle, CompleteCompound, ResumeCompound, Restart). See docs/order-state-machine/transitions.md."
-        - pattern: 'db\.FailOrderAtomic'
-          msg: "Direct FailOrderAtomic calls bypass the state machine. Use dispatch.LifecycleService.Fail."
         # Reservation-sourcing bypass guard. Bin claims must go through the
         # reserve→claim→confirm sequence (BinManifestService.ClaimForDispatch),
         # which holds a revocable reservation across the decide→do gap; a bare
@@ -471,13 +480,6 @@ linters:
         text: "Function 'setupKafkaSubscribers' has too many statements"
         linters:
           - funlen
-      # migrate: permanent
-      # The migration driver. Append-only by construction and it grows one step
-      # per schema change; that growth is the design, not decay.
-      - path: "shingo-edge/store/migrations\\.go"
-        text: "Function 'migrate' has too many statements"
-        linters:
-          - funlen
       # seedCore: permanent
       # Dev-only fixture builder: a flat sequence of INSERTs describing one plant.
       - path: "shingo-core/cmd/seeddev/seed_core\\.go"
@@ -670,28 +672,10 @@ linters:
       - path: "shingo-core/dispatch/lifecycle_service\\.go"
         linters:
           - forbidigo
-      # 3. Child-intake validation failures in compound order creation
-      #    (missing source/dest node) — failure is the intended initial
-      #    state, not a transition. SCOPED to the state-machine message
-      #    (was whole-file): compound.go is one of the two files Stage 4
-      #    re-homed OrderType reads OUT of, so it must stay under the Stage-5
-      #    OrderType guard — a whole-file forbidigo exemption would leave a
-      #    future order.OrderType dispatch read uncaught in exactly the file we
-      #    refactored. It trips forbidigo only via 3 FailOrderAtomic calls, so
-      #    excusing just that message keeps the OrderType/claim/slot guards live.
-      - path: "shingo-core/dispatch/compound\\.go"
-        text: "bypass the state machine"
-        linters:
-          - forbidigo
-      # 4. OrderService.FailAtomic, the handler-layer passthrough to
-      #    db.FailOrderAtomic. Scoped to that guard's message: the
-      #    UpdateStatus and ClaimBin passthroughs are gone, so a new
-      #    db.UpdateOrderStatus or db.ClaimBin call in this file is caught.
-      #    Removable when FailAtomic goes.
-      - path: "shingo-core/service/order_service\\.go"
-        text: "Direct FailOrderAtomic calls bypass the state machine"
-        linters:
-          - forbidigo
+      # 3 and 4 are gone with the db.FailOrderAtomic guard (docket B1): its
+      #    last callers were compound.go's four leg arms, which end a leg
+      #    through LifecycleService.Fail now, and OrderService.FailAtomic
+      #    calls TerminalizeOrder. compound.go is under every guard again.
       # 5. Store-level implementations themselves.
       - path: "shingo-core/store/orders\\.go"
         linters:
@@ -845,6 +829,13 @@ linters:
       - path: ".*_test\\.go"
         linters:
           - forbidigo
+
+      # ---- staticcheck doc comments: the directories not yet in scope ------
+      #
+      # ST1000 and ST1020 to ST1022 in the directories that failed them when
+      # the checks came on, that directory only. The line goes when its
+      # directory joins shared/scripts/repolint/comment-scope.txt; none is
+      # added.
 
       # No ratcheted www-no-direct-store exemptions remain.
       #

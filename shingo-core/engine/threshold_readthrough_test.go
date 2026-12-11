@@ -66,6 +66,7 @@ func newRTRig(t *testing.T, payload string, uop int) *rtRig {
 	db := testDB(t)
 	sink := &logSink{}
 	eng := newLoggingEngine(t, db, sink)
+	runAfterQueue(t, eng)
 	clk := &rtClock{now: time.Date(2026, 9, 22, 6, 0, 0, 0, time.UTC)}
 	m := eng.thresholdMonitor
 	m.now = clk.Now
@@ -91,8 +92,12 @@ func (r *rtRig) setUOP(n int) {
 // boot is the startup sweep, run synchronously.
 func (r *rtRig) boot() { r.m.startupSweep(context.Background()) }
 
-// delta is one bin-UOP delta for the payload — the hot path's door.
-func (r *rtRig) delta() { r.m.OnBinUOPDelta(r.b.payloadCode, -1) }
+// delta is one bin-UOP delta for the payload — the hot path's door — and the
+// check it hands to the after-queue, run.
+func (r *rtRig) delta() {
+	r.m.OnBinUOPDelta(r.b.payloadCode, -1)
+	r.eng.after.settle()
+}
 
 // pastDebounce moves the monitor's clock beyond the debounce window.
 func (r *rtRig) pastDebounce() { r.clock.advance(thresholdDebounceWindow + time.Second) }
@@ -339,6 +344,7 @@ func TestReadThrough_RestartMidEpisode(t *testing.T) {
 	restarted.startupSweep(context.Background())
 	restarted.OnBinUOPDelta(r.b.payloadCode, -1) // inside the window: the warm-up bypass
 	restarted.OnBinUOPDelta(r.b.payloadCode, -1) // inside the window: debounced
+	r.eng.after.settle()
 
 	if n := len(r.rows()); n != 1 {
 		t.Errorf("%d episodes after a restart, want 1 — no second mint", n)
@@ -364,7 +370,7 @@ func TestReadThrough_RestartMidEpisode(t *testing.T) {
 func insertRegistryRow(t *testing.T, r *rtRig, station string, threshold int) {
 	t.Helper()
 	_, err := r.eng.db.Exec(`INSERT INTO demand_registry
-		(station_id, core_node_name, role, payload_code, replenish_uop_threshold)
+		(station_uid, core_node_name, role, payload_code, replenish_uop_threshold)
 		VALUES ($1, $2, 'consume', $3, $4)`, station, r.b.coreNodeName, r.b.payloadCode, threshold)
 	testutil.MustNoErr(t, err, "insert registry row")
 }
@@ -557,10 +563,12 @@ func TestReadThrough_ReadErrorClosesNothing(t *testing.T) {
 	}
 }
 
-// A BLANK ORIGIN FIRES NOTHING. The mint is refused (a trigger rejects the
-// INSERT), so there is no episode to stamp: an order with no origin is one
-// dispatch.ReplenishLoader cannot subtract, which is how never-2N's sizing arm
-// comes undone. Nothing fires, and the log says why.
+// TestReadThrough_BlankOriginFiresNothing pins that a refused mint (a trigger
+// rejects the INSERT) fires nothing and logs why: an order with no origin is
+// one dispatch.ReplenishLoader cannot subtract.
+//
+// Scar: with nothing deduping by episode, Springfield placed 241 duplicate
+// orders at one window.
 func TestReadThrough_BlankOriginFiresNothing(t *testing.T) {
 	t.Parallel()
 	r := newRTRig(t, "PANEL-RT-BL", 500)
@@ -597,7 +605,9 @@ func TestReadThrough_ConcurrentFallingEdgeOpensOne(t *testing.T) {
 		var wg sync.WaitGroup
 		for g := 0; g < 2; g++ {
 			wg.Add(1)
-			go func() { defer wg.Done(); r.delta() }()
+			// Two counts' checks cannot race each other (one queue runs them); a
+			// check can race any other door's, so the race is of two checks.
+			go func() { defer wg.Done(); r.m.evaluatePayload(r.b.payloadCode, "below_threshold") }()
 		}
 		wg.Wait()
 		open := r.openRows()
@@ -631,7 +641,7 @@ var rtCountCases = []rtCountCase{
 	{name: "healthy_no_report", setup: func(r *rtRig, _ string) {}},
 	{name: "healthy_fresh_report", setup: func(r *rtRig, node string) {
 		_, err := r.eng.db.UpsertEdgeLinesideReport(store.EdgeLinesideReport{
-			Station: r.b.stationID, CoreNodeName: node, PayloadCode: r.b.payloadCode,
+			StationUID: r.b.stationID, CoreNodeName: node, PayloadCode: r.b.payloadCode,
 			ReportedAt: time.Now().UTC(),
 		})
 		testutil.MustNoErr(r.t, err, "upsert report")
@@ -655,6 +665,7 @@ func measureStatements(t *testing.T) map[string]int64 {
 
 		sink := &logSink{}
 		eng := newLoggingEngine(t, cdb, sink)
+		runAfterQueue(t, eng)
 		m := eng.thresholdMonitor
 		clk := &rtClock{now: time.Date(2026, 9, 22, 6, 0, 0, 0, time.UTC)}
 		m.now = clk.Now
@@ -677,23 +688,17 @@ func measureStatements(t *testing.T) map[string]int64 {
 		}
 		counter.Reset()
 		m.OnBinUOPDelta(target, -1)
+		eng.after.settle()
 		out[c.name] = counter.Count()
 	}
 	return out
 }
 
 // TestReadThrough_StatementsPerEvaluation pins what one delta costs in each
-// shape. Reading the tables instead of copies of them costs two single-row
-// index probes per evaluation of a monitored payload — the bindings lookup and
-// the open-episode probe — and one lookup that returns nothing for an
-// unmonitored one. The total read itself is 2 statements.
-//
-// A lineside report no longer costs the fire path anything: decisions read
-// Core's count alone (seat-count round 1 §5), so the report list and the
-// two-query per-node ledger are gone. Measured before that change, in either
-// mode: 5, 7, 5 and 1 (the report list on every evaluation, the per-node
-// ledger when a fresh report existed). Measured before the copies were deleted:
-// 3, 5, 3 and 0.
+// shape: two single-row index probes per evaluation of a monitored payload
+// (the bindings lookup and the open-episode probe), one empty lookup for an
+// unmonitored one, and 2 statements for the total. A lineside report costs the
+// fire path nothing, since decisions read Core's count alone.
 func TestReadThrough_StatementsPerEvaluation(t *testing.T) {
 	want := map[string]int64{
 		"healthy_no_report":    4,

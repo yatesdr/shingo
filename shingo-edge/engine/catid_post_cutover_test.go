@@ -130,6 +130,38 @@ func TestPostCutoverVerify_MismatchUnmapped(t *testing.T) {
 	}
 }
 
+// TestPostCutoverVerify_SilentWhileBlind: the watch's window elapses while the
+// identity tag has had no good read for longer than tickIdentityFresh. The
+// tracker has forgotten the part (TestApplyCatidEdge_OutageForgetsAndRebaselines),
+// so the watch closes with no flag and no end CATID: it cannot see, so it does
+// not say "wrong part". Scar: HOP P400, a cutover made by hand during a WarLink
+// outage was flagged on the part from before it, and that part was recorded as
+// its end CATID.
+func TestPostCutoverVerify_SilentWhileBlind(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, _, styleA, _ := seedProduceNode(t, db, "two_robot")
+	testutil.MustNoErr(t, db.SetStyleExpectedCATID(styleA, "70000001"), "expected A")
+	eng := testEngine(t, db)
+	coID := seedChangeoverTo(t, eng, db, processID, styleA)
+
+	seedCatidMonitor(eng, processID, "PROC", "99999999") // the part before the outage
+	cm := eng.catidMon
+	st := cm.states[processID]
+	now := time.Now()
+	st.lastOKAt = now.Add(-tickIdentityFresh - time.Second)
+	cm.openPostCutoverVerify(processID, coID, styleA, verifySet(t, eng, styleA), now) // deadline = now ⇒ window elapsed
+	applyCatidEdge(st, "", false, now)                                                // the tick's failed read, ahead of the watch
+	cm.checkPostCutoverVerify(processID, st, now)
+
+	if flag, ok := eng.PostCutoverFlag(processID); ok {
+		t.Errorf("a watch closed while blind must not flag, got %+v", flag)
+	}
+	if row := changeoverRow(t, db, coID); row.EndCATID != "" || row.VerifyLiveCATID != "" {
+		t.Errorf("row = end %q flag %q, want neither while blind", row.EndCATID, row.VerifyLiveCATID)
+	}
+}
+
 // flagWithLive flags a changeover to the process's active style (styleA, set
 // {70000001}) with live part live, as the watch does when its window elapses,
 // and returns the changeover id and the monitor.
@@ -159,10 +191,9 @@ func clearedEvents(eng *Engine) *[]CATIDVerifyClearedEvent {
 }
 
 // TestPostCutoverFlag_ClearsWhenThePressCatchesUp: shingo's cutover finished
-// before the die change, so the watch flagged the old part (HK P400
-// 2026-11-11). When the PLC then reports a part of the style the changeover
-// set, the flag clears and every station is told; a part of another style
-// leaves it standing.
+// before the die change, so the watch flagged the old part. When the PLC then
+// reports a part of the style the changeover set, the flag clears and every
+// station is told; a part of another style leaves it standing.
 func TestPostCutoverFlag_ClearsWhenThePressCatchesUp(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

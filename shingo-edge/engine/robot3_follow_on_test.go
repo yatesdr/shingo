@@ -31,21 +31,21 @@ func robot3Pair(t *testing.T, refill protocol.RefillBy) (*Engine, *store.DB, int
 func robot3PairAs(t *testing.T, refill protocol.RefillBy, role protocol.ClaimRole) (*Engine, *store.DB, int64, *orders.Order, *orders.Order) {
 	t.Helper()
 	db := testEngineDB(t)
-	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	setRefill(t, db, refill)
 	_, err := db.DB.Exec(`UPDATE style_node_claims SET role = ? WHERE core_node_name = 'PRESS'`, string(role))
 	testutil.MustNoErr(t, err, "role")
 	claim := requestedClaimAtNode(db, node)
 	eng := testEngine(t, db)
 	d, err := BuildSwapDispatch(node, claim)
-	if err != nil || d == nil || d.StepsB == nil {
+	if err != nil || d == nil || d.steps(1) == nil {
 		t.Fatalf("no pair: %v", err)
 	}
 	uuidA, uuidB := ordermgr.NewOrderUUID(), ordermgr.NewOrderUUID()
 	origin := ordermgr.Attached("EP-R3")
-	r1, err := eng.orderMgr.CreateComplexOrderPaired(&nodeID, 1, "", claim.CoreNodeName, d.StepsA, true, "", uuidB, uuidA, origin)
+	r1, err := eng.orderMgr.CreateComplexOrderPaired(&nodeID, 1, "", claim.CoreNodeName, d.steps(0), true, "", uuidB, uuidA, origin)
 	testutil.MustNoErr(t, err, "R1")
-	r2, err := eng.orderMgr.CreateComplexOrderPaired(&nodeID, 1, "", claim.CoreNodeName, d.StepsB, true, "", uuidA, uuidB, origin)
+	r2, err := eng.orderMgr.CreateComplexOrderPaired(&nodeID, 1, "", claim.CoreNodeName, d.steps(1), true, "", uuidA, uuidB, origin)
 	testutil.MustNoErr(t, err, "R2")
 	testutil.MustNoErr(t, db.LinkOrderSiblings(r1.ID, r2.ID), "link")
 	r2, err = db.GetOrder(r2.ID)
@@ -82,19 +82,19 @@ func TestRobot3_ThePairGoesToNoMarketAndOwesTheBackOne(t *testing.T) {
 	for _, third := range []string{"", "INDEX-C"} {
 		claim := &processes.NodeClaim{CoreNodeName: "PRESS", Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeTwoRobotPressIndex,
 			PayloadCode: "WIDGET-A", InboundSource: "MARKET-EMPTIES", OutboundDestination: "MARKET",
-			PairedCoreNode: "INDEX-B", SecondPairedCoreNode: third, RefillBy: protocol.RefillByOwnRobot}
+			PairedCoreNode: "INDEX-B", RefillBy: protocol.RefillByOwnRobot}
 		d, err := BuildSwapDispatch(&processes.Node{Name: "PRESS", CoreNodeName: "PRESS"}, claim)
 		if err != nil || d == nil {
 			t.Fatalf("no dispatch: %v", err)
 		}
-		for _, s := range append(append([]protocol.ComplexOrderStep{}, d.StepsA...), d.StepsB...) {
+		for _, s := range append(append([]protocol.ComplexOrderStep{}, d.steps(0)...), d.steps(1)...) {
 			if s.Node == "MARKET-EMPTIES" {
 				t.Errorf("third %q: a leg of the pair goes to the market: %+v", third, s)
 			}
 		}
 		ext := claim.ExtensionPositions()
 		back := ext[len(ext)-1]
-		if got := followOnPositions(claim.Positions(), d.StepsA, d.StepsB); len(got) != 1 || got[0] != back || d.FollowOns != 1 {
+		if got := followOnPositions(claim.Positions(), d.steps(0), d.steps(1)); len(got) != 1 || got[0] != back || d.FollowOns != 1 {
 			t.Errorf("third %q: owed %v (FollowOns %d), want the back %s once", third, got, d.FollowOns, back)
 		}
 		if err := nameRefillBin(d, claim, 42); err == nil || !strings.Contains(err.Error(), "fetches no carrier") {
@@ -150,7 +150,7 @@ func TestRobot3_APairCancelledBeforeTheLiftOrdersNothing(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, r1, r2 := robot3Pair(t, protocol.RefillByOwnRobot)
 	for _, leg := range []*orders.Order{r1, r2} {
-		testutil.MustNoErr(t, eng.orderMgr.AbortOrder(leg.ID), "cancel the pair before the lift")
+		testutil.MustNoErr(t, eng.orderMgr.CancelOrder(leg.ID), "cancel the pair before the lift")
 	}
 	if got := followOnsTo(t, db, nodeID, "INDEX-B"); len(got) != 0 {
 		t.Errorf("a pair cancelled before Robot 2's lift: %d orders to the back, want none", len(got))
@@ -185,7 +185,7 @@ func TestRobot3_TheStepsDecideNotTheSetting(t *testing.T) {
 func TestRobot3_ACancelledChangeoverAbortsTheCarrierNotYetFlown(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	setRefill(t, db, protocol.RefillByOwnRobot)
 	claim := requestedClaimAtNode(db, node)
 	eng := testEngine(t, db)

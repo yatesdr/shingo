@@ -1,30 +1,15 @@
 package engine
 
-// release_harness_test.go — the release characterisation harness.
-//
-// The release doors are characterised here the way a plant meets them: orders
-// built by the real step builders (RequestProduceSwap, RequestNodeMaterial,
-// StartProcessChangeover), a runtime row stamped as a node that has completed
-// an order, the production uop mutator writing real piles and real
-// capture_reduction deltas into the outbox, and Core's replies delivered through
-// the real EdgeHandler. A door is then driven and ONE outcome string records
-// everything that changed: the verdict, each leg's status, which legs got a
-// release envelope, and the paperwork that shipped.
-//
-// ── WHY ONE STRING PER CELL ───────────────────────────────────────────────
-//
-// Every later step of the release work must be able to say "this cell changed,
-// and here is the ruling or the bug that changed it; nothing else did". A cell
-// that asserts one field at a time can move in a field nobody asserted. The
-// outcome string is the whole observable, so a diff anywhere in it is a diff
-// in the test.
-//
-// ── KNOWN-BAD CELLS (pinOutcome) ──────────────────────────────────────────
-//
-// The harness lands green at the base. A cell whose behaviour is a known defect
-// records today's outcome and names the bug; the commit that fixes it deletes
-// the tag, and from then on the cell asserts the corrected outcome. So a fix
-// flips exactly the cells that name it, and the diff says which.
+// release_harness_test.go: the release characterisation harness. The release
+// doors meet orders built by the real step builders (RequestProduceSwap,
+// RequestNodeMaterial, StartProcessChangeover), a runtime row stamped as a node
+// that completed an order, the production uop mutator writing real piles and
+// capture_reduction deltas into the outbox, and Core's replies through the real
+// EdgeHandler. A door is driven and one outcome string records everything that
+// changed (the verdict, each leg's status, which legs got a release envelope,
+// the paperwork that shipped), so a diff anywhere in it is a diff in the test.
+// A cell whose behaviour is a known defect records today's outcome and names
+// the bug (pinOutcome); the fix deletes the tag and flips exactly those cells.
 
 import (
 	"context"

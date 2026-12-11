@@ -10,26 +10,15 @@ import (
 	"shingocore/store/loaders"
 )
 
-// Save-time rules for a kanban.
-//
-// ONE FUNCTION, EVALUATED AGAINST THE WHOLE POST-STATE, called by every endpoint
-// that changes any part of the configuration. Not per-field checks at each
-// endpoint: most of these rules are about how the parts AGREE — a level whose
+// Save-time rules for a kanban: one function, evaluated against the whole
+// post-state and called by every endpoint that changes any part of the
+// configuration, since most rules are about how the parts agree (a level whose
 // carrier type no child accepts, a Σwant past the positions, a level on an
-// unloader's outbound with nowhere to spill — and
-// a per-field check has no view of the other fields to compare against. Every
-// mutating path therefore builds the configuration its write WOULD leave behind
-// and asks this.
-//
-// REFUSALS vs WARNINGS is the difference between "this cannot work" and "this
-// probably is not what you meant". A refusal blocks the save and names the
-// setting it refused. A warning rides back with a successful save and is
-// rendered; it never blocks, because every one of them is a state a plant can
-// legitimately be in mid-configuration and an operator who cannot save a
-// half-finished screen simply loses the work.
-//
-// EVERY MESSAGE NAMES THE THING. "level refused" sends somebody to read code;
-// "45x58x32 is allowed at none of GRP-PRESS-A's positions" does not.
+// unloader's outbound with nowhere to spill). A refusal ("this cannot work")
+// blocks the save and names the setting; a warning ("probably not what you
+// meant") rides back with a successful save, since a plant can be in that
+// state mid-configuration. Every message names the thing: "45x58x32 is
+// allowed at none of GRP-PRESS-A's positions", not "level refused".
 
 // KanbanCheck is what the rules found: what stops the save, and what
 // the operator should see anyway.
@@ -96,14 +85,10 @@ func (s *NodeService) ValidateKanban(cfg KanbanConfig) (KanbanCheck, error) {
 	groupName := group.Name
 
 	// ── Depth-1 ──────────────────────────────────────────────────────────────
-	// A LEVEL is held in direct positions: no lanes, no nested groups. It is a
-	// scope decision rather than a technical limit — depth dissolves the dig-lock
-	// counting question and most of the ASRS interaction, and a level held over
-	// buried carriers would be a number whose meaning changes with what is parked
-	// in front of it. A group with no levels and no station counts nothing and keeps
-	// nothing, so a plain lane group, whose modal posts its overflow and all-default
-	// settings like any group's, or its strict row, is no such number. Pin:
-	// TestKanbanSave_APlainGroupsOverflowIsAProperty.
+	// A level is held in direct positions, no lanes or nested groups: a level
+	// over buried carriers would change meaning with what is parked in front.
+	// A plain lane group with no levels and no station is no such number.
+	// PIN: TestKanbanSave_APlainGroupsOverflowIsAProperty
 	children, err := s.db.ListChildNodes(cfg.GroupNodeID)
 	if err != nil {
 		return chk, fmt.Errorf("read children of %s: %w", groupName, err)
@@ -120,11 +105,9 @@ func (s *NodeService) ValidateKanban(cfg KanbanConfig) (KanbanCheck, error) {
 	}
 
 	// ── Supports need a station, or the orders run unseen ────────────────────
-	// projectOrder no-ops on a blank StationID, so a top-up order minted without
-	// one would run on the floor and appear on no board anywhere. That is the
-	// phantom-order family, and it is worth a refusal rather than a warning
-	// because nothing downstream can detect it afterwards. A kanban with no
-	// supports declares what it holds and is refilled by others, and needs none.
+	// projectOrder no-ops on a blank StationID, so a top-up minted without one
+	// would run on the floor and show on no board, which nothing downstream
+	// detects. A kanban with no supports is refilled by others and needs none.
 	if len(cfg.Supports) > 0 && strings.TrimSpace(cfg.MaintenanceStation) == "" {
 		refuse("%s has no station for its top-up orders — without one they would run on the floor and show on no board",
 			groupName)
@@ -167,12 +150,9 @@ func (s *NodeService) ValidateKanban(cfg KanbanConfig) (KanbanCheck, error) {
 	chk.Warnings = append(chk.Warnings, repay...)
 
 	// ── Untyped supported positions ──────────────────────────────────────────
-	// A warning because it is a data gap, not a contradiction, and because the
-	// gap is the normal state today: node_bin_types is unpopulated at most
-	// positions. It matters because typing a press's empty pull from its
-	// position's allowed bins is how the pull stops being type-blind — a
-	// position with no row stays blind, and the level churns while reading as
-	// numerically perfect.
+	// A warning: a data gap, not a contradiction. Typing a press's empty pull
+	// from its position's allowed bins is how the pull stops being type-blind,
+	// so a position with no node_bin_types row keeps it blind.
 	var untyped []string
 	for _, sup := range cfg.Supports {
 		bts, err := s.db.ListBinTypesForNode(sup.ProcessNodeID)
@@ -253,7 +233,7 @@ func (s *NodeService) unloadersSendingTo(groupName string) ([]string, error) {
 //     window. Said of a kanban a process draws from or an unloader sends to; one with neither
 //     (a zone that only lends) has nothing to say.
 //
-// Pin: TestKanbanSave_WhatTheChooserCannotRepay.
+// PIN: TestKanbanSave_WhatTheChooserCannotRepay
 func (s *NodeService) repaymentWarnings(cfg KanbanConfig, groupName string, feeding bool) ([]string, error) {
 	if len(cfg.Levels) == 0 {
 		return nil, nil

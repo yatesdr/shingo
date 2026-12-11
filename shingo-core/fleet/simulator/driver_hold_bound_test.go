@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// A hold behind a bin ANOTHER order owns is a queue: it clears when that order
-// moves its bin, and it must never trip the unresolvable-hold diagnostic. The
-// bound has to out-wait the longest genuine queue, which is bounded by transit
-// (15-20 simulated seconds on the demo plant).
+// TestUnresolvableHoldAfter_CannotFireOnAGenuineQueue: a hold behind a bin
+// another order owns is a queue that clears when that order moves its bin, so
+// the bound must out-wait the longest genuine queue, bounded by transit (15-20
+// simulated seconds in shingocore.dev.yaml).
 func TestUnresolvableHoldAfter_CannotFireOnAGenuineQueue(t *testing.T) {
 	const longestObservedGenuineHold = time.Minute
 	if unresolvableHoldAfter <= longestObservedGenuineHold {
@@ -20,13 +20,14 @@ func TestUnresolvableHoldAfter_CannotFireOnAGenuineQueue(t *testing.T) {
 	}
 }
 
-// The bound is in SIMULATED time, so it means the same thing at every speed.
-// A wall-time bound would fire five times sooner at 5x than at 1x and the
-// diagnostic's threshold would silently depend on the multiplier.
+// TestUnresolvableHoldAfter_IsASimulatedDuration holds the bound's value, five
+// simulated minutes. That the driver reads it on its injected clock, not wall
+// time, is held by TestNotAQueueKeepsTheBoundWhenAnOrderOwnsTheBlocker, which
+// runs on a manual clock: a wall-time bound would fire five times sooner at 5x
+// than at 1x.
 func TestUnresolvableHoldAfter_IsASimulatedDuration(t *testing.T) {
-	// The driver compares it against `now` from its injected clock (step(now)),
-	// never against time.Now(). This pins the units so a future edit that swaps
-	// in a wall reading has to delete a test that says why not.
+	// A change of value re-derives it against transit and updates the
+	// constant's doc.
 	if unresolvableHoldAfter != 5*time.Minute {
 		t.Fatalf("unresolvableHoldAfter = %s, want 5m — if this changed on purpose, "+
 			"re-derive it against transit (15-20 sim-s) and update the comment", unresolvableHoldAfter)

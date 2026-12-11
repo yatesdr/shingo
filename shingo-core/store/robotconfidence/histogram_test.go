@@ -6,17 +6,10 @@ import (
 	"testing"
 )
 
-// THE PROPERTY THE WHOLE DESIGN RESTS ON: summing daily histograms and reading
-// a percentile off the sum agrees with computing that percentile over the raw
-// readings of every day at once.
-//
-// If this does not hold, the windowed board is lying, and it is lying in a way
-// no reader could detect — which is precisely why it is asserted against a
-// brute-force reference rather than against a hand-picked expectation.
-//
-// The tolerance is one bin width and that is not a fudge: it is the documented
-// accuracy of the estimate, and a test that demanded exactness would be
-// asserting something the structure cannot provide and does not claim to.
+// TestHist_WindowSumAgreesWithRawPercentile pins what the design rests on:
+// summing daily histograms and reading a percentile off the sum agrees with
+// the percentile over every day's raw readings, against a brute-force
+// reference. The tolerance is one bin width, the estimate's stated accuracy.
 func TestHist_WindowSumAgreesWithRawPercentile(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewSource(20260807))

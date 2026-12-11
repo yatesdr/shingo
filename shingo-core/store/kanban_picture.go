@@ -43,7 +43,7 @@ type KanbanPictureRow struct {
 	Minimum      int
 	// TopsAndBottomsWant is the want of the type's row at 0 layers, 0 with none.
 	TopsAndBottomsWant int
-	StationID          string
+	StationUID         string
 	Strict             bool
 	// Live says the kanban's node is an enabled group: a disabled one is counted
 	// by nobody and keeps nothing.
@@ -169,7 +169,7 @@ connected AS (
 	SELECT DISTINCT pos.kanban_node_id, e.process_id, e.style_id
 	  FROM effective e
 	  JOIN style_claims sc ON sc.process_id = e.process_id AND sc.style_id = e.style_id
-	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node)
 ),
 claimed AS (
 	SELECT c.kanban_node_id, sp.bin_type_id, COUNT(DISTINCT pos.node_name) AS claimed,
@@ -179,7 +179,7 @@ claimed AS (
 	                      AND sc.role = '` + string(protocol.ClaimRoleProduce) + `'
 	  JOIN style_part sp ON sp.process_id = sc.process_id AND sp.style_id = sc.style_id AND sp.payload_code = sc.payload_code
 	  JOIN positions pos ON pos.kanban_node_id = c.kanban_node_id
-	                    AND pos.node_name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+	                    AND pos.node_name IN (sc.core_node_name, sc.paired_core_node)
 	 WHERE sp.bin_type_id IS NOT NULL
 	 GROUP BY c.kanban_node_id, sp.bin_type_id
 ),
@@ -188,7 +188,7 @@ style_family AS (
 	  FROM style_claims sc
 	  JOIN style_part sp ON sp.process_id = sc.process_id AND sp.style_id = sc.style_id AND sp.payload_code = sc.payload_code
 	  JOIN bin_types bt ON bt.id = sp.bin_type_id
-	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node)
 	 WHERE sc.role = '` + string(protocol.ClaimRoleProduce) + `'
 	 GROUP BY pos.kanban_node_id, sc.process_id, sc.style_id, bt.family_id
 ),
@@ -219,7 +219,7 @@ fallen AS (
 	SELECT pos.kanban_node_id, json_agg(DISTINCT e.process_id ORDER BY e.process_id) AS processes
 	  FROM effective e
 	  JOIN style_claims sc ON sc.process_id = e.process_id
-	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+	  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node)
 	 WHERE e.fell_back
 	 GROUP BY pos.kanban_node_id
 ),
@@ -248,7 +248,7 @@ sources AS (
 const kanbanPictureSelect = `
 SELECT g.id, g.name, l.bin_type_id, bt.code, l.want, COALESCE(r.claimed, 0),
        COALESCE(sl.slots, 0), COALESCE(su.refs, '[]'), COALESCE(so.refs, '[]'),
-       COALESCE(tb.want, 0), COALESCE(k.station_id, ''), k.strict, g.enabled AND g.is_synthetic,
+       COALESCE(tb.want, 0), COALESCE(k.station_uid, ''), k.strict, g.enabled AND g.is_synthetic,
        COALESCE(r.processes, '[]'), COALESCE(nt.processes, '[]'), COALESCE(fa.processes, '[]'),
        bt.family_id, f.code,
        COALESCE(kf.pool, COALESCE(mf.mix, 0) + COALESCE(lf.positions, 0)), kf.pool IS NOT NULL,
@@ -324,7 +324,7 @@ func scanKanbanPicture(rows *sql.Rows, err error) ([]KanbanPictureRow, error) {
 		)
 		if err := rows.Scan(&r.KanbanNodeID, &r.KanbanName, &r.BinTypeID, &r.BinTypeCode,
 			&r.Base, &r.Cover, &r.Slots, &supports, &sources,
-			&r.TopsAndBottomsWant, &r.StationID, &r.Strict, &r.Live, &running, &nothing, &fell,
+			&r.TopsAndBottomsWant, &r.StationUID, &r.Strict, &r.Live, &running, &nothing, &fell,
 			&r.FamilyID, &r.FamilyCode, &r.Pool, &r.PoolDeclared, &r.Minimum); err != nil {
 			return nil, fmt.Errorf("kanban picture: scan: %w", err)
 		}

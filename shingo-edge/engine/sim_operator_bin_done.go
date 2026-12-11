@@ -5,24 +5,16 @@ package engine
 import "shingo/protocol"
 
 // binNotDone reports why the sim operator leaves a staged same-part swap alone
-// for now, or "" when it presses RELEASE.
-//
-// A person at the line exchanges a bin when it is done: a consume bin when it
-// has run out, or when what is left is few enough to pull into the lineside
-// bucket (the lineside_pull_percent knob); a produce bin when it is full. Until
-// then the robot waits at the station and the operator keeps working the bin.
-// Production does not gate a release on this: an operator or an auto call can
-// release whenever. Only the sim's stand-in for the person follows it, and it
-// looks again on its reconcile sweep, which re-schedules every staged order.
-//
-// A changeover's legs are not same-part swaps and go as before, and so does a
-// swap at a position the changeover changes (the guards' own test,
-// changesNothingAt false), a node with no bin on it, or a produce node whose
-// capacity is unknown. A swap at a position the changeover changes nothing at
-// waits for its cart to be done, as with no changeover open: a person runs a
-// common cart down (decision 50; it sent a common cart back at 13 mid-changeover
-// before). A consume count Core cannot answer for waits for the next sweep,
-// since the release would declare from it.
+// for now, or "" when it presses RELEASE. A person exchanges a bin when it is
+// done: a consume bin run out, or down to what they pull lineside
+// (lineside_pull_percent); a produce bin full. Only the sim's stand-in follows
+// this (production releases whenever), looking again on its reconcile sweep.
+// It goes at once for a changeover's own leg, a swap at a position the
+// changeover changes (changesNothingAt false), a node with no bin, or a produce
+// node of unknown capacity; a common position's swap waits for its cart, as
+// with no changeover open. A consume count Core cannot answer waits for the
+// next sweep, since the release would declare from it.
+// PIN: TestSimOperator_ReleasesASamePartSwapWhenTheBinIsDone, TestSimOperator_ACommonPositionsSwapWaitsThroughAChangeover
 func (op *simOperator) binNotDone(nodeID, orderID int64) string {
 	node, rt, claim, err := loadActiveNode(op.e.db, nodeID)
 	if err != nil || node == nil || rt == nil || claim == nil || claim.IsLoaderNode() {

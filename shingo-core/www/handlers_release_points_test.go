@@ -22,19 +22,24 @@ func TestReleasePointsDoor_Arms(t *testing.T) {
 	notFound := func(uuid string) protocol.ReleasePoint {
 		return protocol.ReleasePoint{OrderUUID: uuid, Enters: []string{}, AwaitsLift: []protocol.LiftDependency{}}
 	}
+	// The answer an arm returns is called by the door's subtest and by its
+	// parallel twin through the ask (runDoorArms), so it reads pts and does
+	// not write it: writing nil to an empty list in place is a data race
+	// between the two.
 	points := func(pts ...protocol.ReleasePoint) func(*testing.T, *doorFix) (int, string) {
 		return func(t *testing.T, _ *doorFix) (int, string) {
-			if pts == nil {
-				pts = []protocol.ReleasePoint{}
+			out := pts
+			if out == nil {
+				out = []protocol.ReleasePoint{}
 			}
-			return http.StatusOK, doorJSON(t, protocol.ReleasePointsResponse{Points: pts})
+			return http.StatusOK, doorJSON(t, protocol.ReleasePointsResponse{Points: out})
 		}
 	}
 	// staged is an order of station edge.rp staged at its first wait, its next
 	// segment a drop at LINE1-IN.
 	staged := func(t *testing.T, f *doorFix, uuid string, station string) {
 		testdb.CreateOrder(t, f.db, func(o *orders.Order) {
-			o.EdgeUUID, o.StationID, o.Status, o.WaitIndex = uuid, station, protocol.StatusStaged, 1
+			o.EdgeUUID, o.StationUID, o.Status, o.WaitIndex = uuid, station, protocol.StatusStaged, 1
 			o.StepsJSON = `[{"action":"pickup","node":"` + f.sd.StorageNode.Name + `"},{"action":"wait"},` +
 				`{"action":"dropoff","node":"` + f.sd.LineNode.Name + `"}]`
 		})

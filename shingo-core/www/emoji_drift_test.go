@@ -10,7 +10,7 @@ import (
 )
 
 // TestNoEmojiInTemplatesAndPageJS enforces the "no emoji, ever" icon policy
-// (see docs/ui-style-guide.md § Icons). Emoji render inconsistently
+// (see docs/ui-style-guide.md, "Icons"). Emoji render inconsistently
 // across platforms, can't take currentColor, and drift from the vendored Lucide
 // sprite (shared/icons.svg). Use an icon —
 // `<svg class="icon"><use href="#icon-name"></use></svg>` — or plain text

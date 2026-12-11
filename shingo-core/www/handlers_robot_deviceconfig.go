@@ -21,7 +21,7 @@ import (
 // through the relay. The matrix is computed SERVER-side (BuildMatrix): the
 // plurality/absence/tie rules are the hardest logic in the feature and the
 // Go suite is where this repo proves things — the browser only renders
-// states (SYNTH-round1, 2-of-3 over client-side computation).
+// states.
 
 // apiRobotDeviceConfig is GET /api/robots/device-config: the fleet matrix
 // over every robot's latest stored pull. A robot never pulled is a column
@@ -49,10 +49,10 @@ func (h *Handlers) apiRobotDeviceConfig(w http.ResponseWriter, r *http.Request) 
 	}
 	sort.Strings(extra)
 	vehicles = append(vehicles, extra...)
-	// Column order is the fleet's natural order — AMR-02 before AMR-10 — not
-	// the cache's iteration order, which handed the floor 1, 10, 04… on the
-	// first live sitting (2026-11-20). A plain sort would interleave AMR-10
-	// between AMR-01 and AMR-02; the trailing number compares numerically.
+	// Column order is the fleet's natural order (AMR-02 before AMR-10), not
+	// the cache's iteration order (1, 10, 04…). A plain sort would interleave
+	// AMR-10 between AMR-01 and AMR-02; the trailing number compares
+	// numerically.
 	sort.Slice(vehicles, func(i, j int) bool { return vehicleLess(vehicles[i], vehicles[j]) })
 
 	// CanPull is the same type assertion the POST answers 501 with,
@@ -65,7 +65,7 @@ func (h *Handlers) apiRobotDeviceConfig(w http.ResponseWriter, r *http.Request) 
 }
 
 // The pull's own guards — single-flight and a server-owned relay gap. The
-// gap is a SERVER PROPERTY, not client goodwill (SYNTH-round1): any client,
+// gap is a SERVER PROPERTY, not client goodwill: any client,
 // any double-click, any script gets at most one relay call per 200 ms.
 var (
 	deviceConfigPullMu        sync.Mutex // one pull end-to-end, process-wide
@@ -75,12 +75,11 @@ var (
 // deviceConfigRelayGap is the minimum distance between #1500 relay starts.
 const deviceConfigRelayGap = 200 * time.Millisecond
 
-// waitRelayGap blocks until a relay call may start (the RoboKit request-gap
-// the brief's pacing rule demands), claiming the slot atomically. A last
-// timestamp in the FUTURE (the clock stepped back, or NTP pulled it) is
-// claimed over, never slept out: the naive remainder would be gap + the
-// whole skew, stalling every pull until the clock catches up (round-2,
-// umber-lynx).
+// waitRelayGap blocks until a relay call may start (RoboKit's request gap),
+// claiming the slot atomically. A last timestamp in the FUTURE (the clock
+// stepped back, or NTP pulled it) is claimed over, not slept out: the naive
+// remainder would be gap + the whole skew, stalling every pull until the clock
+// catches up.
 func waitRelayGap() {
 	for {
 		now := time.Now().UnixNano()
@@ -127,12 +126,12 @@ func splitTrailingNumber(s string) (string, int) {
 // apiRobotDeviceConfigPull is POST /api/robots/device-config/pull
 // {"vehicle":"AMR-03"}: ONE robot end-to-end — relay fetch, parse, sanitize,
 // fingerprint, persist — returning that pull's shape. The browser loops
-// robots 200 ms apart and refreshes the matrix once at the end (the
-// round-1 cut: no streaming; a blocking loop and full reload).
+// robots 200 ms apart and refreshes the matrix once at the end (no
+// streaming; a blocking loop and a full reload).
 //
-// The store write happens HERE, never in the adapter: adapters translate
-// wire; policy (sanitize-before-store, the md5 provenance) belongs to the
-// handler where the layers meet.
+// The store write happens HERE, not in the adapter: adapters translate wire;
+// policy (sanitize-before-store, the md5 provenance) belongs to the handler
+// where the layers meet.
 func (h *Handlers) apiRobotDeviceConfigPull(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Vehicle string `json:"vehicle"`
@@ -171,7 +170,7 @@ func (h *Handlers) apiRobotDeviceConfigPull(w http.ResponseWriter, r *http.Reque
 	}
 
 	// CREDENTIALS NEVER REACH DISK. The live #11500 payload carries the
-	// ESP32 mesh wifi password in the clear (measured, evidence/README.md):
+	// ESP32 mesh wifi password in the clear (measured on a live robot):
 	// sanitize the tree FIRST, then flatten from it and marshal it — both
 	// JSONB columns are clean by construction, and the compared value of a
 	// credential row is its fingerprint.

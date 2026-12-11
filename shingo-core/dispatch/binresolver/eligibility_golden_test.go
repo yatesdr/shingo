@@ -6,40 +6,21 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/dispatch/binsource"
 	"shingocore/domain"
 	"shingocore/store/bins"
 	"shingocore/store/reservations"
 )
 
-// eligibility_golden_test.go — a photograph of every "may this bin be sourced?"
-// predicate, one fixture set run through all of them, recorded as a golden file.
-//
-// WHY THIS EXISTS. The question is implemented independently in THIRTEEN places
-// and the implementations do not agree. Three are pure predicates and are
-// covered here; eight are SQL-backed and are covered by the docker half
-// (eligibility_golden_docker_test.go). The remaining two are the staged-at-line
-// complement (onLinePoolByProcess, OnLineBreakdownByProcess), which answer
-// "is it already there" rather than "can it be fetched" and are disjoint by
-// construction.
-//
-// THE COUNT SAID NINE UNTIL A CENSUS WAS TAKEN, and the header also said the
-// SQL half was covered by a file that did not exist. Both are worth keeping in
-// view: a count held in a comment drifts the moment a reader is added, which is
-// the argument for recording the answers rather than trying to hold them in
-// your head.
-//
-// It deliberately does NOT assert the predicates agree — today they do not, and a
-// test that pretended otherwise could not be written. It records what each one
-// answers so that:
-//   - intended divergence is documented in a form a reader can scan, and
-//   - any change to any predicate shows up as a reviewable diff.
-//
-// That makes it the harness for collapsing these onto one shared predicate: a
-// collapse commit that changes no behaviour produces NO diff here, and any diff
-// it does produce is the thing to justify.
-//
-// Run with -update to regenerate:
+// eligibility_golden_test.go: a photograph of the pure "may this bin be
+// sourced?" predicates (binsource.RejectReason, BinUnavailableReason and
+// isBinAvailableForRetrieve), one fixture set through all of them, recorded in
+// testdata/golden/eligibility_pure.json; the SQL-backed ones are the docker
+// half (eligibility_golden_docker_test.go). It does not assert they agree, as
+// they differ by design (BinUnavailableReason judges what stands at a named
+// node): it records each answer, so a change to any predicate is a reviewable
+// diff and a change meant to alter none produces none. Regenerate with:
 //
 //	go test -run TestGolden_Eligibility -update ./dispatch/binresolver/
 
@@ -93,7 +74,7 @@ var eligFixtures = []eligFixture{
 	// admits this; an allow-list rejects it.
 	{Name: "status_off_spec", Payload: wantPayload, UOP: 400, Cap: 1000, Status: domain.BinStatus("quarantine"), Confirmed: true},
 
-	// --- holds: isBinAvailableForRetrieve checks neither Locked nor Reserved ---
+	// --- holds: a claim, a lock and a stranger's pending reservation ---
 	{Name: "claimed", Payload: wantPayload, UOP: 400, Cap: 1000, Status: domain.BinStatusAvailable, Confirmed: true, Claimed: true},
 	{Name: "locked", Payload: wantPayload, UOP: 400, Cap: 1000, Status: domain.BinStatusAvailable, Confirmed: true, Locked: true},
 	{Name: "reserved_pending", Payload: wantPayload, UOP: 400, Cap: 1000, Status: domain.BinStatusAvailable, Confirmed: true, Reserved: true},
@@ -129,35 +110,12 @@ func (f eligFixture) bin(id int64) *bins.Bin {
 	return b
 }
 
-// cand mirrors dispatch.candFromBin, which is unexported in that package. The
-// mapping is field-for-field and carries no logic; if candFromBin changes shape,
-// this must follow or the row stops describing production.
 // strangerOrderID holds the reserved fixture's pending reservation.
 const strangerOrderID = 999
 
-func reservedByOf(b *bins.Bin) int64 {
-	if b.PendingReservedBy == nil {
-		return 0
-	}
-	return *b.PendingReservedBy
-}
-
-func (f eligFixture) cand(b *bins.Bin) binsource.Cand {
-	return binsource.Cand{
-		BinID:             b.ID,
-		Payload:           b.PayloadCode,
-		UOP:               b.UOPRemaining,
-		Stocked:           b.Stocked(),
-		Cap:               b.UOPCapacity,
-		LoadedAt:          b.LoadedAt,
-		CreatedAt:         b.CreatedAt,
-		Claimed:           b.ClaimedBy != nil,
-		Locked:            b.Locked,
-		ReservedBy:        reservedByOf(b),
-		ManifestConfirmed: b.ManifestConfirmed,
-		Status:            b.Status,
-	}
-}
+// cand is the fixture as the pool ranker sees it: production's own adapter
+// (CandFromBin), so the row describes production rather than a mirror of it.
+func (f eligFixture) cand(b *bins.Bin) binsource.Cand { return CandFromBin(b) }
 
 // eligRow is one fixture's verdict from each pure predicate. "" means ACCEPTED;
 // any other string is the predicate's own reason, kept verbatim so a reason
@@ -199,19 +157,13 @@ func TestGolden_Eligibility(t *testing.T) {
 	}
 
 	got, err := json.MarshalIndent(rows, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal rows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal rows")
 	got = append(got, '\n')
 
 	const goldenPath = "testdata/golden/eligibility_pure.json"
 	if *updateFlag {
-		if err := os.MkdirAll("testdata/golden", 0o755); err != nil {
-			t.Fatalf("mkdir golden: %v", err)
-		}
-		if err := os.WriteFile(goldenPath, got, 0o644); err != nil {
-			t.Fatalf("write golden: %v", err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll("testdata/golden", 0o755), "mkdir golden")
+		testutil.MustNoErr(t, os.WriteFile(goldenPath, got, 0o644), "write golden")
 		t.Logf("updated %s (%d fixtures)", goldenPath, len(rows))
 		return
 	}

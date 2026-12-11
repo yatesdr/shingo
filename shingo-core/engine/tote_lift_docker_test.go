@@ -64,7 +64,7 @@ func (c toteCell) order(t *testing.T, uuid, sibling string, bin int64, processNo
 	t.Helper()
 	var at string
 	_ = c.db.QueryRow(`SELECT n.name FROM bins b JOIN nodes n ON n.id = b.node_id WHERE b.id = $1`, bin).Scan(&at)
-	o := testdb.Holding(&orders.Order{EdgeUUID: uuid, StationID: "line-1", OrderType: "complex", Status: "in_transit",
+	o := testdb.Holding(&orders.Order{EdgeUUID: uuid, StationUID: "line-1", OrderType: "complex", Status: "in_transit",
 		Quantity: 1, ProcessNode: processNode, SiblingOrderUUID: sibling,
 		StepsJSON: `[{"action":"pickup","node":"` + at + `"},{"action":"dropoff","node":"MARKET"}]`}, bin)
 	testutil.MustNoErr(t, c.db.CreateOrder(o), "order "+uuid)
@@ -216,25 +216,6 @@ func TestToteLift_ASequentialPartnerIsNoOutside(t *testing.T) {
 	c.expect(t, "40", "0", 0)
 }
 
-// TestToteLift_ASecondPairedPositionIsNoOutside: in a three-position cell the
-// second paired position's cart is not the outside cart: a numbered empty
-// lifted off it writes nothing on it or on the front.
-func TestToteLift_ASecondPairedPositionIsNoOutside(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	c := newToteCell(t, db, newTestEngine(t, db, simulator.New()), "TL3")
-	rear := &nodes.Node{Name: "TL3-REAR", Enabled: true}
-	testutil.MustNoErr(t, db.CreateNode(rear), "rear position")
-	_, err := db.Exec(`UPDATE style_claims SET second_paired_core_node = $1 WHERE core_node_name = $2`, rear.Name, c.press.Name)
-	testutil.MustNoErr(t, err, "three positions")
-	_, err = db.Exec(`UPDATE bins SET node_id = $1 WHERE id = $2`, rear.ID, c.outside)
-	testutil.MustNoErr(t, err, "the cart at the rear")
-	c.order(t, "tl3-evac", "tl3-index", c.front, c.press.Name)
-	index := c.order(t, "tl3-index", "tl3-evac", c.outside, c.press.Name)
-	c.lift(index, rear.Name)
-	c.expect(t, "40", "0", 0)
-}
-
 // TestToteLift_NoNumberNoStatement: at a plant that sets no tote numbers the
 // lift issues exactly the statements it issued before the hook, and writes no
 // tote and no ledger row; the same lift of a numbered cart off a press's
@@ -268,9 +249,29 @@ func TestToteLift_NoNumberNoStatement(t *testing.T) {
 	numbered := lifted("TLM", true)
 	t.Logf("a lift with no numbers: %d statements; a numbered cart off the outside position: %d",
 		len(plain), len(numbered))
-	for _, s := range plain {
-		if strings.Contains(s, "style_claims") || strings.Contains(s, bins.OpTotesDerived) {
-			t.Errorf("a lift with no numbers ran the tote hook:\n%s", s)
+	// The hook's statements, by their own text: its read carries the fed cell's
+	// outside test (bins.FedOutsideSQL) and its write sets both carts' totes
+	// (bins.WriteToteDrawTx). Not "style_claims": the lift's own UPDATE reads the
+	// claims mirror (helpers.NodeNotASeatSQL). Not the op tag: the ledger insert
+	// passes it as an argument, so it is in no statement's text.
+	hook := []string{bins.FedOutsideSQL("$1"), "totes_on_cart = CASE id"}
+	ran := func(stmts []string) int {
+		n := 0
+		for _, s := range stmts {
+			for _, h := range hook {
+				if strings.Contains(s, h) {
+					n++
+					break
+				}
+			}
 		}
+		return n
+	}
+	if n := ran(plain); n != 0 {
+		t.Errorf("a lift with no numbers ran %d of the tote hook's statements:\n%s", n, strings.Join(plain, "\n---\n"))
+	}
+	if n := ran(numbered); n != 2 {
+		t.Errorf("a numbered cart off the outside position ran %d of the tote hook's statements, want its read and its "+
+			"write: the detector no longer sees the hook", n)
 	}
 }

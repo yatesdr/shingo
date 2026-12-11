@@ -12,7 +12,7 @@ import (
 //
 // The `want` list is what must be reported; the `reject` list is what must NOT
 // be, and it is the half that carries the meaning: `.chip-container .chip` is
-// the d01156b1 fix, and a scan that flags it as a bare `.chip` declaration
+// the scoped fix, and a scan that flags it as a bare `.chip` declaration
 // would report the cure as the disease.
 func TestCSSBareClassSelectorsSeparatesBareFromScoped(t *testing.T) {
 	src := `

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	corenodes "shingocore/store/nodes"
 
@@ -20,58 +21,44 @@ import (
 	edgeuop "shingoedge/uop"
 )
 
-// TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge — a cart counted at the
-// first seat is lifted while its last window is still on the wire, and lands
-// at a second seat, a process of its own, at the count Core held then. The
-// second seat counts one stroke (flushed, not yet applied). The late window
-// then applies at Core, at the generation the lift ended. Core sends the
-// second seat's Edge its count at the current generation, fenced, so the Edge
-// keeps its in-flight stroke on top: both books read N − k − m − 1, and
-// nothing drops. Before, Core's count moved and the second seat's Edge kept
-// the landing's count for the cart's whole stay, m above Core's.
+// TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge lifts a cart counted at
+// the first seat while its last window is still on the wire, and lands it at a
+// second seat, a process of its own, at the count Core held then. The second
+// seat counts one stroke (flushed, not yet applied), and the late window then
+// applies at Core at the generation the lift ended. Core sends the second
+// seat's Edge its count at the current generation, fenced, so the Edge keeps
+// its in-flight stroke on top: both books read N - k - m - 1, and nothing
+// drops. Without that count, the second seat's Edge would keep the landing's
+// count for the cart's whole stay, m above Core's.
 func TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge(t *testing.T) {
 	t.Parallel()
 	const n, k, m = 100, 2, 3
 	w := newTwoBooks(t, "SCN-H-LATE", n)
 	acc := edgeuop.New(w.edge.DB, handoffStation, w.edge.DB, w.edge.DB)
 	w.edge.Engine.SetInventoryDeltaSink(acc)
-	if _, err := w.core.Exec(`INSERT INTO edge_registry (station_id, schema_version) VALUES ($1, $2)`,
-		handoffStation, protocol.EdgeSchemaBinLanded); err != nil {
+	if _, err := w.core.Exec(`INSERT INTO edge_registry (station_uid) VALUES ($1)`,
+		handoffStation); err != nil {
 		t.Fatalf("register the station: %v", err)
 	}
 
 	// The second seat: a node Core places at, and a process of its own here.
 	line2 := &corenodes.Node{Name: "H-LINE-2", Enabled: true}
-	if err := w.core.CreateNode(line2); err != nil {
-		t.Fatalf("create the second seat: %v", err)
-	}
+	testutil.MustNoErr(t, w.core.CreateNode(line2), "create the second seat")
 	p2, err := w.edge.DB.CreateProcess("H-PROC-2", "", "", "", false)
-	if err != nil {
-		t.Fatalf("second process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second process")
 	seat2, err := w.edge.DB.CreateProcessNode(processes.NodeInput{ProcessID: p2, CoreNodeName: line2.Name, Code: "H2",
 		Name: "H seat 2", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("second node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second node")
 	s2, err := w.edge.DB.CreateStyle("H-STYLE-2", "", p2)
-	if err != nil {
-		t.Fatalf("second style: %v", err)
-	}
-	if err := w.edge.DB.SetActiveStyle(p2, &s2); err != nil {
-		t.Fatalf("second style active: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second style")
+	testutil.MustNoErr(t, w.edge.DB.SetActiveStyle(p2, &s2), "second style active")
 	claim2, err := upsertClaimLegacySimple(w.edge.DB, processes.NodeClaimInput{StyleID: s2, CoreNodeName: line2.Name,
 		Role: "consume", SwapMode: "simple", PayloadCode: w.payload, UOPCapacity: n})
-	if err != nil {
-		t.Fatalf("second claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second claim")
 	if _, err := w.edge.DB.EnsureProcessNodeRuntime(seat2); err != nil {
 		t.Fatalf("second runtime: %v", err)
 	}
-	if err := w.edge.DB.SetProcessNodeRuntime(seat2, &claim2, 0); err != nil {
-		t.Fatalf("second seat's claim: %v", err)
-	}
+	testutil.MustNoErr(t, w.edge.DB.SetProcessNodeRuntime(seat2, &claim2, 0), "second seat's claim")
 	tick := func(process, style int64) {
 		w.edge.Engine.Events.Emit(edgeengine.Event{Type: edgeengine.EventCounterDelta,
 			Payload: edgeengine.CounterDeltaEvent{ProcessID: process, StyleID: style, Delta: 1}})
@@ -92,14 +79,10 @@ func TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge(t *testing.T) {
 	if len(late) == 0 {
 		t.Fatal("no window on the wire at the lift")
 	}
-	if err := w.bins.MoveToTransit(w.binID); err != nil {
-		t.Fatalf("the lift: %v", err)
-	}
+	testutil.MustNoErr(t, w.bins.MoveToTransit(w.binID), "the lift")
 	var liftedAt time.Time
 	var liftEpoch int64
-	if err := w.core.QueryRow(`SELECT lifted_at, delta_epoch FROM bins WHERE id=$1`, w.binID).Scan(&liftedAt, &liftEpoch); err != nil {
-		t.Fatalf("read the lift: %v", err)
-	}
+	testutil.MustNoErr(t, w.core.QueryRow(`SELECT lifted_at, delta_epoch FROM bins WHERE id=$1`, w.binID).Scan(&liftedAt, &liftEpoch), "read the lift")
 	if _, err := w.edge.DB.CreateOrder(w.order.EdgeUUID, orders.TypeComplex, &w.nodeID, false, 1,
 		"OUT", "", "", protocol.Height{}, false, "", "", ""); err != nil {
 		t.Fatalf("edge order: %v", err)
@@ -124,9 +107,7 @@ func TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge(t *testing.T) {
 
 	// The late window applies at Core; Core's adjustments reach the Edge.
 	for _, d := range late {
-		if err := w.inv.ApplyBinUOPDelta(handoffStation, d); err != nil {
-			t.Fatalf("the late window: %v", err)
-		}
+		testutil.MustNoErr(t, w.inv.ApplyBinUOPDelta(handoffStation, d), "the late window")
 	}
 	w.deliverCoreAdjustments()
 	for _, d := range inFlight {

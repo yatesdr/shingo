@@ -21,7 +21,8 @@ func idx(xs []string, want string) int {
 	return -1
 }
 
-// G16: transit_min/_max make every move draw a uniform time in [min,max).
+// TestDriverUniformTransitInRange: transit_min/_max make every move draw a
+// uniform time in [min,max).
 func TestDriverUniformTransitInRange(t *testing.T) {
 	cfg := config.SimConfig{TransitMin: 10 * time.Minute, TransitMax: 20 * time.Minute}
 	d, _, m, _ := newTestDriver(t, cfg, 42)
@@ -34,9 +35,9 @@ func TestDriverUniformTransitInRange(t *testing.T) {
 	}
 }
 
-// G16: with one robot, two orders created together must run one-at-a-time —
-// the second can't go RUNNING until the first reaches FINISHED and frees the
-// robot.
+// TestDriverFiniteFleetSerializes: with one robot, two orders created together
+// run one at a time: the second goes RUNNING only once the first reaches
+// FINISHED and frees the robot.
 func TestDriverFiniteFleetSerializes(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0, FailRate: 0, FleetSize: 1}
 	d, s, m, em := newTestDriver(t, cfg, 1)
@@ -61,7 +62,7 @@ func TestDriverFiniteFleetSerializes(t *testing.T) {
 }
 
 // Control: the infinite fleet (fleet_size unset) runs both orders concurrently —
-// order2 goes RUNNING before order1 finishes. This is the legacy behaviour the
+// order2 goes RUNNING before order1 finishes, the behaviour the
 // finite-fleet path must not change when fleet_size is 0.
 func TestDriverInfiniteFleetConcurrent(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0, FailRate: 0} // FleetSize 0
@@ -83,8 +84,8 @@ func TestDriverInfiniteFleetConcurrent(t *testing.T) {
 	}
 }
 
-// G16: utilization + queue metrics accrue. Four orders through a two-robot
-// fleet: both robots saturate and at least two orders queue.
+// TestDriverFleetMetrics: utilization and queue metrics accrue. Four orders
+// through a two-robot fleet: both robots saturate and at least two queue.
 func TestDriverFleetMetrics(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0, FailRate: 0, FleetSize: 2}
 	d, s, m, _ := newTestDriver(t, cfg, 7)
@@ -112,9 +113,9 @@ func TestDriverFleetMetrics(t *testing.T) {
 	}
 }
 
-// G16: the finite-fleet path stays deterministic — same seed + config yields an
-// identical transition sequence, including queueing order and uniform-transit
-// draws (the property the sizing loops depend on for repeatable runs).
+// TestDriverFiniteFleetDeterministic: one seed and config yield the same
+// transition sequence on a finite fleet, queueing order and uniform-transit
+// draws included, so a sizing run repeats.
 func TestDriverFiniteFleetDeterministic(t *testing.T) {
 	cfg := config.SimConfig{
 		TransitMin: 10 * time.Second, TransitMax: 30 * time.Second,

@@ -6,27 +6,18 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// plant_claim_legs_test.go — the plant.claims wire contract, pinned at the
-// grain the fleet actually pays for.
-//
-// PlantClaim is the sourceability subset of an Edge NodeClaim, and the S0
-// demand loop needs it to carry the claim's LEGS as well: where a node's
-// inbound material comes from, where its outbound goes, and the paired
-// positions of a two-robot cell. Those four fields are additive, which is a
-// claim about three separate things and every one of them is checked here:
-//
-//  1. a claim that reports no legs encodes to the SAME BYTES it does today
-//     (omitempty), so an Edge that never sets them costs the Pi nothing;
-//  2. a message from an OLD Edge — one whose JSON simply has no such keys —
-//     decodes into blanks without an error;
-//  3. a message from a NEW Edge decoding into an OLD Core's struct — one that
-//     has no such fields — drops the unknown keys without an error.
-//
-// (2) and (3) are the two halves of a rollout: Edge deploys before Core, so
-// both directions exist in the field at the same time, and neither may be a
-// decode failure.
+// plant_claim_legs_test.go: PlantClaim's legs on the plant.claims wire
+// (InboundSource, OutboundDestination, PairedCoreNode: where a node's inbound
+// comes from, where its outbound goes, a two-robot cell's paired position).
+// They are additive in three ways, one test each: a claim with no legs encodes
+// to the legacy key set; an old Edge's claim, with no leg keys, decodes into
+// blanks; a new Edge's claim decodes on an old Core's struct, which drops the
+// leg keys. The last two are the halves of a rollout: Core and the Edges
+// deploy separately, so both directions exist at once and neither may fail.
 
 // legacyPlantClaimKeys is the plant.claims claim key set as it shipped before
 // the leg fields. Every key here is REQUIRED on the wire (none carries
@@ -60,9 +51,7 @@ type oldCorePlantClaim struct {
 func jsonKeys(t *testing.T, b []byte) []string {
 	t.Helper()
 	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(b, &obj); err != nil {
-		t.Fatalf("unmarshal into a key map: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(b, &obj), "unmarshal into a key map")
 	keys := make([]string, 0, len(obj))
 	for k := range obj {
 		keys = append(keys, k)
@@ -73,13 +62,10 @@ func jsonKeys(t *testing.T, b []byte) []string {
 
 // TestPlantClaim_ClaimReportingNoLegsEncodesToTheLegacyKeySet is the byte
 // argument, stated as a key set so a failure names the field that broke it.
-//
-// THE EDGE IS A PI, and this feed is one message per process on every spec
-// edit plus an hourly full snapshot per process. A required (non-omitempty)
-// leg field would put four more keys on EVERY claim at EVERY plant, including
-// the plants that will never configure one, which is a cost paid by the whole
-// fleet for a feature a few cells use. omitempty is what makes the unset case
-// free, and this test is what keeps it that way.
+// A plant.claims message carries all the live claims of the process it names
+// (PlantClaimsPublisher.reportFor), so a required (non-omitempty) leg field
+// would put three more keys on every claim at every plant, including the
+// plants that never configure a leg.
 func TestPlantClaim_ClaimReportingNoLegsEncodesToTheLegacyKeySet(t *testing.T) {
 	t.Parallel()
 	c := PlantClaim{
@@ -92,9 +78,7 @@ func TestPlantClaim_ClaimReportingNoLegsEncodesToTheLegacyKeySet(t *testing.T) {
 		ReorderPoint:        30,
 	}
 	b, err := json.Marshal(c)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if got := jsonKeys(t, b); !reflect.DeepEqual(got, legacyPlantClaimKeys) {
 		t.Errorf("a claim reporting no legs encodes keys %v, want %v.\n"+
 			"Every field added to PlantClaim must carry omitempty: this feed is one message "+
@@ -124,9 +108,7 @@ func TestPlantClaim_OldEdgeReportDecodesToBlanks(t *testing.T) {
 		"reorder_point": 30
 	}`
 	var got PlantClaim
-	if err := json.Unmarshal([]byte(oldEdgeClaim), &got); err != nil {
-		t.Fatalf("an old Edge's claim must decode without error: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(oldEdgeClaim), &got), "an old Edge's claim must decode without error")
 	want := PlantClaim{
 		CoreNodeName:        "PLN_002",
 		Role:                ClaimRoleConsume,
@@ -144,13 +126,10 @@ func TestPlantClaim_OldEdgeReportDecodesToBlanks(t *testing.T) {
 
 // TestPlantClaim_NewEdgeReportIsAcceptedByAnOldCore is the other half, and the
 // one that cannot be written against the current struct: it decodes a payload
-// carrying the leg keys into oldCorePlantClaim, which is the struct the binary
-// running at a plant that has not been upgraded yet actually holds.
-//
-// encoding/json drops an unknown key silently — there is no
-// DisallowUnknownFields anywhere in this tree, and protocol/payloads.go states
-// that as the additive-schema rule — so the old Core keeps mirroring the seven
-// fields it knows and never sees the four it does not.
+// carrying the leg keys into oldCorePlantClaim, the struct a Core that has not
+// been upgraded holds. encoding/json drops an unknown key, and the subject
+// router's decode (router.RegisterSubject) does not refuse one, so the old
+// Core keeps the seven fields it knows and never sees the three it does not.
 func TestPlantClaim_NewEdgeReportIsAcceptedByAnOldCore(t *testing.T) {
 	t.Parallel()
 	const newEdgeClaim = `{
@@ -163,13 +142,10 @@ func TestPlantClaim_NewEdgeReportIsAcceptedByAnOldCore(t *testing.T) {
 		"reorder_point": 30,
 		"inbound_source": "SMN_SYN_A",
 		"outbound_destination": "SMN_SYN_B",
-		"paired_core_node": "PLN_003",
-		"second_paired_core_node": "PLN_004"
+		"paired_core_node": "PLN_003"
 	}`
 	var got oldCorePlantClaim
-	if err := json.Unmarshal([]byte(newEdgeClaim), &got); err != nil {
-		t.Fatalf("a new Edge's claim must decode on an old Core without error: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(newEdgeClaim), &got), "a new Edge's claim must decode on an old Core without error")
 	want := oldCorePlantClaim{
 		CoreNodeName:        "PLN_002",
 		Role:                ClaimRoleConsume,
@@ -185,6 +161,41 @@ func TestPlantClaim_NewEdgeReportIsAcceptedByAnOldCore(t *testing.T) {
 	}
 }
 
+// TestPlantClaim_AnOlderEdgesThirdPositionIsDroppedOnDecode is the mixed pair
+// across the three-position press's removal: an Edge below schema v62 still
+// sends second_paired_core_node, set on a press that has a third position, and
+// this Core has no field for it. The claim decodes without error and keeps
+// every field this Core knows; the third position alone is dropped. An Edge at
+// v62 or later sends two-position presses only: v62 refuses the upgrade while a
+// live claim names a third position (TestV62_ALiveThirdPositionRefusesTheUpgrade).
+func TestPlantClaim_AnOlderEdgesThirdPositionIsDroppedOnDecode(t *testing.T) {
+	t.Parallel()
+	const olderEdgeClaim = `{
+		"core_node_name": "PLN_001",
+		"role": "produce",
+		"swap_mode": "two_robot_press_index",
+		"payload_code": "SYN-PART-A",
+		"inbound_source": "SMN_SYN_A",
+		"outbound_destination": "SMN_SYN_B",
+		"paired_core_node": "PLN_002",
+		"second_paired_core_node": "PLN_003"
+	}`
+	var got PlantClaim
+	testutil.MustNoErr(t, json.Unmarshal([]byte(olderEdgeClaim), &got), "an older Edge's claim must decode without error")
+	want := PlantClaim{
+		CoreNodeName:        "PLN_001",
+		Role:                ClaimRoleProduce,
+		SwapMode:            SwapModeTwoRobotPressIndex,
+		PayloadCode:         "SYN-PART-A",
+		InboundSource:       "SMN_SYN_A",
+		OutboundDestination: "SMN_SYN_B",
+		PairedCoreNode:      "PLN_002",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("an older Edge's claim decoded to %+v, want %+v", got, want)
+	}
+}
+
 // syntheticPressLineReport is a 12-claim process, shaped like a press line:
 // three styles the cell can change over between, four claims each (two consume
 // positions and two produce positions), all identifiers synthetic.
@@ -193,7 +204,7 @@ func TestPlantClaim_NewEdgeReportIsAcceptedByAnOldCore(t *testing.T) {
 // carries rather than on a single claim. Deterministic by construction —
 // encoding/json writes struct fields in declaration order — so the encoded
 // length is a number a test can pin.
-func syntheticPressLineReport(withLegs func(i int) (string, string, string, string)) PlantClaimsReport {
+func syntheticPressLineReport(withLegs func(i int) (string, string, string)) PlantClaimsReport {
 	report := PlantClaimsReport{ProcessID: "SYN-PRESS-4", ConfigGen: 7}
 	claim := 0
 	for s := 0; s < 3; s++ {
@@ -216,8 +227,8 @@ func syntheticPressLineReport(withLegs func(i int) (string, string, string, stri
 				ReorderPoint:        30,
 			}
 			if withLegs != nil {
-				in, out, paired, second := withLegs(claim)
-				applyPressLineLegs(&c, in, out, paired, second)
+				in, out, paired := withLegs(claim)
+				applyPressLineLegs(&c, in, out, paired)
 			}
 			style.Claims = append(style.Claims, c)
 			claim++
@@ -230,30 +241,24 @@ func syntheticPressLineReport(withLegs func(i int) (string, string, string, stri
 // pressLineLegs is the populated leg set the byte count uses — one synthetic
 // supermarket each way and a two-position pairing, which is the heaviest shape
 // a press cell configures.
-func pressLineLegs(i int) (inbound, outbound, paired, second string) {
+func pressLineLegs(i int) (inbound, outbound, paired string) {
 	return fmt.Sprintf("SYN-SMN_%03d", i),
 		fmt.Sprintf("SYN-SMN_%03d", i+100),
-		fmt.Sprintf("SYN-PLN_%03d", i+10),
-		fmt.Sprintf("SYN-PLN_%03d", i+20)
+		fmt.Sprintf("SYN-PLN_%03d", i+10)
 }
 
 // pressLineReportBytesUnset is the encoded size of syntheticPressLineReport
-// with NO claim reporting a leg — the shape every plant sends today, and the
-// shape every plant that never configures a leg keeps sending.
-//
-// THIS IS THE NUMBER THAT MATTERS FOR THE FLEET. The populated case is paid by
-// the cells that configure legs; this one is paid by all of them, on every
-// spec edit and every hourly snapshot, on a Pi. It is pinned as a literal so
-// that adding a required field to PlantClaim, PlantClaimsStyle or
-// PlantClaimsReport fails here instead of quietly raising the floor.
+// with no claim reporting a leg: the shape every plant that never configures a
+// leg sends. The populated case is paid by the cells that configure legs; this
+// one is paid by every cell on every publish, so a required field added to
+// PlantClaim, PlantClaimsStyle or PlantClaimsReport moves it.
+// PIN: TestPlantClaimsReport_UnsetPressLineIsUnchangedOnTheWire
 const pressLineReportBytesUnset = 2438
 
 func TestPlantClaimsReport_UnsetPressLineIsUnchangedOnTheWire(t *testing.T) {
 	t.Parallel()
 	b, err := json.Marshal(syntheticPressLineReport(nil))
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if len(b) != pressLineReportBytesUnset {
 		t.Errorf("a 12-claim press line reporting no legs encodes to %d bytes, want %d.\n"+
 			"Every claim in this feed is sent on every spec edit and every hourly snapshot, "+
@@ -263,25 +268,16 @@ func TestPlantClaimsReport_UnsetPressLineIsUnchangedOnTheWire(t *testing.T) {
 	}
 }
 
-// applyPressLineLegs and pressLineLegsByteDelta are the ONE SEAM in this file
-// that the leg fields move.
-//
-// It pinned a zero delta at 5cc7fd0c: PlantClaim had no leg fields, so there
-// was nowhere to put the four values the byte-cost test generates and the
-// populated report was byte-identical to the unset one. That zero was not an
-// oversight in the test — it WAS the finding the S0 loop compiler was blocked
-// on, Core mirroring nodes with no arcs between them. The fields exist now, so
-// this fills them in and the constant below is the measured per-process cost of
-// a fully-configured press line.
-func applyPressLineLegs(c *PlantClaim, inbound, outbound, paired, second string) {
+// applyPressLineLegs sets a claim's three leg fields for the byte-cost report.
+func applyPressLineLegs(c *PlantClaim, inbound, outbound, paired string) {
 	c.InboundSource, c.OutboundDestination = inbound, outbound
-	c.PairedCoreNode, c.SecondPairedCoreNode = paired, second
+	c.PairedCoreNode = paired
 }
 
 // pressLineLegsByteDelta is what a fully-configured 12-claim press line costs
 // over the same line reporting no legs — the bill a cell that actually
 // configures its loop pays, once per publish of that process.
-const pressLineLegsByteDelta = 1692
+const pressLineLegsByteDelta = 1212
 
 // TestPlantClaimsReport_PopulatedPressLineByteCost reports what the legs cost
 // when a cell actually configures them, so the number is on the record rather
@@ -291,13 +287,9 @@ const pressLineLegsByteDelta = 1692
 func TestPlantClaimsReport_PopulatedPressLineByteCost(t *testing.T) {
 	t.Parallel()
 	unset, err := json.Marshal(syntheticPressLineReport(nil))
-	if err != nil {
-		t.Fatalf("marshal unset: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal unset")
 	populated, err := json.Marshal(syntheticPressLineReport(pressLineLegs))
-	if err != nil {
-		t.Fatalf("marshal populated: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal populated")
 	delta := len(populated) - len(unset)
 	if delta != pressLineLegsByteDelta {
 		t.Errorf("legs on all 12 claims cost %d bytes (%d → %d), want %d — "+

@@ -10,6 +10,7 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 )
 
@@ -87,16 +88,12 @@ func TestEphemeral_OpenOnlyBetweenStartAndStopAndNeverWaits(t *testing.T) {
 	c.openEphemeral = func([]string, string) ephemeralReader { return idleReader{closed: make(chan struct{})} }
 	c.openEphemeralWriter = func([]string) ephemeralWriter { return stuck }
 	env, err := protocol.NewEnvelope(protocol.TypeRobotWatch, protocol.Address{Role: protocol.RoleEdge, Station: "edge.a"},
-		protocol.Address{Role: protocol.RoleCore}, &protocol.RobotWatch{StationID: "edge.a"})
-	if err != nil {
-		t.Fatal(err)
-	}
+		protocol.Address{Role: protocol.RoleCore}, &protocol.RobotWatch{})
+	testutil.MustNoErr(t, err, "")
 	if err := c.PublishEphemeral(env); !errors.Is(err, errEphemeralClosed) {
 		t.Fatalf("publish before the topic is open = %v, want errEphemeralClosed", err)
 	}
-	if err := c.StartEphemeral("shingo.ephemeral", func([]byte) {}); err != nil {
-		t.Fatalf("start: %v", err)
-	}
+	testutil.MustNoErr(t, c.StartEphemeral("shingo.ephemeral", func([]byte) {}), "start")
 	start := time.Now()
 	accepted, dropped := 0, 0
 	for range 30 {

@@ -1,16 +1,11 @@
-// The live robot feed end to end across the two modules (shared-map brief step
-// 8): an Edge's robot.watch reaches Core, Core's robot poll answers it with
-// robot.positions built from the fleet and the stored scene, and the Edge holds
-// the latest position per order and hands it to its subscriber.
-//
-// Core is the real engine and its real 2 s robot poll, over a fleet that reports
-// what the simulator cannot (LEAD-NOTES "Sim cannot show a path"): robots at
-// positions, with the route RDS has left them as bare point numbers. The scene
-// they are named from is synthetic. The capability travels as production
-// carries it, on Core's heartbeat ack over the bus; the ephemeral topic is
-// harness.EphemeralTopic, which keeps Kafka's two properties that matter here
-// (one partition; readers with no group open at the last offset) and carries
-// the signed bytes each side's real decode reads.
+// The live robot feed end to end across the two modules: an Edge's robot.watch
+// reaches Core, Core's robot poll answers it with robot.positions built from
+// the fleet and the stored scene, and the Edge holds the latest position per
+// order and hands it to its subscriber. Core is the real engine and its 2 s
+// robot poll, over a fleet reporting what the simulator cannot (robots at
+// positions, the route RDS has left them as bare point numbers); the scene is
+// synthetic. The capability travels on Core's heartbeat ack over the bus, and
+// the ephemeral topic is harness.EphemeralTopic.
 //
 //go:build docker
 
@@ -33,8 +28,6 @@ import (
 	coreengine "shingocore/engine"
 	"shingocore/fleet"
 	"shingocore/fleet/simulator"
-	coremessaging "shingocore/messaging"
-	"shingocore/service"
 	corestore "shingocore/store"
 	coreorders "shingocore/store/orders"
 	coreharness "shingocore/testharness"
@@ -53,7 +46,7 @@ var feedKey = []byte("feed-test-signing-key")
 
 // feedRoute is a synthetic drive of 22 points, LM101 → LM122, and feedIDs the
 // bare numbers RDS reports the same route as. Invented names on an invented
-// line, the length of a real drive (U4 measured on the same shape).
+// line, the length of a real drive.
 func feedRoute() (names, ids []string) {
 	for i := 101; i <= 122; i++ {
 		names = append(names, fmt.Sprintf("LM%d", i))
@@ -85,11 +78,11 @@ func (f *pathFleet) SetAvailability(string, bool) error { return nil }
 func (f *pathFleet) RetryFailed(string) error           { return nil }
 func (f *pathFleet) ForceComplete(string) error         { return nil }
 
-// feedCore is a running Core, its data service and the topic.
+// feedCore is a running Core, its data service and tables, and the topic.
 type feedCore struct {
 	db    *corestore.DB
 	eng   *coreengine.Engine
-	svc   *coremessaging.CoreDataService
+	side  *coreharness.Core
 	topic *harness.EphemeralTopic
 	uuids map[string]string // order name → its uuid
 }
@@ -110,8 +103,6 @@ func startFeedCore(t *testing.T, verified bool) *feedCore {
 	cfg := coreconfig.Defaults()
 	cfg.Messaging.StationID = "core"
 	eng := coreengine.New(coreengine.Config{AppConfig: cfg, DB: db, Fleet: fl, LogFunc: t.Logf})
-	eng.Start()
-	t.Cleanup(eng.Stop)
 
 	var area fleet.SceneArea
 	area.Name = "AREA-FEED"
@@ -124,23 +115,28 @@ func startFeedCore(t *testing.T, verified bool) *feedCore {
 		}
 	}
 	eng.SyncScenePoints([]fleet.SceneArea{area})
+	// Synced before Start, so the first robot poll already resolves every path.
+	eng.Start()
+	t.Cleanup(eng.Stop)
 
 	c := &feedCore{db: db, eng: eng, topic: harness.NewEphemeralTopic(feedKey), uuids: map[string]string{}}
 	// Full-length uuids (synthetic), so the bytes measured are a real watch's.
 	for i, o := range []struct{ name, station, robot string }{
 		{"own", feedStation, "AMR-01"}, {"theirs", feedOther, "AMR-02"}, {"unpolled", feedStation, "AMR-09"},
 	} {
-		order := &coreorders.Order{EdgeUUID: fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1), StationID: o.station, OrderType: "move",
+		order := &coreorders.Order{EdgeUUID: fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1), StationUID: o.station, OrderType: "move",
 			Status: protocol.StatusInTransit, Quantity: 1, SourceNode: "FEED-A", DeliveryNode: "FEED-B"}
 		mustNil(t, db.CreateOrder(order), "order "+o.name)
 		mustNil(t, db.UpdateOrderVendor(order.ID, "v-"+o.name, "RUNNING", o.robot), "robot on "+o.name)
 		c.uuids[o.name] = order.EdgeUUID
 	}
 
-	coreHandler := coremessaging.NewCoreHandler(db, nil, "core", "shingo.dispatch", nil)
-	c.svc = coremessaging.NewCoreDataService(db, coreHandler, service.EpochAnnounce{})
+	// Core's tables as main builds them, less what this cell leaves out: every
+	// type and subject but the heartbeat, and every hook. The topic and its
+	// reader are the Kafka client's in main, so the cell sets them itself.
+	c.side = coreharness.NewCore(t, eng, coreharness.RoutesOnly(protocol.SubjectEdgeHeartbeat), coreharness.HooksOnly())
 	if verified {
-		c.svc.SetEphemeralTopic(func() string { return feedTopic })
+		c.side.Data.SetEphemeralTopic(func() string { return feedTopic })
 		eng.SetRobotPositionsPublisher(c.topic.Publish)
 		// Core's reader, as routers.go builds it (buildEphemeralReader).
 		watches := router.New[string]()
@@ -197,13 +193,7 @@ func startFeedEdge(t *testing.T, core *feedCore) *feedEdge {
 	eng.SetEphemeralLink(fe.link)
 
 	// The heartbeat and its ack over the bus, routed as the two composition
-	// roots route them.
-	coreSubjects := router.NewSubject()
-	router.RegisterSubject(coreSubjects, protocol.SubjectEdgeHeartbeat, core.svc.HandleEdgeHeartbeat)
-	coreIngestor := protocol.NewIngestor(nil)
-	coreRouter := router.New[string]()
-	router.Register(coreRouter, protocol.TypeData, func(env *protocol.Envelope, p *protocol.Data) { coreSubjects.Dispatch(env, p) })
-	coreIngestor.Dispatch = func(env *protocol.Envelope) { coreRouter.Dispatch(env, env.Type) }
+	// roots route them: Core's by NewCore's tables (startFeedCore).
 	edgeSubjects := router.NewSubject()
 	router.RegisterSubject(edgeSubjects, protocol.SubjectEdgeHeartbeatAck, func(_ *protocol.Envelope, ack *protocol.EdgeHeartbeatAck) {
 		eng.OnCoreAck(ack)
@@ -214,11 +204,11 @@ func startFeedEdge(t *testing.T, core *feedCore) *feedEdge {
 	edgeIngestor.Dispatch = func(env *protocol.Envelope) { edgeRouter.Dispatch(env, env.Type) }
 	bus := harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: fe.edge.DB, EdgeIngestor: edgeIngestor},
-		harness.CoreSide{CoreStore: core.db, CoreIngestor: coreIngestor})
+		harness.CoreSide{CoreStore: core.db, CoreIngestor: core.side.Ingestor})
 	drainOutbox(t, fe.edge)
 	hb, err := protocol.NewDataEnvelope(protocol.SubjectEdgeHeartbeat,
 		protocol.Address{Role: protocol.RoleEdge, Station: feedStation}, protocol.Address{Role: protocol.RoleCore},
-		&protocol.EdgeHeartbeat{StationID: feedStation, Feeds: map[string]string{}})
+		&protocol.EdgeHeartbeat{Feeds: map[string]string{}})
 	mustNil(t, err, "build heartbeat")
 	data, err := hb.Encode()
 	mustNil(t, err, "encode heartbeat")
@@ -297,17 +287,19 @@ func TestScenario_RobotFeed_WatchPositionsRoundTripWithThePath(t *testing.T) {
 	}
 
 	var watch protocol.RobotWatch
+	var watchFrom string
 	for _, m := range core.topic.Messages() {
 		if m.Header.Type == protocol.TypeRobotWatch {
 			env, ok := protocol.DecodeEphemeral(m.Raw, feedKey, nil)
 			if ok {
 				mustNil(t, env.DecodePayload(&watch), "decode watch")
+				watchFrom = env.Src.Station
 			}
 		}
 	}
 	want := []string{core.uuids["own"], core.uuids["theirs"], core.uuids["unpolled"]}
 	slices.Sort(want)
-	if watch.StationID != feedStation || !slices.Equal(watch.OrderUUIDs, want) {
+	if watchFrom != feedStation || !slices.Equal(watch.OrderUUIDs, want) {
 		t.Errorf("the last watch = %+v, want %s watching the union %v", watch, feedStation, want)
 	}
 

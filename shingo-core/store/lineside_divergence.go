@@ -10,23 +10,23 @@ import (
 	"shingocore/store/bins"
 )
 
-// lineside_divergence.go — the reads and writes behind the lineside checksum
-// (seat-count round 1 S2, round 2 S8). The comparison itself is in
-// service/lineside_divergence.go; this file only fetches Core's side of one
-// report and records the episodes it finds.
+// lineside_divergence.go — the reads and writes behind the lineside checksum.
+// The comparison itself is in service/lineside_divergence.go; this file only
+// fetches Core's side of one report and records the episodes it finds.
 //
 // COST PER REPORT MESSAGE, whatever its row count: one read of Core's side
 // (LinesideCoreSide) and one read of the station's open episodes
 // (OpenReportDivergenceKeys). A write happens only when an episode opens or
-// closes (RecordReportDivergences). Pinned by
-// messaging.TestLinesideReport_StatementsPerEnvelope.
+// closes (RecordReportDivergences).
+// PIN: TestLinesideReport_StatementsPerEnvelope (shingo-core/messaging)
 
 // ExcReportDivergence is the bin_uop_exception kind for a lineside report that
 // disagrees with Core's replica. One row is one episode: occurred_at is when it
 // opened, recovered_at when a later report from the same station no longer
 // showed it. op carries the class (the ReportDivergence* constants in the
-// service), actor the station, bin_id the carrier (NULL for a bucket), and
-// detail the key and the two sides as first seen.
+// service), station_uid the station (actor is blank: the station says who),
+// bin_id the carrier (NULL for a bucket), and detail the key and the two sides
+// as first seen.
 const ExcReportDivergence = "report_divergence"
 
 // LinesideReportCarrier is one row the comparison needs from the report: a
@@ -58,8 +58,8 @@ type LinesideCoreCarrier struct {
 	// the plant-claims mirror — AND it counts: it holds a
 	// payload and a non-zero count, in a live status (bins.SourceableStatusSQL:
 	// available or staged). That allow-list is narrower than the reject-list
-	// SystemUOPForPayload still uses (frozen, awaiting its own ruling — see
-	// store/bins/one_sourcing_predicate_test.go); a carrier at a seat in any
+	// SystemUOPForPayload still uses (store/bins/one_sourcing_predicate_test.go
+	// holds it apart); a carrier at a seat in any
 	// other status is not called unbound.
 	AtSeat bool
 	// LastSeq is Core's inventory_delta_dedup.last_seq for (station, bin, the
@@ -84,13 +84,11 @@ type LinesideCoreSide struct {
 // counted carriers at the station's consume seats, and the bucket mirror for
 // the report's (seat, part) pairs.
 //
-// THE REPORT NAMES ITS OWN SEATS. The Edge sends every seat it runs (owner
-// ruling, 2026-09-24), so a node in seats is a consume seat by the Edge's own
-// configuration and needs no mirror lookup. The mirror-checked history stays
-// in the set as well, so a seat the Edge withholds for want of an identity is
-// still checked while it has reported within the retention window. The sets
-// travel as JSON so the statement
-// has three parameters however many rows the report has.
+// The report names its own seats: the Edge sends every seat it runs, so a node
+// in seats is a consume seat with no mirror lookup. The mirror-checked history
+// stays in the set, so a seat the Edge withholds for want of an identity is
+// still checked within the retention window. The sets travel as JSON: three
+// parameters whatever the report's size.
 func (db *DB) LinesideCoreSide(station string, carriers []LinesideReportCarrier, seats []LinesideReportSeat) (LinesideCoreSide, error) {
 	out := LinesideCoreSide{Buckets: map[LinesideReportSeat]int{}}
 	if carriers == nil {
@@ -115,7 +113,7 @@ func (db *DB) LinesideCoreSide(station string, carriers []LinesideReportCarrier,
 			UNION
 			SELECT e.core_node_name
 			FROM edge_lineside_reports e
-			WHERE e.station = $1
+			WHERE e.station_uid = $1
 			  AND EXISTS (
 				SELECT 1 FROM style_claims sc
 				JOIN process_styles ps ON ps.process_id = sc.process_id AND ps.style_id = sc.style_id
@@ -134,7 +132,7 @@ func (db *DB) LinesideCoreSide(station string, carriers []LinesideReportCarrier,
 		FROM counted c
 		LEFT JOIN r ON r.bin_id = c.id
 		LEFT JOIN inventory_delta_dedup d
-		       ON d.station = $1 AND d.scope_kind = $4 AND d.scope_key = c.id::text AND d.epoch = r.epoch
+		       ON d.station_uid = $1 AND d.scope_kind = $4 AND d.scope_key = c.id::text AND d.epoch = r.epoch
 		WHERE r.bin_id IS NOT NULL OR COALESCE(c.at_seat, false)
 		UNION ALL
 		SELECT 'bucket', 0, lb.core_node_name, lb.payload_code, 0, SUM(lb.qty)::int, false, 0
@@ -199,7 +197,7 @@ type reportDivergenceDetail struct {
 // (kind, occurred_at) WHERE recovered_at IS NULL.
 func (db *DB) OpenReportDivergenceKeys(station string) (map[string]int64, error) {
 	rows, err := db.Query(`SELECT id, COALESCE(detail->>'key', '') FROM bin_uop_exception
-		WHERE kind = $1 AND recovered_at IS NULL AND actor = $2`, ExcReportDivergence, station)
+		WHERE kind = $1 AND recovered_at IS NULL AND station_uid = $2`, ExcReportDivergence, station)
 	if err != nil {
 		return nil, fmt.Errorf("open report divergences %s: %w", station, err)
 	}
@@ -241,8 +239,8 @@ func (db *DB) RecordReportDivergences(station string, open []ReportDivergence, c
 			bin = *d.BinID
 		}
 		if _, err := tx.Exec(`INSERT INTO bin_uop_exception
-			(kind, bin_id, payload_code, actor, occurred_at, op, detail)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			(kind, bin_id, payload_code, actor, station_uid, occurred_at, op, detail)
+			VALUES ($1, $2, $3, '', $4, $5, $6, $7)`,
 			ExcReportDivergence, bin, d.Payload, station, at.UTC(), d.Class, det); err != nil {
 			return fmt.Errorf("open report divergence %s %s: %w", station, d.Key, err)
 		}
@@ -281,7 +279,7 @@ type OpenReportDivergence struct {
 // ListOpenReportDivergences returns every open report_divergence episode,
 // oldest first. Blank on a good day.
 func (db *DB) ListOpenReportDivergences() ([]OpenReportDivergence, error) {
-	rows, err := db.Query(`SELECT e.id, e.op, e.actor, e.bin_id, COALESCE(b.label, ''), e.payload_code,
+	rows, err := db.Query(`SELECT e.id, e.op, e.station_uid, e.bin_id, COALESCE(b.label, ''), e.payload_code,
 		       e.occurred_at, COALESCE(e.detail, '{}'::jsonb)
 		FROM bin_uop_exception e
 		LEFT JOIN bins b ON b.id = e.bin_id

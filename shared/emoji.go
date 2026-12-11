@@ -1,19 +1,17 @@
 package shared
 
 // Emoji policy support for the "no emoji, ever" UI rule (see
-// docs/ui-style-guide.md § Icons). Icons are vendored Lucide glyphs from
+// docs/ui-style-guide/08-icons.md). Icons are vendored Lucide glyphs from
 // icons.svg; emoji are forbidden in templates and page JS because they render
 // inconsistently across platforms, can't take currentColor, and drift from the
 // monochrome icon system. The per-surface drift tests
 // (shingo-core/www/emoji_drift_test.go, shingo-edge/www/emoji_drift_test.go)
 // call IsEmoji so the detection lives in exactly one place.
 
-// IsEmoji reports whether r is an emoji-presentation code point — the kind of
-// glyph the "no emoji" policy forbids. It deliberately does NOT flag the
-// monochrome geometric / technical glyphs the surfaces legitimately use as text
-// affordances: arrows (→ ← ↔), chevrons (▶ ▾), bullets (· ●), check/cross
-// (✓ ✗), braille (⠿), and the bare warning sign (⚠). Those have
-// Emoji_Presentation=No and render as text by default. It flags:
+// IsEmoji reports whether r is an emoji-presentation code point, the glyph the
+// "no emoji" policy forbids. It does not flag the monochrome glyphs the
+// surfaces use as text (arrows, chevrons ▶ ▾, bullets, ✓ ✗, braille ⠿, the bare
+// ⚠), which have Emoji_Presentation=No. It flags:
 //
 //   - the supplementary emoji / pictograph planes U+1F000–U+1FAFF (🔒 📦 🟢 …)
 //   - the emoji variation selector U+FE0F — any symbol explicitly forced to
@@ -21,10 +19,8 @@ package shared
 //   - the BMP code points with Emoji_Presentation=Yes (✅ ❌ ⭐ …), which render
 //     as colour emoji with no selector
 //
-// Go's regexp has no \p{Emoji} class, so the ranges are explicit. This tracks
-// Unicode's Emoji_Presentation property closely enough for a CI guardrail; if a
-// legitimately-needed glyph is ever misclassified, adjust the tables here (one
-// place) rather than allow-listing per file.
+// The ranges are explicit (Go's regexp has no \p{Emoji}); a misclassified
+// glyph is fixed in these tables, not allow-listed per file.
 func IsEmoji(r rune) bool {
 	switch {
 	case r == 0xFE0F: // VS16 — emoji presentation selector

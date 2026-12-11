@@ -1,110 +1,258 @@
-// handlers_test_orders_helpers.go — small step-builder helpers shared
-// by the Kafka and Direct complex-order submitters. They make sense as
-// package-level functions (no receiver state needed) and are used from
-// both handlers_test_orders_kafka.go and handlers_test_orders_direct.go.
-//
-// The swap-mode step lists live HERE, as named builders, rather than as
-// inline literals at each handler's call site, for the same reason the
-// Edge keeps its builders enumerable: a staging dropoff that is not
-// declared exclusive looks exactly like one that is, and the difference
-// is a reservation Core either makes or does not. The two handlers build
-// byte-identical lists, so there is one list of builders to walk —
-// TestEveryWwwStagingDropoffIsDeclared (handlers_test_orders_staging_test.go)
-// walks it, and a seventh staging dropoff added as a raw literal reaches
-// the plant undeclared unless it is added here.
+// handlers_test_orders_helpers.go builds the swap orders the /test-orders
+// complex forms send, for the Kafka and Direct submitters both: one builder, so
+// the two routes cannot send different swaps. The steps are the Edge's: a
+// swap's orders are the Edge builders' steady legs for its mode, read from
+// shared/parkvectors (written from those builders,
+// TestParkVectors_AreTheBuildersShapes), with the vectors' node names put onto
+// the form's fields. A swap the vectors do not hold is refused by name, not
+// built here, and the staging dropoffs are declared exclusive as the Edge's are.
+// PIN: TestTestOrdersSwapsAreTheEdgesShapes, TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild,
+// TestEveryWwwStagingDropoffIsDeclared
 
 package www
 
-import "shingo/protocol"
+import (
+	"encoding/json"
+	"fmt"
 
-func pickupStepDirect(node string) protocol.ComplexOrderStep {
-	if node != "" {
-		return protocol.ComplexOrderStep{Action: "pickup", Node: node}
-	}
-	return protocol.ComplexOrderStep{Action: "pickup"}
-}
+	"github.com/google/uuid"
 
-func dropoffStep(node string) protocol.ComplexOrderStep {
-	if node != "" {
-		return protocol.ComplexOrderStep{Action: "dropoff", Node: node}
-	}
-	return protocol.ComplexOrderStep{Action: "dropoff"}
-}
-
-// stagingDropoffStep is the declared staging dropoff — the one form Core
-// cannot recognise on its own. A staging node is a station with no parent,
-// so the storage rule (storageDropoffOf) rejects it and both destination gates stand
-// down: reserved by nothing, checked by nothing, free for a second order
-// to take while the first robot is on its way. Declaring it is not inference — the operator typed the
-// node into a field named staging, and the handler refuses the request
-// without one.
-func stagingDropoffStep(node string) protocol.ComplexOrderStep {
-	return protocol.ComplexOrderStep{Action: "dropoff", Node: node, ExclusiveSlot: true}
-}
+	"shingo/protocol"
+	"shingo/shared/parkvectors"
+)
 
 // complexSwapRequest is the /test-orders complex-order form, shared by both
-// submission routes (Kafka publish and in-process dispatch). One named type
-// rather than two anonymous ones, so the step builders below can take it
-// without re-declaring the field list at every seam.
+// submission routes (Kafka publish and in-process dispatch) as one named type.
+// Role and PairedCoreNode are a claim's fields of the same names: the role
+// picks fulls (consume) or empties (produce) in, and the paired core node is
+// an Index Swap's back position. Leg picks which of a mode's orders to send
+// where the Edge sends them at different times: blank is the swap's first
+// (with its pair's other leg), "backfill" a Sequential A/B's Order B, which the
+// Edge makes at Order A's release and so the page sends when asked.
 type complexSwapRequest struct {
-	CycleMode           protocol.SwapMode `json:"cycle_mode"`
-	Location            string            `json:"location"`
-	InboundStaging      string            `json:"inbound_staging"`
-	OutboundStaging     string            `json:"outbound_staging"`
-	InboundSource       string            `json:"inbound_source"`
-	OutboundDestination string            `json:"outbound_destination"`
-	PayloadCode         string            `json:"payload_code"`
-	Priority            int               `json:"priority"`
+	CycleMode           protocol.SwapMode  `json:"cycle_mode"`
+	Role                protocol.ClaimRole `json:"role"`
+	Leg                 string             `json:"leg"`
+	Location            string             `json:"location"`
+	PairedCoreNode      string             `json:"paired_core_node"`
+	InboundStaging      string             `json:"inbound_staging"`
+	OutboundStaging     string             `json:"outbound_staging"`
+	InboundSource       string             `json:"inbound_source"`
+	OutboundDestination string             `json:"outbound_destination"`
+	PayloadCode         string             `json:"payload_code"`
+	Priority            int                `json:"priority"`
 }
 
-// buildSwapSequentialSteps is the sequential swap: drop an empty at the
-// cell, wait, take the full away. One order, no sibling.
-func buildSwapSequentialSteps(req complexSwapRequest) []protocol.ComplexOrderStep {
-	return []protocol.ComplexOrderStep{
-		{Action: "dropoff", Node: req.Location},
-		{Action: "wait"},
-		{Action: "pickup", Node: req.Location},
-		dropoffStep(req.OutboundDestination),
-	}
+// pageRouting is the routing each role's swaps are read from: the one whose
+// vectors give each form field a node of its own (the Edge's parkRoutings,
+// shingo-edge/engine/park_vectors_test.go: source HOME, staging STAGE,
+// destination OUT). The other routings share one node between two fields
+// (staged's HOME is the source and the destination), so their steps cannot be
+// put back onto a form that names each field.
+var pageRouting = map[protocol.ClaimRole]string{
+	protocol.ClaimRoleConsume: "home-fed",
+	protocol.ClaimRoleProduce: "produce-home-fed",
 }
 
-// buildSwapResupplySteps is the two-robot supply leg: fetch a bin, park it
-// at the staging node, wait for the swap, place it at the cell.
-func buildSwapResupplySteps(req complexSwapRequest) []protocol.ComplexOrderStep {
-	return []protocol.ComplexOrderStep{
-		pickupStepDirect(req.InboundSource),
-		stagingDropoffStep(req.InboundStaging),
-		{Action: "wait"},
-		{Action: "pickup", Node: req.InboundStaging},
-		{Action: "dropoff", Node: req.Location},
+// pagePart is the line's part in the vectors, the form's payload code.
+const pagePart = "PART-X"
+
+// formNode is the form's node for one of the vectors' node names, with the
+// form field's JSON name; ok false for a name the form has no field for.
+func (req complexSwapRequest) formNode(name string) (field, node string, ok bool) {
+	switch name {
+	case "LINE":
+		return "location", req.Location, true
+	case "PAIR":
+		return "paired_core_node", req.PairedCoreNode, true
+	case "HOME":
+		return "inbound_source", req.InboundSource, true
+	case "STAGE":
+		return "inbound_staging", req.InboundStaging, true
+	case "OSTAGE":
+		return "outbound_staging", req.OutboundStaging, true
+	case "OUT":
+		return "outbound_destination", req.OutboundDestination, true
 	}
+	return "", "", false
 }
 
-// buildSwapRemovalSteps is the two-robot removal leg, carrying the supply
-// leg's uuid: drop an empty at the cell, wait, take the full away.
-func buildSwapRemovalSteps(req complexSwapRequest) []protocol.ComplexOrderStep {
-	return []protocol.ComplexOrderStep{
-		{Action: "dropoff", Node: req.Location},
-		{Action: "wait"},
-		{Action: "pickup", Node: req.Location},
-		dropoffStep(req.OutboundDestination),
-	}
+// coreDecides are the fields the form may leave blank ("Core Decides"): a
+// pickup there names no node and Core picks the bin, as it does for a 2-Robot
+// Swap the Edge sends with no source. Every other field a swap's steps name is
+// required, the outbound destination too: Core's intake refuses a set-down
+// that names no node (dispatch/complex_intake.go), and the Edge refuses the
+// blank at REQUEST (requireOutboundDestination).
+// PIN: TestComplexIntake_RefusesASetDownThatNamesNoNode
+var coreDecides = map[string]bool{"inbound_source": true}
+
+// pageLeg is one order of a page swap, as both routes send it: the direct
+// route hands it to the dispatcher, the Kafka route publishes it.
+type pageLeg struct {
+	Label       string // what the page's answer calls this leg: supply or evac
+	OrderUUID   string
+	SiblingUUID string // the pair's other leg; "" for a leg sent alone
+	ProcessNode string
+	PayloadCode string
+	Steps       []protocol.ComplexOrderStep
 }
 
-// buildSwapSingleRobotSteps is the single-robot mode: stage the supply at
-// the inbound staging node, run the cell, retrieve it, then take the old
-// bin away through the outbound staging node.
-func buildSwapSingleRobotSteps(req complexSwapRequest) []protocol.ComplexOrderStep {
-	return []protocol.ComplexOrderStep{
-		pickupStepDirect(req.InboundSource),
-		stagingDropoffStep(req.InboundStaging),
-		{Action: "dropoff", Node: req.Location},
-		{Action: "wait"},
-		{Action: "pickup", Node: req.Location},
-		stagingDropoffStep(req.OutboundStaging),
-		{Action: "pickup", Node: req.InboundStaging},
-		{Action: "dropoff", Node: req.Location},
-		{Action: "pickup", Node: req.OutboundStaging},
-		dropoffStep(req.OutboundDestination),
+// buildPageSwap is the page's swap as the orders it sends: the vectors' steady
+// leg the request names, with its pair's other leg when it has one, each put
+// onto the form. An error is the request's fault, answered 400.
+//
+// BOTH UUIDS BEFORE EITHER ORDER, as the Edge's pair doors do: each leg of a
+// pair names the other in its own request. With only the removal carrying a
+// pointer, the supply reached intake as a solo order and went to the fleet
+// before its removal existed. The legs go in the vectors' order, the Edge's.
+func buildPageSwap(req complexSwapRequest) ([]pageLeg, error) {
+	role := req.Role
+	if role == "" {
+		role = protocol.ClaimRoleConsume
 	}
+	routing, ok := pageRouting[role]
+	if !ok {
+		return nil, fmt.Errorf("invalid role %q: consume or produce", req.Role)
+	}
+	leg := req.Leg
+	if leg == "" {
+		leg = "A"
+	}
+	cases, err := parkvectors.Cases()
+	if err != nil {
+		return nil, err
+	}
+	var picked *parkvectors.Case
+	modeKnown := false
+	for i := range cases {
+		c := &cases[i]
+		if c.Config != routing || c.Phase != "steady" || c.Mode != string(req.CycleMode) {
+			continue
+		}
+		modeKnown = true
+		if c.Leg == leg {
+			picked = c
+		}
+	}
+	if !modeKnown {
+		return nil, fmt.Errorf("invalid cycle_mode %q: the page sends only a swap the Edge builds", req.CycleMode)
+	}
+	if picked == nil {
+		return nil, fmt.Errorf("invalid leg %q for %s", req.Leg, req.CycleMode)
+	}
+	var unit []parkvectors.Case
+	uuids := map[string]string{}
+	for _, c := range cases {
+		if c.Config == routing && (c.Name == picked.Name || (picked.Sibling != "" && c.Name == picked.Sibling)) {
+			unit = append(unit, c)
+			uuids[c.Name] = uuid.New().String()
+		}
+	}
+	legs := make([]pageLeg, 0, len(unit))
+	for _, c := range unit {
+		l, err := req.pageLeg(c, uuids)
+		if err != nil {
+			return nil, err
+		}
+		legs = append(legs, l)
+	}
+	if err := req.oneNode(unit); err != nil {
+		return nil, err
+	}
+	return legs, nil
+}
+
+// oneNode refuses a swap whose form names one node in two of the fields its
+// steps use, except the source and the destination. The vectors give each
+// field a node of its own, and only that pair may share one and still be a
+// swap the Edge builds: it is the vectors' staged routing (a loader's home
+// feeds the line and takes the old bin back), step for step the page's with
+// OUT read as HOME. Any other pair is not: a staging that is the source is
+// the Edge's home-staging swap, which sends no fetch to stage, where the
+// page's would set the bin down where it lifted it; two stagings, or a back
+// position on the line, are swaps the Edge's save refuses.
+// PIN: TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild
+func (req complexSwapRequest) oneNode(unit []parkvectors.Case) error {
+	fieldAt := map[string]string{} // node -> the first field that named it
+	for _, c := range unit {
+		var steps []protocol.ComplexOrderStep
+		if err := json.Unmarshal(c.Steps, &steps); err != nil {
+			return fmt.Errorf("parkvectors %s: %w", c.Name, err)
+		}
+		for _, s := range steps {
+			field, node, _ := req.formNode(s.Node)
+			if node == "" {
+				continue
+			}
+			prev, seen := fieldAt[node]
+			if !seen {
+				fieldAt[node] = field
+				continue
+			}
+			sourceIsDestination := (prev == "inbound_source" && field == "outbound_destination") ||
+				(prev == "outbound_destination" && field == "inbound_source")
+			if prev != field && !sourceIsDestination {
+				return fmt.Errorf("%s and %s are one node, %s: the page sends no swap for that", prev, field, node)
+			}
+		}
+	}
+	return nil
+}
+
+// pageLeg puts one vector leg onto the form: its steps' nodes and parts, its
+// process node, and its partner's uuid.
+func (req complexSwapRequest) pageLeg(c parkvectors.Case, uuids map[string]string) (pageLeg, error) {
+	var steps []protocol.ComplexOrderStep
+	if err := json.Unmarshal(c.Steps, &steps); err != nil {
+		return pageLeg{}, fmt.Errorf("parkvectors %s: %w", c.Name, err)
+	}
+	for i := range steps {
+		s := &steps[i]
+		field, node, ok := req.formNode(s.Node)
+		if !ok {
+			return pageLeg{}, fmt.Errorf("%s names %q, which the form has no field for", c.Name, s.Node)
+		}
+		if node == "" && (!coreDecides[field] || s.Action == protocol.ActionWait) {
+			return pageLeg{}, fmt.Errorf("%s is required for %s", field, req.CycleMode)
+		}
+		s.Node = node
+		part, err := req.formPart(c.Name, s.PayloadCode)
+		if err != nil {
+			return pageLeg{}, err
+		}
+		s.PayloadCode = part
+	}
+	_, processNode, ok := req.formNode(c.ProcessNode)
+	if !ok {
+		return pageLeg{}, fmt.Errorf("%s serves %q, which the form has no field for", c.Name, c.ProcessNode)
+	}
+	part, err := req.formPart(c.Name, c.PayloadCode)
+	if err != nil {
+		return pageLeg{}, err
+	}
+	sibling := ""
+	if c.Sibling != "" {
+		if sibling, ok = uuids[c.Sibling]; !ok {
+			return pageLeg{}, fmt.Errorf("%s names partner %s, which the vectors do not hold", c.Name, c.Sibling)
+		}
+	}
+	label := "evac"
+	if protocol.PlacesBinAt(steps, processNode) {
+		label = "supply"
+	}
+	return pageLeg{Label: label, OrderUUID: uuids[c.Name], SiblingUUID: sibling, ProcessNode: processNode,
+		PayloadCode: part, Steps: steps}, nil
+}
+
+// formPart is the form's payload code for a part the vectors name: the line's
+// part is the form's, no part stays none, and any other (an incoming style's)
+// is refused, since the form names one part.
+func (req complexSwapRequest) formPart(leg, part string) (string, error) {
+	switch part {
+	case "":
+		return "", nil
+	case pagePart:
+		return req.PayloadCode, nil
+	}
+	return "", fmt.Errorf("%s carries part %q, which the form does not name", leg, part)
 }

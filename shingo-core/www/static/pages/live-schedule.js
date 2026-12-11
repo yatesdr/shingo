@@ -1,4 +1,4 @@
-// When a live page re-reads, driven by events (LC9, LC11).
+// When a live page re-reads, driven by events.
 //
 // Three rules, the same on every page that uses this:
 //   - a burst of events is one read, after the burst settles (the debounce);
@@ -8,7 +8,7 @@
 // event, by the tab being shown, or by a caller's existing timer.
 //
 // Plain functions with injectable clock and document, so the scheduling is
-// tested under node (live-schedule.test.js) without a browser.
+// tested under node without a browser. PIN: TestJSUnits/live-schedule.test.js
 
 // createLiveSchedule calls run() after events settle. kick() is the event
 // hook. catchUp (default run) is what the tab runs when it is shown again
@@ -18,8 +18,8 @@
 // maxWaitMs after the first kick of a burst. A plain trailing debounce never
 // fires while events keep arriving closer together than debounceMs, so a page
 // under a steady stream would never read. With sparse events it changes
-// nothing. Same shape as the Dashboard's debounceMaxWait (dashboard-landing.js,
-// W4); kept here because this schedule owns the hidden-tab rule too.
+// nothing. Same shape as the Dashboard's debounceMaxWait (dashboard-landing.js);
+// kept here because this schedule owns the hidden-tab rule too.
 export function createLiveSchedule(run, opts) {
     const o = Object.assign({
         debounceMs: 1500,

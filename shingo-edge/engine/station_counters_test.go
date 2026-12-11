@@ -254,7 +254,7 @@ func TestBind_Refusals(t *testing.T) {
 		SwapMode: "simple", PayloadCode: "PART-B", UOPCapacity: 50, InboundSource: "SRC"})
 	testutil.MustNoErr(t, err, "produce under another live style")
 	loader := bindNode(t, eng, pid, style, "B-LOAD", "consume", protocol.SwapModeManualSwap, "")
-	pair := bindNode(t, eng, pid, style, "B-PAIR", "consume", "simple", "B-PARTNER")
+	pair := bindNode(t, eng, pid, style, "B-PAIR", "consume", "sequential", "B-PARTNER")
 	unclaimed := bindNode(t, eng, pid, style, "B-NONE", "", "", "")
 
 	// The station card's dry run reads the whole line at once, and must say

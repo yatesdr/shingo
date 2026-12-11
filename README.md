@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shingo-banner-dark.svg"><source srcset="docs/assets/shingo-banner-light.svg"><img alt="Shingo" src="docs/assets/shingo-banner-dark.svg"></picture>
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 Material tracking and automated transport system for manufacturing plants. Shingo manages the flow of bins and materials between warehouse storage and production line stations using autonomous mobile robots. Named from the Japanese 信号 ("signal" / "instruction"), Shingo bridges the robot fleet manager and production processes, coordinating material requests and delivery.
 
@@ -100,6 +100,7 @@ Every doc in `docs/`, `shingo-core/docs/` and `shingo-edge/docs/`, by its first 
 |---|---|
 | [Bin Loader / Unloader](docs/bin-loader-unloader-architecture.md) | `docs/bin-loader-unloader-architecture.md` |
 | [Bin Transit State](docs/bin-transit-state.md) | `docs/bin-transit-state.md` |
+| [The changeover rules](docs/changeover-rules.md) | `docs/changeover-rules.md` |
 | [Data Model](docs/data-model.md) | `docs/data-model.md` |
 | [Ground rules](docs/ground-rules.md) | `docs/ground-rules.md` |
 | [Lanes — mouths, digs, admission and liveness](docs/lanes.md) | `docs/lanes.md` |
@@ -110,6 +111,7 @@ Every doc in `docs/`, `shingo-core/docs/` and `shingo-edge/docs/`, by its first 
 | [Queue releasers](docs/queue-releasers.md) | `docs/queue-releasers.md` |
 | [Seer RDS HTTP API Reference](docs/rds-api-reference.md) | `docs/rds-api-reference.md` |
 | [Bin & Slot Reservations](docs/reservations.md) | `docs/reservations.md` |
+| [Scars](docs/scars.md) | `docs/scars.md` |
 | [When code may be promoted to a shared layer](docs/shared-layer-promotion.md) | `docs/shared-layer-promotion.md` |
 | [Storage / handoff protections — mechanism map](docs/storage-protections.md) | `docs/storage-protections.md` |
 | [Sweeps, monitors and re-evaluation paths](docs/sweeps-and-monitors.md) | `docs/sweeps-and-monitors.md` |

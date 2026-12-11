@@ -70,7 +70,7 @@ func TestStatusCanTransitionTo(t *testing.T) {
 		want     bool
 	}{
 		{StatusPending, StatusDispatched, true},
-		{StatusPending, StatusSourcing, false}, // history only (C1)
+		{StatusPending, StatusSourcing, false}, // history only
 		{StatusSourcing, StatusDispatched, true},
 		{StatusDelivered, StatusConfirmed, true},
 		{StatusConfirmed, StatusPending, false}, // terminal
@@ -140,21 +140,12 @@ func TestStatusScanRejectsUnsupportedType(t *testing.T) {
 
 // ─── Predicate ↔ SQL projector drift tests ─────────────────────────────
 //
-// The risk class these tests catch: a new status is added to the enum,
-// the author classifies it via one of the predicate functions, but
-// forgets to update a hand-rolled SQL list somewhere. The projectors are
-// derived from the predicates, so this kind of drift is now impossible
-// *within* the protocol package — these tests pin that property.
-//
-// They also catch the inverse: someone hand-edits the projector output
-// (none of our helpers permit this, but a refactor could regress it)
-// without updating the predicate. The two are required to agree by
-// construction; the tests make that requirement explicit.
+// The projectors are derived from the predicates; these tests pin that each
+// agrees with its predicate over the whole enum, so a hand edit of either
+// side, or a refactor that breaks the derivation, fails.
 
-// predicateProjectorPairs is the canonical table of "this predicate
-// should yield this SQL list." Adding a new predicate requires adding a
-// row here — the coverage test below fails otherwise, forcing the author
-// to think about it.
+// predicateProjectorPairs is the table of "this predicate should yield this
+// SQL list". A new predicate with a projector gets a row here.
 var predicateProjectorPairs = []struct {
 	name      string
 	predicate func(Status) bool
@@ -172,23 +163,16 @@ var predicateProjectorPairs = []struct {
 	{"IsRuntimeStuckCandidate", IsRuntimeStuckCandidate, RuntimeStuckCandidateStatusSQLList},
 }
 
-// TestBlockingStatusesAreTracked is the invariant that was missing, and its
-// absence was a live hole.
+// TestBlockingStatusesAreTracked pins that every status that blocks a
+// changeover is vendor-tracked: such an order moves only when the fleet poller
+// watches it, and after a restart the poller watches what the boot query
+// selects, so an untracked blocking status is a block nothing can clear.
 //
-// A status that blocks a changeover is asserting that something physical is
-// outstanding at a node and the order must reach a terminal state before work
-// there can resume. The only thing that moves such an order along is the fleet
-// poller, and the poller only watches orders it was told to track — which, after
-// a restart, is whatever the boot query selects.
-//
-// So if a status can block a changeover and is not tracked, it is a block that
-// nothing can clear. That was exactly true of `faulted`: the boot query selected
-// IsVendorActive, faulted is not in it, and a faulted order surviving a restart
-// was never polled again. Its grace period never expired, no sweep covered it
-// (deliberately, on both counts), no anomaly was raised (also deliberately), and
-// it went on blocking changeovers at its node until a person found it.
-//
-// Every one of those exclusions was defensible alone. Nothing connected them.
+// Scar: the boot query once selected IsVendorActive, which leaves out
+// faulted. A faulted order that survived a restart was never polled again, so
+// its grace period never expired; no sweep and no anomaly covered it, each by
+// a defensible exclusion, and it blocked changeovers at its node until a
+// person found it.
 func TestBlockingStatusesAreTracked(t *testing.T) {
 	t.Parallel()
 	for _, s := range AllStatuses() {
@@ -251,18 +235,13 @@ func TestStatusSQLProjectorsAreSorted(t *testing.T) {
 	}
 }
 
-// TestEveryStatusClassifiedAsTerminalOrNot is the coverage guard for the
-// terminal/non-terminal split — every known status must answer
-// IsTerminal one way or the other (Go bool can't represent "neither"
-// but a status missing from AllStatuses() would silently be skipped by
-// the projectors, which is the actual risk). This test exercises every
-// status by name to catch enum/AllStatuses drift.
+// TestEveryStatusClassifiedAsTerminalOrNot pins AllStatuses() against the
+// declared constants by name: a status missing from AllStatuses() would be
+// skipped by every projector.
 func TestEveryStatusClassifiedAsTerminalOrNot(t *testing.T) {
 	t.Parallel()
-	// All status constants declared in status.go. If a new constant is
-	// added without being appended to AllStatuses(), this list is the
-	// place to catch it — add the new constant here and the test will
-	// fail until AllStatuses() includes it.
+	// Every status constant declared in status.go: a new one goes here, and
+	// the test fails until AllStatuses() includes it.
 	declared := []Status{
 		StatusPending, StatusSourcing, StatusQueued, StatusSubmitted,
 		StatusDispatched, StatusAcknowledged, StatusInTransit, StatusStaged,
@@ -282,14 +261,10 @@ func TestEveryStatusClassifiedAsTerminalOrNot(t *testing.T) {
 
 // ─── Changeover-start classification ─────────────────────────────────────
 
-// TestChangeoverStartActionIsExhaustive is the build-fails-on-a-new-status
-// guard. Every status must be classified cancel / block / pass; the zero value
-// is never a legitimate answer.
-//
-// It walks AllStatuses() rather than declaring its own list on purpose — a
-// second hand-maintained status list is exactly the rot the derived helpers in
-// this file exist to prevent, and AllStatuses() is already pinned against the
-// declared constants by TestEveryStatusClassifiedAsTerminalOrNot.
+// TestChangeoverStartActionIsExhaustive pins that every status is classified
+// cancel, block or pass, the zero value being no answer, and that the default
+// arm is reachable. It walks AllStatuses() rather than a list of its own,
+// which TestEveryStatusClassifiedAsTerminalOrNot pins to the constants.
 func TestChangeoverStartActionIsExhaustive(t *testing.T) {
 	t.Parallel()
 	for _, s := range AllStatuses() {
@@ -308,21 +283,16 @@ func TestChangeoverStartActionIsExhaustive(t *testing.T) {
 	}
 }
 
-// TestCancelledStatusesCannotBeHoldingABin is the SAFETY property, and it is
-// the one that actually matters. Everything else about this classification is a
-// judgement call; this is the invariant Hopkinsville paid for on 28 July, where
-// cancelling a leg that was carrying the changeover's own empty carriers would
-// have deadlocked it permanently.
+// TestCancelledStatusesCannotBeHoldingABin pins the safety property of the
+// changeover classification: no status it cancels is one a robot may hold a
+// bin for. It asserts against IsVendorActive, derived apart from the
+// classifier, so it is a cross-check, not a restatement.
 //
-// It is asserted against IsVendorActive, which is derived independently of the
-// classifier, so this is a real cross-check rather than a restatement.
-//
-// THIS REPLACES A TEST THAT PINNED THE CANCEL SET TO IsPreDispatch. That test
-// passed for months and enforced the SNF2 defect: IsPreDispatch belongs to the
-// fulfillment scanner and excludes submitted/acknowledged, so pinning to it made
-// "the classifier agrees with the scanner's predicate" the property under test,
-// which nobody needed, while the property anybody cared about went unasserted. A
-// test can hold two things in agreement and still be holding them both wrong.
+// Scar: at Hopkinsville two orders were carrying bins to the indexed
+// positions while a changeover armed; its index legs claimed those bins a
+// second after they landed. A sweep that cancelled the orders mid-delivery
+// would have left the legs waiting for bins that were never coming, a
+// permanent deadlock.
 func TestCancelledStatusesCannotBeHoldingABin(t *testing.T) {
 	t.Parallel()
 	for _, s := range AllStatuses() {
@@ -352,10 +322,9 @@ func TestBlockedStatusesAreExactlyTheVendorActiveOnes(t *testing.T) {
 	}
 }
 
-// TestBlocksChangeoverStartMembership pins the set by name. The membership is
-// the decision under review in four rounds, so it is asserted literally rather
-// than derived — if someone edits the predicate, this test is the place the
-// argument is re-read before the edit lands.
+// TestBlocksChangeoverStartMembership pins the blocking set by name, literally
+// rather than derived, so an edit to the predicate meets BlocksChangeoverStart's
+// argument here before it lands.
 func TestBlocksChangeoverStartMembership(t *testing.T) {
 	t.Parallel()
 	want := map[Status]bool{
@@ -387,25 +356,16 @@ func TestChangeoverStartNeverCancelsOrBlocksATerminalOrder(t *testing.T) {
 	}
 }
 
-// TestAcknowledgedAndSubmittedAreCancelledNotBlockedAndNotIgnored carries BOTH
-// halves of the decision for these two statuses, because carrying only the first
-// half is precisely what went wrong.
+// TestAcknowledgedAndSubmittedAreCancelledNotBlockedAndNotIgnored pins both
+// halves of the decision for these two statuses. They do not block: nothing
+// reaps them (Core cancels no order on a timer, the HMI has no order cancel),
+// so a block would lock an operator out of changeover. And they are cancelled.
 //
-// They must NOT BLOCK: nothing in either service reaps them (Core cancels no
-// order on a timer) and this HMI exposes no operator order cancel, so blocking would lock an operator out of changeover until Edge
-// restarted.
-//
-// They must BE CANCELLED: Springfield SNF2, 30 July. Two complex orders for the
-// outgoing style reached acknowledged thirteen seconds before an operator
-// started a changeover. They correctly did not block — no robot had them — and
-// they were then left alive, so the changeover raised its own orders for the
-// incoming style against the same node and the line had two styles' deliveries
-// in flight at once.
-//
-// The original test asserted the first half and "want pass" for the second,
-// which reads as a decision and was an omission: the reasoning that established
-// "must not block" was allowed to imply "therefore leave alone". A status that
-// no robot is holding is exactly a status that should be cancelled.
+// Scar: at Springfield two complex orders for the outgoing style reached
+// acknowledged seconds before an operator started a changeover. They rightly
+// did not block, and were left alive, so the changeover raised orders for the
+// incoming style at the same node and the line had two styles' deliveries in
+// flight at once.
 func TestAcknowledgedAndSubmittedAreCancelledNotBlockedAndNotIgnored(t *testing.T) {
 	t.Parallel()
 	for _, s := range []Status{StatusAcknowledged, StatusSubmitted} {
@@ -420,10 +380,13 @@ func TestAcknowledgedAndSubmittedAreCancelledNotBlockedAndNotIgnored(t *testing.
 	}
 }
 
-// TestReshufflingIsCancelledAtChangeoverStart pins the one answer for a digging
-// order. The Edge's live mirror shows it queued and the boot snapshot shows it
-// reshuffling; both must be cancelled, or the same order survives a changeover
-// only on an Edge that restarted while Core was digging.
+// TestReshufflingIsCancelledAtChangeoverStart pins the one answer for a
+// digging order: reshuffling, as the Edge's row reads while Core digs, is
+// cancelled exactly as queued is.
+//
+// Scar: reshuffling was once passed, so an order whose row read it (an Edge
+// that restarted while Core was digging took it from the boot snapshot)
+// survived a changeover and later delivered the outgoing style to the line.
 func TestReshufflingIsCancelledAtChangeoverStart(t *testing.T) {
 	t.Parallel()
 	if a := ChangeoverStartActionFor(StatusReshuffling); a != ChangeoverStartCancel {
@@ -450,14 +413,13 @@ func containsToken(list, token string) bool {
 	return false
 }
 
-// TestAcquiringStatusesRaiseAnAnomaly: a waiting order is visible. Both
-// acquiring statuses are runtime-stuck candidates, so a wedged one raises an
-// anomaly for a person. Nothing cancels one on a timer: Core's stuck sweep,
-// whose set they were kept out of, is gone.
+// TestAcquiringStatusesRaiseAnAnomaly pins that both acquiring statuses are
+// runtime-stuck candidates, so a wedged one raises an anomaly for a person.
 //
-// Springfield 2026-08-03 is what the absence costs: queued was in neither set,
-// 290 duplicate orders accumulated at one window over three and a half hours,
-// and the system reported nothing at all.
+// Scar: at Springfield, queued was in neither the stuck sweep's set nor the
+// anomaly set; 290 duplicate orders piled up at one window over three and a
+// half hours, the system reported nothing, and a person found the pile by
+// reading the board.
 func TestAcquiringStatusesRaiseAnAnomaly(t *testing.T) {
 	t.Parallel()
 	for _, s := range AllStatuses() {
@@ -470,29 +432,13 @@ func TestAcquiringStatusesRaiseAnAnomaly(t *testing.T) {
 	}
 }
 
-// TestAcquiringStatusSQLListIsByteUnchanged pins the exact string, not just the
-// predicate that builds it.
-//
-// ── WHY THIS ONE GETS A LITERAL AND THE OTHER NINE DO NOT ─────────────────
-//
-// The display seams on Core's orders page ask "is this order waiting" and used to
-// answer with IsAcquiring. That was too narrow — three of the five wait
-// populations are `staged` or `reshuffling` — and the obvious repair is to widen
-// IsAcquiring so the page sees them. It must not be widened. This value is
-// interpolated into a live order query (store/orders/orders.go, the demand-ranked
-// selection), into soakstat's unattributed-wait count, and into two testdb
-// assertions; those readers mean "pre-dispatch, no robot committed", which is
-// what acquiring IS. A page that wants a broader set widens LOCALLY, and
-// handlers_orders.go's orderIsWaiting does.
-//
-// It moved once, by ruling: C1 made it the ladder's {pending, queued} (v4 §2.6,
-// BRIEF C1.1.4), since every order is born pending and the scanner must see it.
-// A cause that describes a wait going on now is IsWaiting's, not this.
-//
-// The pair table above already asserts that the projector and the predicate
-// agree. That catches a drift between them; it cannot catch both being widened
-// together, which is exactly the change this exists to refuse. So the string is
-// spelled out here, and a genuine widening has to come and delete a paragraph.
+// TestAcquiringStatusSQLListIsByteUnchanged pins the exact string, not just
+// the predicate that builds it: the pair table catches the two drifting apart,
+// not both widened together. Its readers (Core's AcquiringSQL, among them the
+// demand-ranked live order query, the reconciliation sweeps and a testdb
+// assertion) mean "pre-dispatch, no robot committed". A page that wants a
+// wider set (staged and reshuffling orders also wait) widens at the call
+// site, as Core's orderIsWaiting does.
 func TestAcquiringStatusSQLListIsByteUnchanged(t *testing.T) {
 	t.Parallel()
 	const want = `'pending','queued'`

@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func run(t *testing.T, dir string, args ...string) string {
@@ -23,20 +25,14 @@ func write(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	}
 }
 
 func remove(t *testing.T, root, name string) {
 	t.Helper()
-	if err := os.Remove(filepath.Join(root, filepath.FromSlash(name))); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.Remove(filepath.Join(root, filepath.FromSlash(name))), "")
 }
 
 func testFile(pkg string, names ...string) string {
@@ -76,9 +72,7 @@ func fixture(t *testing.T) (string, string) {
 func names(t *testing.T, root, base, ledger string) []string {
 	t.Helper()
 	gone, err := Check(root, base, []byte(ledger))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var out []string
 	for _, v := range gone {
 		out = append(out, v.Pkg+"."+v.Name)

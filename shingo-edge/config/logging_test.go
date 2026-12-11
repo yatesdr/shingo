@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The four YAML shapes of logging.stderr_subsystems, with Core's semantics
@@ -15,16 +17,20 @@ import (
 func loadYAML(t *testing.T, body string) *Config {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "shingoedge.yaml")
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte(body), 0o644), "write config")
 	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Load")
 	return cfg
 }
 
+// TestStderrSubsystems_AbsentUsesDefaults: with no logging key the default
+// allow-list applies, and it leaves out the subsystems that log per tick and
+// per flush (outbox, inventory_delta, kafka).
+//
+// Scar: with nothing restricting the mirror, a Hopkinsville Edge wrote about
+// 13,000 journal lines an hour, 82% of them from those subsystems (and the
+// since-deleted reporter); journald was the Pi's largest SD writer and rsyslog
+// stored every line again.
 func TestStderrSubsystems_AbsentUsesDefaults(t *testing.T) {
 	cfg := loadYAML(t, "poll_rate: 1s\n")
 

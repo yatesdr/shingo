@@ -6,14 +6,9 @@ import "net/http"
 // per node_lineside_bucket entry: an active pile (parts pulled to lineside at a
 // release, draining until the cutover) or a stranded one (what an active pile
 // had left at a cutover, shown as a count anomaly). Engineers use it to clear
-// a pile without restarting the edge service.
-//
-// It is built by buildLinesideRows (handlers_production.go) and rendered on the
-// PRODUCTION page. It had a standalone admin page too, whose handler this file
-// still carried after the table moved — routed from nowhere, rendering a
-// template nothing else referenced, and duplicating buildLinesideRows line for
-// line. Both are gone; the Clear endpoint below is the live half and is
-// routed (router.go, "embedded on Production page").
+// a pile without restarting the edge service. It is built by
+// buildLinesideRows (handlers_production.go) and rendered on the Production
+// page; the Clear endpoint below is its write.
 type linesideBucketRow struct {
 	BucketID    int64
 	NodeName    string

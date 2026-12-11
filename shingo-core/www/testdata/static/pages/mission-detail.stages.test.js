@@ -1,14 +1,10 @@
-// Tests for the mission-detail page's stage view (ruling R6). Run under plain
-// Node via the Go wrapper mission_detail_stages_test.go. Exit 0 on pass, 1 on
-// any assertion failure.
+// Tests for the mission-detail page's stage view. Run under plain Node by
+// TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any assertion failure.
 //
 // The page renders the order's life from order_history: one row per status
 // span, one bar on a true time scale in four classes, fault/recover pairs
 // folded into the span they interrupted, and every robot action once, in a
-// closed disclosure grouped by stage. The fixtures are the three the
-// characterisation pins were taken on before the change (F1–F3); what each
-// showed before is recorded beside the expectation it was replaced by.
-//
+// closed disclosure grouped by stage. The fixtures are three orders (F1–F3).
 // The page runs against the REAL formatters (shared/clock.js formatDuration and
 // formatTime, components/plantclock.js formatClockSeconds) with the plant zone
 // pinned to UTC, so the strings asserted here are the strings an operator reads.
@@ -121,7 +117,7 @@ function rows(els) {
 // old_status/new_status mapped server-side, plus leg rows flagged is_leg, whose
 // blocks_json is the engine's blockLeg record), and history (order_history).
 
-const Z = { robot_x: 0, robot_y: 0, robot_battery: 80, robot_station: '' };
+const Z = { robot_x: 0, robot_y: 0, robot_battery: 80, rds_station: '' };
 
 function ev(at, oldState, newState, oldStatus, newStatus) {
     return Object.assign({ created_at: at, robot_id: 'AMR-01', old_state: oldState, new_state: newState,
@@ -149,7 +145,7 @@ function sec(iso) { return Date.parse(iso) / 1000; }
 // staged at Lane_03-WAIT, one fault/recover pair while moving, confirmed 26 s
 // after delivery.
 const F1 = {
-    order: { id: 632, order_type: 'swap', station_id: 'line-1', robot_id: 'AMR-01', status: 'confirmed',
+    order: { id: 632, order_type: 'swap', station_uid: 'line-1', robot_id: 'AMR-01', status: 'confirmed',
         source_node: 'ALN_002', delivery_node: 'UTN_013', created_at: '2026-10-05T07:00:00Z',
         steps_json: JSON.stringify([{ action: 'pickup', node: 'ALN_002' }, { action: 'wait', node: 'Lane_03-WAIT' },
             { action: 'dropoff', node: 'UTN_013' }]) },
@@ -182,7 +178,7 @@ const F1 = {
 // F2 — queued, then dispatched (the audit's #610 shape). 24 minutes in the
 // queue before a robot was asked for.
 const F2 = {
-    order: { id: 610, order_type: 'retrieve', station_id: 'line-2', robot_id: 'AMR-02', status: 'confirmed',
+    order: { id: 610, order_type: 'retrieve', station_uid: 'line-2', robot_id: 'AMR-02', status: 'confirmed',
         source_node: 'ALN_002', delivery_node: 'UTN_010', created_at: '2026-10-05T06:59:00Z' },
     telemetry: { robot_id: 'AMR-02', duration_ms: 1500000, vendor_duration_ms: 0,
         core_created: '2026-10-05T06:59:00Z', core_completed: '2026-10-05T07:24:00Z',
@@ -208,7 +204,7 @@ const F2 = {
 // there at 16:30. No mission_telemetry row exists until a terminal state, so
 // the API serves telemetry null.
 const F3 = {
-    order: { id: 664, order_type: 'retrieve', station_id: 'line-3', robot_id: 'AMR-13', status: 'staged',
+    order: { id: 664, order_type: 'retrieve', station_uid: 'line-3', robot_id: 'AMR-13', status: 'staged',
         source_node: 'ALN_008', delivery_node: 'PLK_H1', created_at: '2026-10-05T07:20:00Z' },
     telemetry: null,
     history: [
@@ -227,7 +223,7 @@ const F3 = {
 
 // F4 — three replans while moving, then the fleet gave up.
 const F4 = {
-    order: { id: 700, order_type: 'retrieve', station_id: 'line-1', robot_id: 'AMR-03', status: 'failed',
+    order: { id: 700, order_type: 'retrieve', station_uid: 'line-1', robot_id: 'AMR-03', status: 'failed',
         source_node: 'ALN_001', delivery_node: 'UTN_001', created_at: '2026-10-05T08:00:00Z' },
     telemetry: null,
     history: [
@@ -263,15 +259,14 @@ async function main() {
             r[4] === 'in_transit 1 fault, 20 s lost UTN_013 07:12:42 1m 48s 12%', r[4]);
         check('delivered, awaiting confirmation', r[5] === 'delivered 07:14:30 26 s 3%', r[5]);
         check('the terminal row ends the life and takes none of it', r[6] === 'confirmed 07:14:56', r[6]);
-        // Round-2 ruling 7. Before: the span after delivery was drawn held.
-        // No robot is on a delivered order, so it is its own neutral class.
+        // No robot is on a delivered order, so the span after delivery is its
+        // own neutral class, not held.
         check('the delivered span is waiting for confirm, not held',
             /<span class="stage-swatch stage-confirm"><\/span><span class="badge badge-delivered"/.test(els['stage-rows'].innerHTML),
             els['stage-rows'].innerHTML);
         check('rows sharing a minute show seconds', r[0].indexOf('07:00:00') !== -1 && r[1].indexOf('07:00:05') !== -1);
 
         const legend = text(els['stage-legend'].innerHTML);
-        // Before (round 1): 'waiting to dispatch 5 s 1% moving 3m 23s 23% held 11m 77%'.
         check('four classes that sum to the life',
             legend === 'waiting to dispatch 5 s 1% moving 3m 23s 23% held 11m 74% waiting for confirm 26 s 3%', legend);
         check('nothing is unaccounted', (els['stage-bar'].innerHTML + legend).indexOf('unaccounted') === -1);
@@ -280,11 +275,11 @@ async function main() {
             && count(els['stage-bar'].innerHTML, /class="stage-seg /g) === 6, els['stage-bar'].innerHTML);
 
         const summary = text(els['mission-summary'].innerHTML);
-        // Before: "Total Duration 14m 30s" (telemetry: created to the vendor's
-        // terminal report). Now the order's life, created to confirmed.
+        // The order's life runs created to confirmed, not telemetry's created
+        // to the vendor's terminal report.
         check('order life is the sum of the stages', summary.indexOf('Order life 14m') !== -1, summary);
-        // Round-2 ruling 7. Before: no Duration field. Now the Missions list's
-        // Duration, same number and name, beside the order life it differs from.
+        // The Missions list's Duration, same number and name, beside the order
+        // life it differs from.
         // 870,000 ms prints "14m" on the shared ladder, as the list does.
         check('summary fields', summaryLabels(els) === 'Order ID|Type|Station|Robot|Route|Status|Created|Ended|Duration|Order life'
             + '|Fleet duration|Fleet created|Fleet completed', summaryLabels(els));
@@ -337,10 +332,9 @@ async function main() {
         check('no fleet block before the fleet has written a summary', summary.indexOf('Fleet') === -1, summary);
         check('summary fields in flight', summaryLabels(els) === 'Order ID|Type|Station|Robot|Route|Status|Created|Ended|Duration|Order life',
             summaryLabels(els));
-        // Round-2 follow-up to ruling 7. Before: a titled em dash ("reported
-        // when the fleet finishes the order"). Now the Missions list's in-flight
-        // Duration, same value and form: ticking from the order's created_at,
-        // "so far". Nothing in the summary dashes out.
+        // In flight, the Missions list's in-flight Duration, same value and form:
+        // ticking from the order's created_at, "so far". Nothing in the summary
+        // dashes out.
         check('Duration in flight ticks as the Missions list does', summary.indexOf('Duration 9h 10m so far') !== -1
             && count(els['mission-summary'].innerHTML, /data-since="2026-10-05T07:20:00Z"/g) === 2, summary);
         check('no dashes in the summary', !/ - /.test(summary) && count(summary, /—/g) === 0, summary);

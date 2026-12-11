@@ -34,7 +34,7 @@ type RowQuerier interface {
 // epoch) — and whether Core has a dedup row for it at all. One primary-key
 // read.
 //
-// This is the read a record-count fence needs (SYNTH-round2 S7): the
+// This is the read a record-count fence needs: the
 // applied_net and last_seq Core had when it wrote an absolute count, so the
 // station can rebase its own number on the same point in its stream. Pass the
 // record-count transaction as q to read them consistently with the write.
@@ -46,7 +46,7 @@ func BinDeltaCursor(q RowQuerier, station string, binID, epoch int64) (DeltaCurs
 	)
 	err := q.QueryRow(`SELECT last_seq, applied_net, applied_window_end
 		FROM inventory_delta_dedup
-		WHERE station=$1 AND scope_kind=$2 AND scope_key=$3 AND epoch=$4`,
+		WHERE station_uid=$1 AND scope_kind=$2 AND scope_key=$3 AND epoch=$4`,
 		station, protocol.InvDeltaScopeBin, strconv.FormatInt(binID, 10), epoch).Scan(&c.LastSeq, &net, &end)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DeltaCursor{}, false, nil

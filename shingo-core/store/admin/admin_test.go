@@ -5,6 +5,7 @@ package admin_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/admin"
 )
@@ -13,9 +14,7 @@ func TestCoverage_AdminUserExists_Empty(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	exists, err := admin.AnyExists(db.DB)
-	if err != nil {
-		t.Fatalf("AnyExists empty: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AnyExists empty")
 	if exists {
 		t.Error("AnyExists on empty table should be false")
 	}
@@ -24,13 +23,9 @@ func TestCoverage_AdminUserExists_Empty(t *testing.T) {
 func TestCoverage_CreateAdminUserAndGet(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	if err := admin.Create(db.DB, "alice", "hash-alice"); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	testutil.MustNoErr(t, admin.Create(db.DB, "alice", "hash-alice"), "Create")
 	got, err := admin.Get(db.DB, "alice")
-	if err != nil {
-		t.Fatalf("Get hit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Get hit")
 	if got.Username != "alice" {
 		t.Errorf("Username = %q, want %q", got.Username, "alice")
 	}
@@ -44,9 +39,7 @@ func TestCoverage_CreateAdminUserAndGet(t *testing.T) {
 		t.Error("CreatedAt should be populated")
 	}
 	exists, err := admin.AnyExists(db.DB)
-	if err != nil {
-		t.Fatalf("AnyExists after create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AnyExists after create")
 	if !exists {
 		t.Error("AnyExists should be true after insert")
 	}
@@ -64,20 +57,12 @@ func TestCoverage_GetAdminUser_Miss(t *testing.T) {
 func TestCoverage_CreateAdminUser_MultipleUsers(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	if err := admin.Create(db.DB, "alice", "h1"); err != nil {
-		t.Fatalf("create alice: %v", err)
-	}
-	if err := admin.Create(db.DB, "bob", "h2"); err != nil {
-		t.Fatalf("create bob: %v", err)
-	}
+	testutil.MustNoErr(t, admin.Create(db.DB, "alice", "h1"), "create alice")
+	testutil.MustNoErr(t, admin.Create(db.DB, "bob", "h2"), "create bob")
 	a, err := admin.Get(db.DB, "alice")
-	if err != nil {
-		t.Fatalf("get alice: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get alice")
 	b, err := admin.Get(db.DB, "bob")
-	if err != nil {
-		t.Fatalf("get bob: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bob")
 	if a.PasswordHash != "h1" {
 		t.Errorf("alice hash = %q, want %q", a.PasswordHash, "h1")
 	}
@@ -92,16 +77,10 @@ func TestCoverage_CreateAdminUser_MultipleUsers(t *testing.T) {
 func TestCoverage_UpdateAdminPassword(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	if err := admin.Create(db.DB, "alice", "hash-old"); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	if err := admin.UpdatePassword(db.DB, "alice", "hash-new"); err != nil {
-		t.Fatalf("UpdatePassword: %v", err)
-	}
+	testutil.MustNoErr(t, admin.Create(db.DB, "alice", "hash-old"), "Create")
+	testutil.MustNoErr(t, admin.UpdatePassword(db.DB, "alice", "hash-new"), "UpdatePassword")
 	got, err := admin.Get(db.DB, "alice")
-	if err != nil {
-		t.Fatalf("Get after update: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Get after update")
 	if got.PasswordHash != "hash-new" {
 		t.Errorf("PasswordHash = %q, want %q", got.PasswordHash, "hash-new")
 	}
@@ -114,19 +93,11 @@ func TestCoverage_UpdateAdminPassword(t *testing.T) {
 func TestCoverage_UpdateAdminPassword_TouchesOnlyTheNamedUser(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	if err := admin.Create(db.DB, "alice", "h-alice"); err != nil {
-		t.Fatalf("create alice: %v", err)
-	}
-	if err := admin.Create(db.DB, "bob", "h-bob"); err != nil {
-		t.Fatalf("create bob: %v", err)
-	}
-	if err := admin.UpdatePassword(db.DB, "alice", "h-alice-new"); err != nil {
-		t.Fatalf("UpdatePassword: %v", err)
-	}
+	testutil.MustNoErr(t, admin.Create(db.DB, "alice", "h-alice"), "create alice")
+	testutil.MustNoErr(t, admin.Create(db.DB, "bob", "h-bob"), "create bob")
+	testutil.MustNoErr(t, admin.UpdatePassword(db.DB, "alice", "h-alice-new"), "UpdatePassword")
 	b, err := admin.Get(db.DB, "bob")
-	if err != nil {
-		t.Fatalf("get bob: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get bob")
 	if b.PasswordHash != "h-bob" {
 		t.Errorf("bob hash = %q, want it untouched at %q", b.PasswordHash, "h-bob")
 	}

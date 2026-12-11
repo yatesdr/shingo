@@ -1,8 +1,7 @@
-// Lineside buckets on the Bins page (moved from /inventory, owner 2026-10-29):
-// Core's mirror of the Edge's piles, the bin-level detail beside the bins.
-// Active piles count toward a part's in-loop UoP; a stranded row is a count
-// anomaly left at a cutover and never counts. Read-only: Core never writes a
-// pile. Data: /api/buckets, with updated_at for staleness.
+// Lineside buckets on the Bins page: Core's mirror of the Edge's piles, the
+// bin-level detail beside the bins. Active piles count toward a part's in-loop
+// UoP; a stranded row is a count anomaly left at a cutover and does not count.
+// Read-only. Data: /api/buckets, with updated_at for staleness.
 
 import { escapeHtml } from '/static/shared/dom.js';
 import { UOP_WORD, countReading } from '/static/shared/count-words.js';

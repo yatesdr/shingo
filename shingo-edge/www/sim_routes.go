@@ -92,7 +92,7 @@ func (h *Handlers) apiSimSetSpeed(w http.ResponseWriter, r *http.Request) {
 // apiSimSeedProductionDemo inserts hourly chart data so the /production page
 // has a populated Shift Production graph. Sim builds only — call once via
 //
-//	//   curl -X POST http://localhost:8081/sim/seed-production-demo
+//	curl -X POST http://localhost:8081/sim/seed-production-demo
 //
 // Re-running is safe: hourly_counts are wiped+reinserted for today. It no
 // longer seeds lineside piles: a pile exists only for parts a bin paid for,
@@ -220,7 +220,7 @@ func (h *Handlers) apiSimClearHourlyCounts(w http.ResponseWriter, r *http.Reques
 }
 
 // apiSimCurtain sets a light curtain's BOOL tag in the fake WarLink: the sim's
-// stand-in for the cell's bypass button (S7). Body {"plc_name", "tag_name",
+// stand-in for the cell's bypass button. Body {"plc_name", "tag_name",
 // "value"}; the node's curtain setting (POST /process-nodes/{id}/curtain-setting)
 // names the tag and the value that allows a release.
 func (h *Handlers) apiSimCurtain(w http.ResponseWriter, r *http.Request) {

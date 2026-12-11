@@ -18,23 +18,17 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestPinSimOperator_LaneHeldChildIsNotReleased is LC7.
+// TestPinSimOperator_LaneHeldChildIsNotReleased: a Core-created child leg sits
+// staged on the Edge with no Edge-authored step plan, so it is LaneHeld: Core
+// owns its wait and refuses a release of it (dispatch.HandleOrderRelease,
+// invalid_state), and the sim operator does not release it. The test drives
+// runRelease and reconcile's sweep for a fixed number of cycles, plays Core's
+// refusal back each cycle (a leg moved to in_transit is rolled back to staged,
+// as the order.error reply does), and counts the release attempts: 0.
 //
-// A Core-created child leg sits `staged` on the Edge with no Edge-authored step
-// plan, so it is LaneHeld: Core owns its wait and refuses a release of it
-// (dispatch.HandleOrderRelease, reply invalid_state). The sim operator used to
-// release it anyway, the Edge rolled the refusal back to `staged`
-// (RollbackReleaseRejection), and the next sweep scheduled the release again,
-// forever: 36,188 refusals for one child move order on the shingo-dev sim,
-// about 79 a minute.
-//
-// The test drives both entry points, runRelease directly and reconcile's sweep,
-// for a fixed number of cycles. Each cycle plays Core's refusal back: a leg the
-// release moved to in_transit is rolled back to staged, as the order.error
-// reply does. It counts the release attempts the operator made.
-//
-// At 5c0beb74 (before the LaneHeld check) the count is one per cycle; after,
-// it is 0.
+// Scar: the sim released a Core-created child leg; Core refused it, the Edge
+// rolled it back to staged, and that transition scheduled the release again:
+// 36,188 refusals for one child leg on the dev sim.
 func TestPinSimOperator_LaneHeldChildIsNotReleased(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)

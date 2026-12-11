@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 )
 
@@ -25,9 +26,7 @@ func TestInventoryPreflight_ReturnsMissingPayloads(t *testing.T) {
 
 	svc := NewInventoryService(db)
 	result, err := svc.PreflightAvailability(context.Background(), []string{std.Payload.Code, "MISSING-PAYLOAD"})
-	if err != nil {
-		t.Fatalf("PreflightAvailability: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PreflightAvailability")
 
 	if len(result.Missing) != 1 || result.Missing[0] != "MISSING-PAYLOAD" {
 		t.Errorf("Missing = %v, want [MISSING-PAYLOAD]", result.Missing)
@@ -48,9 +47,7 @@ func TestInventoryPreflight_AllAvailable(t *testing.T) {
 
 	svc := NewInventoryService(db)
 	result, err := svc.PreflightAvailability(context.Background(), []string{std.Payload.Code})
-	if err != nil {
-		t.Fatalf("PreflightAvailability: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PreflightAvailability")
 	if len(result.Missing) != 0 {
 		t.Errorf("Missing = %v, want empty", result.Missing)
 	}
@@ -70,14 +67,12 @@ func TestInventoryPreflight_AbsentIsNoBinAtAll(t *testing.T) {
 	db := testdb.Open(t)
 	std := testdb.SetupStandardData(t, db)
 	busy := testdb.CreateBinAtNode(t, db, std.Payload.Code, std.StorageNode.ID, "BIN-BUSY")
-	holder := dispatchedHolder(t, db) // (C1.5: the holder is a committed robot)
+	holder := dispatchedHolder(t, db) // the holder is a committed robot
 	testdb.ClaimBinForTest(t, db, busy.ID, holder.ID)
 
 	svc := NewInventoryService(db)
 	result, err := svc.PreflightAvailability(context.Background(), []string{std.Payload.Code, "NO-SUCH-PAYLOAD"})
-	if err != nil {
-		t.Fatalf("PreflightAvailability: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PreflightAvailability")
 	if strings.Join(result.Missing, ",") != std.Payload.Code+",NO-SUCH-PAYLOAD" {
 		t.Errorf("Missing = %v, want both — neither has a bin free", result.Missing)
 	}
@@ -86,9 +81,7 @@ func TestInventoryPreflight_AbsentIsNoBinAtAll(t *testing.T) {
 			"a wait, not an empty plant", result.Absent, std.Payload.Code)
 	}
 	wire, err := json.Marshal(result)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if !strings.Contains(string(wire), `"absent":["NO-SUCH-PAYLOAD"]`) {
 		t.Errorf("the wire shape %s does not carry absent under its own key", wire)
 	}

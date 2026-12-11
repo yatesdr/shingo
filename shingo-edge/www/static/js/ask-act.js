@@ -1,22 +1,19 @@
-// ask-act.js — a desktop page's action POST to a door that may answer while
-// its ask is still out with Core.
-//
-// A LOAD, a REQUEST EMPTY or a hold clear goes to Core as an ask. When Core
-// has not answered within the Edge's wait, the door answers 202
-// {pending: true, notice}: the act was sent and is not known to be done.
-// api.post (shingoedge.js) reads every 2xx as done, which is how the
-// Production page said "Bin loaded" over an act Core had not answered.
-//
+// ask-act.js: a desktop page's action POST to a door that may answer while
+// its ask is still out with Core (a LOAD, a REQUEST EMPTY, a hold clear, a
+// hand-made order). With Core unanswered within the Edge's wait, the door
+// answers 202 {pending: true, notice} (writeAskPending): sent, not known done.
 // postAct is the station's rule (operator-util.js postAction) for the desktop
-// pages: a 202 pending answer is returned as {pending, notice} for the caller
-// to show, never a success, and the same action URL is held for ASK_HOLD_MS —
-// a second tap answers the notice and sends nothing. Core's answer redraws the
-// page when it lands. Any other answer is api.post's: the decoded body, or the
-// refusal's sentence thrown.
+// pages: that answer is returned as {pending, notice} for the caller to show,
+// not as done (api.post in shingoedge.js reads every 2xx as done), and the URL
+// is held for ASK_HOLD_MS, a second tap answering the notice and sending
+// nothing. Any other 2xx resolves its JSON body; a refusal throws its sentence
+// as a string (the server's error, its body's text, or "Refused (N)").
+// PIN: TestJSUnits/ask-pending.test.js (its postAct and pagesSayPending cases)
 
-// ASK_HOLD_MS is the station's hold (operator-util.js): the ask's lifetime at
-// Core (protocol.AskTTL, 25 s) and the Edge's slack past it (engine
-// askForgetSlack, 10 s). Pinned equal by ask-pending.test.js.
+// ASK_HOLD_MS is the station's hold, one number for one rule, held equal to
+// operator-util.js's (PIN: TestJSUnits/ask-pending.test.js). It should be the
+// ask's lifetime at Core (protocol.AskTTL, 25 s) plus the Edge's slack past it
+// (engine askForgetSlack, 10 s); no test ties it to those.
 export const ASK_HOLD_MS = 35000;
 
 // heldActs holds, by action URL, the acts sent and not yet answered.

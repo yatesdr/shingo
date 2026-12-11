@@ -14,20 +14,14 @@ import (
 	"shingocore/store/bins"
 )
 
-// TestBuriedRetrieve_NoShuffleSlot_WaitsThenReshuffles pins the D79
-// reshuffle-disposition rider: a buried retrieve with nowhere to park its
-// blockers must WAIT for a shuffle slot, not die.
+// TestBuriedRetrieve_NoShuffleSlot_WaitsThenReshuffles: a buried retrieve with
+// nowhere to park its blockers waits for a shuffle slot, and does not fail. A
+// lane with no free shuffle slot now is crowded, not broken: a slot frees the
+// moment any other order releases one, and the scanner re-plans on its next
+// pass. Failing the order would drop demand that only needed to wait.
 //
-// This is sim order 21 from the 2026-07-10 houseserver run, which failed
-// terminally with "cannot plan reshuffle: need 1 slot, 0 available". A lane with
-// no free shuffle slot right now is CROWDED, not BROKEN — a slot frees the moment
-// any other order releases one. Failing the order drops demand that only needed to
-// wait, which contradicts the D18-Q4 wait-not-fail principle the simple path
-// upholds everywhere else.
-//
-// The fix could only ever land HERE, with the scanner able to re-plan: at intake
-// there was no second chance, so "no slot" had nowhere to go but a terminal fail.
-// Waiting is only meaningful if something tries again.
+// Scar: a sim run's buried retrieve failed terminally with "cannot plan
+// reshuffle: need 1 slot, 0 available".
 func TestBuriedRetrieve_NoShuffleSlot_WaitsThenReshuffles(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

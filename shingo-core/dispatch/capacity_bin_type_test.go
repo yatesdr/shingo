@@ -8,17 +8,12 @@ import (
 	"shingocore/store/nodes"
 )
 
-// capacity_bin_type_test.go — THE GATE AND THE RESOLVER MUST AGREE.
-//
-// checkNGRPCapacity counted a child FREE on occupancy alone, so a group whose
-// only empty positions are fenced against the arriving carrier reported room.
-// The resolver then refused, and the order was admitted, resolved, refused and
-// parked one layer deeper under a cause that says nothing about the fence — the
-// same admitted-then-parked loop the level question was given a shared read to
-// avoid (see ngrpAtLevel's comment).
-//
-// That divergence was harmless only while the resolver's own bin-type check was
-// inert. It goes live with it, which is why these land in the same change.
+// capacity_bin_type_test.go — the gate and the resolver must agree. checkNGRPCapacity
+// counts a child free only when the arriving carrier may stand there, so a group
+// whose only empty positions are fenced against the carrier reports no room;
+// otherwise the order is admitted, resolved, refused and parked one layer deeper
+// under a cause that says nothing about the fence, the loop the level question's
+// shared read avoids (ngrpAtLevel).
 
 func fencedNGRP() *fakeCapacityDB {
 	return &fakeCapacityDB{

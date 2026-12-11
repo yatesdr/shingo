@@ -28,30 +28,16 @@ import (
 var updateStaticServingGolden = flag.Bool("update-static-serving-golden", false,
 	"rewrite testdata/static-serving/core.txt from what the static routes answer")
 
-// TestStaticServingPins characterises what Core's static routes answer —
-// status, every header but Date, and what the body is relative to the
-// embedded source — for a representative set: a JS module, a CSS file, a
-// shared file of each kind, both favicon paths, an SVG, a missing file, a
-// *.test.js, a directory, and the hashed and a stale-hashed URL of a module
-// and a shared stylesheet (probeURL). Each is asked with and without
-// Accept-Encoding: gzip, and again with If-None-Match carrying the ETag the
-// plain answer gave (the 304 path). The Edge twin is
-// shingo-edge/www/static_serving_pins_test.go, which also holds the
-// /static/shared/ answers here to its own
-// (TestStaticServing_SharedFilesAnswerAlikeOnCore).
-//
-// THE ROUTES ARE registerStatic's, the helper NewRouter wires them with, on
-// a bare router: NewRouter itself needs an engine and a Postgres.
-//
-// BODIES ARE DESCRIBED, NOT COPIED, the content-hash ETag is named rather
-// than written, and a Content-Type is written as served: the Edge twin says
-// why.
-//
-// Regenerate with
-//
-//	go test ./www -run TestStaticServingPins -update-static-serving-golden
-//
-// and read the diff.
+// TestStaticServingPins characterises what Core's static routes answer
+// (status, every header but Date, the body relative to the embedded source)
+// for a JS module, a CSS file, a shared file of each kind, both favicon paths,
+// an SVG, a missing file, a *.test.js, a directory, and the hashed and a
+// stale-hashed URL of a module and a shared stylesheet (probeURL), each with
+// and without gzip and again with If-None-Match carrying its ETag (the 304s).
+// The routes are registerStatic's on a bare router (NewRouter needs a
+// Postgres); bodies are described, not copied, and the ETag named, for the
+// reasons the Edge twin (shingo-edge/www/static_serving_pins_test.go) gives.
+// Regenerate with -update-static-serving-golden and read the diff.
 func TestStaticServingPins(t *testing.T) {
 	got := staticServingPins(t, coreStaticRouter(), coreStaticSource, []string{
 		"/static/app.js",

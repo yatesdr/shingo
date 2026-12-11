@@ -12,19 +12,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// OrderBin is the order-bin junction domain type. The struct lives in
-// shingocore/domain (Stage 2A); this alias keeps the orders.OrderBin
-// name used by ListOrderBins and the outer store/
-// order_bins.go re-export (store.OrderBin). BinArrivalInstruction
-// stays local — it is a persistence-layer intent (a batched staging
-// update passed into ApplyMultiBinArrival), not a domain entity.
+// OrderBin is one order_bins row, domain.OrderBin, aliased for ListOrderBins
+// and the outer store's ListOrderBins.
 type OrderBin = domain.OrderBin
 
-// BinArrivalInstruction describes how to move and unclaim a single bin atomically.
-// The caller computes staging/expiry per destination node; the store executes all
-// instructions in one transaction. Consumed by the outer store/ composition
-// method ApplyMultiBinArrival, which needs to mutate both the orders/order_bins
-// tables and the bins aggregate in a single transaction.
+// BinArrivalInstruction describes how to move and unclaim a single bin: a
+// persistence-layer intent, not a domain entity. The caller computes staging
+// and expiry per destination node; the outer store's ApplyMultiBinArrival runs
+// every instruction in one transaction, across the order and bins aggregates.
 type BinArrivalInstruction struct {
 	BinID     int64
 	ToNodeID  int64
@@ -40,29 +35,18 @@ type OrderBinRow struct {
 	DropStep int
 }
 
-// ReplaceOrderBins makes an order's carts say exactly what THIS allocation
-// claimed, in ONE statement: the owner test, the rows this allocation no
-// longer lifts deleted, every lift written (one per row, upserted on its pick
-// step).
-//
-// ── THE SET IS REPLACED, NEVER MERGED ─────────────────────────────────────
-//
-// A retry that claims a DIFFERENT cart must not leave the old cart's row
-// behind: the settle refuses any cart the order does not hold, and the refusal
-// fails the order loud (cargo_ledger_mismatch). Measured in the sim 2027-11-09:
-// order 45 refused ~40 times at Lane_01, re-allocated each time, dispatched
-// holding bin 7, and failed on the junction row for bin 24 that an early
-// attempt had left. The set is a fact about the CURRENT allocation, so writing
-// it replaces it. The fleet-demote door keeps the rows (§8): its re-dispatch
-// does not re-allocate.
-//
-// THE OWNER TEST IS IN THE STATEMENT, ahead of every write: a terminalize holds
-// the order row, so a write that took the rows first and then waited on the
-// order would be a cycle (reservations.OwnerLiveSQL locks the order). An ended
-// owner writes nothing and is ErrOwnerEnded.
-//
-// An error is returned, never logged and dropped: an allocation whose carts
-// were not recorded does not go on to the fleet.
+// ReplaceOrderBins makes an order's carts say exactly what this allocation
+// claimed, in one statement: the owner test, the rows this allocation no longer
+// lifts deleted, every lift written (upserted on its pick step). The set is
+// replaced, not merged: the settle fails an order loud on a cart it does not
+// hold (cargo_ledger_mismatch), so a retry's old cart must not keep its row.
+// The fleet-demote door keeps the rows, since its re-dispatch does not
+// re-allocate. The owner test (reservations.OwnerLiveSQL, which locks the
+// order) runs ahead of every write, since a terminalize holds the order row; an
+// ended owner writes nothing and is ErrOwnerEnded. An error is returned, so an
+// allocation whose carts were not recorded does not go on to the fleet.
+// PIN: TestReplaceOrderBins_ReplacesTheSetRatherThanMergingIntoIt
+// PIN: TestFleetRefusal_TheJunctionRowsSurvive
 func ReplaceOrderBins(db helpers.QueryRower, orderID int64, rows []OrderBinRow) error {
 	bins, picks, drops := cartArrays(rows)
 	var live bool
@@ -159,17 +143,14 @@ func ListOrderBins(db *sql.DB, orderID int64) ([]*OrderBin, error) {
 }
 
 // ShiftOrderBinSteps moves an order's rows with its plan: shift[old] = new is
-// applied to the pick step and the drop step of every row. A step with no entry
-// stays where it is.
-//
-// The steps are POSITIONS IN THE ORDER'S PLAN, so a transform that inserts steps
-// moves every row after the insertion; the transform owns the repair and this is
-// the write it makes. A shift moves positions UPWARD into positions other rows
-// still hold, and (order_id, pick_step) and (order_id, drop_step) are unique, so
-// the rows the shift touches are first parked far above any real position (one
-// offset on both steps keeps pick < drop), then landed: two statements, in one
-// transaction, for any number of rows. A cart in hand from the start (pick step
-// domain.InHand, -1) parks one below the offset and lands with the rest.
+// applied to the pick step and the drop step of every row, and a step with no
+// entry stays. The steps are positions in the plan, so a transform that inserts
+// steps makes this write. A shift moves positions upward into positions other
+// rows still hold, and (order_id, pick_step) and (order_id, drop_step) are
+// unique, so the rows it touches are first parked far above any real position
+// (one offset on both steps keeps pick < drop), then landed: two statements in
+// one transaction. A cart in hand from the start (pick step domain.InHand, -1)
+// parks one below the offset and lands with the rest.
 func ShiftOrderBinSteps(db *sql.DB, orderID int64, shift map[int]int) error {
 	if len(shift) == 0 {
 		return nil

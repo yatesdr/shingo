@@ -44,13 +44,8 @@ func TestStage3_IsCoordinated(t *testing.T) {
 	}
 }
 
-// TestStage4_SourceIntentForType pins the label→data mapping used at intake.
-//
-// The "store" case is gone with the constant: it was never a kind of order, only
-// the direction argument the bin resolver takes, and it now has its own type.
-// What it used to guard here — that an unlisted type falls to the default rather
-// than to "local" — is covered by the unknown-type case below, which is the same
-// guard without implying that "store" is an order anyone can place.
+// TestStage4_SourceIntentForType pins the label→data mapping used at intake. An
+// unlisted type falls to the default rather than to "local" (the unknown-type case).
 func TestStage4_SourceIntentForType(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

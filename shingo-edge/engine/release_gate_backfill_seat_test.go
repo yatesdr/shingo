@@ -12,23 +12,18 @@ import (
 	"shingoedge/store/processes"
 )
 
-// ---------------------------------------------------------------------------
-// The collision guard has to cover the BACKFILL position, not just the front one.
-//
+// The collision guard covers the backfill position, not just the front one.
 // An unflipped press-index swap is:
 //
 //	R1  wait@front, pickup front, dropoff outbound, pickup inbound, dropoff BACKFILL
 //	R2  wait@paired, pickup paired, dropoff FRONT [, pickup second, dropoff paired]
 //
-// Both legs place a bin on the press. classifySwapLegsBySteps asks only about
-// the FRONT position, so it correctly labels R2 the supply leg — and the guard,
-// asking the same front-position question, protected only R2. Releasing R1 while R2
-// was still queued sent a robot to set a bin down on the backfill position that
-// nothing had lifted the on-deck carrier off.
-//
-// Under the RefillBy (Robot 2) flip R1 stops at the destination and places
-// nowhere on the press, which is why that case must stay releasable.
-// ---------------------------------------------------------------------------
+// Both legs place a bin on the press. classifySwapLegsBySteps asks about the
+// front position and labels R2 the supply leg; the guard has to hold R1 too,
+// which would set a bin on the backfill position nothing has lifted the
+// on-deck carrier off while R2 is queued. Under the RefillBy (Robot 2) flip R1
+// stops at the destination and places nowhere on the press, so it stays
+// releasable.
 
 // seedUnflippedPressIndexPair builds a real 2-position unflipped press-index
 // pair from the production step builder, so the shapes are the ones the plant
@@ -36,7 +31,7 @@ import (
 func seedUnflippedPressIndexPair(t *testing.T, flipped bool) (*Engine, *store.DB, int64, int64, int64) {
 	t.Helper()
 	db := testEngineDB(t)
-	nodeID, _, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, _, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	if flipped {
 		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, claimInputFrom(claim, refillPtr(true)))
 		testutil.MustNoErr(t, err, "flip refill_by to Robot 2")
@@ -67,25 +62,24 @@ func seedUnflippedPressIndexPair(t *testing.T, flipped bool) (*Engine, *store.DB
 // absent is absent-means-untouched.
 func claimInputFrom(c *processes.NodeClaim, refill *protocol.RefillBy) processes.NodeClaimInput {
 	return processes.NodeClaimInput{
-		StyleID:              c.StyleID,
-		CoreNodeName:         c.CoreNodeName,
-		Role:                 c.Role,
-		SwapMode:             c.SwapMode,
-		PayloadCode:          c.PayloadCode,
-		UOPCapacity:          c.UOPCapacity,
-		InboundSource:        c.InboundSource,
-		InboundStaging:       c.InboundStaging,
-		OutboundStaging:      c.OutboundStaging,
-		OutboundDestination:  c.OutboundDestination,
-		PairedCoreNode:       c.PairedCoreNode,
-		SecondPairedCoreNode: c.SecondPairedCoreNode,
-		RefillBy:             refill,
+		StyleID:             c.StyleID,
+		CoreNodeName:        c.CoreNodeName,
+		Role:                c.Role,
+		SwapMode:            c.SwapMode,
+		PayloadCode:         c.PayloadCode,
+		UOPCapacity:         c.UOPCapacity,
+		InboundSource:       c.InboundSource,
+		InboundStaging:      c.InboundStaging,
+		OutboundStaging:     c.OutboundStaging,
+		OutboundDestination: c.OutboundDestination,
+		PairedCoreNode:      c.PairedCoreNode,
+		RefillBy:            refill,
 	}
 }
 
-// TestPlacingLegGate_UnflippedEvacAtBackfillPositionIsHeld is the F6 regression: R1
-// is staged and would set a bin down on the backfill position; R2, the leg that
-// lifts the on-deck carrier off that position, has not run.
+// TestPlacingLegGate_UnflippedEvacAtBackfillPositionIsHeld: R1 is staged and
+// would set a bin down on the backfill position; R2, the leg that lifts the
+// on-deck carrier off that position, has not run.
 func TestPlacingLegGate_UnflippedEvacAtBackfillPositionIsHeld(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, r1ID, r2ID := seedUnflippedPressIndexPair(t, false)
@@ -99,7 +93,7 @@ func TestPlacingLegGate_UnflippedEvacAtBackfillPositionIsHeld(t *testing.T) {
 	if err == nil {
 		t.Fatal("want a hold: R1 would place a bin on the backfill position that R2 has not cleared")
 	}
-	// S5: a hold that fires by itself when R2 lifts (G7), not a refusal.
+	// A hold that fires by itself when R2 lifts (G7), not a refusal.
 	var held *release.HeldError
 	if !errors.As(err, &held) || held.Gate != release.G7 {
 		t.Fatalf("want a G7 hold; got %T (%v)", err, err)
@@ -119,7 +113,5 @@ func TestPlacingLegGate_FlippedEvacPlacesNowhereAndIsReleasable(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStatus(r2ID, string(protocol.StatusQueued)), "R2 queued")
 	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &r2ID, &r1ID), "runtime slots")
 
-	if err := eng.ReleaseStagedOrders(nodeID, ReleaseDisposition{CalledBy: "operator:test"}); err != nil {
-		t.Fatalf("a flipped R1 places nothing on the press and must be releasable: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ReleaseStagedOrders(nodeID, ReleaseDisposition{CalledBy: "operator:test"}), "a flipped R1 places nothing on the press and must be releasable")
 }

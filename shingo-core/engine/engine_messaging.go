@@ -39,7 +39,7 @@ func (e *Engine) RequestEdgeReregister(station string) error {
 		station = protocol.StationBroadcast
 	}
 	return e.SendDataToEdge(protocol.SubjectEdgeRegisterRequest, station,
-		&protocol.EdgeRegisterRequest{StationID: station, Reason: "manual re-sync (dashboard)"})
+		&protocol.EdgeRegisterRequest{Reason: "manual re-sync (dashboard)"})
 }
 
 // RunFulfillmentScan runs one pass of the fulfillment scanner and returns the
@@ -66,13 +66,28 @@ func (e *Engine) SetContainmentChangedFunc(fn func()) {
 	e.payloadService.SetContainmentChangedFunc(fn)
 }
 
-// SetPayloadsChangedFunc wires the memo drop that follows a payload write (the
-// payload service's creates, updates, deletes, carrier-type sets, manifests and
-// part cat ids, desktop and floor alike) to the messaging layer, which forgets
-// the catalog and node-list builds so the next heartbeats compare against the
-// write. Set once at the composition root.
-func (e *Engine) SetPayloadsChangedFunc(fn func()) {
-	e.payloadService.SetPayloadsChangedFunc(fn)
+// SetStationRemovedFunc wires what follows Remove station to the messaging
+// layer, which holds the station's feeds state in memory
+// (service.NodeService.RemoveEdge). Set once at the composition root.
+func (e *Engine) SetStationRemovedFunc(fn func(station string)) {
+	e.nodeService.SetStationRemovedFunc(fn)
+}
+
+// SetFeedsChangedFunc wires the change doors (service.FeedDoors) of every
+// writer of what the node list, the scene and the catalog are built from to
+// the messaging layer's one body, which forgets the builds a write made stale
+// and pushes each Edge its new copies: the payload service (payloads, their
+// carrier types, manifests and part cat ids, desktop and floor alike), the
+// node service (nodes, groups, lanes, a node's stations, kanban levels, an
+// Edge's name), the loader service, the bin service's bin types and
+// families, and the engine's own scene sync and robot carrier nodes. Set once
+// at the composition root.
+func (e *Engine) SetFeedsChangedFunc(fn func(stations []string)) {
+	e.feedDoors.SetFeedsChangedFunc(fn)
+	e.payloadService.SetFeedsChangedFunc(fn)
+	e.nodeService.SetFeedsChangedFunc(fn)
+	e.loaderService.SetFeedsChangedFunc(fn)
+	e.binService.SetFeedsChangedFunc(fn)
 }
 
 // SetCatalogRowFunc wires the read of one part's catalog row and carrier rows,
@@ -128,8 +143,8 @@ func (e *Engine) notifyContainmentChanged() {
 
 // EdgeFeedFlags lists the plain-text feed conditions flagged for one station —
 // a feed resent three times without converging, a process two stations both
-// report. Read-only; nil until the messaging layer is wired, and empty when
-// nothing is wrong.
+// report, a node two stations claim. Read-only; nil until the messaging layer
+// is wired, and empty when nothing is wrong.
 func (e *Engine) EdgeFeedFlags(station string) []string {
 	if fn := e.edgeFeedFlags.Load(); fn != nil {
 		return (*fn)(station)

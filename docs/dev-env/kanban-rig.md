@@ -1,6 +1,6 @@
 # The Kanban rig
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 A permanent certification fixture for the Kanban feature: the `[kanban]` and `[kanban5]` sections of `plants/master.yaml`, six runs and a walk, one driver. The other sections of the master run beside the loop, and every count a run checks is the loop's own (`kanban-rig.sh` `orders_count`). The runs go on the visible dev stack (compose project `shingo-dev`, Core `:8083`, Edge `:8081`), one at a time, so every run can be watched on the pages while it goes.
 
@@ -54,7 +54,7 @@ Both rig stations ship as `lit`. To see the `empty` case (a cart parks against K
 bash scripts/kanban-rig.sh R1      # R1..R6, W, W5, W6, P1..P6
 ```
 
-It refuses while `shingo-dev` is running, because it starts with `down -v`. `KANBAN_RIG_REPLACE=1` says that stack is yours to drop. `KANBAN_RIG_NO_BUILD=1` reuses the images. It takes the gate lock, so a gate and a run never overlap. It seeds with Core stopped, applies the slots' types, runs the injections, collects, prints the verdict and leaves the stack up. The exit code is the verdict's.
+It refuses while `shingo-dev` is running, because it starts with `down -v`. `KANBAN_RIG_REPLACE=1` says that stack is yours to drop. `KANBAN_RIG_NO_BUILD=1` reuses the images. With `GATE_LOCK=1` it takes the gate lock, so it and a gate that takes the lock too never overlap; without it (the default since 2026-11-29) it takes none. It seeds with Core stopped, applies the slots' types, runs the injections, collects, prints the verdict and leaves the stack up. The exit code is the verdict's.
 
 Each run writes under `../kanban-rig-runs/<run>-<stamp>/` (or `KANBAN_RIG_OUT`): the verdict, one PASS or FAIL per criterion; every order over 10 sim-min by id, payload and cause; `cmd/soakstat`'s stranded table and full read; the carts on a window with no door; samples every 30 s of the kanban cards, the windows and the unloader's board; found by place and every cart every 3 s; and the orders and their history, kept past the next run. The header of `scripts/kanban-rig.sh` names each file and what it holds. Sim-minutes here are at the rig's 10x, so one is 6 wall-seconds.
 
@@ -106,8 +106,10 @@ A return always lands: the level governs the keeper's asks, never a cart of the 
 
 ## The five presses
 
-The master's `[kanban5]`: five presses of this shape, one shared unloader `P5-UNLOAD` of 10 windows, one kanban `P5-KANBAN` over all 20 positions, mix 2/2/2/2, pools 26 and 22, 48 slots admitting by family. Its plain supermarket is `[kanban]`'s `KP-SM` (one raid target serves both loops). One name in `bin_loaders.outbound_dest` is why sharing the unloader means one kanban.
+The master's `[kanban5]`: five presses of this shape, one shared unloader `P5-UNLOAD` of 10 windows, one kanban `P5-KANBAN` over all 20 positions, mix 2/2/2/2, pools 36 and 22 (45x48's minimum of 26 and ten spares for the carts at the windows), 58 slots admitting by family. Its plain supermarket is `[kanban]`'s `KP-SM` (one raid target serves both loops). One name in `bin_loaders.outbound_dest` is why sharing the unloader means one kanban.
 
 Runs: R1 on all five, steady, 20 wall-min; two presses leaving 45x48 in one cycle while a third returns; the all-bigs case on one press; a hand move between positions and the kanban; CANCEL on one press while another changes over; two presses STARTing onto big in one cycle.
+
+P3 and P6 end on totes 2, 32x30 22, and 14 small and big together with at least 2 of each: a spare stands as whatever it was last set, so the two are exact only together.
 
 Both rigs, every run: found equals pool per family at every sample; the supermarket unchanged; no loop cart parked at a level; no window held past its unload and a tick; every START's gate opens. The keeper tick's statement count does not grow with the press count (`TestKanbanRig_FivePressSteady`).

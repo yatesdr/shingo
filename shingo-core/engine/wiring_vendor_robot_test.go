@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -15,17 +16,11 @@ import (
 	"shingocore/store/orders"
 )
 
-// --- Robot ID persistence tests for handleVendorStatusChange (Option C) ---
-//
-// These tests exercise the robot ID path through handleVendorStatusChange
-// using DriveStateWithRobot, which simulates the real fleet backend's behavior
-// of including the vehicle identifier in every status event.
-//
-// Without DriveStateWithRobot, Case D (clobbering existing robot_id) was
-// untestable because DriveState always passed robotID="".
-//
-// This suite covers: first assignment, Case D regression, reassignment,
-// idempotent no-write, Option C dedup, and narrow write verification.
+// Robot ID persistence through handleVendorStatusChange, driven with
+// DriveStateWithRobot, which carries the vehicle identifier in every status
+// event as the real fleet backend does (DriveState passes robotID ""). The
+// suite covers first assignment, an existing robot_id not clobbered,
+// reassignment, the idempotent no-write, dedup, and the narrow write.
 
 // dispatchRetrieveOrderWithRobot is a variant of dispatchRetrieveOrder that
 // returns only the values needed for robot ID tests.
@@ -67,17 +62,13 @@ func TestVendorStatus_RobotID_FirstAssignment(t *testing.T) {
 		t.Errorf("robot_id: got %q, want %q", got.RobotID, "AMB-42")
 	}
 
-	// Verify a waybill carrying the assigned robot was sent. NOTE: post the
-	// claim-move to the scanner a simple order dispatches through the fulfillment
-	// scanner, which emits a route waybill at dispatch (robot_id empty — no robot
-	// yet), matching the scanner's long-standing behavior for queued orders. The
-	// robot-assignment waybill (this test's subject) is a SECOND waybill, so scan
-	// for the one that
-	// carries AMB-42 rather than asserting on the first waybill found.
+	// A waybill carrying the assigned robot was sent. The scanner's dispatch
+	// emits a route waybill with no robot yet; the robot-assignment waybill is
+	// a SECOND one, so scan for the one that carries AMB-42.
 	outbox, _ := db.ListPendingOutbox(50)
 	var foundWaybillWithRobot bool
 	for _, msg := range outbox {
-		if msg.MsgType != protocol.TypeOrderWaybill || msg.StationID != order.StationID {
+		if msg.MsgType != protocol.TypeOrderWaybill || msg.DstStation != order.StationUID {
 			continue
 		}
 		var env protocol.Envelope
@@ -218,12 +209,10 @@ func TestVendorStatus_RobotID_NarrowWrite_SameStatusNewRobot(t *testing.T) {
 		t.Fatalf("vendor_state after RUNNING: got %q, want %q", got1.VendorState, "RUNNING")
 	}
 
-	// Step 2: Call handleVendorStatusChange directly with same status but different robot.
-	// The simulator's DriveState silently drops duplicate state transitions
-	// (oldState == newState), so we can't exercise the idempotent robot-change
-	// path through the event pipeline. In production, the fleet backend CAN
-	// send the same state twice with a different robot ID (robot reassignment
-	// mid-mission). We call the handler directly to test this path.
+	// Step 2: call handleVendorStatusChange directly with the same status and a
+	// different robot. The simulator's DriveState drops a repeated state, but a
+	// fleet backend can send the same state twice with a different robot (a
+	// reassignment mid-mission), so the handler is called directly.
 	eng.handleVendorStatusChange(OrderStatusChangedEvent{
 		OrderID:       order.ID,
 		VendorOrderID: order.VendorOrderID,
@@ -250,9 +239,7 @@ func TestVendorStatus_RobotID_NarrowWrite_SameStatusNewRobot(t *testing.T) {
 func robotsOnUpdates(t *testing.T, db *store.DB, edgeUUID string) []string {
 	t.Helper()
 	outbox, err := db.ListPendingOutbox(500)
-	if err != nil {
-		t.Fatalf("read outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read outbox")
 	var out []string
 	for _, msg := range outbox {
 		if msg.MsgType != protocol.TypeOrderUpdate {
@@ -284,7 +271,7 @@ func TestVendorStatus_RobotID_EveryUpdateCarriesTheRobot(t *testing.T) {
 	sim.DriveStateWithRobot(order.VendorOrderID, "WAITING", "AMB-99")
 	sim.DriveState(order.VendorOrderID, "FINISHED")
 	delivered := testdb.AssertOrderStatus(t, db, "rid-order-1", "delivered")
-	if _, err := eng.Dispatcher().Lifecycle().ConfirmReceipt(delivered, delivered.StationID, "confirmed", 1); err != nil {
+	if _, err := eng.Dispatcher().Lifecycle().ConfirmReceipt(delivered, delivered.StationUID, "confirmed", 1); err != nil {
 		t.Fatalf("confirm: %v", err)
 	}
 
@@ -309,14 +296,10 @@ func TestVendorRobotChange_WritesTheRobotAndNothingElse(t *testing.T) {
 	sim.DriveStateWithRobot(order.VendorOrderID, "RUNNING", "AMB-42")
 	sim.DriveStateWithRobot(order.VendorOrderID, "WAITING", "AMB-42")
 	staged := testdb.AssertOrderStatus(t, db, "rid-order-1", "staged")
-	if err := eng.Dispatcher().Lifecycle().Release(staged, "test"); err != nil {
-		t.Fatalf("release: %v", err)
-	}
+	testutil.MustNoErr(t, eng.Dispatcher().Lifecycle().Release(staged, "test"), "release")
 	pending := func() int {
 		msgs, err := db.ListPendingOutbox(500)
-		if err != nil {
-			t.Fatalf("read outbox: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read outbox")
 		return len(msgs)
 	}
 	sent := pending()
@@ -347,9 +330,7 @@ func TestVendorRobotChange_WritesTheRobotAndNothingElse(t *testing.T) {
 		t.Errorf("order.update robots = %v, want the robot change's in_transit/AMB-99 last", tail)
 	}
 	events, err := db.ListMissionEvents(order.ID)
-	if err != nil {
-		t.Fatalf("mission events: %v", err)
-	}
+	testutil.MustNoErr(t, err, "mission events")
 	last := events[len(events)-1]
 	if last.RobotID != "AMB-99" || last.OldState != "WAITING" || last.NewState != "WAITING" ||
 		last.Detail != "fleet robot: AMB-42 -> AMB-99" {
@@ -358,18 +339,13 @@ func TestVendorRobotChange_WritesTheRobotAndNothingElse(t *testing.T) {
 	}
 }
 
-// TestSimpleDispatch_EmitsAckAndWaybill is the gate (red-before-green) for the
-// fleet-create collapse. Routing the simple no-wait dispatch through the unified
-// CreateOrder primitive inside dispatchToFleetCore (the scanner's DispatchDirect
-// path) MUST preserve the scanner's dispatch-time Edge notifications —
-// notifyEdgeDispatched emits a TypeOrderAck + TypeOrderWaybill on dispatch.
-// Routing simple through the complex tail (DispatchPreparedComplex) instead would
-// emit only EmitOrderDispatched (tracker-only, wiring.go:65-78) and silently DROP
-// the dispatch-time ack+waybill.
-//
-// The fleet mock is blind to the outbox (ack+waybill are outbox messages, not
-// fleet calls), so this asserts at the outbox level — the one place a regression
-// is visible. A green here means the collapse preserved the Edge contract.
+// TestSimpleDispatch_EmitsAckAndWaybill: the simple no-wait dispatch, through
+// dispatchToFleetCore (the scanner's DispatchDirect path), keeps the scanner's
+// dispatch-time Edge notifications: notifyEdgeDispatched emits a TypeOrderAck
+// and a TypeOrderWaybill. The complex tail (DispatchPreparedComplex) emits only
+// EmitOrderDispatched, which reaches the tracker alone, so a simple order routed
+// through it would drop the ack and waybill. The fleet mock cannot see the
+// outbox, so this asserts there, the one place a regression shows.
 func TestSimpleDispatch_EmitsAckAndWaybill(t *testing.T) {
 	t.Parallel()
 	db, _, _, order := dispatchRetrieveOrderWithRobot(t)
@@ -385,7 +361,7 @@ func TestSimpleDispatch_EmitsAckAndWaybill(t *testing.T) {
 		if msg.MsgType != protocol.TypeOrderAck && msg.MsgType != protocol.TypeOrderWaybill {
 			continue
 		}
-		if msg.StationID != order.StationID {
+		if msg.DstStation != order.StationUID {
 			continue
 		}
 		var env protocol.Envelope

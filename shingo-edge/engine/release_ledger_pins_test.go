@@ -8,7 +8,7 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// release_ledger_pins_test.go — the ledger commits with its effect (ruling 7).
+// release_ledger_pins_test.go — the ledger commits with its effect.
 //
 // A crash between a release's effect and the ledger row that records it is
 // stood in for by a trigger that aborts the ledger insert. If the two commit

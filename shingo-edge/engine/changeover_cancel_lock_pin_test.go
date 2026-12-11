@@ -8,25 +8,16 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestCancelLockPin_ACancelNeverConfirmsUnderItsCellLocks (LOCKS.md, E2): the
-// changeover cancel holds the keep-staged cells' prime locks from its aborts to
-// its reconcile. Aborting a task's leg ran the completion cascade on the same
-// goroutine, and the orphan handler read the cancel's own abort as an operator
-// cancelling one order: it ran the changeover's completion, which confirms a
-// delivered linked order, and that confirm's keep-spot kick sends back a refill
-// landed on a spot the incoming style does not keep, under the prime lock of
-// the cell the cancel already holds. A sync.Mutex taken twice on one goroutine
-// waits for itself: every REQUEST on the cell, and every release act that
-// sweeps it, waits with it.
-//
-// It needs the active style already flipped while the changeover is active (an
-// admin set-active-style mid-changeover has no guard), a live leg, and a
-// delivered leg that landed on the kept spot carrying the outgoing part. RED at
-// 545b8b57: the cancel never returns.
-//
-// The intent worker runs, as on a started Edge: with none, a release wake drains
-// on the waking goroutine (release_act.go, drainIntentsInline) and the guard
-// stops it first, for taking a node lock under the cell's.
+// TestCancelLockPin_ACancelNeverConfirmsUnderItsCellLocks: the changeover cancel
+// holds the keep-staged cells' prime locks from its aborts to its reconcile and
+// confirms nothing under them. Its aborts run the completion cascade on the
+// same goroutine; read as an operator cancelling one order, the orphan handler
+// would confirm a delivered linked order, whose keep-spot kick takes the prime
+// lock the cancel holds: a sync.Mutex taken twice on one goroutine waits for
+// itself, and every REQUEST and release act on the cell with it. The fixture
+// flips the active style mid-changeover, keeps a live leg and a delivered leg on
+// the kept spot, and runs the intent worker (without it, drainIntentsInline
+// wakes on this goroutine and the lock guard stops it first).
 func TestCancelLockPin_ACancelNeverConfirmsUnderItsCellLocks(t *testing.T) {
 	t.Parallel()
 	fx := seedLanding(t, protocol.ClaimRoleConsume, lineRows(protocol.ClaimRoleConsume))

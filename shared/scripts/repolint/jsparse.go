@@ -14,36 +14,14 @@ import (
 
 // --- js-parse --------------------------------------------------------------
 //
-// Every tracked .js file parses, as an ES module or as CommonJS.
-//
-// WHY. Go tests never parse JavaScript: the www drift tests scan for PATTERNS,
-// and none of them is a parser, so a hard syntax error in a shipped bundle
-// passes every other gate and reaches a plant. It did. Hopkinsville 2026-09-08:
-// a stray } left behind by a deletion in operator-release.js took every
-// operator HMI dark. The operator station is an ES MODULE GRAPH, so one
-// unparseable file stops the graph linking, operator.js never runs a line, and
-// every board sits on "Loading..." forever while the server stays healthy.
-//
-// ESM FIRST, THEN COMMONJS. The two are not the same grammar: ESM is implicitly
-// strict, so a legitimately classic script (an octal literal, with, duplicate
-// params) would be a false positive under ESM alone. Trying CommonJS after gives
-// classic scripts an honest pass, and gives nothing up: the failure this guards
-// against, an unbalanced brace, fails both.
-//
-// ONE NODE PROCESS. The guard copied each file to a .mjs and then a .cjs and ran
-// node --check on each, about five processes a file. Here one node compiles
-// every file without running it: as a module through the vm module's source
-// text module (behind --experimental-vm-modules, the same module compile node
-// --check does for a .mjs), then through the CommonJS wrapper node --check
-// uses for a .cjs. It prints how many it read, and a count that disagrees with
-// the list fails the run. Only a file that fails both is handed to node --check
-// as a .mjs copy, so its message is node's own, naming the line and the token.
-//
-// A MISSING node IS A FAILURE, NOT A SKIP. "Skip when the tool is absent" is
-// how a check reports green on code it never looked at. CI runners ship node.
-//
-// Test bundles and minified files are included: they are JavaScript too, and
-// cost nothing to parse.
+// Every tracked .js file parses, as an ES module or as CommonJS: no Go test
+// parses JavaScript, and one unparseable file in an ES module graph stops the
+// whole graph linking while the server stays healthy. ESM first, then
+// CommonJS, so a legitimately classic script passes and an unbalanced brace
+// fails both. One node process compiles every file without running it and
+// prints how many it read, a count that disagrees failing the run; a file that
+// fails both goes to node --check as a .mjs, for node's own message. A missing
+// node is a failure, not a skip. Test bundles and minified files are included.
 
 // nodeBin is the node this rule runs. A test points it at a name that does not
 // exist, to prove that a missing node fails the run.

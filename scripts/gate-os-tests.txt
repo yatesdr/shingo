@@ -1,0 +1,23 @@
+# gate-os-tests.txt — the tests whose verdict differs between the Windows side
+# and the Linux side BY DESIGN: the one list scripts/gate-testsets.sh excuses
+# when it compares the two sides' test sets for one tree (brief A 1.5). Any
+# other difference fails the comparison.
+#
+# One a line, space-separated:
+#   <package> <test> <side> <why, to the end of the line>
+#   package  the import path, as go test prints it
+#   test     the top-level test function; its subtests go with it
+#   side     linux | windows: where it runs and passes; on the other side it
+#            skips, or its file is not built there
+#
+# Each test named here must exist in the tree (scripts/check-gate-testsets.sh
+# fails the change that renames or deletes one, so its line goes in the same
+# edit). R31 (work/loc-census-2026-11-20/REPORT-gate-fast.md, FAILED OR
+# PARKED, "R31 gates from WSL's ext4") found the first line's test; the others
+# it found went with the timing tool and the reuse wrapper they tested. The
+# installer's line came with the gate's skip check (scripts/gate-skips.txt reads
+# this list too: a test named here skipping on the other side is by design
+# there; 2026-11-28).
+shingo/protocol/debuglog TestOpenUsesAppendMode linux skips on Windows: Windows caches the append handle's end of file apart from a truncate through another handle, so the copytruncate probe proves nothing there
+shingocore/internal/schemadump TestReleaseCache_AServedBinaryRunsAtOnce linux skips off Linux: refusing to run a file that is open for writing (ETXTBSY) is Linux's rule, and the entry the test runs is a /bin/sh script
+shingocore/cmd/shingocore TestInstallCore_AFailedBackupStopsTheInstall linux skips on Windows: install-core.sh, whose backup step it drives, is a Linux script

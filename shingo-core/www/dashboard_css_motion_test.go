@@ -13,29 +13,25 @@ import (
 )
 
 // oldConnPulseSpreadRem is how far the retired box-shadow pulse reached past
-// the dot's edge at its widest (`70% { box-shadow: 0 0 0 0.6rem … }`, removed
-// 2026-11-14). The compositor ring must reach exactly as far.
+// the dot's edge at its widest (`70% { box-shadow: 0 0 0 0.6rem … }`). The
+// compositor ring must reach exactly as far.
 const oldConnPulseSpreadRem = 0.6
 
 // TestKioskConnDotPulseIsCompositedAndHonoursReducedMotion pins the header
 // connection dot on the three kiosk pages that load dashboard.css (the task
-// board, the robot map, the node report).
+// board, the robot map, the node report). The pulse animates a ring on ::after
+// with transform and opacity only, which the compositor runs alone; the ring
+// starts as a disc the dot's size in the dot's own green at 0.6 alpha (so it
+// hides nothing of the dot) and reaches the old spread as it fades out. Under
+// prefers-reduced-motion the pulse is off.
 //
-// The pulse used to animate box-shadow on the dot itself, which the browser
-// repaints on the main thread every frame, forever, on a wall monitor that is
-// never closed. It now animates a ring on ::after with transform and opacity
-// only, which the compositor runs alone. Same look: the ring starts as a disc
-// the dot's size in the dot's own green at 0.6 alpha (so it hides nothing of
-// the dot it sits on) and reaches the old 0.6rem spread as it fades out.
-//
-// And under prefers-reduced-motion the pulse is off. Before 2026-11-14 the
+// Scar: the pulse animated box-shadow on the dot itself, repainted on the main
+// thread every frame on a wall monitor that is never closed, and the
 // reduced-motion block silenced only the robot halo, so the dot pulsed for a
 // user who had asked for no motion.
 func TestKioskConnDotPulseIsCompositedAndHonoursReducedMotion(t *testing.T) {
 	raw, err := fs.ReadFile(staticFS, "static/dashboard.css")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	src := cssCommentRe.ReplaceAllString(string(raw), "")
 	reduced, ok := cssBlockBody(src, "@media (prefers-reduced-motion: reduce)")
 	if !ok {

@@ -73,9 +73,7 @@ func TestSceneGeometry_CacheSurvivesAnEngineRestart(t *testing.T) {
 		[]protocol.SceneEdgeInfo{{From: "AP143", To: "LM119"}})
 
 	stored, err := db.LoadSceneGeometry()
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load")
 	if stored == nil || stored.Revision != "rev-1" || stored.Points["PLN_01"].X != -16.929 {
 		t.Fatalf("store holds %+v after a complete then a name-only response, want rev-1 with PLN_01 placed", stored)
 	}

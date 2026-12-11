@@ -4,24 +4,20 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
 
 // ---------------------------------------------------------------------------
-// CARRY-OVER PARTS — a marked position whose part is COMMON to both styles.
-//
-// The marked-position arm of DiffStyleClaims wins over the same-payload arm, which
-// is right: a tool change needs the floor space whatever the part is. But it
-// means a part the cell KEEPS gets sent away and an identical empty carrier
-// fetched to replace it — the system round-trips a bin it is about to want
-// back.
-//
-// Which answer is right is a property of the part and the cell, so it is
-// configured, not derived: replace (today), keep_lineside (the bin does not
-// move), outbound_staging (the same bin hops out and comes back on the
-// tooling-done release). When the payloads DIFFER the question does not arise —
-// the bin has to change anyway — and all three behave as replace.
+// CARRY-OVER PARTS: a marked position whose part is common to both styles. The
+// marked-position arm of DiffStyleClaims wins over the same-payload arm (a tool
+// change needs the floor space whatever the part), so a part the cell keeps
+// would be sent away and an identical empty fetched to replace it. Which answer
+// is right is a property of the part and the cell, so it is configured: replace,
+// keep_lineside (the bin does not move), outbound_staging (the same bin hops out
+// and comes back on the tooling-done release). When the payloads differ, all
+// three behave as replace.
 // ---------------------------------------------------------------------------
 
 // carryoverPress is a marked press-index claim pair. Same payload on both sides
@@ -101,11 +97,73 @@ func TestCarryover_OutboundStagingWalksTheSameBinOutAndBack(t *testing.T) {
 	}
 }
 
-// A VACANT CARRY-OVER POSITION HAS NO BIN TO WALK OUT. outbound_staging hops
-// the bin standing there out and back; with none standing there it is brought
-// the part's bin, held at inbound staging, and never round-tripped (a round
-// trip's lift would wait at Core for good). The occupied position still walks
-// its own bin out and back.
+// OUT AND BACK ON EVERY SWAP TYPE: a two-robot or sequential position steps out
+// and back when its outbound staging is assigned. A 2-Robot Swap's and a
+// Sequential A/B's own swap never reads its outbound staging; a tool change's
+// carry-over Out and back does, as an Index Swap's: the same bin steps out to
+// it at START and comes back on Tooling done (domain.ClearanceTreatmentAtNode,
+// any type). With none picked each type plans the position as Fresh bin does,
+// the Index Swap included (the save refuses that claim first: domain
+// TestValidateNodeClaim_OutboundStagingCarryoverNeedsAStagingNode).
+func TestCarryover_OutAndBackOnEverySwapType(t *testing.T) {
+	t.Parallel()
+	claim := func(mode protocol.SwapMode, node, partner, outStg string) processes.NodeClaim {
+		return processes.NodeClaim{CoreNodeName: node, Role: protocol.ClaimRoleProduce, SwapMode: mode,
+			PayloadCode: "PART-A", PairedCoreNode: partner, InboundStaging: "IN-STAGE", OutboundStaging: outStg,
+			InboundSource: "EMPTIES", OutboundDestination: "MARKET"}
+	}
+	const (
+		outAndBack = "pickup@LINE,dropoff@OUT-STAGE,wait@OUT-STAGE,pickup@OUT-STAGE,dropoff@LINE | <nil>"
+		freshBin   = "pickup@LINE,dropoff@MARKET,pickup@EMPTIES(empty),wait@IN-STAGE,dropoff@LINE | <nil>"
+	)
+	for _, tc := range []struct {
+		name    string
+		mode    protocol.SwapMode
+		partner string // a Sequential A/B partner stands on its own claim
+		outStg  string
+		want    string
+	}{
+		{"2-Robot Swap", protocol.SwapModeTwoRobot, "", "OUT-STAGE", outAndBack},
+		{"Sequential A/B, no partner", protocol.SwapModeSequential, "", "OUT-STAGE", outAndBack},
+		{"Sequential A/B with a partner", protocol.SwapModeSequential, "LINE_B", "OUT-STAGE", outAndBack},
+		{"Index Swap, none picked", protocol.SwapModeTwoRobotPressIndex, "", "", freshBin},
+		{"2-Robot Swap, none picked", protocol.SwapModeTwoRobot, "", "", freshBin},
+		{"Sequential A/B, none picked", protocol.SwapModeSequential, "", "", freshBin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			from := claim(tc.mode, "LINE", tc.partner, tc.outStg)
+			to := claim(tc.mode, "LINE", tc.partner, "")
+			nodes := []string{"LINE"}
+			if tc.mode == protocol.SwapModeTwoRobotPressIndex {
+				// The Index Swap's back is the one claim's paired position.
+				from.PairedCoreNode, to.PairedCoreNode = "LINE_B", "LINE_B"
+				nodes = append(nodes, "LINE_B")
+			}
+			from.ChangeoverEvacNodes = []string{"LINE"}
+			from.ChangeoverCarryoverDisposition = domain.CarryoverOutboundStaging
+			froms, tos := []processes.NodeClaim{from}, []processes.NodeClaim{to}
+			if tc.partner != "" {
+				froms = append(froms, claim(tc.mode, tc.partner, "LINE", ""))
+				tos = append(tos, claim(tc.mode, tc.partner, "LINE", ""))
+				nodes = append(nodes, tc.partner)
+			}
+			plan := toolingTestPlan(t, froms, tos, map[string]string{"PART-A": "BIG"}, nodes...)
+			if got := allSteps(actionFor(t, plan, "LINE")); got != tc.want {
+				t.Errorf("a tool change with Out and back on a %s plans LINE as\n got = %s\nwant = %s",
+					tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped: a vacant carry-over
+// position has no bin to walk out. outbound_staging hops the bin standing there
+// out and back; with none it is brought the part's bin, held for the release,
+// and not round-tripped (a round trip's lift would wait at Core for good). The
+// occupied position still walks its bin out and back. The vacant one is the
+// press's paired position, with no spot of its own, so its bin is held at its
+// source.
 func TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped(t *testing.T) {
 	t.Parallel()
 	from, to := carryoverPress(domain.CarryoverOutboundStaging)
@@ -117,8 +175,8 @@ func TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped(t *testing.T) {
 	if strings.Contains(vacant, "pickup@PRESS_B") || strings.Contains(vacant, "OUT-STAGE") {
 		t.Errorf("the vacant position is round-tripped: %s", vacant)
 	}
-	if !strings.Contains(vacant, "wait@IN-STAGE") {
-		t.Errorf("the vacant position's bin is not held at staging: %s", vacant)
+	if !strings.Contains(vacant, "wait@EMPTIES,pickup@EMPTIES") {
+		t.Errorf("the vacant position's bin is not held at its source: %s", vacant)
 	}
 	if got, want := stepString(actionFor(t, plan, "PRESS").SupplyOrder),
 		"pickup@PRESS,dropoff@OUT-STAGE,wait@OUT-STAGE,pickup@OUT-STAGE,dropoff@PRESS"; got != want {

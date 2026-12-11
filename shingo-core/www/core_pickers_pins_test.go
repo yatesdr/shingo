@@ -30,10 +30,9 @@ import (
 var updateCorePickersGolden = flag.Bool("update-core-pickers-golden", false,
 	"rewrite testdata/core-pickers/*.txt from the Core pages as they are")
 
-// TestCorePickerPins characterises every Core page that chooses a node, a node
-// group or a part (census rows #50-#71: Bins, Nodes, Orders, Test orders, RDS
-// explorer) at the tree BEFORE the shared picker replaces them, so each later
-// diff shows as the option, request or refusal that moved:
+// TestCorePickerPins pins every Core page that chooses a node, a node group or
+// a part (Bins, Nodes, Orders, Test orders, RDS explorer), so each diff shows
+// as the option, request or refusal that moved:
 //
 //   - bins-template.txt / test-orders-template.txt: the two pages' templates
 //     rendered as router.go renders them: the hosts the shared node and part
@@ -47,15 +46,10 @@ var updateCorePickersGolden = flag.Bool("update-core-pickers-golden", false,
 //     is a refusal (the shapes above, fed back), a 5xx, a non-JSON page or a
 //     fetch that never connects.
 //
-// The harness is testdata/core-pickers-harness (pins.test.js says what each
-// golden covers and how each act is driven). Bugs it records are pinned as
-// they are and named in the goldens; nothing here or there changes a page.
-//
-// Regenerate with
-//
-//	go test ./www -run TestCorePickerPins -update-core-pickers-golden
-//
-// and read the diff: a regenerated golden pins nothing unless someone read it.
+// The harness is testdata/core-pickers-harness; its pins.test.js says what each
+// golden covers and how each act is driven. A known bug is pinned as it is and
+// named in the goldens. Regenerate with -update-core-pickers-golden and read
+// the diff: a regenerated golden pins nothing unless someone read it.
 func TestCorePickerPins(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")
@@ -65,13 +59,9 @@ func TestCorePickerPins(t *testing.T) {
 	fx := corePickerFixture()
 	fx.Refusals = corePickerRefusals(t)
 	raw, err := json.MarshalIndent(fx, "", "  ")
-	if err != nil {
-		t.Fatalf("encode the fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode the fixture")
 	in := filepath.Join(t.TempDir(), "fixture.json")
-	if err := os.WriteFile(in, raw, 0o644); err != nil {
-		t.Fatalf("write the fixture: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(in, raw, 0o644), "write the fixture")
 
 	cmd := exec.Command(nodePath, filepath.Join("testdata", "core-pickers-harness", "pins.test.js"), in)
 	var stderr bytes.Buffer
@@ -149,15 +139,13 @@ func TestCorePickerPins(t *testing.T) {
 	}
 }
 
-// corePickerCensusBugs holds the census bugs the shared adapters fixed
-// (census §4 #6, #7, #11; the P0 report's assignReason and otherGroups),
-// beside the goldens that show them, so a change that brings one back says so.
-// Each check reads the page's own output.
+// corePickerCensusBugs holds the bugs the shared adapters fixed, beside the
+// goldens that show them, so a change that brings one back says so. Each check
+// reads the page's own output.
 func corePickerCensusBugs(t *testing.T, got map[string]string) {
 	t.Helper()
-	// #11, fixed: Create bin's Node list no longer offers _TRANSIT, and shows
-	// the robot deck and a disabled node greyed with the reason (was
-	// templates/bins.html:342, {{range .Nodes}}).
+	// Create bin's Node list offers no _TRANSIT, and shows the robot deck and a
+	// disabled node greyed with the reason.
 	bins := got["bins-page.txt"]
 	create := bins[:strings.Index(bins, "== (end of Create bin)")]
 	for _, line := range []string{
@@ -172,15 +160,13 @@ func corePickerCensusBugs(t *testing.T, got map[string]string) {
 	if strings.Contains(create, `| _TRANSIT`) {
 		t.Errorf("census #11: Create bin offers _TRANSIT")
 	}
-	// The twins, fixed: the Test orders page and the Orders page draw one node
-	// list through one builder (was buildNodePickerOptions in Go, byte order,
-	// beside orders.js buildNodeOptionsHTML, localeCompare).
+	// The Test orders page and the Orders page draw one node list through one
+	// builder.
 	if !strings.Contains(got["test-orders-page.txt"], "the same rows as the Orders page's manual order: yes") {
 		t.Errorf("the twins: the Test orders page no longer draws the Orders page's node rows")
 	}
-	// otherGroups, fixed: the kanban section's Overflow and Sources show a
-	// disabled group greyed and do not take it (was nodes-kanban.js:170, which
-	// offered GRP-OFF in both).
+	// The kanban section's Overflow and Sources show a disabled group greyed
+	// and do not take it.
 	kanban := got["kanban-page.txt"]
 	for _, line := range []string{
 		`"GRP-OFF" | GRP-OFF · group  (off: disabled)`,
@@ -190,10 +176,9 @@ func corePickerCensusBugs(t *testing.T, got map[string]string) {
 			t.Errorf("otherGroups: the kanban section no longer holds %q", line)
 		}
 	}
-	// assignReason, fixed: an armed place slot dims the robot deck, a
-	// synthetic node that is no group, and a disabled node or group, each with
-	// its reason, and a Windows slot dims a disabled node (was
-	// static/pages/loaders.js:1172, which lit all four).
+	// An armed place slot dims the robot deck, a synthetic node that is no
+	// group, and a disabled node or group, each with its reason, and a Windows
+	// slot dims a disabled node.
 	stations := got["stations-page.txt"]
 	for _, re := range []string{
 		`(?s)armed: UNL-A "Fulls come from".*?tile  _ROBOT:AMR-01 +dim "a robot, not a place"`,
@@ -206,10 +191,9 @@ func corePickerCensusBugs(t *testing.T, got map[string]string) {
 			t.Errorf("assignReason: the stations grid no longer matches %s", re)
 		}
 	}
-	// #6, fixed: a group whose children are lanes sits in its slots' zone with
-	// its lane and the lane's slots under it, and a disabled group's live
-	// member is offered (was orders.js:843 zoneOf one level, :864 one level
-	// drawn, :859 the disabled parent dropping its member).
+	// A group whose children are lanes sits in its slots' zone with its lane
+	// and the lane's slots under it, and a disabled group's live member is
+	// offered.
 	orders := got["orders-manual-order-page.txt"]
 	for _, line := range []string{
 		"  [ZONE-1]\n    \"GRP-A\" | GRP-A · group\n      \"GRP-A-L1\" | GRP-A-L1 · lane\n      \"GRP-A-L1-S1\" | ↳ GRP-A-L1-S1\n",
@@ -219,8 +203,8 @@ func corePickerCensusBugs(t *testing.T, got map[string]string) {
 			t.Errorf("census #6: the manual order's node list no longer holds %q", line)
 		}
 	}
-	// #7, fixed: a failed first /api/nodes read says so in the list, and the
-	// next open asks again (was orders.js:805, the flag set before the read).
+	// A failed first /api/nodes read says so in the list, and the next open
+	// asks again.
 	if !strings.Contains(orders, "-- second open: asks again\n  GET /api/nodes\n") ||
 		!strings.Contains(orders, "Could not read the node list") {
 		t.Errorf("census #7: a failed first node read is not said, or not asked again on the next open")
@@ -282,7 +266,7 @@ func corePickerFixture() corePickerFixtureData {
 		BinTypes: binTypes,
 		// As handleBins builds it: an empty list is unrestricted.
 		PayloadBinTypes: map[string][]int64{"PART-A": {}, "PART-B": {2}, "PART-C": {1}},
-		// As apiListAvailableBins answers (handlers_orders.go:1125).
+		// As apiListAvailableBins answers (handlers_orders.go).
 		AvailableBins: []map[string]string{
 			{"label": "BIN-1", "node_name": "GRP-A-L1-S1", "zone": "ZONE-1", "payload_code": "PART-A"},
 			{"label": "BIN-2", "node_name": "GRP-B-N1", "zone": "ZONE-2", "payload_code": "PART-B"},
@@ -331,6 +315,7 @@ func corePickerRefusals(t *testing.T) map[string]corePickerAnswer {
 		"kanban.settings.400":     corePickerTake(post(h.apiKanbanSettingsSet, "/api/nodes/kanban/settings", `{}`), "apiKanbanSettingsSet, no group"),
 		"test-orders.submit.400":  corePickerTake(post(h.apiTestOrderSubmit, "/api/test-orders/submit", `{"order_type":"move"}`), "apiTestOrderSubmit, no payload"),
 		"test-orders.complex.400": corePickerTake(post(h.apiKafkaComplexOrderSubmit, "/api/test-orders/submit/complex", `{}`), "apiKafkaComplexOrderSubmit, no location"),
+		"test-orders.release.400": corePickerTake(post(h.apiTestOrderRelease, "/api/test-orders/release", `{}`), "apiTestOrderRelease, no order"),
 		"json.invalid.400":        corePickerTake(post(h.apiBinAction, "/api/bins/action", `not json`), "parseJSON, any handler"),
 	}
 
@@ -427,8 +412,8 @@ func corePickerAttrs(s string) map[string]string {
 	return out
 }
 
-// corePickerBinsTemplate renders bins.html with the plant and reads census
-// C1, the Create bin form's Node select, with the fields the form posts.
+// corePickerBinsTemplate renders bins.html with the plant and reads the Create
+// bin form's Node picker host, with the fields the form posts.
 func corePickerBinsTemplate(t *testing.T, fx corePickerFixtureData) string {
 	t.Helper()
 	nodesJSON := corePickerJSON(t, fx.Nodes)
@@ -468,9 +453,8 @@ func corePickerBinsTemplate(t *testing.T, fx corePickerFixtureData) string {
 	return b.String()
 }
 
-// corePickerTestOrdersTemplate renders test-orders.html (census #58-#62, C7
-// and C8): the hosts its node and part pickers mount on, and the two lists
-// the page carries for them.
+// corePickerTestOrdersTemplate renders test-orders.html: the hosts its node
+// and part pickers mount on, and the two lists the page carries for them.
 func corePickerTestOrdersTemplate(t *testing.T, fx corePickerFixtureData) string {
 	t.Helper()
 	nodesJSON := corePickerJSON(t, fx.Nodes)

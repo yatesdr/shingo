@@ -13,22 +13,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// A FUNGIBLE DROPOFF RE-ASKS INSTEAD OF WAITING ON ONE SLOT — order 227.
+// TestDropoffRegroup_OccupiedFungibleDropoffRevertsToItsGroup: a fungible
+// dropoff (a step whose resolvedStep.Group says where it came from) blocked by
+// capacity reverts to its group instead of waiting on one slot
+// (revertFungibleDropoffToGroup), as the allocator does on a reservation
+// conflict.
 //
-// Gated sim 2026-08-31. A CLIP evac out of ALN_006 was bound to SMN_015, which
-// held an unrelated STUD bin. SMN_013 and SMN_014, the same lane, were EMPTY the
-// whole run. The order re-queued 4,520 times — 96% of every dropoff-occupied
-// event in that run — and never re-asked. It was also the evac for ALN_006, so
-// that cell kept a bin nobody was coming for and the supply leg (order 225) stood
-// HOLDING there unable to place: one un-re-asked slot pinned two orders and a
-// machine.
-//
-// The step already remembers where it came from; resolvedStep.Group says so and
-// says why. The allocator uses it on a reservation conflict. The capacity block
-// did not, which is the whole defect.
-//
-// RED before the fix: the step keeps Node=<the occupied slot>, and delivery_node
-// with it.
+// Scar: in the gated sim an evac bound to an occupied slot, with its lane's
+// other slots empty all run, re-queued 4,520 times and never re-asked; its
+// supply leg stood holding at the cell, unable to place.
 func TestDropoffRegroup_OccupiedFungibleDropoffRevertsToItsGroup(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -73,13 +66,11 @@ func TestDropoffRegroup_OccupiedFungibleDropoffRevertsToItsGroup(t *testing.T) {
 	}
 }
 
-// A CONCRETE DROPOFF IS LEFT ALONE, and this is the arm that keeps the fix from
-// becoming Core overruling whoever authored the plan.
-//
-// A step with no Group was named deliberately — a loader home, a staging node, a
-// line position. Re-picking it is not a recalculation, it is a different
-// decision, and it is the rule redirectStoreOffDugLane already states for an
-// operator's choice. Those keep the old behaviour: hold, and retry the one slot.
+// TestDropoffRegroup_ConcreteDropoffIsNotReverted: a step with no Group was
+// named deliberately (a loader home, a staging node, a line position), and
+// re-picking it would overrule whoever authored the plan, the rule
+// redirectStoreOffDugLane states for an operator's choice. It holds and
+// retries the one slot.
 func TestDropoffRegroup_ConcreteDropoffIsNotReverted(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -111,34 +102,20 @@ func TestDropoffRegroup_ConcreteDropoffIsNotReverted(t *testing.T) {
 	}
 }
 
-// THE LIVE PATH, ELICITED — order 227's shape driven through DispatchPreparedComplex.
+// TestDropoffRegroup_OccupiedSlotIsReChosenAtAcquiring drives the live path
+// through DispatchPreparedComplex: a fungible complex dropoff whose resolved
+// slot is occupied while a sibling slot in the same group stands empty is sent
+// to the sibling on the first tick, since acquiring makes every group choice
+// again (asIntent). The two tests above call the arms directly; this holds the
+// path.
 //
-// The two tests above pin the ARMS of revertFungibleDropoffToGroup by calling it
-// directly, and they are mutation-RED. Neither says the fix WORKS: the sim run
-// that shipped it recorded `regroup fires: 0`, and the dropoff-occupied collapse
-// it was credited with (4,690 → 8) is attributable to the PANEL-B drain removing
-// the congestion, not to this arm. So the arms were pinned and the path was
-// unproven, which under the reachable-population law is not a certification.
-//
-// This constructs the population the run did not produce: a fungible complex
-// dropoff whose resolved slot is occupied while a sibling slot in the same group
-// stands empty.
-//
-// Since C2b, acquiring makes every group choice again (asIntent), so the order
-// is sent to the free sibling on the first tick and the occupied slot is never
-// asked. It used to assert two ticks: park and revert on the first, land on the
-// second.
-//
-// MUTATION: make remakeAfter answer false. The tick then parks on the occupied
+// MUTATION: make remakeAfter answer false; the tick parks on the occupied
 // slot, and the test fires on delivery_node.
 func TestDropoffRegroup_OccupiedSlotIsReChosenAtAcquiring(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	// A REAL RESOLVER, because this test is about the re-resolve and
-	// newTestDispatcher wires resolver=nil. Under nil, resolveStepNode's NGRP arm
-	// is gated off and the reverted step stays at the group name forever — which
-	// would make this test pass its revert assertion and prove nothing about the
-	// tick that has to land it.
+	// A real resolver: this test is about the re-resolve, and newTestDispatcher
+	// wires none, under which a group step is never resolved (plan.StepNode).
 	backend := testdb.NewSuccessBackend()
 	emitter := &mockEmitter{}
 	d := NewDispatcher(db, backend, emitter, "core", "shingo.dispatch", &DefaultResolver{DB: db})
@@ -146,10 +123,9 @@ func TestDropoffRegroup_OccupiedSlotIsReChosenAtAcquiring(t *testing.T) {
 	_, _, w, _, _ := clearLaneFixture(t, db, "RG3")
 	line := lineNode(t, db, "RG3-LINE")
 
-	// Order 227's floor: a bin standing on the resolved slot, and its siblings in
-	// the same group EMPTY the whole time. Nothing claims the blocker — it is an
-	// unrelated payload somebody else's plan put there, which is exactly why the
-	// slot-RESERVATION arm never fires for this shape and the capacity block does.
+	// A bin standing on the resolved slot, its siblings in the group empty
+	// throughout. Nothing claims the blocker, which is why the slot-reservation
+	// arm never fires for this shape and the capacity block does.
 	placeBin(t, db, w[0])
 	placeBin(t, db, line) // the bin the pickup leg lifts off the line
 
@@ -167,14 +143,10 @@ func TestDropoffRegroup_OccupiedSlotIsReChosenAtAcquiring(t *testing.T) {
 		o.Status = protocol.StatusQueued
 	})
 
-	// ONE TICK, SINCE THE PASS THAT IS STOPPED BY ITS CHOICE MAKES IT AGAIN. The
-	// plan's slot is an earlier pass's choice. The pass runs first on the choice
-	// the order holds, and the occupied slot stops it at the destination; a stop
-	// there on a group drop re-makes the choices in the same pass (prepareComplexHand,
-	// C2b item 3: re-choosing every pass under an unrelated cause cost 23 reads
-	// per queued order per pass), and the free sibling is taken on the first tick.
-	// So the occupied slot IS asked, once, and its park is superseded in the same
-	// pass. It used to park, revert, and land on the second tick.
+	// One tick: the pass runs on the choice the order holds, the occupied slot
+	// stops it at the destination, and a stop there on a group drop re-makes
+	// the choices in the same pass (prepareComplexHand), so the free sibling is
+	// taken on the first tick and the occupied slot's park is superseded.
 	testutil.MustNoErr(t, d.DispatchPreparedComplex(order), "the one tick")
 
 	after, err := db.GetOrder(order.ID)

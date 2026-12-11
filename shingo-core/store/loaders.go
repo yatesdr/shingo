@@ -23,8 +23,11 @@ func (db *DB) GetLoaderByName(name, role string) (*loaders.Loader, error) {
 }
 func (db *DB) ListLoaders() ([]loaders.Loader, error) { return loaders.ListLoaders(db.DB) }
 
-func (db *DB) UpdateLoader(l loaders.Loader) error   { return loaders.UpdateLoader(db.DB, l) }
-func (db *DB) DeleteLoader(id int64) error           { return loaders.DeleteLoader(db.DB, id) }
+func (db *DB) UpdateLoader(l loaders.Loader) error { return loaders.UpdateLoader(db.DB, l) }
+func (db *DB) DeleteLoader(id int64) error         { return loaders.DeleteLoader(db.DB, id) }
+func (db *DB) SetLoaderGroup(loaderID int64, groupID *int64) error {
+	return loaders.SetGroup(db.DB, loaderID, groupID)
+}
 func (db *DB) UpsertLoaderHome(h loaders.Home) error { return loaders.UpsertHome(db.DB, h) }
 func (db *DB) RemoveLoaderHome(loaderID, positionNodeID int64) error {
 	return loaders.RemoveHome(db.DB, loaderID, positionNodeID)
@@ -63,17 +66,6 @@ func (db *DB) UpsertLoaderQuota(q loaders.Quota) error { return loaders.UpsertQu
 // RemoveLoaderQuota drops one line of a loader's carrier mix.
 func (db *DB) RemoveLoaderQuota(loaderID, binTypeID int64) error {
 	return loaders.RemoveQuota(db.DB, loaderID, binTypeID)
-}
-
-// ListLoaderHomeBinTypes returns each window's capability set, keyed by position
-// node id. A window absent from the map takes anything.
-func (db *DB) ListLoaderHomeBinTypes(loaderID int64) (map[int64][]string, error) {
-	return loaders.ListHomeBinTypes(db.DB, loaderID)
-}
-
-// SetLoaderHomeBinTypes replaces what one window can physically take.
-func (db *DB) SetLoaderHomeBinTypes(loaderID, positionNodeID int64, binTypeIDs []int64) error {
-	return loaders.SetHomeBinTypes(db.DB, loaderID, positionNodeID, binTypeIDs)
 }
 
 func (db *DB) ListLoaderPayloads(loaderID int64) ([]loaders.Payload, error) {

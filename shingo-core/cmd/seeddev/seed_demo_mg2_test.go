@@ -9,47 +9,35 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/plantspec"
 )
 
-// seed_demo_mg2_test.go — the kanban LOOP, asserted against the plant
-// the campaign actually runs on.
-//
-// WHY THIS ONE READS plants/master.yaml when every other seed test reads a pinned
-// fixture. The fixture exists so ordinary seeding tests do not break every time
-// the dev plant grows — a good rule, and it does not apply here. MG2-0's whole
-// deliverable is the master's [demo] loop (plants/master.yaml): the proving loop
-// every sim scenario runs against. A fixture copy of it would let the shipped file rot while this test
-// stayed green, which is the exact failure the file is supposed to prevent.
-//
-// SO IT ASSERTS THE LOOP, NOT THE PLANT. No row counts, no totals, nothing that
-// changes when somebody adds a weld — only the four facts that make the loop a
-// loop: the group is flat and has spare positions, it is seeded at its declared
-// level in both types, the presses draw from it, and the unloader pushes back
-// into it.
+// The kanban loop, asserted against plants/master.yaml's [demo] section, the
+// loop every sim scenario runs against, where every other seed test reads a
+// pinned fixture: a fixture copy would let the shipped file rot while this
+// stayed green. So it asserts the loop, not the plant (no row counts, nothing
+// that changes when a weld is added): the group is flat with spare positions,
+// seeded at its pools in both types, the presses draw from it, and only the
+// keeper refills it.
 
 func demoPlant(t *testing.T) *plantspec.Plant {
 	t.Helper()
 	p, err := plantspec.Load(filepath.Join("..", "..", "..", "plants", "master.yaml"))
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("validate plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
+	testutil.MustNoErr(t, p.Validate(), "validate plants/master.yaml")
 	return p
 }
 
-// The Core half: the group, its positions, its carriers, its levels and its pools.
+// TestSeedDemo_KanbanIsSeededAtItsPools is the Core half: the group, its
+// positions, its carriers, its levels and its pools.
 func TestSeedDemo_KanbanIsSeededAtItsPools(t *testing.T) {
 	t.Parallel()
 
 	db := testdb.Open(t)
 	plant := demoPlant(t)
-	if err := seedCore(db, plant, map[string]int64{}); err != nil {
-		t.Fatalf("seedCore(demo): %v", err)
-	}
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seedCore(demo)")
 
 	grp, err := db.GetNodeByName("SYN_PRESS_EMPTIES")
 	if err != nil || grp == nil {
@@ -60,9 +48,7 @@ func TestSeedDemo_KanbanIsSeededAtItsPools(t *testing.T) {
 	// lane means a carrier can be buried, and a level counted over buried
 	// carriers is a number whose meaning changes with what is parked in front.
 	children, err := db.ListChildNodes(grp.ID)
-	if err != nil {
-		t.Fatalf("list positions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list positions")
 	if len(children) == 0 {
 		t.Fatal("the kanban has no positions")
 	}
@@ -77,9 +63,7 @@ func TestSeedDemo_KanbanIsSeededAtItsPools(t *testing.T) {
 
 	// The declared level, and the carriers standing against it.
 	levels, err := db.ListKanbanLevels(grp.ID)
-	if err != nil {
-		t.Fatalf("list levels: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list levels")
 	want := map[string]int{}
 	total := 0
 	for _, l := range levels {
@@ -96,12 +80,11 @@ func TestSeedDemo_KanbanIsSeededAtItsPools(t *testing.T) {
 			"is bounded by free positions", total, len(children))
 	}
 
-	// SETTLED is the keeper having nothing to ask at birth: each type's carts, in
-	// the group and on the supported presses' positions, are its family's pool.
-	// The demo declares no pools, so each stands at its minimum: the level plus,
-	// for each supported press, the most positions any of its styles runs on that
-	// type (store's KanbanPictureSQL, simcalc's FAMILIES). Seeded at the level
-	// alone, both families were born two short and the first tick borrowed.
+	// Settled is the keeper having nothing to ask at birth: each type's carts,
+	// in the group and on the supported presses' positions, are its family's
+	// pool. With no pools declared, that is the level plus, per supported
+	// press, the most positions any of its styles runs on the type (store's
+	// KanbanPictureSQL, simcalc's FAMILIES); at the level alone, it borrows.
 	payloadType := map[string]string{}
 	for _, pl := range plant.Payloads {
 		payloadType[pl.Code] = pl.BinType
@@ -183,26 +166,20 @@ func TestSeedDemo_KanbanIsSeededAtItsPools(t *testing.T) {
 	}
 }
 
-// The Edge half: the claims that make the group drain and refill.
-//
-// Without these the group is a shape with nothing routed to it — which is
-// exactly what MG1 left behind, and what MG2-0 exists to finish.
-func TestSeedDemo_PressesDrawFromTheGroupAndTheUnloaderPushesBack(t *testing.T) {
+// The Edge half: the claims that make the group drain and refill; without
+// them the group is a shape with nothing routed to it.
+func TestSeedDemo_PressesDrawFromTheGroupAndOnlyTheKeeperRefillsIt(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "edge.db")
 	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatalf("open edge db: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open edge db")
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(edgeDDL); err != nil {
 		t.Fatalf("apply edge DDL: %v", err)
 	}
 	plant := demoPlant(t)
-	if err := seedEdgeInTx(t, db, plant); err != nil {
-		t.Fatalf("seedEdgeDB(demo): %v", err)
-	}
+	testutil.MustNoErr(t, seedEdgeInTx(t, db, plant), "seedEdgeDB(demo)")
 
 	const group = "SYN_PRESS_EMPTIES"
 
@@ -243,18 +220,26 @@ func TestSeedDemo_PressesDrawFromTheGroupAndTheUnloaderPushesBack(t *testing.T) 
 		t.Fatalf("no produce claim on any process %s supports", group)
 	}
 
-	// And something must push carriers back in, or the keeper is the only supply
-	// and the loop never exercises the `coming` term.
-	pushesBack := 0
+	// And nothing pushes into it. UNLOADER-A did, three STANDARD in for one
+	// drawn (TestMasterCarriers_EachRepairIsNeededOnItsOwn). Its carriers go back
+	// where ASSY draws them; the `coming` term and the push-in are PRESS-KANBAN's
+	// and P5-KANBAN's (TestKanbanRig_PressAndP5KanbansKeepThePushIn).
+	drewFrom, returnsTo := map[string]bool{}, ""
 	for _, c := range plant.Claims {
 		if c.OutboundDestination == group {
-			pushesBack++
+			t.Errorf("claim %s/%s has outbound_destination %s. The keeper is that group's only "+
+				"supply: send the carrier back to the pool its part drew it from", c.CoreNode, c.Style, group)
+		}
+		if c.Role == "produce" && c.Payload == "ASSY" {
+			drewFrom[c.InboundSource] = true
+		}
+		if c.CoreNode == "FGN_001" && c.Style == "UNLOADER-A-RUN" {
+			returnsTo = c.OutboundDestination
 		}
 	}
-	if pushesBack == 0 {
-		t.Errorf("no claim has outbound_destination %s. Without a return path the keeper is "+
-			"the only supply, and CountTypedInboundToGroup — the `coming` term the whole "+
-			"subtraction turns on — is never exercised by the loop", group)
+	if len(drewFrom) != 1 || !drewFrom[returnsTo] {
+		t.Errorf("UNLOADER-A returns drained carriers to %q and ASSY draws its empties from %v; "+
+			"set its outbound_destination to that pool", returnsTo, drewFrom)
 	}
 
 	// The changeover the campaign runs needs somewhere to change over TO.

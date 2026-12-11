@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -19,41 +20,26 @@ import (
 func realLaneWithDepthlessChild(t *testing.T, db *store.DB, prefix string, occupyDepthless bool) (lane, slot, depthless *nodes.Node) {
 	t.Helper()
 	laneType, err := db.GetNodeTypeByCode(protocol.NodeClassLANE)
-	if err != nil {
-		t.Fatalf("get LANE node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE node type")
 
 	lane = &nodes.Node{Name: prefix + "-LANE", IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID, ParentID: testdb.MarkedGroup(t, db, prefix+"-LANE-GRP")}
-	if err := db.CreateNode(lane); err != nil {
-		t.Fatalf("create lane: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
 	d1 := 1
 	slot = &nodes.Node{Name: prefix + "-SLOT-01", Enabled: true, ParentID: &lane.ID, Depth: &d1}
-	if err := db.CreateNode(slot); err != nil {
-		t.Fatalf("create depth-1 slot: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(slot), "create depth-1 slot")
 	depthless = &nodes.Node{Name: prefix + "-NODEPTH", Enabled: true, ParentID: &lane.ID}
-	if err := db.CreateNode(depthless); err != nil {
-		t.Fatalf("create depth-less child: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(depthless), "create depth-less child")
 	if occupyDepthless {
 		testdb.CreateBinAtNode(t, db, "PART-A", depthless.ID, prefix+"-BIN")
 	}
 	return
 }
 
-// TestAuditLaneDepths_FlagsOccupiedDepthlessChild is the loud half of the D1
-// ruling.
-//
-// Reachability IGNORES a depth-less sibling — it is not a depth-ordered slot, so
-// it cannot be in front of anything. That is the majority reading and it is now
-// the only one. It is also unfalsifiable from inside the code: if the geometry
-// never occurs the ruling costs nothing, and if it does occur a bin is sitting
-// in a lane that NOTHING in the system will treat as in the way.
-//
-// So the ruling ships with an alarm rather than a guard. The two spellings used
-// to disagree about this case silently; a boot warning is what turns the silence
-// into a question someone can answer.
+// TestAuditLaneDepths_FlagsOccupiedDepthlessChild pins the boot warning for an
+// occupied lane child with no depth. Reachability ignores a depth-less sibling
+// (it is not depth-ordered, so it is in front of nothing), and from inside the
+// code that cannot be falsified: if the geometry occurs, a bin sits in a lane
+// nothing treats as in the way. So the rule ships with an alarm, not a guard.
 func TestAuditLaneDepths_FlagsOccupiedDepthlessChild(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -61,9 +47,7 @@ func TestAuditLaneDepths_FlagsOccupiedDepthlessChild(t *testing.T) {
 	_, _, depthless := realLaneWithDepthlessChild(t, db, "AUDIT-BAD", true)
 
 	warnings, err := db.AuditLaneDepths()
-	if err != nil {
-		t.Fatalf("AuditLaneDepths: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AuditLaneDepths")
 	var saw bool
 	for _, w := range warnings {
 		if strings.Contains(w, depthless.Name) {
@@ -91,9 +75,7 @@ func TestAuditLaneDepths_QuietWhenNothingIsWrong(t *testing.T) {
 	testdb.CreateBinAtNode(t, db, "PART-A", slot.ID, "AUDIT-OK-BIN")
 
 	warnings, err := db.AuditLaneDepths()
-	if err != nil {
-		t.Fatalf("AuditLaneDepths: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AuditLaneDepths")
 	for _, w := range warnings {
 		if strings.Contains(w, depthless.Name) || strings.Contains(w, slot.Name) {
 			t.Fatalf("healthy lane flagged by the depth audit: %q", w)

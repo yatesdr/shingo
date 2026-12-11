@@ -83,9 +83,9 @@ func TestCreateRetrieveForAPI_BatchIsCappedByCore(t *testing.T) {
 
 // TestCreateRetrieveForAPI_AHeldWindowGetsCoresSentence: a manual retrieve to a
 // one-window loader whose window has a carrier standing on it, and to one with
-// a full already inbound, gets Core's sentence and makes no order (the
-// owner's ruling 1: the manual page asks Core, and Core answers). The Edge
-// sends no order request of its own.
+// a full already inbound, gets Core's sentence and makes no order (the manual
+// page asks Core, and Core answers). The Edge sends no order request of its
+// own.
 func TestCreateRetrieveForAPI_AHeldWindowGetsCoresSentence(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -193,9 +193,7 @@ func TestCreateRetrieveForAPI_NonLoaderDestinationIsUnchanged(t *testing.T) {
 		PayloadCode:   "PART-A",
 		Count:         3,
 	})
-	if err != nil {
-		t.Fatalf("CreateRetrieveForAPI: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateRetrieveForAPI")
 	if len(made) != 3 {
 		t.Errorf("a destination no loader owns created %d of 3 — nothing should have capped it", len(made))
 	}

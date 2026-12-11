@@ -1,10 +1,10 @@
 //go:build docker
 
-// delivery_release_test.go — the delivery-release rule: delivery releases the
-// reservation AND the destination slot. TerminalizeOrder is the terminal backstop, so
-// without these DIRECT tests, deleting the delivery-time releases would leave the
-// suite green while silently re-opening the Delivered->Confirmed window that the
-// chokepoint work set out to close. Each assertion is RED if its release is cut.
+// delivery_release_test.go: delivery releases the reservation and the
+// destination slot. TerminalizeOrder is the terminal backstop, so without
+// these direct tests, deleting the delivery-time releases would leave the
+// suite green while reopening the Delivered->Confirmed window. Each assertion
+// fails if its release is cut.
 
 package service
 
@@ -47,10 +47,8 @@ func TestDeliveryReleasesReservationAndSlot(t *testing.T) {
 		testutil.MustNoErr(t, svc.ClaimForDispatch(bin.ID, order.ID, nil), "ClaimForDispatch")
 		testdb.ClaimSlotForTest(t, db, destSlot.ID, order.ID)
 
-		// placedByOrder is the order delivering its OWN bin, which is what a
-		// handoff is and what every production caller passes. It was 0, and the
-		// unclaim is owner-scoped now: an unscoped one erased other orders'
-		// claims on the rig.
+		// placedByOrder is the order delivering its own bin, as every production
+		// caller passes: the unclaim is owner-scoped.
 		if _, err := binSvc.ApplyArrival(bin.ID, destSlot.ID, false, nil, order.ID); err != nil {
 			t.Fatalf("ApplyArrival: %v", err)
 		}

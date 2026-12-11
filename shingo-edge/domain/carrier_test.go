@@ -63,10 +63,6 @@ func TestLinesideCarrier_CarriesItsPayload(t *testing.T) {
 // from inside a passing test, since the mismatched assignment does not compile;
 // what is pinned here is that the type still carries its value intact, which is
 // the part a careless conversion could break.
-//
-// Its former partner, RequestedPayloadCode, is gone. It had zero non-test
-// callers, so there was no assignment anywhere for the compiler to refuse, and
-// the header claiming otherwise was the guarantee's only evidence.
 func TestLinesidePayloadCode_RoundTrip(t *testing.T) {
 	t.Parallel()
 	if got := LinesidePayloadCode("PART-B").String(); got != "PART-B" {

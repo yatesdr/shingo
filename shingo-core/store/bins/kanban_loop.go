@@ -8,17 +8,15 @@ import (
 	"shingocore/store/loaders"
 )
 
-// KanbanLoopCTEs is a kanban's loop as CTEs, the one spelling the loop read
-// (store.ListKanbanLoop) and the fence's above_pool (FencedNodesCTE) both render: kanban_tree,
-// loop_place, carried, spoken and standing, for the kanbans a CTE scope(node_id) ahead of it
-// names. kindParam is the placeholder carrying the kanban episode kind, which says whether a
-// carried cart is its kanban's own ask (spoken.asked). See store/kanban_loop.go for what a loop
-// is and why a cart a live order delivers into it is the loop's wherever it is.
-//
-// carried is the one place an order names its carts here: a live order's cart rows (order_bins,
-// one per lift) whose drop step is a place of the loop, and a cart a live order names and holds
-// no row for yet. A cart with two rows of one order (a relay) counts by its last lift. Both
-// readers take it from this text.
+// KanbanLoopCTEs is a kanban's loop as CTEs (kanban_tree, loop_place, carried, spoken,
+// standing) for the kanbans a CTE scope(node_id) ahead of it names: the one spelling the loop
+// read (store.DB.ListKanbanLoop) and the fence's above_pool (FencedNodesCTE) both render.
+// kindParam is the placeholder carrying the kanban episode kind, which says whether a carried
+// cart is its kanban's own ask (spoken.asked). store/kanban_loop.go says what a loop is and why
+// a cart a live order delivers into it is the loop's wherever it is. carried is a live order's
+// cart rows (order_bins, one per lift) whose drop step is a place of the loop, and a cart a live
+// order names and holds no row for yet; a cart with two rows of one order (a relay) counts by
+// its last lift.
 func KanbanLoopCTEs(kindParam int) string {
 	return `kanban_tree(kanban, id) AS (
 	SELECT scope.node_id, c.id FROM scope JOIN nodes c ON c.parent_id = scope.node_id

@@ -2,13 +2,16 @@ package fulfillment
 
 import (
 	"errors"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/config"
 	"shingocore/dispatch"
 	"shingocore/dispatch/binresolver"
 	"shingocore/dispatch/plan"
@@ -17,15 +20,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// Scope note:
-//
-// These tests exercise the scanner's pre-dispatch control flow — the branches of
-// tryFulfill up to and including dispatch. Source finding itself is NOT tested
-// here: it moved to the shared dispatch.SourceFinder (dispatch/source_finder_test.go
-// pins the tier cascade). The scanner holds the finder behind the one-method
-// BinFinder interface, so these tests drive a fakeFinder returning a canned
-// outcome and assert the scanner's orchestration around it — claim, rollback,
-// re-queue, dispatch, and the store short-circuit.
+// These tests drive the scanner's control flow, the branches of Scanner.fulfill
+// up to and including dispatch. Source finding is dispatch.SourceFinder's
+// (dispatch/source_finder_test.go pins the tier cascade): the scanner holds the
+// finder behind BinFinder, so these tests drive a fakeFinder returning a canned
+// outcome and assert what the scanner does around it: the hold, the wait, the
+// dispatch and the held-bin short-circuit.
 
 // stubLifecycle implements the narrow Lifecycle interface for tests by writing
 // the park through to the fake store's UpdateOrderStatus (kept on the fake though
@@ -59,8 +59,7 @@ func (f *fakeFinder) FindSource(order *orders.Order, intent dispatch.Intent) dis
 }
 
 // waitFinder returns a finder whose FindSource reports a wait under the given
-// queue code + params. (Older callers passed a free-text reason; the SourceResult
-// now carries the structured code + params the sentence is generated from.)
+// queue code and params, which the sentence is generated from.
 func waitFinder(code protocol.QueueCode, params dispatch.QueueParams) *fakeFinder {
 	return &fakeFinder{result: dispatch.SourceResult{
 		Outcome:     dispatch.OutcomeWait,
@@ -78,7 +77,8 @@ func foundFinder(binID int64, nodeName string) *fakeFinder {
 	}}
 }
 
-// recordingDispatcher records DispatchDirect for the paths that reach dispatch.
+// recordingDispatcher records what the scanner asks of dispatch, and refuses on
+// the toggles below.
 type recordingDispatcher struct {
 	directCalls []directCall
 	directErr   error
@@ -97,8 +97,8 @@ type recordingDispatcher struct {
 	reshuffleCalls []int64
 	reshuffleErr   error
 
-	// laneConflict makes the hand refuse at its lane leg (a mouth conflict, the
-	// P4 park branch); releaseLaneCalls counts fleet-fail lane releases.
+	// laneConflict makes the hand refuse at its lane leg (a mouth conflict);
+	// releaseLaneCalls counts ReleaseLanesForOrder calls, which the scanner makes none of.
 	laneConflict     bool
 	releaseLaneCalls int
 	entryKinds       []dispatch.EntryKind
@@ -108,6 +108,20 @@ type recordingDispatcher struct {
 
 	// skipCalls records each order the scanner ended as skipped.
 	skipCalls []int64
+
+	// backToGroup names the group BackToGroupOnSlotBlock re-aims an order at, by
+	// id; an order not named stays parked. backCalls records each ask's cause.
+	backToGroup map[int64]string
+	backCalls   []dispatch.QueueCause
+}
+
+func (d *recordingDispatcher) BackToGroupOnSlotBlock(o *orders.Order, block dispatch.CapacityBlock) string {
+	d.backCalls = append(d.backCalls, block.Cause)
+	group := d.backToGroup[o.ID]
+	if group != "" {
+		o.DeliveryNode = group
+	}
+	return group
 }
 
 // demoteCall records one fleet refusal reaching the door: whose, and under what
@@ -148,6 +162,7 @@ func (d *recordingDispatcher) DispatchDirect(o *orders.Order, src, dst *nodes.No
 func (d *recordingDispatcher) DispatchPreparedComplex(*orders.Order) error {
 	panic("recordingDispatcher: complex path not expected in this test")
 }
+func (d *recordingDispatcher) WaitLines() *dispatch.WaitLines { return nil }
 
 // ReserveStorageDropoff honors reserveErr so the reserve-refusal requeue is
 // exercisable here; the node-driven reserve is also covered end-to-end in the
@@ -195,8 +210,8 @@ func (d *recordingDispatcher) AdmitLanesForOrder(_ *orders.Order, _, _ *nodes.No
 func (d *recordingDispatcher) ReleaseLanesForOrder(int64) error { d.releaseLaneCalls++; return nil }
 
 // DemoteAfterFleetRefusal records the one door a fleet refusal goes through. The
-// scanner carries no release logic of its own any more, so what these tests can
-// assert about a refusal is that the door was called, with which cause.
+// scanner releases nothing of its own, so what these tests can assert about a
+// refusal is that the door was called, with which cause.
 func (d *recordingDispatcher) DemoteAfterFleetRefusal(o *orders.Order, _ error, code protocol.QueueCode, cause dispatch.QueueCause, _ dispatch.QueueParams) {
 	d.demoteCalls = append(d.demoteCalls, demoteCall{orderID: o.ID, code: string(code), cause: string(cause)})
 	o.Status = protocol.StatusQueued
@@ -260,9 +275,6 @@ func TestScanner_RunOnce_NoQueuedOrders(t *testing.T) {
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce with no queued orders: got %d, want 0", got)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("no bins should be claimed: got %v", f.claimedBins)
-	}
 }
 
 func TestScanner_ListQueuedOrders_ErrorReturnsZero(t *testing.T) {
@@ -288,9 +300,6 @@ func TestScanner_TryFulfill_OrderCancelledBetweenListAndFetch(t *testing.T) {
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (order cancelled mid-scan)", got)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("cancelled order should not claim a bin: %v", f.claimedBins)
-	}
 }
 
 func TestScanner_TryFulfill_InFlightDeliveryNode_Skipped(t *testing.T) {
@@ -303,9 +312,6 @@ func TestScanner_TryFulfill_InFlightDeliveryNode_Skipped(t *testing.T) {
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (in-flight delivery blocks)", got)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("in-flight block should prevent claim: %v", f.claimedBins)
-	}
 }
 
 func TestScanner_TryFulfill_DestNodeHasBin_Skipped(t *testing.T) {
@@ -317,9 +323,6 @@ func TestScanner_TryFulfill_DestNodeHasBin_Skipped(t *testing.T) {
 
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (dest node occupied)", got)
-	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("dest-occupied block should prevent claim: %v", f.claimedBins)
 	}
 }
 
@@ -346,9 +349,6 @@ func TestScannerScanForRetrieve_FailsCleanlyOnEmptyPayload(t *testing.T) {
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (empty payload)", got)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("empty-payload order should not claim a bin: %v", f.claimedBins)
-	}
 	if len(failCalls) != 1 {
 		t.Fatalf("failFn should be called exactly once for empty payload, got %d", len(failCalls))
 	}
@@ -366,7 +366,7 @@ func TestScanner_TryFulfill_RetrieveEmpty_FinderWaits_StaysQueued(t *testing.T) 
 	f := newFakeStore()
 	order := seedQueuedRetrieve(f, 5, "dest-05")
 	order.OrderType = protocol.OrderTypeRetrieveEmpty
-	order.SourceIntent = dispatch.SourceIntentEmpty // Stage 4: intent now data, set at intake
+	order.SourceIntent = dispatch.SourceIntentEmpty // intent is data, set at intake
 	finder := waitFinder(protocol.QueueWaitingForMaterial, dispatch.QueueParams{Kind: "empty", Payload: "PN-123"})
 	s := newTestScanner(t, f)
 	s.finder = finder // finder is white-box accessible in-package
@@ -377,9 +377,6 @@ func TestScanner_TryFulfill_RetrieveEmpty_FinderWaits_StaysQueued(t *testing.T) 
 	if len(finder.calls) != 1 || finder.calls[0].intent != dispatch.IntentEmpty {
 		t.Fatalf("finder should be called once with IntentEmpty, got %+v", finder.calls)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("no empty available should not claim a bin: %v", f.claimedBins)
-	}
 }
 
 // A retrieve_empty carries a blank payload legitimately (agnostic empty request);
@@ -389,7 +386,7 @@ func TestScanner_TryFulfill_RetrieveEmpty_BlankPayload_ReachesFinder(t *testing.
 	f := newFakeStore()
 	order := seedQueuedRetrieve(f, 9, "dest-09")
 	order.OrderType = protocol.OrderTypeRetrieveEmpty
-	order.SourceIntent = dispatch.SourceIntentEmpty // Stage 4: intent now data, set at intake
+	order.SourceIntent = dispatch.SourceIntentEmpty // intent is data, set at intake
 	order.PayloadCode = ""                          // blank is legitimate here
 	finder := waitFinder(protocol.QueueWaitingForMaterial, dispatch.QueueParams{Kind: "empty", Payload: "PN-123"})
 	s := newTestScanner(t, f)
@@ -401,19 +398,20 @@ func TestScanner_TryFulfill_RetrieveEmpty_BlankPayload_ReachesFinder(t *testing.
 	if len(finder.calls) != 1 || finder.calls[0].intent != dispatch.IntentEmpty {
 		t.Fatalf("blank retrieve_empty must reach the finder with IntentEmpty (guard must not fire), got %+v", finder.calls)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("no empty available should not claim a bin: %v", f.claimedBins)
-	}
 }
 
-// A payload-less MOVE must NOT trip the empty-payload guard — it reaches the
-// finder (IntentFull) and no failFn fires. [A6]
+// TestScanner_TryFulfill_PayloadlessMove_ReachesFinder pins that a payload-less
+// move does not trip the empty-payload guard: it reaches the finder (IntentFull)
+// and no failFn fires.
+//
+// Scar: the guard once fired for an empty or a move, failing as "cannot match a
+// source bin" an order that had only to wait for its bin.
 func TestScanner_TryFulfill_PayloadlessMove_ReachesFinder(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
 	order := seedQueuedRetrieve(f, 15, "dest-15")
 	order.OrderType = protocol.OrderTypeMove
-	order.SourceIntent = dispatch.SourceIntentLocal // Stage 4: intent now data, set at intake
+	order.SourceIntent = dispatch.SourceIntentLocal // intent is data, set at intake
 	order.PayloadCode = ""
 	order.SourceNode = "MOVE-SRC"
 	finder := waitFinder(protocol.QueueWaitingForMaterial, dispatch.QueueParams{Payload: "PN-123", Destination: "MOVE-SRC"})
@@ -439,9 +437,6 @@ func TestScanner_TryFulfill_Retrieve_FinderWaits_Skipped(t *testing.T) {
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (no source bin)", got)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("no-source should not claim a bin: %v", f.claimedBins)
-	}
 	if len(f.queueReasons) != 1 {
 		t.Fatalf("queue_reason should record the finder's wait, got %v", f.queueReasons)
 	}
@@ -457,7 +452,7 @@ func TestScanner_TryFulfill_Retrieve_FinderWaits_Skipped(t *testing.T) {
 // Under Rule 1 (soft until complete), a simple order whose bin SOFT-ACQUIRE fails
 // (a lost reservation race) waits and records NO hard claim. Status trail: none
 // (the order was queued and stays queued). The queue code is waiting_for_material
-// (lock-race). This is the soft-reserve analog of the old claim-fail requeue.
+// (lock-race).
 func TestScannerSimpleSoftReserveFailStaysQueued(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -468,9 +463,6 @@ func TestScannerSimpleSoftReserveFailStaysQueued(t *testing.T) {
 
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (soft-reserve race)", got)
-	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("a failed soft-reserve must not record a hard claim: %v", f.claimedBins)
 	}
 	if len(dispatcher.confirmCalls) != 0 {
 		t.Errorf("confirm-at-dispatch must not run when the soft reserve failed: %+v", dispatcher.confirmCalls)
@@ -485,10 +477,13 @@ func TestScannerSimpleSoftReserveFailStaysQueued(t *testing.T) {
 	}
 }
 
-// Under Rule 1, destination is resolved BEFORE the bin is acquired (slot-first).
-// So an unresolvable destination requeues WITHOUT acquiring or claiming a bin — no
-// hard claim is stranded while the order waits. Status trail: none (it stays
-// queued). Queue code: waiting_for_slot (dest-node-unresolved).
+// TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired: the
+// destination is resolved before the bin is acquired (slot first), so an
+// unresolvable destination waits holding no bin, under waiting_for_slot with a
+// sentence that names the destination. Status trail: none (it stays queued).
+//
+// Scar: this failure once parked under waiting_for_material only to refresh the
+// row, which pointed the operator at inventory for a delivery-node lookup.
 func TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -507,17 +502,10 @@ func TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired(t *testing
 	if len(f.reservedBins) != 0 {
 		t.Errorf("dest-fail must happen BEFORE any bin acquire: reservedBins=%v", f.reservedBins)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("dest-fail must record no hard claim: %v", f.claimedBins)
+	if len(dispatcher.confirmCalls) != 0 {
+		t.Errorf("dest-fail must not reach the hand, which takes the hard claim: %+v", dispatcher.confirmCalls)
 	}
-	if len(f.unclaimedOrderIDs) != 0 {
-		t.Errorf("dest-fail before acquire has no claim to release: %v", f.unclaimedOrderIDs)
-	}
-	// A destination-node lookup failure is a DESTINATION problem, so it parks
-	// under waiting_for_slot with the "cannot be resolved" sentence. It used to
-	// park under waiting_for_material purely to refresh the row, which pointed
-	// the operator at inventory for a delivery-node failure — F6 in the
-	// 2026-07-20 queue-reason study.
+	// A destination failure: waiting_for_slot, with the "cannot be resolved" sentence.
 	if len(f.queueReasons) == 0 {
 		t.Fatalf("dest-fail must record a queue reason; got none")
 	}
@@ -539,7 +527,7 @@ func TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired(t *testing
 }
 
 // A queued store dispatches the bin it already holds — no finder call, no second
-// claim. [A5]
+// claim.
 func TestStoreReplayDispatchesOwnClaimedBin(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -571,8 +559,8 @@ func TestStoreReplayDispatchesOwnClaimedBin(t *testing.T) {
 	if len(finder.calls) != 0 {
 		t.Errorf("store must NOT consult the finder (it owns its bin): %+v", finder.calls)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("store must NOT re-claim a bin: %v", f.claimedBins)
+	if len(dispatcher.confirmCalls) != 1 || dispatcher.confirmCalls[0].binID != binID {
+		t.Errorf("the hand must claim the store's own bin %d and no other: %+v", binID, dispatcher.confirmCalls)
 	}
 	if len(dispatcher.directCalls) != 1 || dispatcher.directCalls[0].orderID != 4 ||
 		dispatcher.directCalls[0].sourceNode != "STORE-SRC" || dispatcher.directCalls[0].destNode != "STORE-DEST" {
@@ -582,7 +570,7 @@ func TestStoreReplayDispatchesOwnClaimedBin(t *testing.T) {
 
 // ── the scan set {pending, queued} ──────────────────
 
-// The scan set is the acquiring set, {pending, queued} (C1). A complex order born
+// The scan set is the acquiring set, {pending, queued}. A complex order born
 // `pending` is asked — DispatchPreparedComplex's entry guard accepts IsAcquiring —
 // and a simple order waiting in `queued` with a held bin reuses it.
 func TestScannerRetriesAnAcquiringOrder(t *testing.T) {
@@ -612,11 +600,8 @@ func TestScannerRetriesAnAcquiringOrder(t *testing.T) {
 		}
 	})
 
-	// Stage 3: the old :175 guard scoped simple re-sourcing orders OUT (they could
-	// double-claim on re-source). That guard is gone; a simple order re-entered
-	// while HOLDING its bin reuses it — the finder is never
-	// consulted, no second bin is claimed (the length-1 idempotency). This is the
-	// fake-level companion to the docker length-1 test.
+	// A simple order re-entered while holding its bin reuses it: the finder is not
+	// consulted and no second bin is claimed (the length-1 idempotency).
 	t.Run("simple queued order with a held bin reuses it (idempotent, no re-find)", func(t *testing.T) {
 		f := newFakeStore()
 		finder := foundFinder(88, "src-x") // must NOT be consulted — the bin is already held
@@ -639,8 +624,8 @@ func TestScannerRetriesAnAcquiringOrder(t *testing.T) {
 		if len(finder.calls) != 0 {
 			t.Errorf("a held-bin order must NOT consult the finder (length-1 idempotency): %+v", finder.calls)
 		}
-		if len(f.claimedBins) != 0 {
-			t.Errorf("a held-bin order must not claim a second bin: %v", f.claimedBins)
+		if len(dispatcher.confirmCalls) != 1 || dispatcher.confirmCalls[0].binID != heldBin {
+			t.Errorf("the hand must claim the held bin %d and no second bin: %+v", heldBin, dispatcher.confirmCalls)
 		}
 		if len(dispatcher.directCalls) != 1 || dispatcher.directCalls[0].orderID != 43 {
 			t.Errorf("DispatchDirect calls = %+v, want one for order 43", dispatcher.directCalls)
@@ -648,11 +633,67 @@ func TestScannerRetriesAnAcquiringOrder(t *testing.T) {
 	})
 }
 
-// A7: the scanner's capacity gate self-excludes — it passes order.ID, not 0, so
-// the in-flight count (orders holding a claimed bin) can't count the order's own
-// row once it has claimed.
-// This pins the mechanism a QUEUED order threads; the reserve/confirm split
-// makes it load-bearing once a waiting order that holds its bin reaches the gate.
+// TestScanner_AParkedStoreWhoseChosenSlotFilledChoosesAgain: a plain move its
+// gate parks on the slot it names, now holding a bin, is asked of the dispatcher
+// (BackToGroupOnSlotBlock); re-aimed, the scanner gates the group it names, which
+// has room, and the order leaves the slot's wait. Declined, it stays parked on
+// the slot, as before.
+func TestScanner_AParkedStoreWhoseChosenSlotFilledChoosesAgain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		reaim     bool
+		wantNode  string
+		wantCause dispatch.QueueCause
+	}{
+		{"the slot Core chose goes back to its group", true, "GRP", ""},
+		{"a slot nobody may re-choose keeps the order parked", false, "SLOT_A", dispatch.CauseDropoffOccupied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeStore()
+			grpID := int64(500)
+			f.nodesByDot["GRP"] = &nodes.Node{ID: grpID, Name: "GRP", IsSynthetic: true, NodeTypeCode: protocol.NodeClassNGRP, Enabled: true}
+			slotA := &nodes.Node{ID: 501, Name: "SLOT_A", ParentID: &grpID, Enabled: true}
+			slotB := &nodes.Node{ID: 502, Name: "SLOT_B", ParentID: &grpID, Enabled: true}
+			f.nodesByDot["SLOT_A"], f.nodesByDot["SLOT_B"] = slotA, slotB
+			f.childrenByParent = map[int64][]*nodes.Node{grpID: {slotA, slotB}}
+			f.binsAtNode[slotA.ID] = 1 // another order's empty landed on the slot this one names
+			order := &orders.Order{ID: 77, Status: protocol.StatusQueued, OrderType: protocol.OrderTypeMove,
+				PayloadCode: "PN-123", SourceNode: "LOADER_A", DeliveryNode: "SLOT_A",
+				SourceIntent: dispatch.SourceIntentLocal, QueueCode: string(protocol.QueueWaitingForSlot),
+				QueueCause: string(dispatch.CauseDropoffOccupied)}
+			f.queued = append(f.queued, order)
+			f.ordersByID[order.ID] = order
+			d := &recordingDispatcher{}
+			if tc.reaim {
+				d.backToGroup = map[int64]string{order.ID: "GRP"}
+			}
+			s := newScannerWith(t, f, waitFinder(protocol.QueueWaitingForMaterial, dispatch.QueueParams{Payload: "PN-123"}), d,
+				func(id int64, code, detail string) { t.Errorf("unexpected fail: order=%d %s %s", id, code, detail) })
+
+			s.RunOnce()
+
+			if len(d.backCalls) != 1 || d.backCalls[0] != dispatch.CauseDropoffOccupied {
+				t.Fatalf("the dispatcher was asked %v, want once with %s", d.backCalls, dispatch.CauseDropoffOccupied)
+			}
+			got := f.ordersByID[order.ID]
+			if got.DeliveryNode != tc.wantNode {
+				t.Errorf("order names %q, want %q", got.DeliveryNode, tc.wantNode)
+			}
+			if tc.wantCause != "" && got.QueueCause != string(tc.wantCause) {
+				t.Errorf("order waits %q, want %q", got.QueueCause, tc.wantCause)
+			}
+			if tc.wantCause == "" && got.QueueCause == string(dispatch.CauseDropoffOccupied) {
+				t.Errorf("order still waits %s on %s after going back to its group", got.QueueCause, got.DeliveryNode)
+			}
+		})
+	}
+}
+
+// TestScannerCapacityGatePassesOrderID: the scanner's capacity gate excludes
+// the order itself (it passes order.ID, not 0), so the in-flight count (orders
+// holding a claimed bin) does not count the order's own row once it has
+// claimed, as a waiting order holding its bin has when it reaches the gate.
 func TestScannerCapacityGatePassesOrderID(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -675,15 +716,18 @@ func TestScannerCapacityGatePassesOrderID(t *testing.T) {
 
 // ── RunOnce coalescing + periodic sweep ─────────────────────────────
 
-func TestScanner_RunOnce_TriggerDuringScan_RerunsOnce(t *testing.T) {
+// TestScanner_TriggerDuringAScan_IsOneMorePassByTheWorker: RunOnce is one scan,
+// whatever triggers during it; the triggers wait in the one slot, and the
+// worker makes one more pass of them.
+func TestScanner_TriggerDuringAScan_IsOneMorePassByTheWorker(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
 	s := newTestScanner(t, f)
 
-	var calls int
+	var scans atomic.Int32
 	f.onListQueuedOrders = func() {
-		calls++
-		if calls == 1 {
+		if scans.Add(1) == 1 {
+			s.Trigger()
 			s.Trigger()
 		}
 	}
@@ -691,9 +735,79 @@ func TestScanner_RunOnce_TriggerDuringScan_RerunsOnce(t *testing.T) {
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce fulfilled unexpectedly: got %d, want 0", got)
 	}
-	if calls != 2 {
-		t.Errorf("RunOnce should coalesce into exactly 2 scans, got %d", calls)
+	if n := scans.Load(); n != 1 {
+		t.Fatalf("RunOnce made %d scans, want 1: a trigger during it is the next pass", n)
 	}
+	s.StartPeriodicSweep(time.Hour)
+	t.Cleanup(s.Stop)
+	testutil.Eventually(t, 2*time.Second, func() bool { return scans.Load() >= 2 })
+	time.Sleep(20 * time.Millisecond) // negative assertion: no pass after that one
+	if n := scans.Load(); n != 2 {
+		t.Errorf("two triggers during a scan made %d scans in all, want 2", n)
+	}
+}
+
+// TestScanner_ATriggerAfterTheLastScanBeganIsNeverLost: Trigger asks for a
+// pass, and one always starts after it, on a started scanner, with nobody
+// calling RunOnce for it.
+//
+// Scar: a trigger once only set a flag, which a pass read once, before its last
+// scan, and which an idle scanner did not read.
+func TestScanner_ATriggerAfterTheLastScanBeganIsNeverLost(t *testing.T) {
+	t.Parallel()
+	t.Run("idle", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeStore()
+		var scans atomic.Int32
+		f.onListQueuedOrders = func() { scans.Add(1) }
+		s := newTestScanner(t, f)
+		s.StartPeriodicSweep(time.Hour)
+		t.Cleanup(s.Stop)
+
+		s.Trigger()
+		for deadline := time.Now().Add(2 * time.Second); scans.Load() == 0 && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		if scans.Load() == 0 {
+			t.Fatal("a trigger on an idle scanner ran no scan in 2 s: it waits for the 60 s sweep")
+		}
+	})
+	t.Run("during the last scan", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeStore()
+		var scans atomic.Int32
+		first, second, goOn, last := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+		f.onListQueuedOrders = func() {
+			switch scans.Add(1) {
+			case 1:
+				close(first)
+				<-goOn
+			case 2:
+				close(second)
+				<-last
+			}
+		}
+		s := newTestScanner(t, f)
+		s.StartPeriodicSweep(time.Hour)
+		t.Cleanup(s.Stop)
+		go s.RunOnce()
+		<-first
+		s.Trigger() // asks for the second scan, the last one asked for so far
+		close(goOn)
+		select {
+		case <-second:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a trigger during a scan ran no second scan in 5 s")
+		}
+		s.Trigger() // after the last scan began
+		close(last)
+		for deadline := time.Now().Add(2 * time.Second); scans.Load() < 3 && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		if n := scans.Load(); n < 3 {
+			t.Fatalf("a trigger after the last scan began was lost: %d scans, and none started after it in 2 s", n)
+		}
+	})
 }
 
 func TestScanner_StartPeriodicSweep_StopHaltsLoop(t *testing.T) {
@@ -723,7 +837,7 @@ func TestScanner_StartPeriodicSweep_StopHaltsLoop(t *testing.T) {
 	}
 }
 
-// ── The held-bin reachability gap (plan §12.10, window 2) ───────────────────
+// ── The held-bin reachability gap ───────────────────────────────────────────
 
 // TestHeldBin_DeclaresItselfAsHeldBinEntry pins the audit rule at the call site.
 //
@@ -758,29 +872,30 @@ func TestHeldBin_DeclaresItselfAsHeldBinEntry(t *testing.T) {
 	}
 }
 
-// triggeringFinder waits like waitFinder, and on its first call triggers the
-// scanner the way an event in mid-pass does (engine.triggerFulfillment), so the
-// pass reruns.
+// triggeringFinder waits like waitFinder, counts what it is asked, and on its
+// first call triggers the scanner the way an event in mid-pass does
+// (engine.triggerFulfillment).
 type triggeringFinder struct {
 	fakeFinder
-	s *Scanner
+	s     *Scanner
+	asked atomic.Int32
 }
 
 func (f *triggeringFinder) FindSource(order *orders.Order, intent dispatch.Intent) dispatch.SourceResult {
-	if len(f.calls) == 0 {
+	if f.asked.Add(1) == 1 {
 		f.s.Trigger()
 	}
 	return f.fakeFinder.FindSource(order, intent)
 }
 
-// TestScanner_AnOrderParkedThisPassIsNotReAskedInItsRerun: a pass that was
-// triggered while it scanned scans once more (RunOnce's rerun). An order it has
-// just asked and parked under a cause was asked again there, and paid its whole
-// acquisition again, for a state that had not moved for it (the order-22 shape:
-// 43 re-parks in 3 s under one cause). Every trigger also starts a fresh pass of
-// its own (engine.triggerFulfillment), so nothing waits on the rerun to see it
-// again.
-func TestScanner_AnOrderParkedThisPassIsNotReAskedInItsRerun(t *testing.T) {
+// TestScanner_AnOrderIsAskedOncePerPassAndAgainByTheTriggeredOne: an order a
+// pass asked and parked is not asked again in that pass, whatever triggered
+// during it, and the pass that trigger asked for asks it once more, against
+// what moved.
+//
+// Scar: a pair was re-parked 43 times in 3 s under one cause, a pass asking
+// again what it had parked.
+func TestScanner_AnOrderIsAskedOncePerPassAndAgainByTheTriggeredOne(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
 	order := seedQueuedRetrieve(f, 7, "dest-07")
@@ -789,15 +904,15 @@ func TestScanner_AnOrderParkedThisPassIsNotReAskedInItsRerun(t *testing.T) {
 	s.finder = finder
 
 	s.RunOnce()
-	asked := 0
-	for _, c := range finder.calls {
-		if c.orderID == order.ID {
-			asked++
-		}
+	if n := finder.asked.Load(); n != 1 {
+		t.Fatalf("order %d was asked %d times in one pass, want 1", order.ID, n)
 	}
-	if asked != 1 {
-		t.Fatalf("order %d was asked %d times in one pass, want 1: the rerun re-asked an order this pass had "+
-			"just parked", order.ID, asked)
+	s.StartPeriodicSweep(time.Hour)
+	t.Cleanup(s.Stop)
+	testutil.Eventually(t, 2*time.Second, func() bool { return finder.asked.Load() >= 2 })
+	time.Sleep(20 * time.Millisecond) // negative assertion: once, in that pass
+	if n := finder.asked.Load(); n != 2 {
+		t.Errorf("order %d was asked %d times over the pass and the one it triggered, want 2", order.ID, n)
 	}
 }
 
@@ -808,4 +923,249 @@ func (d *recordingDispatcher) ChooseWindowPush(*orders.Order, *nodes.Node, plan.
 }
 func (d *recordingDispatcher) ReserveChosenPush(o *orders.Order, _ *nodes.Node) dispatch.StorageDropoff {
 	return d.ReserveStorageDropoff(o)
+}
+
+// pairActDispatcher's one dispatch call is the whole act of a pair: two writes,
+// with a wait between them that the test holds open.
+type pairActDispatcher struct {
+	*stubDispatcher
+	calls, writes atomic.Int32
+	betweenLegs   chan struct{}
+	goOn          chan struct{}
+}
+
+func (d *pairActDispatcher) DispatchPreparedComplex(*orders.Order) error {
+	first := d.calls.Add(1) == 1
+	d.writes.Add(1)
+	if first {
+		close(d.betweenLegs)
+		<-d.goOn
+	}
+	d.writes.Add(1)
+	return nil
+}
+
+// TestScanner_StopEndsAPassBetweenOrdersNeverBetweenAPairsLegs: Stop during a
+// pass lets the order in hand finish whole (both legs of a pair are the act of
+// one order: the pair leader dispatches them in one call), waits for it, and
+// asks no order after it.
+//
+// Scar: Stop once returned at once while the pass asked every order left.
+func TestScanner_StopEndsAPassBetweenOrdersNeverBetweenAPairsLegs(t *testing.T) {
+	t.Parallel()
+	f := newFakeStore()
+	for id := int64(1); id <= 3; id++ {
+		o := seedQueuedRetrieve(f, id, "dest-stop")
+		o.OrderType, o.Coordinated = protocol.OrderTypeComplex, true
+		o.StepsJSON = `[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"dest-stop"}]`
+	}
+	d := &pairActDispatcher{stubDispatcher: &stubDispatcher{}, betweenLegs: make(chan struct{}), goOn: make(chan struct{})}
+	s := newTestScannerWithDispatcher(t, f, d)
+	s.logFn = func(string, ...any) {}
+	s.StartPeriodicSweep(10 * time.Millisecond)
+	select {
+	case <-d.betweenLegs:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no pass reached the first order in 5 s")
+	}
+
+	stopped := make(chan struct{})
+	go func() { s.Stop(); close(stopped) }()
+	select {
+	case <-stopped:
+		t.Error("Stop returned between the legs of the pair in hand")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(d.goOn)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not return after the order in hand finished")
+	}
+	time.Sleep(50 * time.Millisecond) // negative assertion: nothing more is asked
+	if c, w := d.calls.Load(), d.writes.Load(); c != 1 || w != 2 {
+		t.Errorf("after Stop the pass had asked %d order(s) with %d leg writes, want the one in hand with both its legs (1, 2)", c, w)
+	}
+}
+
+// TestScanner_StopOfANeverStartedScannerReturnsAtOnce: with no worker there is
+// nothing to join, and Stop does not wait for the scan lock, whoever holds it.
+func TestScanner_StopOfANeverStartedScannerReturnsAtOnce(t *testing.T) {
+	t.Parallel()
+	s := newTestScanner(t, newFakeStore())
+	held, letGo := make(chan struct{}), make(chan struct{})
+	defer close(letGo)
+	go s.Door(func() { close(held); <-letGo })
+	<-held
+	stopped := make(chan struct{})
+	go func() { s.Stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("Stop of a never-started scanner waited a second")
+	}
+}
+
+// TestScanner_StopGivesUpAtItsBound: a pass hung in a call, or a worker behind
+// a holder of the scan lock that never lets go, cannot hang shutdown: Stop
+// returns at the bound with one line, and a worker that gets the lock after
+// that starts no pass. The bound is just past the fleet client's default
+// timeout, so one fleet call in hand can finish.
+func TestScanner_StopGivesUpAtItsBound(t *testing.T) {
+	t.Parallel()
+	if d, rds := StopJoinLimit, config.Defaults().RDS.Timeout; d <= rds || d > rds+5*time.Second {
+		t.Errorf("StopJoinLimit = %v, want just past the fleet client's default timeout %v", d, rds)
+	}
+	for _, hungPass := range []bool{true, false} {
+		name := "a holder of the scan lock never lets go"
+		if hungPass {
+			name = "the pass is hung in a call"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeStore()
+			s := newTestScanner(t, f)
+			s.stopWait = 100 * time.Millisecond
+			var lines atomic.Int32
+			s.logFn = func(format string, _ ...any) {
+				if strings.Contains(format, "stop gave up") {
+					lines.Add(1)
+				}
+			}
+			in, out := make(chan struct{}), make(chan struct{})
+			var once, outOnce sync.Once
+			letGo := func() { outOnce.Do(func() { close(out) }) }
+			t.Cleanup(letGo)
+			var scans atomic.Int32
+			hold := func() { once.Do(func() { close(in) }); <-out }
+			f.onListQueuedOrders = func() {
+				scans.Add(1)
+				if hungPass {
+					hold()
+				}
+			}
+			if !hungPass {
+				go s.Door(hold)
+				<-in
+			}
+			s.StartPeriodicSweep(time.Hour)
+			s.Trigger()
+			if hungPass {
+				<-in
+			} else {
+				testutil.Eventually(t, 2*time.Second, func() bool { return len(s.wake) == 0 })
+			}
+
+			began := time.Now()
+			s.Stop()
+			if d := time.Since(began); d > 2*time.Second {
+				t.Errorf("Stop took %v with a bound of 100 ms", d)
+			}
+			if n := lines.Load(); n != 1 {
+				t.Errorf("Stop said it gave up %d times, want one line", n)
+			}
+			at := scans.Load()
+			letGo()
+			<-s.workerDone
+			if n := scans.Load(); n != at {
+				t.Errorf("%d pass(es) started after Stop gave up", n-at)
+			}
+		})
+	}
+}
+
+// markedScanner is a scanner whose timer interval is a minute and whose worker
+// is the test: it takes the wake, and runs workerPass, when the test says.
+func markedScanner(t *testing.T, f *fakeStore) *Scanner {
+	t.Helper()
+	s := newTestScanner(t, f)
+	s.interval.Store(int64(time.Minute))
+	return s
+}
+
+// TestScanner_AWorkerWedgedOutsideTheLockReadsStopped: a worker that took the
+// wake and went no further, with the scan lock turning over, reads as stopped
+// once a trigger has gone unanswered for the interval, and never as running
+// long.
+func TestScanner_AWorkerWedgedOutsideTheLockReadsStopped(t *testing.T) {
+	t.Parallel()
+	s := markedScanner(t, newFakeStore())
+	s.Trigger()
+	<-s.wake // the worker took it, and is wedged before the lock
+	s.Door(func() {})
+	now := time.Now()
+	if d := s.WorkerStopped(now.Add(59 * time.Second)); d != 0 {
+		t.Errorf("stopped after 59 s (%v), inside the interval", d)
+	}
+	if d := s.WorkerStopped(now.Add(61 * time.Second)); d < time.Minute {
+		t.Errorf("stopped for %v at 61 s, want over a minute", d)
+	}
+	if d := s.RunningLong(now.Add(time.Hour)); d != 0 {
+		t.Errorf("a wedged worker read as a pass running long (%v)", d)
+	}
+}
+
+// TestScanner_AGoexitInsideAPassReadsStoppedNotRunningLong: the running mark
+// clears by defer, whatever ends the pass.
+func TestScanner_AGoexitInsideAPassReadsStoppedNotRunningLong(t *testing.T) {
+	t.Parallel()
+	f := newFakeStore()
+	s := markedScanner(t, f)
+	f.onListQueuedOrders = func() {
+		s.Trigger() // waiting behind the pass
+		runtime.Goexit()
+	}
+	died := make(chan struct{})
+	go func() {
+		defer close(died)
+		s.workerPass()
+	}()
+	<-died
+	later := time.Now().Add(61 * time.Second)
+	if d := s.RunningLong(later); d != 0 {
+		t.Errorf("a pass that ended in Goexit still reads as running long (%v)", d)
+	}
+	if d := s.WorkerStopped(later); d == 0 {
+		t.Error("a worker dead of a Goexit inside its pass does not read as stopped")
+	}
+}
+
+// TestScanner_AWorkerBusyIsNotStopped: waiting for the scan lock is neither
+// sentence, a pass running is only the long one, and a trigger that waited
+// behind a long pass starts waiting when the pass ends.
+func TestScanner_AWorkerBusyIsNotStopped(t *testing.T) {
+	t.Parallel()
+	f := newFakeStore()
+	s := markedScanner(t, f)
+	inPass, endPass := make(chan struct{}), make(chan struct{})
+	f.onListQueuedOrders = func() { close(inPass); <-endPass }
+	held, letGo := make(chan struct{}), make(chan struct{})
+	go s.Door(func() { close(held); <-letGo })
+	<-held
+
+	s.Trigger()
+	<-s.wake
+	done := make(chan struct{})
+	go func() { defer close(done); s.workerPass() }()
+	testutil.Eventually(t, 2*time.Second, s.lockWait.Load)
+	later := time.Now().Add(time.Hour)
+	if a, b := s.WorkerStopped(later), s.RunningLong(later); a != 0 || b != 0 {
+		t.Errorf("waiting for the lock read stopped %v, long %v; want neither", a, b)
+	}
+
+	close(letGo)
+	<-inPass
+	s.Trigger()
+	later = time.Now().Add(time.Hour)
+	if a, b := s.WorkerStopped(later), s.RunningLong(later); a != 0 || b == 0 {
+		t.Errorf("a long pass read stopped %v, long %v; want only long", a, b)
+	}
+
+	// The trigger behind the pass is made old: the pass ran for an hour.
+	s.askedAt.Store(s.mono(time.Now().Add(-time.Hour)))
+	close(endPass)
+	<-done
+	if d := s.WorkerStopped(time.Now()); d != 0 {
+		t.Errorf("the wait behind a long pass counted as stopped (%v)", d)
+	}
 }

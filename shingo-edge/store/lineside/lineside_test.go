@@ -18,9 +18,7 @@ func openTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "lineside.db")
 	db, err := sql.Open("sqlite", "file:"+dbPath+"?_foreign_keys=on")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open sqlite")
 	t.Cleanup(func() { db.Close() })
 
 	ddl := `
@@ -129,8 +127,6 @@ func TestCaptureMergesWithExistingActive(t *testing.T) {
 // A capture never reads or writes a stranded row: a part stranded at an earlier
 // cutover stays stranded with its qty, and the pull is a new active pile beside
 // it.
-// Replaces TestCaptureReactivatesInactive, which flipped under change #2 (a
-// stranded pile never revives).
 func TestCapture_NeverTouchesAStrandedPile(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
@@ -206,9 +202,8 @@ func TestDrainZeroIsNoop(t *testing.T) {
 	}
 }
 
-// A stranded pile never drains: the tick flows through to the bin.
-// Replaces TestDrainAcrossStyleCutover, whose style half went with change #1;
-// the changeover-window drain it pinned is pinned end to end in
+// A stranded pile never drains: the tick flows through to the bin. The
+// changeover-window drain is pinned end to end in
 // engine/lineside_bucket_pins_test.go.
 func TestDrain_NeverDrainsAStrandedPile(t *testing.T) {
 	t.Parallel()
@@ -243,7 +238,6 @@ func TestListForNodeActiveFirst(t *testing.T) {
 }
 
 // One pile per (node, payload, state), enforced by the schema.
-// Was TestUniqueActivePerNodeStylePart; the style left the key under change #1.
 func TestUniquePerNodePayloadState(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)

@@ -17,7 +17,7 @@ import (
 
 // node_service_kanban_pins_v5_test.go — what the save says about a kanban's family: it
 // warns on everything a plant may mean, and refuses the one shape the keeper could not
-// count. Taken before the save changes. Predictions: PINS.md, "BRIEF v5".
+// count. Taken before the save changes.
 
 // pinFamilyOf groups types into a family, where the table exists to say so.
 func pinFamilyOf(t *testing.T, db *store.DB, family string, ids ...int64) {

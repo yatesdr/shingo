@@ -1,6 +1,7 @@
 package www
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -193,10 +194,13 @@ func resetExpiredDropGauge() {
 	expiredDropGauge.baselineAt = time.Time{}
 }
 
-// protocol.ExpiredDrops is a process-LIFETIME total, so reporting it raw would
-// latch the verdict degraded forever after one bad afternoon — the same defect
-// sql.DBStats.WaitCount had. Springfield dropped 797 envelopes on 2026-08-20;
-// a Core that reported that number until restart would be useless the next day.
+// TestExpiredDropGauge_DoesNotLatch pins that protocol.ExpiredDrops, a
+// process-LIFETIME total, is reported from a baseline, not raw: raw, it would
+// latch the verdict degraded after one bad afternoon, the defect
+// sql.DBStats.WaitCount had.
+//
+// Scar: Springfield dropped 797 envelopes in one afternoon; a Core that
+// reported that number until restart would be useless the next day.
 func TestExpiredDropGauge_DoesNotLatch(t *testing.T) {
 	resetExpiredDropGauge()
 	base := time.Date(2026, 8, 22, 9, 0, 0, 0, time.UTC)
@@ -232,5 +236,47 @@ func TestExpiredDropGauge_CounterGoingBackwardsRebaselines(t *testing.T) {
 	expiredDropsSinceBaseline(500, base)
 	if got := expiredDropsSinceBaseline(3, base.Add(expiredDropWindow)); got != 0 {
 		t.Errorf("a backwards counter reported %d, want 0 rather than a negative", got)
+	}
+}
+
+// TestDeriveReasons_SchemaDriftNamesEachObject: each object the boot's drift
+// report names is a reason of its own, so the strip says which; past
+// maxDriftReasons the rest are counted and the log carries them.
+func TestDeriveReasons_SchemaDriftNamesEachObject(t *testing.T) {
+	var c CoreHealth
+	for i := range maxDriftReasons + 2 {
+		c.SchemaDrift = append(c.SchemaDrift, fmt.Sprintf("schema drift: index idx_%d is missing (this build ships it)", i))
+	}
+	got := deriveReasons(c, nil)
+	if len(got) != maxDriftReasons+1 {
+		t.Fatalf("reasons %q, want %d named and one count", got, maxDriftReasons)
+	}
+	for i := range maxDriftReasons {
+		if got[i] != c.SchemaDrift[i] {
+			t.Errorf("reason %d = %q, want %q", i, got[i], c.SchemaDrift[i])
+		}
+	}
+	if want := "schema drift: 2 more (see the log)"; got[maxDriftReasons] != want {
+		t.Errorf("last reason %q, want %q", got[maxDriftReasons], want)
+	}
+	if r := deriveReasons(CoreHealth{}, nil); len(r) != 0 {
+		t.Errorf("no drift gave reasons %q", r)
+	}
+}
+
+// TestDeriveReasons_EachStationBelowTheFloorIsAReason: a station whose release
+// is older than the oldest Edge this Core supports is a reason of its own,
+// named by uid, so the verdict says which; none gives no reason.
+func TestDeriveReasons_EachStationBelowTheFloorIsAReason(t *testing.T) {
+	below := []string{
+		"station stn-a runs v0.16.0, older than v0.19.0, the oldest Edge this Core supports",
+		"station stn-b runs v0.9.3, older than v0.19.0, the oldest Edge this Core supports",
+	}
+	got := deriveReasons(CoreHealth{EdgesBelowFloor: below}, nil)
+	if strings.Join(got, "|") != strings.Join(below, "|") {
+		t.Errorf("reasons %q, want each station below the floor named: %q", got, below)
+	}
+	if r := deriveReasons(CoreHealth{}, nil); len(r) != 0 {
+		t.Errorf("no station below the floor gave reasons %q", r)
 	}
 }

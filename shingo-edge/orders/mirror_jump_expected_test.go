@@ -6,25 +6,20 @@ import (
 	"shingo/protocol"
 )
 
-// TestExpectedMirrorJumps_OnlySilenceWhatCoreNeverAnnounced pins item 4's
-// verdicts and, more importantly, pins that the ticket queue still works.
+// TestExpectedMirrorJumps_OnlySilenceWhatCoreNeverAnnounced pins the two
+// expected jumps and, above all, that a jump not on the list still reaches the
+// MIRROR JUMP ticket: classifying is defensible only if the unclassified case
+// still tickets.
 //
-// The MIRROR JUMP row is a ticket queue: non-zero is supposed to mean "a
-// transition is still not notifying, go find it". A soak produced 31 of them and
-// every one crossed a transition that is silent BY CONSTRUCTION — so the queue
-// was permanently non-zero for expected reasons, which is how a net stops being
-// read at all (standing law 9).
-//
-// Classifying is therefore only defensible if the UNCLASSIFIED case still
-// tickets. That is the assertion this test exists for; the two verdicts are the
-// easy half.
+// Scar: a soak once produced 31 jump rows, every one across a transition
+// silent by construction, so the ticket queue was never empty for expected
+// reasons and stopped being read.
 func TestExpectedMirrorJumps_OnlySilenceWhatCoreNeverAnnounced(t *testing.T) {
-	// THE VERDICTS. Both cross a pure transition — one with no actionMap entry,
-	// and dispatch/lifecycle.go's transition() applies only actionMap actions, so
-	// there is no general per-status push that could have told the Edge.
+	// The verdicts: both cross a pure transition, one with no actionMap entry
+	// in Core's dispatch.LifecycleService, which pushes nothing else.
 	for _, tc := range []struct{ from, to protocol.Status }{
 		{protocol.StatusPending, protocol.StatusAcknowledged},     // via pending->queued
-		{protocol.StatusReshuffling, protocol.StatusAcknowledged}, // via reshuffling->pending->dispatched (C1, F2)
+		{protocol.StatusReshuffling, protocol.StatusAcknowledged}, // via reshuffling->pending->dispatched
 	} {
 		why, ok := expectedMirrorJumps[[2]protocol.Status{tc.from, tc.to}]
 		if !ok {

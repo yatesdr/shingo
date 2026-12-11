@@ -32,7 +32,6 @@ func (d *Doors) partCreate(station string, req protocol.PartCreateRequest) asks.
 	row, binTypes, err := parts.CatalogRow(p.Code)
 	if err != nil {
 		return refused(http.StatusInternalServerError,
-			// OWNER-WORDS
 			fmt.Sprintf("Core made part %s but could not read it back (%v). Send it again.", p.Code, err))
 	}
 	return accepted(protocol.PartCreateResponse{ProcessID: req.ProcessID, Payload: row, BinTypes: binTypes, Repeat: repeat})
@@ -51,31 +50,22 @@ func partCreateRefusal(req protocol.PartCreateRequest, err error) asks.Result {
 	var sentence string
 	switch {
 	case errors.Is(err, service.ErrPayloadCode):
-		// OWNER-WORDS
 		sentence = "The part number is blank."
 	case errors.Is(err, service.ErrPayloadCapacity):
-		// OWNER-WORDS
 		sentence = fmt.Sprintf("The standard pack must be 1 or more (got %d).", req.StandardPack)
 	case errors.Is(err, service.ErrPayloadToteNumber):
-		// OWNER-WORDS
 		sentence = "Tote layers and UoP per tote must be 1 or more, or left blank."
 	case errors.Is(err, service.ErrUnknownCarrierType):
-		// OWNER-WORDS
 		sentence = fmt.Sprintf("Core has no carrier type %q.", carrier)
 	case errors.Is(err, service.ErrBareTypeInPayloadRule):
-		// OWNER-WORDS
 		sentence = fmt.Sprintf("%s is a bare carrier type. Pick the carrier the part rides in.", carrier)
 	case errors.As(err, &exists) && exists.Near:
-		// OWNER-WORDS
 		sentence = fmt.Sprintf("This part already exists on Core as %s.", exists.Code)
 	case errors.As(err, &exists):
-		// OWNER-WORDS
 		sentence = fmt.Sprintf("Part %s already exists on Core. An engineer adds it to this process.", exists.Code)
 	case errors.As(err, &taken):
-		// OWNER-WORDS
 		sentence = fmt.Sprintf("CATID %s is already on part %s.", taken.CATID, taken.PartNumber)
 	case errors.As(err, &conflict):
-		// OWNER-WORDS
 		sentence = fmt.Sprintf("Core knows part %s with CATID %s. Leave CATID blank to keep it, or ask an engineer.",
 			number, conflict.Existing)
 	default:

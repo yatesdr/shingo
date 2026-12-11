@@ -28,8 +28,8 @@ func TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime(t *testing.T) {
 		t.Run(spot.name, func(t *testing.T) {
 			t.Parallel()
 			fx := seedKeepStagedChangeover(t,
-				[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobotPressIndex, spot.keep, false}},
-				[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobotPressIndex, spot.keep, false}},
+				[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobotPressIndex, spot.keep, false}},
+				[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobotPressIndex, spot.keep, false}},
 				map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"}})
 			nodeID := fx.nodeIDs["L1"]
 			deck := "KSCO-PAIR-L1"
@@ -106,7 +106,7 @@ func TestPressRequest_ARequestLetInAfterAStartIsRefused(t *testing.T) {
 // keeps a spot, or a press; any other line is never locked by a start.
 func TestStartLocksLine_ThePredicateTheDoorsReCheck(t *testing.T) {
 	t.Parallel()
-	_, _, press := pressIndexFixtures("")
+	_, _, press := pressIndexFixtures()
 	_, _, plain := produceFixtures(protocol.SwapModeTwoRobot)
 	spotted := *plain
 	spotted.KeepStagedNode = "SPOT"

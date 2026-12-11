@@ -5,14 +5,15 @@
 //   - AN EDGE THAT HOLDS THE WHOLE PLANT, as every Edge did under an older Core.
 //     Its cache's digest (FeedSourcing) is not the one Core builds for its
 //     station, so Core's heartbeat compare sends it the station's snapshot
-//     (StationReport; the compare itself is pinned in Core's messaging tests).
+//     (StationReport; the compare itself is Core's
+//     TestSourcingFeed_TheHeartbeatSendsTheStationItsSnapshot).
 //     Over the real wire, with the other station's snapshot on it too, the Edge
 //     must end up with exactly its own processes and the unrouted ones, quoting
 //     Core's digest.
 //
 //   - NEW EDGE + OLD CORE. An older Core sends the whole plant to every station
-//     on every full pass. The Edge from this phase must still apply that and
-//     read its own processes from it.
+//     on every full pass. A new Edge must still apply that and read its own
+//     processes from it.
 //
 //go:build docker
 
@@ -25,6 +26,7 @@ import (
 
 	"shingo/integration/harness"
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	"shingocore/config"
 	coreengine "shingocore/engine"
@@ -79,16 +81,12 @@ func mixedCore(t *testing.T) (*coreengine.Engine, *harness.Bus, *edgeharness.Edg
 func edgeCache(t *testing.T, edge *edgeharness.Edge) []string {
 	t.Helper()
 	rows, err := edge.DB.Query(`SELECT DISTINCT process_id FROM sourcing_state ORDER BY process_id`)
-	if err != nil {
-		t.Fatalf("read the edge's sourcing cache: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the edge's sourcing cache")
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var p string
-		if err := rows.Scan(&p); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&p), "scan")
 		out = append(out, p)
 	}
 	sort.Strings(out)
@@ -103,9 +101,7 @@ func oldCoreSnapshot(t *testing.T, eng *coreengine.Engine) {
 	for _, p := range []string{"PRESS-NULL", "PRESS-OTHER", "PRESS-OWN"} {
 		report.States = append(report.States, protocol.SourcingState{ProcessID: p, StyleID: "S1", Status: "green"})
 	}
-	if err := eng.SendDataToEdge(protocol.SubjectSourcingState, protocol.StationBroadcast, report); err != nil {
-		t.Fatalf("send the old Core's snapshot: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SendDataToEdge(protocol.SubjectSourcingState, protocol.StationBroadcast, report), "send the old Core's snapshot")
 }
 
 func TestScenario_SourcingFeed_AWholePlantCacheIsHealedByTheStationsSnapshot(t *testing.T) {
@@ -130,9 +126,7 @@ func TestScenario_SourcingFeed_AWholePlantCacheIsHealedByTheStationsSnapshot(t *
 		t.Fatal("the station snapshots are not ready after the first pass")
 	}
 	want, err := protocol.SourcingDigest(own.States)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	if held := edge.Engine.FeedDigests()[protocol.FeedSourcing]; held == want {
 		t.Fatalf("a whole-plant cache quotes the station's digest %q: the compare would never send the snapshot", held)
 	}

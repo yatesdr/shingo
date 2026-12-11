@@ -8,15 +8,13 @@ import (
 	"shingocore/fleet"
 )
 
-// APIError is RDS ANSWERING with a refusal — a non-zero envelope code, or an HTTP
-// error status — as opposed to a transport failure, where nothing answered. It
-// implements fleet.VendorError, which is how dispatch tells "the robot system
-// refused this" from "the robot system is not responding" (both read the second
-// until 2026-11-04).
-//
-// Error() is byte-for-byte the text these two paths produced as fmt.Errorf
-// strings before the type existed ("rds error %d: %s", "rds HTTP %d: %s"), so log
-// lines and anything matching on them read the same.
+// APIError is RDS answering with a refusal (a non-zero envelope code, or an
+// HTTP error status), as opposed to a transport failure, where nothing
+// answered. It implements fleet.VendorError, which is how dispatch tells "the
+// robot system refused this" from "the robot system is not responding".
+// Error() is "rds error <code>: <msg>" or "rds HTTP <status>: <body>", the
+// text log lines and tests match on.
+// PIN: TestAPIError
 type APIError struct {
 	// HTTPStatus is the response status for an HTTP-level refusal; 0 when the
 	// envelope's code carried it.

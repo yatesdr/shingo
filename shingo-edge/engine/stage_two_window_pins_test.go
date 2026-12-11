@@ -16,12 +16,11 @@ import (
 	"shingoedge/store/stations"
 )
 
-// stage_two_window_pins_test.go — every Edge site the role census names
-// (work/partials-stage2-2026-10-29/CENSUS-role-2026-10-29.md, G1-G17) at a
-// window of a two-stage unloader's stage 2: what each does there, so a change
-// to the stage's role is a change these name. The pair comes from one place,
-// testdb.StageTwoPair; the sim's site (G17) is pinned in sim_operator_test.go
-// on the same rig.
+// stage_two_window_pins_test.go — every Edge site at a window of a two-stage
+// unloader's stage 2, G1-G17 as the test names number them: what each does
+// there, so a change to the stage's role is a change these name. The pair comes
+// from one place, testdb.StageTwoPair; the sim's site, on the same rig, is
+// PIN: TestStageTwoPin_G17_TheSimClearsAtStageTwo
 
 const (
 	s2Group  = "S2G"
@@ -77,6 +76,8 @@ func newStageTwoRig(t *testing.T, pair testdb.StageTwoPair) *stageTwoRig {
 	r.core = newSCCore(t)
 	bridgeCore(t, eng, r.core.srv.URL)
 	r.core.bind(t, eng)
+	eng.cfg.StationUID = "test.edge"
+	eng.stationService.SetEdgeStationUID(eng.cfg.StationID())
 	eng.stationService.SetLoaderResolver(stationLoaderResolver{eng})
 	eng.stationService.SetCoreNodeGroupResolver(eng.CoreNodeGroups)
 	eng.stationService.SetCarrierCatalog(func() []protocol.PayloadBinTypeInfo { return s2Catalog })
@@ -94,7 +95,11 @@ func newStageTwoRig(t *testing.T, pair testdb.StageTwoPair) *stageTwoRig {
 		testutil.MustNoErr(t, err, "runtime "+n)
 		r.nodes[n] = id
 	}
-	eng.SetCoreLoaders(pair.Infos())
+	infos := pair.Infos()
+	for i := range infos {
+		infos[i].EdgeStationUID = "test.edge"
+	}
+	eng.SetCoreLoaders(infos)
 	return r
 }
 
@@ -150,7 +155,11 @@ func TestStageTwoPin_G1_TheWindowsResolveWithNoPayloads(t *testing.T) {
 	}
 	plain := sharedLoaderInfo("S2-PLAIN", string(protocol.ClaimRoleProduce), "operator", "", 0, 0)
 	plain.Payloads = nil
-	r.eng.SetCoreLoaders(append(stageTwoMode('a').Infos(), plain))
+	infos2 := append(stageTwoMode('a').Infos(), plain)
+	for i := range infos2 {
+		infos2[i].EdgeStationUID = "test.edge"
+	}
+	r.eng.SetCoreLoaders(infos2)
 	if l, err := r.eng.loaders().LoaderForNode("S2-PLAIN"); err == nil || l != nil {
 		t.Errorf("a produce loader with no payloads resolved to %v (err %v); want it refused", l, err)
 	}
@@ -223,10 +232,11 @@ func TestStageTwoPin_G3_PushEmpty(t *testing.T) {
 // G4 and its inverse: a request at a stage-2 window asks Core for nothing,
 // an empty or a full of a part stage 2 lists (pull mode).
 //
-// CHANGED (a flat bug): the full used to be asked. A consume stage 2 listing
-// a part ordered a full into a window stage 1 feeds; at 5b983220 this pinned
-// one ask and Core's order. Refused now, by the produce role and, for a stage
-// 2 still sent as consume, by TakesBare.
+// The full is refused by the produce role and, for a stage 2 still sent as
+// consume, by TakesBare.
+//
+// Scar: a consume stage 2 listing a part ordered a full into a window stage 1
+// feeds.
 func TestStageTwoPin_G4_RequestsAtAStageTwoWindow(t *testing.T) {
 	t.Parallel()
 	pair := stageTwoMode('c')
@@ -298,9 +308,9 @@ func TestStageTwoPin_G8_TheLandingAsksNoEmpty(t *testing.T) {
 
 // G12: with both halves serving a part, the unloader found for it is stage 1.
 //
-// CHANGED (better): it was stage 2, which sorts first and shadowed stage 1 for
-// a release's full-in (pinned so at 5b983220). A produce stage 2 is not a
-// consume loader, and the full-in paths stay on role consume.
+// Stage 2 sorts first, but a produce stage 2 is not a consume loader, and the
+// full-in paths stay on role consume, so it does not shadow stage 1 for a
+// release's full-in.
 func TestStageTwoPin_G12_TheUnloaderForAPart(t *testing.T) {
 	t.Parallel()
 	pair := stageTwoMode('c')
@@ -329,7 +339,7 @@ func TestStageTwoPin_G14G15G16_TheBoard(t *testing.T) {
 			t.Errorf("G14: %s's loader = %+v, want carriers TOTE-1,TOTE-2", tile.Node.CoreNodeName, tile.Loader)
 		}
 		// PARTIAL ON's parts: the cell making the part takes its empties from
-		// the pair group, so its part is offered (ruling 4, 2026-10-29).
+		// the pair group, so its part is offered.
 		if tile.Loader != nil && strings.Join(tile.Loader.PartialParts, ",") != s2Part {
 			t.Errorf("%s's partial parts = %v, want [%s]", tile.Node.CoreNodeName, tile.Loader.PartialParts, s2Part)
 		}
@@ -376,8 +386,8 @@ func TestStageTwoPin_TheLoadPostsThePartAndTheCount(t *testing.T) {
 	}
 }
 
-// TestStageTwo_PartialOnLoadsAPartTheLinesSourceFromHere is ruling 4's PARTIAL ON
-// (2026-10-29): a LOAD on a bare cart at a stage-2 window takes a part a line
+// TestStageTwo_PartialOnLoadsAPartTheLinesSourceFromHere is PARTIAL ON:
+// a LOAD on a bare cart at a stage-2 window takes a part a line
 // sources from the pair group, which the stage's own payload set (none) does
 // not list, and posts the typed count. A part no line sources from here is
 // refused. The cart's send-out is the CLEAR's: none where the stage is pulled

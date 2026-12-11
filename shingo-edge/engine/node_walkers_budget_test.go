@@ -10,26 +10,15 @@ import (
 	"shingoedge/store"
 )
 
-// node_walkers_budget_test.go — what one pass of each per-node walker costs in
-// STATEMENTS.
-//
-// The edge store is pinned to a single SQLite connection (store.Open sets
-// SetMaxOpenConns(1)) on a Raspberry Pi, so every statement one of these
-// walkers issues is a statement the operator board's next poll waits behind.
-// A walker that issues a fixed number of statements per NODE therefore gets
-// slower for the plant exactly as the plant grows — and the growth is
-// invisible in a test that asserts on wall time, which is noise on a loaded
-// runner. It is not invisible in a count.
-//
-// THE NUMBERS BELOW ARE THE MEASUREMENT, NOT AN AMBITION. Each table says what
-// the walker costs today at 1, 4 and 12 nodes. A change that moves one of them
-// must move it in the commit that moves the behaviour, with the new formula
-// written in the comment beside it, so the diff says what got cheaper and by
-// how much rather than leaving it to be rediscovered.
-//
-// The counting seam is store.OpenCounting (store/query_count.go) — an existing
-// database/sql driver wrapper that counts at the point the application hands a
-// statement to SQLite. Nothing is threaded through production code.
+// node_walkers_budget_test.go: what one pass of each per-node walker costs in
+// statements. The edge store is pinned to one SQLite connection (store.Open
+// sets SetMaxOpenConns(1)) on a Raspberry Pi, so every statement a walker
+// issues is one the board's next poll waits behind, and a per-node cost grows
+// with the plant where wall time on a loaded runner cannot see it. The tables
+// are the measurement at 1, 4 and 12 nodes: a change that moves one moves it in
+// the same commit, with the new formula beside it. The counting seam is
+// store.OpenCounting (store/query_count.go), a database/sql driver wrapper; no
+// production code is threaded.
 
 // walkerBudget is one process size and the statements a pass over it costs.
 type walkerBudget struct {
@@ -227,10 +216,7 @@ func TestCounterDelta_StatementsPerTickWalk(t *testing.T) {
 // move — so the interesting figure is the gap between this and the walk above.
 func TestCounterDelta_StatementsPerTickLanding(t *testing.T) {
 	t.Parallel()
-	// Was 3N+1 walk + 3 per landing node, then a flat 4 walk + the same 3. Now
-	// a flat 4 walk + 2: the per-tick active-bucket visibility read
-	// (logUnexpectedDrainMisses) is deleted with the bucket-level change (the
-	// brief's U3 Delete list and Efficiency section).
+	// A flat 4 walk + 2 per landing node.
 	for _, size := range []walkerBudget{
 		{nodes: 1, want: 6},
 		{nodes: 4, want: 12},
@@ -265,9 +251,7 @@ func TestCounterDelta_StatementsPerTickLanding(t *testing.T) {
 
 // TestCounterDelta_StatementsPerTickLogged pins the whole tick for a process
 // where no node has a cart: the flat 4-statement walk plus, per node, 1 bucket
-// drain + 1 log upsert (decision 55's "no cart" row, which replaced the seat
-// hold's write one for one: the same 6, 12 and 28 at the characterisation
-// commit, where the second statement was the hold).
+// drain + 1 log upsert (the "no cart" row).
 func TestCounterDelta_StatementsPerTickLogged(t *testing.T) {
 	t.Parallel()
 	for _, size := range []walkerBudget{
@@ -291,15 +275,11 @@ func TestCounterDelta_StatementsPerTickLogged(t *testing.T) {
 	}
 }
 
-// TestCounterDelta_StatementsPerPart pins the OTHER multiplier on this path: a
-// multi-part claim drains one bucket per allowed payload.
-//
-// A multi-part claim is one assembly built from several staged parts. The node
-// counter is a single integer — one UOP is one assembly — so only the primary
-// part's drain changes the arithmetic; the secondaries drain so the board stays
-// honest. Each of them is its own statement. The visibility read a miss used
-// to cost (one per tick) is deleted with the bucket-level change (the brief's
-// U3 Delete list), which took one statement off every row below.
+// TestCounterDelta_StatementsPerPart pins the other multiplier on this path: a
+// multi-part claim drains one bucket per allowed payload, each its own
+// statement. The node counter is a single integer (one UOP is one assembly), so
+// only the primary part's drain changes the arithmetic; the secondaries drain
+// so the board stays honest.
 func TestCounterDelta_StatementsPerPart(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

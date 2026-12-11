@@ -9,16 +9,16 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
-// doorbell_test.go — every Edge enqueue rings the outbox drainer.
-//
-// The drainer wakes on Notify and otherwise waits out its interval (5 s by
-// default). The Edge has eight enqueue sites (order sender, UOP deltas,
-// lineside levels, demand origins, supply refusals, plant claims, production
-// reports, the sim); none rings the drainer itself. They all reach Enqueue or
-// EnqueueSnapshot, which ring on a written row, so the eight are pinned here as
-// two facts: those two ring, and nothing else writes an outbox row.
+// doorbell_test.go — every Edge enqueue rings the outbox drainer. The drainer
+// wakes on Notify and otherwise waits out its interval
+// (config.DefaultOutboxDrainInterval). No enqueue site rings it itself; each
+// reaches Enqueue, EnqueueSnapshot or EnqueueIn, so this file asserts two
+// facts: those ring (EnqueueIn through its caller's NotifyEnqueued), and
+// nothing else writes an outbox row
+// (TestDoorbell_OnlyTheStoreInsertsIntoOutbox).
 
 func countRings(t *testing.T) *int {
 	t.Helper()
@@ -57,9 +57,7 @@ func TestDoorbell_SnapshotRingsOnceAfterCommit(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() { SetEnqueueNotifier(nil) })
-	if err := EnqueueSnapshot(db, [][]byte{[]byte("a"), []byte("b"), []byte("c")}, protocol.SubjectPlantClaims); err != nil {
-		t.Fatalf("snapshot: %v", err)
-	}
+	testutil.MustNoErr(t, EnqueueSnapshot(db, [][]byte{[]byte("a"), []byte("b"), []byte("c")}, protocol.SubjectPlantClaims), "snapshot")
 	if visible != 3 {
 		t.Fatalf("%d rows visible when the doorbell rang, want 3: a ring before the commit races the drainer", visible)
 	}
@@ -105,9 +103,7 @@ func TestDoorbell_OnlyTheStoreInsertsIntoOutbox(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	want := "../../store/messaging/messaging.go"
 	if len(found) != 3 || found[0] != want || found[1] != want || found[2] != want {
 		t.Fatalf("INSERT INTO outbox found at %v, want exactly three times (Enqueue, EnqueueSnapshot, "+

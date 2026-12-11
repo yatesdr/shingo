@@ -2,12 +2,10 @@
 
 package engine
 
-// order_carts_cost_docker_test.go — the order-carts stream's cost pins on the
-// fleet path (BRIEF order-carts v1, U0). Each path is measured on an unstarted
-// engine opened on a counting handle to the fixture's database, so no
-// background loop lands in the count. The constants are main f8f22f19's; each
-// moves to its budget in the commit that changes the path, and EVIDENCE.md in
-// the design folder records both.
+// The order-carts cost pins on the fleet path. Each path is measured on an
+// unstarted engine opened on a counting handle to the fixture's database, so no
+// background loop lands in the count; a change to a path moves its constant in
+// the same commit.
 
 import (
 	"strconv"
@@ -22,20 +20,18 @@ import (
 
 const (
 	// costLiftResolve: the lift resolve, the order loaded with its carts: one read
-	// of which candidate cart stands at the block's node. Main f8f22f19: 3
-	// (ListOrderBins, GetBin, GetNodeByDotName; 6 on its bin_id fallback).
+	// of which candidate cart stands at the block's node.
 	costLiftResolve = 1
 	// costSetDownResolve: the set-down resolve: one read of which candidate cart
-	// is in hand. Main: 2 (GetNodeByDotName _TRANSIT, ListBinsByClaim).
+	// is in hand.
 	costSetDownResolve = 1
 	// costFinished: handleOrderDelivered for the two-cart swap with A set down
-	// and B in hand. Budget: no more than today.
+	// and B in hand, the landing's row included (this fixture's station
+	// registered no schema). order.delivered does not read the bin.
 	costFinished = 24
 	// costTerminalize: TerminalizeOrder on a live order that wins (BEGIN, the
 	// status, the history row, the anomaly stamp, the claim release, the slot
-	// release, the reservations, the station's tell, COMMIT). Main f8f22f19: 9,
-	// with the junction DELETE the end no longer makes; 8 until the terminal
-	// write queued its own tell (one INSERT outbox, in its transaction).
+	// release, the reservations, the station's tell, COMMIT).
 	costTerminalize = 9
 )
 

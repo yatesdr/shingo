@@ -51,15 +51,18 @@ func TestLoadBin_SendsWhatItRead(t *testing.T) {
 
 // TestLoadBin_BuildsTheManifestFromTheCatalog: a LOAD that carries no manifest
 // (the operator station sends the part and the count) is written with the
-// payload's template from this Edge's catalog copy, as the station's own
-// script builds it: a template of one line carries the count itself, whatever
-// its pieces per assembly cycle (protocol.ManifestItem's count rule; the case
-// at ratio 2 sent 180 for a count of 90 until a bin of one part counted
-// pieces), and a kit's lines are each the count times their ratio. A row with
-// no lines is its one-line template of itself (CatalogEntry.TemplateLines,
-// what the modal shows). A payload the copy has no row for, or a request with
-// no count, is refused before Core is asked; a request that carries a manifest
-// is sent as it came, whatever the catalog says.
+// payload's template from this Edge's catalog copy, as the station's script
+// builds it: a template of one line carries the count itself, whatever its
+// pieces per assembly cycle (protocol.ManifestItem's count rule), and a kit's
+// lines are each the count times their ratio. A row with no lines is its
+// one-line template of itself (CatalogEntry.TemplateLines). A payload the copy
+// has no row for, or a request with no count, is refused before Core is asked;
+// a request that carries a manifest is sent as it came.
+//
+// Scar: the operator station built the manifest in the browser from a per-tap
+// manifest read; on the Hopkinsville loader's Wi-Fi (1-2 s round trips with
+// loss) that read failed as "Manifest timed out" before LOAD could be pressed.
+// The Edge builds it from its catalog copy, with the station script's arithmetic.
 func TestLoadBin_BuildsTheManifestFromTheCatalog(t *testing.T) {
 	t.Parallel()
 	count := func(n int64) *int64 { return &n }

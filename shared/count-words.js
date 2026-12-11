@@ -1,31 +1,22 @@
-// count-words.js — the words a count shows, the same on every screen of both
+// count-words.js is the words a count shows, the same on every screen of both
 // servers: the floor's tiles and keypads, the Edge desktop's pages, Core's
-// pages. The arithmetic is count.js's; this file is the words around it.
-//
-// THE OWNER'S RULES (2026-11-19). A UOP is one assembly cycle's worth; a bin
-// stores what is in it (parts, or kits for a kit). Every screen shows the UOP
-// big with the parts small beside it when the ratio is above 1; at a ratio of
-// 1 nothing extra is shown, so a screen reads exactly as it did. Everything a
-// person types is in parts (kits for a kit), and the box shows the UOP it makes
-// as they type. A count above the pack is accepted, with a visible note ("it
-// happens in real life"); the note never refuses. A typed 0 is an empty bin.
-//
-// The wording is the owner's to set (OWNER-WORDS); this file is the one place
-// it is written, so changing it is one edit. No DOM: it runs in a browser and in
-// node's test runner (testdata/js/count.test.js).
+// pages. The arithmetic is count.js's; the rule is docs/uop-architecture.md's
+// "Process semantics". Above a ratio of 1 a screen shows the UOP big with the
+// parts small beside it; at 1 nothing extra, as the screen always read. A
+// person types parts (kits for a kit), and the box shows the UOP that makes as
+// they type; a count above the pack is saved as typed, with a note that does
+// not refuse. No DOM: it runs in a browser and under node.
+// PIN: TestCountJS
 
 import { splitUOP } from '/static/shared/count.js';
 
-// UOP_WORD is the unit's word on screen. docs/terminology.md › Units and
-// casing writes UoP in UI text, and every existing label does; the owner's
-// brief writes UOP. One constant, so the choice is one edit: a screen that
-// writes the word beside a number it composed itself reads it from here.
-// OWNER-WORDS
+// UOP_WORD is the unit's word on screen, UoP (docs/terminology.md, "Units and
+// casing"). A screen that writes the word beside a number it composed reads
+// it from here, so the word is one edit.
 export const UOP_WORD = 'UoP';
 
 // partsWords is a number of parts, said: "404 parts", "1 part".
 function partsWords(n) {
-    // OWNER-WORDS
     return n + (n === 1 || n === -1 ? ' part' : ' parts');
 }
 
@@ -45,7 +36,6 @@ export function countReading(count, ratio) {
 // unchanged.
 export function countSaid(count, ratio, plain) {
     const r = countReading(count, ratio);
-    // OWNER-WORDS
     return r.split ? r.big + ' ' + UOP_WORD + ' \u00b7 ' + r.small : plain;
 }
 
@@ -54,7 +44,6 @@ export function countSaid(count, ratio, plain) {
 // brackets: "50 UoP left (404 parts)", "100 UoP (800 parts)".
 export function countBracketed(count, ratio, plain, after) {
     const r = countReading(count, ratio);
-    // OWNER-WORDS
     return r.split ? r.big + ' ' + UOP_WORD + (after ? ' ' + after : '') + ' (' + r.small + ')' : plain;
 }
 
@@ -63,7 +52,6 @@ export function countBracketed(count, ratio, plain, after) {
 // board's press rows).
 export function countOfSaid(have, capacity, ratio, plain) {
     const h = countReading(have, ratio), c = countReading(capacity, ratio);
-    // OWNER-WORDS
     return h.split ? h.big + ' of ' + c.big + ' ' + UOP_WORD + ' (' + have + ' of ' + capacity + ' parts)' : plain;
 }
 
@@ -71,7 +59,6 @@ export function countOfSaid(have, capacity, ratio, plain) {
 // above a ratio of 1 it names the parts the box takes ("Count (parts)"); at 1
 // it is the box's own label (plain), unchanged.
 export function countBoxLabel(ratio, plain) {
-    // OWNER-WORDS
     return Math.trunc(Number(ratio) || 0) > 1 ? 'Count (parts)' : plain;
 }
 
@@ -82,7 +69,6 @@ export function abovePackNote(count, pack) {
     const n = Number(count);
     const p = Number(pack);
     if (!(p > 0) || !(n > p)) return null;
-    // OWNER-WORDS
     return { text: 'Above the pack of ' + p + '. Saved as typed.', tone: 'warn' };
 }
 
@@ -99,7 +85,6 @@ export function typedNote(count, ratio, pack) {
     let text = '';
     if (r > 1) {
         const s = splitUOP(n, r);
-        // OWNER-WORDS
         text = '= ' + s.uop + ' ' + UOP_WORD + (s.parts ? ' + ' + partsWords(s.parts) : '');
     }
     const over = abovePackNote(n, pack);

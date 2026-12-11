@@ -31,8 +31,7 @@ func sweptOrder(t *testing.T, eng *Engine) *storeorders.Order {
 }
 
 // TestReask_AfterEachKindOfEnd: an armed cell at 0 is asked for, the order
-// ends, and the next sweep re-asks unless the end held the position. At
-// aea6321d every row re-asked (2 orders); the four that hold moved to 1.
+// ends, and the next sweep re-asks unless the end held the position.
 func TestReask_AfterEachKindOfEnd(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -51,10 +50,10 @@ func TestReask_AfterEachKindOfEnd(t *testing.T) {
 			testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyError, "", "", "no route"), "Core fails it")
 		}},
 		{name: "a person aborts it on the Orders page", hold: domain.ReorderHoldPaused, end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
-			testutil.MustNoErr(t, eng.orderMgr.AbortOrderByPerson(o.ID), "a person aborts")
+			testutil.MustNoErr(t, eng.orderMgr.CancelOrderByPerson(o.ID), "a person aborts")
 		}},
 		{name: "the Edge aborts it for a changeover", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
-			testutil.MustNoErr(t, eng.orderMgr.AbortOrderWithReason(o.ID, "cancelled at changeover start"), "the Edge aborts")
+			testutil.MustNoErr(t, eng.orderMgr.CancelOrderWithReason(o.ID, "cancelled at changeover start"), "the Edge aborts")
 		}},
 		{name: "Core skips it", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
 			testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplySkipped, "", "", "no source bin"), "Core skips")
@@ -221,7 +220,7 @@ func TestGo_TurningAutoReorderOnInProcesses(t *testing.T) {
 // TestArming_TheSweepDoesNotAskOnACountThatCannotBeTheClaims: a breached,
 // armed cell whose count cannot be its claim's (produce past two packs,
 // consume past one) is not asked for; at two packs, or a negative consume
-// count, it is. At aea6321d every node asked.
+// count, it is.
 func TestArming_TheSweepDoesNotAskOnACountThatCannotBeTheClaims(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

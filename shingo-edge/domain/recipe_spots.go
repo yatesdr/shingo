@@ -9,48 +9,25 @@ import (
 	"shingoedge/domain/flowspec"
 )
 
-// recipe_spots.go — where each place of a recipe may go on the Spots step
-// (spots v0, 2026-10-22).
-//
-// THE OWNER'S RULE: the floor may pick pairings, but only the ones the
-// engineer has set up in recipes, and an on-deck spot never feeds the other
-// side. Springfield Press 6 (REPORT-agent-spr-press6-pair-nodes-2026-10-22)
-// is why: its on-deck card was its own tap target, a tap on an idle front
-// position made it the deck, and the server took any position or routing
-// member.
-//
-// ONE RULE, COMPUTED HERE, READ BY EVERY SURFACE. RecipeSpots gives each place
-// its job and its targets; the composer ships them on the card
-// (ComposerPreset.Spots), the HMI lights them and restates nothing, the mint
-// refuses anything else (RefuseSpotMoves), and the pre-fill goes through them
-// before it ships (LegalSpotMoves). TestComposerCard_TargetsAreWhatTheServerAccepts
-// holds the card and the server together.
-//
-// EVERY PLACE HAS A JOB, READ OFF THE RECIPE'S OWN CELLS, never off a
-// position's Kind (O-9): a node that owns a row is a spot (both sides of a
-// sequential pair are); the paired or second-paired node of a row whose
-// partner owns no row is that row's on-deck spot or third position; a staging
-// node is a lane. Source, destination, evac and key route are never on the
-// Spots step.
-//
-// A PAIRING IS KNOWN when a recipe of the process names the two together in
-// the same swap mode, or a live claim of a style built from THIS recipe does
-// (the evidence RecipeLastUsedMoves reads), so the screen's own pre-fill is
-// always legal. Press 6: (006,005) and (007,008) from "Two spot press index",
-// (009,005) from "One spot press index", (010,005) and (012,008) from the
-// style running it. Never (009,008), (007,005), or anything with PLN_013:
-// the owner's same-side rule, with no side stored anywhere.
-//
-// A RECIPE WITH GROUPS IS NOT READ HERE (recipe groups, 2026-10-24): its
-// groups store the side, and they are the whole answer
-// (recipe_spots_grouped.go). Everything in this file is the ungrouped rule,
-// unchanged.
+// recipe_spots.go — where each place of a recipe may go on the Spots step:
+// the floor may pick pairings, but only ones the engineer set up in recipes,
+// and an on-deck spot does not feed the other side. One rule, computed here,
+// read by every surface: RecipeSpots gives each place its job and targets,
+// the composer ships them on the card (ComposerPreset.Spots), the HMI lights
+// them, the mint refuses anything else (RefuseSpotMoves) and the pre-fill
+// goes through them first (LegalSpotMoves). A recipe with groups is read by
+// recipe_spots_grouped.go: its groups store the side.
+// PIN: TestFlowMint_ASpotMovesOnlyWhereTheRecipesPairIt,
+// TestComposerCard_TargetsAreWhatTheServerAccepts.
 
-// The jobs a place on the Spots step can have.
+// The jobs a place on the Spots step can have, read off the recipe's own
+// cells, not a position's Kind: a node that owns a row is a spot (both sides
+// of a sequential pair are); the paired node of a row whose partner owns no
+// row is that row's on-deck spot; a staging node is a lane. Source,
+// destination, evac and key route are not on the Spots step.
 const (
 	SpotJobSpot   = "spot"
 	SpotJobOnDeck = "on_deck"
-	SpotJobThird  = "third"
 	SpotJobLane   = "lane"
 )
 
@@ -58,13 +35,12 @@ const (
 // the spot it serves (blank for a spot), and every node it may move to, its
 // own included (putting it back is always allowed).
 //
-// A GROUPED RECIPE'S PLACE SAYS MORE, and an ungrouped one's is byte for byte
-// v0's (recipe_spots_grouped.go): Group is its group's name, on every place
-// of the group; At, on an attached place, is the nodes it may stand on for
-// each stand of its group (each of the group's spots), and its Targets are At
-// at its own spot's recipe node; Carry, on a spot, is the attached moves a
-// move to each target brings, recipe node → node, for the targets that need
-// one.
+// A grouped recipe's place says more (recipe_spots_grouped.go): Group is its
+// group's name, on every place of the group; At, on an attached place, is the
+// nodes it may stand on for each stand of its group (each of the group's
+// spots), and its Targets are At at its own spot's recipe node; Carry, on a
+// spot, is the attached moves a move to each target brings, recipe node →
+// node, for the targets that need one.
 type RecipeSpot struct {
 	Node    string                       `json:"node"`
 	Job     string                       `json:"job"`
@@ -77,19 +53,22 @@ type RecipeSpot struct {
 
 // SpotRules is the process's facts every recipe's spots are read against,
 // gathered once per read: its enabled recipes (EnabledRecipes), its live
-// positions, and its routing set's ENABLED staging lanes, the ones the floor
-// is offered (R4).
+// positions, and its routing set's enabled staging lanes, the ones the floor
+// is offered.
 type SpotRules struct {
 	Enabled   [][]FlowCell
 	Positions []Node
 	Lanes     []string
 }
 
-// pairing is one known (spot, attached) pair: the two nodes, the swap mode
-// that named them together and the field the attached node was in.
+// pairing is one known (spot, attached) pair: the two nodes and the swap mode
+// that named them together (the attached node is the paired position). A
+// pairing is known when a recipe of the process names the two together in
+// the same swap mode, or a live claim of a style built from this recipe does
+// (the evidence RecipeLastUsedMoves reads), so the screen's own pre-fill is
+// legal.
 type pairing struct {
 	mode           protocol.SwapMode
-	field          string // "paired" or "second"
 	spot, attached string
 }
 
@@ -152,32 +131,76 @@ func recipeNamed(recipe []FlowCell) map[string]bool {
 	return out
 }
 
-// RecipeSpots is each place of the recipe with its job and its targets (D1 of
-// DECISIONS-spots-v0: against the recipe's own layout, so the targets do not
-// move as the operator moves things; RefuseSpotMoves' pairing check covers
-// what two moves together could do).
+// RecipeSpots is each place of the recipe with its job and its targets,
+// against the recipe's own layout, so the targets do not move as the operator
+// moves things (RefuseSpotMoves' pairing check covers what two moves together
+// could do). used is the live claims of every style built from this recipe
+// (RecipeUsedClaims); a recipe with groups reads its groups alone
+// (readGroupSpots). Free means none of the recipe's own nodes (recipeNamed).
 //
 //   - a spot → a free live position of its own station or of none
 //     (positionChoices' station rule), never a staging lane, never a node the
 //     recipes use only as an attached place, and only where every pairing it
 //     is in stays known (a press with its on-deck spot, a sequential side
 //     with its partner);
-//   - an on-deck spot or third position → a free live position its spot is
-//     known to be paired with in that field;
+//   - an on-deck spot → a free live position its spot is known to be paired
+//     with;
 //   - a lane → the enabled staging lanes, and any position an enabled recipe
 //     of the same mode names in that same field, never a node a recipe uses
 //     as a spot.
 //
-// Free is Collides' set: not one of the recipe's own five nodes. used is the
-// live claims of every style built from this recipe (RecipeUsedClaims).
-//
-// A recipe with groups reads none of that: its groups are the whole answer
-// (readGroupSpots), and used and rules.Enabled lend it nothing.
+// A staging lane no swap reads is no place on the card (unreadLanes).
 func RecipeSpots(recipe []FlowCell, groups []RecipeGroup, used []NodeClaim, rules SpotRules) []RecipeSpot {
+	var spots []RecipeSpot
 	if len(groups) > 0 {
-		return readGroupSpots(recipe, groups, rules).spots
+		spots = readGroupSpots(recipe, groups, rules).spots
+	} else {
+		spots = readSpots(recipe, used, rules).spots
 	}
-	return readSpots(recipe, used, rules).spots
+	unread := unreadLanes(recipe)
+	return slices.DeleteFunc(spots, func(s RecipeSpot) bool { return s.Job == SpotJobLane && unread[s.Node] })
+}
+
+// unreadLanes is the staging nodes a recipe names only where no swap reads
+// them in a style minted from it (recipeReads), and in no other field: the
+// Spots step leaves them off. An Index Swap's and a Sequential A/B's inbound
+// staging is read by a tool change alone, and every outbound staging but a
+// 1-Robot Swap's by the carry-over alone, which a minted style never has
+// (engine expandRecipe mints Fresh bin). Hidden, not cleared: the recipe
+// keeps the node, the server still knows the place (recipePlaces,
+// RefuseSpotMoves), and a group's spot that moves carries it along.
+// PIN: TestRecipeSpots_ALaneNothingReadsIsNoPlace.
+func unreadLanes(recipe []FlowCell) map[string]bool {
+	read, unread := map[string]bool{}, map[string]bool{}
+	for _, c := range recipe {
+		read[c.CoreNodeName] = true
+		if c.PairedCoreNode != "" {
+			read[c.PairedCoreNode] = true
+		}
+		for f, n := range map[flowspec.Field]string{flowspec.InboundStaging: c.InboundStaging, flowspec.OutboundStaging: c.OutboundStaging} {
+			switch {
+			case n == "":
+			case recipeReads(c.SwapMode, f):
+				read[n] = true
+			default:
+				unread[n] = true
+			}
+		}
+	}
+	for n := range read {
+		delete(unread, n)
+	}
+	return unread
+}
+
+// recipeReads reports whether the Spots step shows a staging field of a swap
+// type: the type's own swap reads it (flowspec.StagingReads). A type with no
+// facts row (a loader card, a retired swap) reads as it did.
+func recipeReads(mode protocol.SwapMode, f flowspec.Field) bool {
+	if _, ok := flowspec.FactsOf(mode); !ok {
+		return true
+	}
+	return flowspec.StagingReads(mode)[f] == flowspec.StagingReadBySwap
 }
 
 func readSpots(recipe []FlowCell, used []NodeClaim, rules SpotRules) *spotBook {
@@ -208,10 +231,7 @@ func pairingsOf(cells []FlowCell) []pairing {
 	var out []pairing
 	for _, c := range cells {
 		if c.PairedCoreNode != "" {
-			out = append(out, pairing{c.SwapMode, "paired", c.CoreNodeName, c.PairedCoreNode})
-		}
-		if c.SecondPairedCoreNode != "" {
-			out = append(out, pairing{c.SwapMode, "second", c.CoreNodeName, c.SecondPairedCoreNode})
+			out = append(out, pairing{c.SwapMode, c.CoreNodeName, c.PairedCoreNode})
 		}
 	}
 	return out
@@ -235,9 +255,6 @@ func (b *spotBook) noteJobs(cells []FlowCell) {
 		note(c.PairedCoreNode, SpotJobOnDeck)
 	}
 	for _, c := range cells {
-		note(c.SecondPairedCoreNode, SpotJobThird)
-	}
-	for _, c := range cells {
 		note(c.InboundStaging, SpotJobLane)
 		note(c.OutboundStaging, SpotJobLane)
 	}
@@ -252,8 +269,8 @@ func (b *spotBook) places(recipe []FlowCell) {
 }
 
 // recipePlaces is the recipe's places in job order: the spots in cell order,
-// then the on-deck spots, the third positions and the lanes, with the mode of
-// the row each serves. A node with two jobs keeps the first (D8): a move
+// then the on-deck spots and the lanes, with the mode of
+// the row each serves. A node with two jobs keeps the first: a move
 // renames every field that names it.
 func recipePlaces(recipe []FlowCell) ([]RecipeSpot, map[string]protocol.SwapMode) {
 	var spots []RecipeSpot
@@ -278,11 +295,6 @@ func recipePlaces(recipe []FlowCell) ([]RecipeSpot, map[string]protocol.SwapMode
 	for _, c := range recipe {
 		if !rows[c.PairedCoreNode] {
 			add(c.PairedCoreNode, SpotJobOnDeck, c.CoreNodeName, c.SwapMode)
-		}
-	}
-	for _, c := range recipe {
-		if !rows[c.SecondPairedCoreNode] {
-			add(c.SecondPairedCoreNode, SpotJobThird, c.CoreNodeName, c.SwapMode)
 		}
 	}
 	for _, c := range recipe {
@@ -316,9 +328,9 @@ func (b *spotBook) keepsPairings(node, to string) bool {
 func (b *spotBook) brokenPairing(node, to string) *pairing {
 	for i, e := range b.edges {
 		switch {
-		case e.spot == node && !b.known[pairing{e.mode, e.field, to, e.attached}]:
+		case e.spot == node && !b.known[pairing{e.mode, to, e.attached}]:
 			return &b.edges[i]
-		case e.attached == node && !b.known[pairing{e.mode, e.field, e.spot, to}]:
+		case e.attached == node && !b.known[pairing{e.mode, e.spot, to}]:
 			return &b.edges[i]
 		}
 	}
@@ -357,7 +369,7 @@ func (b *spotBook) universe(s RecipeSpot, enabled [][]FlowCell) []string {
 				out = append(out, n)
 			}
 		}
-	case SpotJobOnDeck, SpotJobThird:
+	case SpotJobOnDeck:
 		out = b.order
 	case SpotJobLane:
 		field := b.laneField(s)
@@ -400,7 +412,7 @@ func (b *spotBook) laneField(s RecipeSpot) func(FlowCell) string {
 // RefuseSpotMoves is the server's check of the Spots step's moves (recipe node
 // → the node it should use instead): every move goes to one of its place's
 // targets, no two places land on one node (Collides), and no press spot and
-// its attached place both moved onto a pairing no recipe set up (D2). The
+// its attached place both moved onto a pairing no recipe set up. The
 // refusal is a sentence in the place's own words that names the next act;
 // nil when the moves stand.
 //
@@ -482,12 +494,12 @@ func LegalSpotMoves(recipe []FlowCell, groups []RecipeGroup, used []NodeClaim, r
 	return out
 }
 
-// pairRefusal is D2: a pairing of the recipe whose two ends both moved onto a
+// pairRefusal is the pairing rule: a pairing of the recipe whose two ends both moved onto a
 // pair no recipe or used claim names.
 func (b *spotBook) pairRefusal(at func(string) string) string {
 	for _, e := range b.edges {
 		s, a := at(e.spot), at(e.attached)
-		if (s != e.spot || a != e.attached) && !b.known[pairing{e.mode, e.field, s, a}] {
+		if (s != e.spot || a != e.attached) && !b.known[pairing{e.mode, s, a}] {
 			return s + " and " + a + " are not a pairing your recipes set up — an engineer adds one on the desktop"
 		}
 	}
@@ -500,7 +512,7 @@ func (b *spotBook) whyNot(s RecipeSpot, to string, at func(string) string) strin
 	const ask = " — an engineer adds one on the desktop"
 	spotWord := "a spot"
 	if b.modeOf[s.Node] == protocol.SwapModeTwoRobotPressIndex {
-		spotWord = "a press spot"
+		spotWord = "a line spot"
 	}
 	switch s.Job {
 	case SpotJobSpot:
@@ -517,7 +529,7 @@ func (b *spotBook) whyNot(s RecipeSpot, to string, at func(string) string) strin
 		if e := b.brokenPairing(s.Node, to); e != nil {
 			return to + " is not " + spotWord + " your recipes set up with " + partnerWords(*e, s.Node, at) + ask
 		}
-	case SpotJobOnDeck, SpotJobThird:
+	case SpotJobOnDeck:
 		noun := jobNoun(s.Job)
 		switch {
 		case b.rowNodes[to]:
@@ -542,30 +554,24 @@ func (b *spotBook) whyNot(s RecipeSpot, to string, at func(string) string) strin
 }
 
 // partnerWords names the partner a spot's broken pairing is with, where it is
-// after the moves: "PLN_005 on deck", "PLN_014 as its third position",
-// "SEQ_B as its partner".
+// after the moves: "PLN_005 on deck", "SEQ_B as its partner".
 func partnerWords(e pairing, node string, at func(string) string) string {
 	other := e.attached
 	if e.attached == node {
 		other = e.spot
 	}
 	switch {
-	case e.spot == node && e.field == "paired" && e.mode == protocol.SwapModeTwoRobotPressIndex:
+	case e.spot == node && e.mode == protocol.SwapModeTwoRobotPressIndex:
 		return at(other) + " on deck"
-	case e.spot == node && e.field == "second":
-		return at(other) + " as its " + strings.ToLower(flowspec.Label(flowspec.SecondPairedCoreNode))
 	}
 	return at(other) + " as its partner"
 }
 
-// jobNoun is a job as the refusals say it. A third position is its field's
-// word (flowspec.Label, owner ruling F3: one name for a field).
+// jobNoun is a job as the refusals say it.
 func jobNoun(job string) string {
 	switch job {
 	case SpotJobOnDeck:
 		return "an on-deck spot"
-	case SpotJobThird:
-		return "a " + strings.ToLower(flowspec.Label(flowspec.SecondPairedCoreNode))
 	case SpotJobLane:
 		return "a staging lane"
 	}
@@ -605,7 +611,7 @@ func collision(recipe []FlowCell, moves map[string]string) string {
 
 // EnabledRecipes reads a process's live recipe rows (ListFlowPresets without
 // the archived ones, name then version DESC) into its enabled recipes, the
-// newest non-archived version of each name (pick-a-part O-4), and every live
+// newest non-archived version of each name, and every live
 // version's id by name: a style built from v1 still used the recipe once v2
 // is the card. An archived version is in neither, so it grants nothing.
 func EnabledRecipes(rows []FlowPreset) (latest []FlowPreset, versions map[string]map[int64]bool) {
@@ -637,7 +643,7 @@ func RecipeUsedClaims(ids map[int64]bool, claims map[int64][]NodeClaim) []NodeCl
 }
 
 // StagingLanes is the enabled staging-role members of a routing set: the
-// lanes the floor is offered (R4).
+// lanes the floor is offered.
 func StagingLanes(routing []RoutingNode) []string {
 	var out []string
 	for _, r := range routing {

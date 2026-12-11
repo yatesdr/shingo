@@ -5,6 +5,7 @@ package reconciliation_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -21,18 +22,13 @@ func TestReleaseOrphanedClaims_ReleasesSlotClaims(t *testing.T) {
 	sdb := db.DB
 
 	slot := &nodes.Node{Name: "SMN_RECON", Enabled: true}
-	if err := nodes.Create(sdb, slot); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
-	order := &orders.Order{EdgeUUID: "recon-terminal", StationID: "edge.1", OrderType: "complex", Status: "queued", Quantity: 1}
-	if err := orders.Create(sdb, order); err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(sdb, slot), "create node")
+	order := &orders.Order{EdgeUUID: "recon-terminal", StationUID: "edge.1", OrderType: "complex", Status: "queued", Quantity: 1}
+	testutil.MustNoErr(t, orders.Create(sdb, order), "create order")
 	testdb.ClaimSlotForTest(t, db, slot.ID, order.ID)
 	// Negative: while the owning order is still non-terminal (queued), the sweep must NOT
 	// touch its claim — only terminal orders' claims are orphaned. A legitimately-queued
-	// order that holds a claim mid-dispatch must not lose it. (This pins the leg the retired
-	// complex_sourcing_window_test used to cover.)
+	// order that holds a claim mid-dispatch must not lose it.
 	if n, err := reconciliation.ReleaseOrphanedClaims(sdb); err != nil {
 		t.Fatalf("ReleaseOrphanedClaims (pre-terminal): %v", err)
 	} else if n != 0 {
@@ -40,15 +36,13 @@ func TestReleaseOrphanedClaims_ReleasesSlotClaims(t *testing.T) {
 	}
 	// Mark terminal WITHOUT releasing the slot (the leak the sweep heals) — a raw
 	// write is the point here: it simulates a terminal status that slipped past
-	// the atomic TerminalizeOrder (which orders.UpdateStatus now refuses outright).
+	// the atomic TerminalizeOrder (which the store's status writes refuse outright).
 	if _, err := sdb.Exec(`UPDATE orders SET status='failed', error_detail='leaked-claim test', updated_at=NOW() WHERE id=$1`, order.ID); err != nil {
 		t.Fatalf("mark failed: %v", err)
 	}
 
 	released, err := reconciliation.ReleaseOrphanedClaims(sdb)
-	if err != nil {
-		t.Fatalf("ReleaseOrphanedClaims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReleaseOrphanedClaims")
 	if released < 1 {
 		t.Fatalf("expected >=1 released claim, got %d", released)
 	}

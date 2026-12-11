@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func TestInScope(t *testing.T) {
@@ -324,25 +326,17 @@ func TestLoad_TrackedInScopeOnly(t *testing.T) {
 	}
 	for p, body := range files {
 		full := filepath.Join(dir, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(full), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(full, []byte(body), 0o644), "")
 	}
 	for _, args := range [][]string{{"init", "-q"}, {"add", "."}} {
 		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "docs", "untracked.md"), []byte("# U\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(dir, "docs", "untracked.md"), []byte("# U\n"), 0o644), "")
 	ix, err := Load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var got []string
 	for _, d := range ix.Docs {
 		got = append(got, d.Path)

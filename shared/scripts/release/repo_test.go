@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -100,6 +102,22 @@ func edgeMigrations() []migrate.Migration {
 	}
 }`, []int{2, 3}, ""},
 		{"none", "package store\n", nil, ""},
+		{"core after the squash", `package store
+const (
+	RetiredChain        = 3
+	RetiredChainRelease = "v0.16.0"
+)
+func migrationList() []migration {
+	return []migration{
+		{5, "five", v5, nil},
+	}
+}`, []int{1, 2, 3, 5}, ""},
+		{"core squashed, nothing above the chain", `package store
+const RetiredChain = 2
+func migrationList() []migration { return []migration{} }`, []int{1, 2}, ""},
+		{"the chain beside its own entries", `package store
+const RetiredChain = 2
+var ms = []migration{{1, "a", nil, nil}, {2, "b", nil, nil}}`, []int{1, 2}, ""},
 		{"twice", `package store
 var ms = []migration{{4, "a", nil, nil}, {4, "b", nil, nil}}`, nil, "v4 more than once"},
 	}
@@ -139,9 +157,7 @@ func TestConfigKeys(t *testing.T) {
 		"type Base struct{ Zone string `yaml:\"timezone\"` }\n" +
 		"type Unreached struct{ X int `yaml:\"x\"` }\n"
 	got, err := ConfigKeys(map[string][]byte{"config.go": []byte(src)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := []string{"labels", "labels.*.color", "plcs", "plcs[].name", "timeout", "timezone", "web", "web.next", "web.port"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("keys %v,\nwant %v", got, want)

@@ -1,19 +1,12 @@
 // dashboard.js — chromeless floor-display renderer for the dashboard platform.
-//
-// v1 renders the 'task-board' kind: a live table of active AMR orders scoped to
-// this dashboard's station set. The scoping is server-side — the page fetches
-// /api/board/orders?dashboard=<id>, and Core filters by the dashboard's stored
-// stations. SSE is used only as a CHANGE-PING: any order-update triggers a
-// debounced refetch of the scoped list. That keeps each board pulling just its
-// own area's slice and the renderer dead simple (no per-event row diffing), at
-// the cost of a small full-list refetch per change — cheap at board scale.
-//
-// Standalone module: it does NOT load the admin app.js, so it owns its own SSE
-// connection, reconnect, and build-id auto-reload (a kiosk has no operator to
-// disrupt, so picking up a new Core build by reloading is the right call).
-//
-// Adding a new dashboard kind: branch on `kind` in init() and render into
-// #dash-main; register the kind's renderer template in handlers_dashboards.go.
+// It renders the 'task-board' kind: a live table of active AMR orders scoped to
+// this dashboard's station set. The scoping is server-side (the page fetches
+// /api/board/orders?dashboard=<id>, and Core filters by the stored stations);
+// SSE is a change-ping: any order-update triggers a debounced refetch of the
+// scoped list, so the renderer does no per-event row diffing. It does not load
+// the admin app.js, so it subscribes to the bus itself and reloads on a new
+// build. A new kind branches on `kind` in init(), renders into #dash-main, and
+// registers its template in handlers_dashboards.go (dashboardTemplates).
 
 import { escapeHtml } from '/static/shared/dom.js';
 import { formatClock, formatDuration, serverNow } from '/static/shared/clock.js';
@@ -74,11 +67,10 @@ import { routeStripHTML } from '/static/components/route-strip.js';
   }
 
   // A DELIVERED ROW IS DONE BEING A TASK. The feed is the non-terminal orders
-  // with a robot (ListActiveBoard), and `delivered` is non-terminal only because
-  // it waits for a confirm — which at Springfield is mostly the auto-confirm
-  // timeout — so the robot's work was over while the row sat on the board.
-  // The robot map reads the same feed and keeps it (its activity rail announces
-  // the delivery), so the board drops it here, not at the server.
+  // with a robot (ListActiveBoard), and `delivered` is non-terminal only while
+  // it waits for a confirm, after the robot's work is over. The robot map reads
+  // the same feed and keeps it (its activity rail announces the delivery), so
+  // the board drops it here, not at the server.
   function stillWorking(o) { return o.status !== 'delivered'; }
 
   function render(all) {
@@ -117,12 +109,11 @@ import { routeStripHTML } from '/static/components/route-strip.js';
     reloadTimer = setTimeout(load, 250);
   }
 
-  // ── SSE via the shared onSSE bus (Q-020): ONE EventSource per tab. The bus
-  // owns connection, reconnect/backoff, and build-id detection;
-  // setSSEReloadOnBuild(true) makes a build change reload the kiosk (no
-  // operator to dismiss a refresh banner — adopt the new Core build). The
-  // bus's synthetic 'connected' re-fires on every (re)connect (refetch the
-  // scoped list) and 'disconnected' drives the offline dot.
+  // ── SSE via the shared onSSE bus: one EventSource per tab, the bus owning
+  // the connection, reconnect and the build check; setSSEReloadOnBuild(true)
+  // makes a build change reload the kiosk (no operator to dismiss a banner).
+  // The bus's 'connected' re-fires on every (re)connect (refetch the scoped
+  // list) and 'disconnected' drives the offline dot.
   function init() {
     if (kind !== 'task-board') {
       console.warn('dashboard: unsupported kind:', kind);

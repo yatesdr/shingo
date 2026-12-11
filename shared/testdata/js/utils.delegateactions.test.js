@@ -1,6 +1,6 @@
 // Unit tests for delegateActions (/static/shared/dom.js) and
 // installHtmxTimestampConversion (/static/shared/clock.js). Run under
-// plain Node via the Go test wrapper utils_js_test.go. Exit 0 on pass, 1 on any assertion
+// plain Node by TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any assertion
 // failure.
 
 'use strict';
@@ -187,6 +187,23 @@ function makeTimeNode(utc, text) {
     assert(root.dataset.delegated === '1', 'sentinel flag set after first bind');
 })();
 
+// Sibling modules on one root each register their own verbs: the maps merge.
+//
+// Scar: the sentinel once dropped every map after the first, which left half
+// the buttons on the Nodes page, where three modules register, unwired.
+(function testSecondMapOnOneRootFires() {
+    const ctx = loadUtils();
+    const root = makeNode({});
+    const btn = makeNode({ tag: 'button', dataset: { action: 'bar' } });
+    root.appendChild(btn);
+
+    let calls = 0;
+    ctx.delegateActions(root, { foo: () => {} });
+    ctx.delegateActions(root, { bar: () => { calls++; } });
+    fireClick(root, btn);
+    assert(calls === 1, 'two calls on one root: the second map\'s verbs fire too');
+})();
+
 (function testCustomSentinel() {
     const ctx = loadUtils();
     const root = makeNode({});
@@ -256,7 +273,7 @@ function makeTimeNode(utc, text) {
         'repeated install calls register only one listener');
 })();
 
-// A tab bar for the shared switchTab (§22): nodes with a class list, so
+// A tab bar for the shared switchTab (docs/ui-style-guide/22-tabs.md): nodes with a class list, so
 // closest('.tabs') and querySelectorAll('.tab') resolve the way the page's do.
 function makeTabNode(cls, opts) {
     const n = makeNode(opts);

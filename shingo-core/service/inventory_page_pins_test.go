@@ -13,13 +13,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// Pins for the /inventory redesign (lane D, 2026-10-29), committed green at the
-// base before the page changed. Predictions are in the work folder
-// (PREDICTIONS-inventory-page-pins-2026-10-29.md).
+// Pins for the /inventory page, green before the page changed.
 
-// TestInventoryPin_SystemUOPSum pins the in-loop sum the page prints, for the
-// three cases the brief names: confirmed bins, a bin with no count, and a
-// lineside pile.
+// TestInventoryPin_SystemUOPSum pins the in-loop sum the page prints for three
+// cases: confirmed bins, a bin with no count, and a lineside pile.
 func TestInventoryPin_SystemUOPSum(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -58,7 +55,7 @@ func TestInventoryPin_SystemUOPSum(t *testing.T) {
 	}
 
 	// (c) a lineside pile: active counts, stranded does not.
-	_, err = db.Exec(`INSERT INTO lineside_buckets (station, core_node_name, payload_code, state, qty)
+	_, err = db.Exec(`INSERT INTO lineside_buckets (station_uid, core_node_name, payload_code, state, qty)
 		VALUES ('PIN-ST', 'PIN-SUM-AT', $1, 'active', 11), ('PIN-ST', 'PIN-SUM-AT', $1, 'stranded', 5)`, payload)
 	testutil.MustNoErr(t, err, "seed piles")
 	got := sum()

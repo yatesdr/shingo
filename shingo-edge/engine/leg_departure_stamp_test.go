@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,15 +16,13 @@ import (
 
 // The stamp site: HandleBinPickedUp, with the order's own work, outside the
 // seat's work (leaveSeatsAtLift), which is matched to the place of the lift.
-//
-// swap_leg_standard_test.go walks the builders' shapes against the predicates.
-// These drive the REAL handler with the REAL builders' step lists, so they
-// exercise the wiring — claim resolution, the steps decode, the location
-// compare, stamp-once — and in particular the thing the predicate cannot see:
-// that the stamp fires on the proof step and on NO EARLIER cell pickup.
-//
-// The cell here is seedSwapClaim's: PRESS (process node), INDEX-B (paired),
-// IN-STAGING, OUT-STAGING, with MARKET-EMPTIES / MARKET off-cell.
+// swap_leg_standard_test.go walks the builders' shapes against the predicates;
+// these drive the real handler with the real builders' step lists, so they
+// exercise the wiring (claim resolution, the steps decode, the location
+// compare, stamp-once) and what the predicate cannot see: the stamp fires on
+// the proof step and on no earlier cell pickup. The cell is seedSwapClaim's:
+// PRESS (process node), INDEX-B (paired), IN-STAGING, OUT-STAGING, with
+// MARKET-EMPTIES / MARKET off-cell.
 
 // stampFixture is one leg under test: a claim seeded in the DB, an order row
 // carrying that leg's real steps, and a log capture.
@@ -40,10 +39,10 @@ type stampFixture struct {
 
 // newStampFixture seeds the cell, flips the claim if asked, builds the leg's
 // steps from the shipping builder, and stores them on an order at the node.
-func newStampFixture(t *testing.T, mode protocol.SwapMode, secondPaired string, flipped bool, legB bool) *stampFixture {
+func newStampFixture(t *testing.T, mode protocol.SwapMode, flipped bool, legB bool) *stampFixture {
 	t.Helper()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, mode, secondPaired)
+	nodeID, node, claim := seedSwapClaim(t, db, mode)
 	if flipped {
 		// Persisted, not just set in memory: the handler re-reads the claim
 		// through requestedClaimAtNode, so an in-memory flip would build flipped
@@ -52,14 +51,13 @@ func newStampFixture(t *testing.T, mode protocol.SwapMode, secondPaired string, 
 		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: claim.StyleID, CoreNodeName: claim.CoreNodeName,
 			Role: claim.Role, SwapMode: claim.SwapMode, PayloadCode: claim.PayloadCode,
-			UOPCapacity:          claim.UOPCapacity,
-			InboundSource:        claim.InboundSource,
-			InboundStaging:       claim.InboundStaging,
-			OutboundStaging:      claim.OutboundStaging,
-			OutboundDestination:  claim.OutboundDestination,
-			PairedCoreNode:       claim.PairedCoreNode,
-			SecondPairedCoreNode: claim.SecondPairedCoreNode,
-			RefillBy:             refillPtr(yes),
+			UOPCapacity:         claim.UOPCapacity,
+			InboundSource:       claim.InboundSource,
+			InboundStaging:      claim.InboundStaging,
+			OutboundStaging:     claim.OutboundStaging,
+			OutboundDestination: claim.OutboundDestination,
+			PairedCoreNode:      claim.PairedCoreNode,
+			RefillBy:            refillPtr(yes),
 		})
 		testutil.MustNoErr(t, err, "flip claim")
 		claim = requestedClaimAtNode(db, node)
@@ -70,9 +68,9 @@ func newStampFixture(t *testing.T, mode protocol.SwapMode, secondPaired string, 
 
 	disp, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build dispatch")
-	steps := disp.StepsA
+	steps := disp.steps(0)
 	if legB {
-		steps = disp.StepsB
+		steps = disp.steps(1)
 	}
 	if len(steps) == 0 {
 		t.Fatal("builder produced no steps — the claim seed is missing a required field")
@@ -83,12 +81,10 @@ func newStampFixture(t *testing.T, mode protocol.SwapMode, secondPaired string, 
 	eng.logFn = func(format string, args ...any) {
 		logs = append(logs, fmt.Sprintf(format, args...))
 	}
-	// A live cell always has a runtime row, and its active_bin_id is nil across
-	// exactly the window these cases drive: cleared by the leg’s own press pickup,
-	// re-set by its step-7 dropoff. Seeding it makes an UNREADABLE runtime a
-	// deliberate case rather than an accident of the fixture — the departure
-	// gate fails closed on one, and a fixture that never had a row would take
-	// that path everywhere without saying so.
+	// A live cell always has a runtime row, its active_bin_id nil across the
+	// window these cases drive. Seeding it makes an unreadable runtime a
+	// deliberate case rather than an accident of the fixture: the departure gate
+	// fails closed on one.
 	_, rerr := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, rerr, "ensure runtime")
 
@@ -119,12 +115,12 @@ const placedBinID = int64(77)
 // exercise the stamp while leaving the second trigger untested.
 func (f *stampFixture) recordPlacement(t *testing.T) {
 	t.Helper()
-	f.eng.HandleUOPAdjustment(protocol.UOPAdjustment{
+	f.eng.HandleBinLanded(protocol.BinLanded{
 		BinID:        placedBinID,
 		CoreNodeName: f.claim.CoreNodeName,
-		NewRemaining: 40,
+		Count:        40,
 		Epoch:        1,
-		Bound:        true,
+		PlacedSeq:    testPlacedSeq.Add(1),
 	})
 	rt, err := f.db.GetProcessNodeRuntime(f.nodeID)
 	testutil.MustNoErr(t, err, "runtime after the bind")
@@ -167,25 +163,18 @@ func (f *stampFixture) departureLogs() []string {
 	return out
 }
 
-// TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne walks every leg that has
-// an off-cell tail — the only shape a BinPickedUp can stamp — and fires the
-// pickup event at each of the leg's cell pickups IN PLAN ORDER. The stamp must
-// land on the last one, on none before it, and only once.
-//
-// single_robot is the row this exists for: its press pickup is FIVE steps
-// before the leg is done with the cell, and it is the step the old pointer
-// clear declared the cell free at.
-//
-// The re-fire at the end is the Core-restart pin: blockStates is in-memory, so
-// a restart re-fires every already-FINISHED block once. A second stamp would
-// move the instant to a time the robot was nowhere near the cell, and a second
-// log line would make a restart look like a second departure.
+// TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne walks every leg with an
+// off-cell tail, the only shape a BinPickedUp can stamp, and fires the pickup
+// event at each cell pickup in plan order: the stamp lands on the last one, on
+// none before it, and once. single_robot's press pickup is five steps before the
+// leg is done with the cell. The re-fire at the end is the Core-restart case:
+// blockStates is in-memory, so a restart re-fires every finished block once,
+// and a second stamp would move the instant and read as a second departure.
 func TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name      string
 		mode      protocol.SwapMode
-		second    string
 		flipped   bool
 		legB      bool
 		wantAt    string
@@ -205,10 +194,6 @@ func TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne(t *testing.T) {
 			flipped: true, wantAt: "PRESS",
 		},
 		{
-			name: "press_index/flipped/3pos/R1", mode: protocol.SwapModeTwoRobotPressIndex,
-			second: "INDEX-C", flipped: true, wantAt: "PRESS",
-		},
-		{
 			name: "sequential/removal", mode: protocol.SwapModeSequential,
 			wantAt: "PRESS",
 		},
@@ -217,7 +202,7 @@ func TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := newStampFixture(t, tc.mode, tc.second, tc.flipped, tc.legB)
+			f := newStampFixture(t, tc.mode, tc.flipped, tc.legB)
 
 			// Sanity: the fixture must actually exercise the pickups named.
 			last := f.pickups[len(f.pickups)-1]
@@ -237,13 +222,11 @@ func TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne(t *testing.T) {
 				}
 			}
 
-			// A leg that leaves a bin on the machine owes the cell a placement,
-			// and departure is now the CONJUNCTION of leaving the cell's nodes
-			// with that placement being recorded. single_robot is the only row
-			// here that places, and its step-7 dropoff falls between the early
-			// pickups and the proof step — so that is where the record goes. The
-			// legs that place nothing need no record and must not be given one,
-			// or the case would stop testing the conjunction at all.
+			// A leg that leaves a bin on the machine departs once its placement is
+			// recorded too. single_robot is the one row that places, its step-7 dropoff
+			// between the early pickups and the proof step, so the record goes there;
+			// the legs that place nothing get no record, or the case would stop testing
+			// the conjunction.
 			if f.places {
 				f.recordPlacement(t)
 				if o := f.departedAt(t); o.Departed {
@@ -286,23 +269,19 @@ func TestBinPickedUp_NeverStampsALegThatEndsAtTheCell(t *testing.T) {
 	cases := []struct {
 		name    string
 		mode    protocol.SwapMode
-		second  string
 		flipped bool
 		legB    bool
 	}{
 		{name: "two_robot/A supply", mode: protocol.SwapModeTwoRobot},
 		{name: "press_index/unflipped/2pos/R1", mode: protocol.SwapModeTwoRobotPressIndex},
-		{name: "press_index/unflipped/3pos/R1", mode: protocol.SwapModeTwoRobotPressIndex, second: "INDEX-C"},
 		{name: "press_index/unflipped/2pos/R2", mode: protocol.SwapModeTwoRobotPressIndex, legB: true},
-		{name: "press_index/unflipped/3pos/R2", mode: protocol.SwapModeTwoRobotPressIndex, second: "INDEX-C", legB: true},
 		{name: "press_index/flipped/2pos/R2", mode: protocol.SwapModeTwoRobotPressIndex, flipped: true, legB: true},
-		{name: "press_index/flipped/3pos/R2", mode: protocol.SwapModeTwoRobotPressIndex, second: "INDEX-C", flipped: true, legB: true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := newStampFixture(t, tc.mode, tc.second, tc.flipped, tc.legB)
+			f := newStampFixture(t, tc.mode, tc.flipped, tc.legB)
 			for _, p := range f.pickups {
 				f.pickUpAt(t, p)
 			}
@@ -319,6 +298,78 @@ func TestBinPickedUp_NeverStampsALegThatEndsAtTheCell(t *testing.T) {
 	}
 }
 
+// TestBinPickedUp_ThePlantsLineThroughItsHome pins what departure decides for
+// the plant's line: a 2-Robot Swap with No staging whose source and
+// destination are its part's loader home (LINE-2H in plants/master.yaml). No
+// staging is stored blank, so the cell is the line alone; the evac's last cell
+// step is its lift at the line, which places nothing there, so that lift
+// departs it. Every admission guard reads that (orderWorksTheCell): once the
+// supply is confirmed, the next REQUEST is admitted while the evac carries the
+// old cart home. The supply's lift at the home stamps nothing: its last cell
+// step is its own dropoff on the line.
+func TestBinPickedUp_ThePlantsLineThroughItsHome(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	nodeID, node, seeded := seedSwapClaim(t, db, protocol.SwapModeTwoRobot)
+	// The plant's line as a screen before J1 wrote it, the home as staging
+	// too: the save stores that No staging blank.
+	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+		StyleID: seeded.StyleID, CoreNodeName: seeded.CoreNodeName,
+		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "WIDGET-A",
+		UOPCapacity: 40, InboundSource: "HOME", InboundStaging: "HOME", OutboundDestination: "HOME",
+	})
+	testutil.MustNoErr(t, err, "reshape the claim to the plant's line")
+	claim := requestedClaimAtNode(db, node)
+	if claim == nil {
+		t.Fatal("no claim after the reshape")
+	}
+
+	if claim.InboundStaging != "" {
+		t.Fatalf("stored staging %q, want No staging stored blank", claim.InboundStaging)
+	}
+	cell := cellSetFor(claim)
+	if want := map[string]bool{"PRESS": true}; !reflect.DeepEqual(cell, want) {
+		t.Errorf("cellSetFor = %v, want %v: with No staging the home is no part of the cell", cell, want)
+	}
+
+	disp, err := BuildSwapDispatch(node, claim)
+	testutil.MustNoErr(t, err, "build the pair")
+	if kind, at, ok := legDepartsAt(disp.steps(1), cell); !ok || kind != departureKindPickup || at != "PRESS" {
+		t.Errorf("evac departs (%q, %q, %v), want (pickup, PRESS, true): its last cell step is its lift "+
+			"at the line; steps %+v", kind, at, ok, disp.steps(1))
+	}
+
+	eng := testEngine(t, db)
+	var logs []string
+	eng.logFn = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	seedGuardRuntime(t, db, nodeID, claim)
+	supply := mkSwapLeg(t, db, nodeID, "uuid-plant-supply", disp.steps(0), claim.CoreNodeName)
+	evac := mkSwapLeg(t, db, nodeID, "uuid-plant-evac", disp.steps(1), "")
+	for _, id := range []int64{supply.ID, evac.ID} {
+		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(protocol.StatusInTransit)), "in_transit")
+	}
+	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &supply.ID, &evac.ID), "runtime slots")
+
+	// RELEASE: the evac lifts the old cart off the line, the supply lifts the
+	// full off the home, sets it on the line and is confirmed.
+	eng.HandleBinPickedUp(evac.UUID, 0, claim.CoreNodeName)
+	eng.HandleBinPickedUp(supply.UUID, 0, "HOME")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(supply.ID, string(protocol.StatusConfirmed)), "supply confirmed")
+
+	o, err := db.GetOrder(evac.ID)
+	testutil.MustNoErr(t, err, "re-read evac")
+	if !o.Departed || o.CellLeftAt == nil {
+		t.Errorf("the evac did not depart (departed=%v cell_left_at=%v) at its lift at the line, its last "+
+			"cell step; logs %v", o.Departed, o.CellLeftAt, logs)
+	}
+	s, err := db.GetOrder(supply.ID)
+	if testutil.Must(t, s, err, "re-read supply").Departed {
+		t.Error("the supply departed; its last cell step is its own dropoff on the line")
+	}
+	assertGuards(t, eng, db, nodeID, node, claim, true,
+		"the supply is confirmed and the evac departed at its lift: the line takes the next request")
+}
+
 // TestBinPickedUp_StampIsAboveTheLocationGate pins the placement. The seat's
 // work is matched to the place of the lift (leaveSeatsAtLift), and
 // single_robot's proof step is OUT-STAGING — a place no seat of the cell is. A
@@ -326,7 +377,7 @@ func TestBinPickedUp_NeverStampsALegThatEndsAtTheCell(t *testing.T) {
 // mode whose latent hole this batch closes.
 func TestBinPickedUp_StampIsAboveTheLocationGate(t *testing.T) {
 	t.Parallel()
-	f := newStampFixture(t, protocol.SwapModeSingleRobot, "", false, false)
+	f := newStampFixture(t, protocol.SwapModeSingleRobot, false, false)
 	// The step-7 record first: this case is about WHERE the stamp sits relative
 	// to the seat's work, and a leg held back by the unrecorded-placement arm
 	// would never reach the question.
@@ -342,8 +393,7 @@ func TestBinPickedUp_StampIsAboveTheLocationGate(t *testing.T) {
 			"which only matches the place the carrier was lifted from")
 	}
 	// And the seat's work still matched by place: the press seat keeps its
-	// carrier, because the lift was not there. (This used to read the old
-	// gate's "not our slot" log line; the gate became the place match.)
+	// carrier, because the lift was not there.
 	rt, err := f.db.GetProcessNodeRuntime(f.nodeID)
 	testutil.MustNoErr(t, err, "runtime after the pickup")
 	if rt.ActiveBinID == nil || *rt.ActiveBinID != placedBinID {
@@ -358,7 +408,7 @@ func TestBinPickedUp_StampIsAboveTheLocationGate(t *testing.T) {
 func TestBinPickedUp_UnprovableShapeSaysSo(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobot, "")
+	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobot)
 	eng := testEngine(t, db)
 	var logs []string
 	eng.logFn = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
@@ -412,22 +462,20 @@ func TestBinPickedUp_NoProcessNodeOrderIsSilent(t *testing.T) {
 	}
 }
 
-// TestBinPickedUp_HoldsTheCellUntilThePlacementIsRecorded is the case the whole
-// conjunction exists for, and its second half is the escape.
+// TestBinPickedUp_HoldsTheCellUntilThePlacementIsRecorded is the case the
+// conjunction exists for, and its second half is the escape. single_robot
+// places the fresh carrier on the line at step 7 and lifts the spent one off
+// OutboundStaging at step 8, its last cell step. At step 8 it has left the
+// cell's nodes but not its business, so with nothing recorded there is no
+// stamp, one sentence says why, and the bind completes the departure whenever
+// it lands: one departure log line across both events.
 //
-// single_robot places the fresh carrier on the line at step 7 and lifts the
-// spent one off OutboundStaging at step 8. Step 8 is its last cell step, so the
-// old rule stamped it departed there — hiding the leg from every admission
-// reader while the position it had just filled still read empty to Core, to the
-// level sweep and to the downgrade. The leg has left the cell's NODES; it has
-// not left the cell's BUSINESS until somebody has recorded what it put down.
-//
-// So: no stamp at step 8 with nothing recorded, one sentence saying why, and
-// the departure completed by the bind whenever it lands. One departure log line
-// across both events — the stamp happens once, however it is reached.
+// Scar: the step-8 stamp hid the leg from every admission reader while the
+// position it had just filled still read empty to Core, the level sweep and
+// the downgrade.
 func TestBinPickedUp_HoldsTheCellUntilThePlacementIsRecorded(t *testing.T) {
 	t.Parallel()
-	f := newStampFixture(t, protocol.SwapModeSingleRobot, "", false, false)
+	f := newStampFixture(t, protocol.SwapModeSingleRobot, false, false)
 	if !f.places {
 		t.Fatal("fixture drift: single_robot leg A must leave a bin on PRESS, or this case is vacuous")
 	}

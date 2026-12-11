@@ -1,42 +1,22 @@
-// clock.js — the server's clock and what reads it, shared by Core and Edge:
+// clock.js is the server's clock and what reads it, shared by Core and Edge:
 // serverNow and the sim speed, the plant-local formatters (formatTime,
-// formatClock, timeAgo), the one duration ladder (formatDuration), the live
-// durations that tick on a page, and the <time data-utc> rollover shim, with
-// the htmx hooks that re-run both after a swap.
-//
-// ES module, served at /static/shared/clock.js; a page imports each helper
-// from here, so a page has one clock. No imports.
-//
-// ONE THING RUNS AT IMPORT, and it touches nothing outside this file: the
-// clock copies the server's now from window.SHINGO_CLOCK, the inline the page
-// painted, into its own state (below). Reading it on first use instead would
-// move the extrapolation's origin from the load to that call, and on the sim
-// rig, where now runs at a multiplier, every later reading would lag by the
-// wait times the speed. Listeners, timers and the DOM are touched only by the
-// install* helpers, when a page calls them.
-
-// ─── Time formatting ─────────────────────────────────────────────────────
+// formatClock, timeAgo), the duration ladder (formatDuration), the live
+// durations, and the <time data-utc> rollover shim, with their htmx hooks. It
+// imports nothing. At import it copies the server's now from
+// window.SHINGO_CLOCK, so the extrapolation's origin is the page load: taken
+// on first use instead, every later reading on a sped-up sim clock would lag
+// by the wait times the speed. Only the install* helpers touch listeners,
+// timers or the DOM.
 
 // ─── Server-owned now ────────────────────────────────────────────────────
-//
-// THE SERVER OWNS NOW, the same way it owns the timezone. Every elapsed
-// reading below used to be `Date.now() - serverStamp` — a BROWSER wall clock
-// differenced against a SERVER timestamp. Those are not the same clock, and on
-// the sim rig they were not even the same year: simulated time runs at a speed
-// multiplier, so it stood weeks ahead of the wall, every difference came out
-// negative, and formatDuration clamps negatives to zero. Every live duration
-// on the rig read "0 s" — the instrument that distinguishes backpressure from
-// a wedge, dead, for as long as the rig has existed.
-//
-// The server inlines its own now and the rate that now advances (layout.html /
-// header.html, from planttime.ServerClockJS). We extrapolate from the paint
-// rather than re-fetching: correct for a tab left open a week, because the
-// multiplier is applied to the elapsed browser time rather than assumed to be
-// one.
-//
-// Absent the inline — a page served without the layout, a test harness, a
-// partial rendered standalone — this degrades to the browser clock at 1x,
-// which is exactly the old behaviour. Never to garbage.
+
+// _clock is the server's now at paint and the rate it advances, inlined by the
+// clock-globals partial as window.SHINGO_CLOCK (planttime.ServerClockJS). The
+// server owns now as it owns the zone: on the sim rig its clock runs at a
+// multiplier, weeks ahead of the wall, so an elapsed reading against a server
+// stamp should take serverNow, not Date.now(). Without the inline (a page
+// without the partial, a test harness) it is the browser clock at 1x.
+// PIN: TestJSUnits (utils.livedurations.test.js, "the server owns now")
 const _clock = {
     serverMs: null,   // server's now at paint, ms
     wallMs: null,     // browser's now at the same instant, ms
@@ -44,10 +24,10 @@ const _clock = {
     sim: false,
 };
 
-// syncServerClock re-pins the origin. Called once at load from the inline, and
-// exported because the sim speed can change under a live page (POST
-// /api/sim/speed) — a page that knows it changed the speed must re-pin or it
-// keeps extrapolating at the old rate.
+// syncServerClock re-pins the origin to a server reading {now, speed, sim},
+// and is false, changing nothing, when now is absent or unparseable. The
+// import runs it once from the inline; the sim speed can change under a live
+// page, and Core's heartbeat page re-pins from each frame's time.
 export function syncServerClock(sc) {
     if (!sc || !sc.now) return false;
     const ms = Date.parse(sc.now);
@@ -59,9 +39,9 @@ export function syncServerClock(sc) {
     return true;
 }
 
-// serverNow is the drop-in for Date.now() ANYWHERE the result is compared
-// against a server-supplied timestamp. Milliseconds since the epoch, in the
-// server's frame.
+// serverNow is the server's now, ms since the epoch, extrapolated from the
+// origin at the server's speed: the Date.now() for any reading compared
+// against a server timestamp.
 export function serverNow() {
     if (_clock.serverMs === null) return Date.now();
     return _clock.serverMs + (Date.now() - _clock.wallMs) * _clock.speed;
@@ -78,6 +58,8 @@ if (typeof window !== 'undefined' && window.SHINGO_CLOCK) {
     syncServerClock(window.SHINGO_CLOCK);
 }
 
+// timeAgo is ts's age on the server's clock: "just now", "5m ago", "3h ago",
+// "2d ago"; "-" when ts is empty.
 export function timeAgo(ts) {
     if (!ts) return '-';
     // serverNow, not Date.now: the stamp came from the server, so the
@@ -89,19 +71,17 @@ export function timeAgo(ts) {
     return Math.floor(d / 86400000) + 'd ago';
 }
 
-// PLANT_TZ pins every date rendering below to the plant's wall clock, not
-// the viewer's. The server inlines `window.PLANT_TZ = "America/Chicago"`
-// (or the edge's zone) synchronously in the page head — a fetch would paint
-// wrong text first, which is the flicker the plant-local convention
-// removed. Everything degrades to the browser zone if the inline is absent
-// (a page served without the layout, a test harness), never to garbage.
+// plantTZ is the zone every date here renders in: the plant's, which the
+// clock-globals partial inlines as window.PLANT_TZ in the page head (a fetch
+// would paint wrong text first), not the viewer's. Without the inline (a page
+// without the partial, a test harness) it is undefined: the browser's zone.
 function plantTZ() {
     return (typeof window !== 'undefined' && window.PLANT_TZ) || undefined;
 }
 
-// One Intl.DateTimeFormat per (zone, shape) — constructing these is
-// expensive enough to matter on boards that render hundreds of rows per
-// reconcile. Keyed cache so PLANT_TZ resolution costs once per page.
+// _fmtCache holds tzFormatter's one Intl.DateTimeFormat per (zone, shape):
+// building one costs enough to matter on a board that renders hundreds of rows
+// a reconcile.
 const _fmtCache = new Map();
 function tzFormatter(options) {
     const tz = plantTZ();
@@ -114,6 +94,9 @@ function tzFormatter(options) {
     return f;
 }
 
+// formatTime renders ts plant-local as the server paints it; with
+// {precision: 'ms'}, the time of day to the millisecond. "-" for an empty or
+// zero time; an unparseable ts comes back as given.
 export function formatTime(ts, opts) {
     if (!ts || ts === '0001-01-01T00:00:00Z') return '-';
     const d = new Date(ts);
@@ -122,11 +105,9 @@ export function formatTime(ts, opts) {
         return tzFormatter({ hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
             .format(d) + '.' + String(d.getMilliseconds()).padStart(3, '0');
     }
-    // The plant-local twin of shared/planttime displayLayout ("Jan 2, 2006
-    // 15:04 MST" in Go). Change them in both or in neither — byte for byte.
-    // Intl emits "Sep 5, 2026, 09:23 CDT" (comma after the year in en-US);
-    // Go's layout has none, so the comma is stripped here to keep the JS
-    // twin identical to the server paint.
+    // planttime's displayLayout ("Jan 2, 2006 15:04 MST"), byte for byte;
+    // change both or neither. Intl's en-US puts a comma after the year and
+    // Go's layout has none, so it is stripped.
     return tzFormatter({
         month: 'short', day: 'numeric', year: 'numeric',
         hour12: false, hour: '2-digit', minute: '2-digit',
@@ -145,32 +126,20 @@ export function formatClock(ts) {
     return tzFormatter({ hour12: false, hour: '2-digit', minute: '2-digit' }).format(d);
 }
 
-// formatDuration is THE SAME LADDER as protocol.FormatDuration (Go), output
-// byte for byte. That is a hard requirement, not a nicety.
-//
-// The fault line is rendered ONCE by the server and then re-rendered every
-// second by installLiveDurations below. When the two ladders disagreed, every
-// faulted row on every board visibly rewrote itself one second after it
-// painted — "Replanning · 4m 07s" became "Replanning · 4m 7s" — and again after
-// each reconcile, because the reconcile restores the server's text. The
-// mismatch was not one space: the old ladder kept seconds all the way to an
-// hour where Go drops them at ten minutes, zero-padded nothing, had a
-// millisecond tier Go has no equivalent for, had no days tier at all, and
-// rendered zero as "-" where Go renders "0 s".
-//
-// The tiers, from protocol/duration.go — change them in both or in neither:
+// formatDuration is protocol.FormatDuration's ladder, byte for byte: the
+// server paints a fault line's duration once and installLiveDurations repaints
+// it every second, so a disagreement rewrites the row a second after it
+// paints. The tiers (protocol/duration.go; change both or neither):
 //
 //	< 1m    "18 s"     seconds, with the space
 //	< 10m   "4m 07s"   zero-padded seconds so a tnum column stays aligned
-//	< 1h    "23m"      whole minutes; seconds stop carrying anything
+//	< 1h    "23m"      whole minutes
 //	< 24h   "2h 05m"
 //	else    "3d 04h"
 //
-// Zero is "0 s", NOT the dash — Go's ladder floors negatives at zero and prints
-// that, and a fault line rendered at the instant of the fault must agree. The
-// dash is reserved for ABSENT (null / undefined / NaN), which Go never renders:
-// BuildFaultLine omits the element entirely when it has no instant, rather than
-// printing a duration measured from the zero time.
+// A negative floors at "0 s", as Go's does. Absent (null, undefined, NaN) is
+// the em dash, which Go has no call for: BuildFaultLine leaves the element out.
+// PIN: TestJSUnits (utils.livedurations.test.js, the ladder table and "the first live render")
 export function formatDuration(ms) {
     if (ms === null || ms === undefined || isNaN(ms)) return '—';
     const total = Math.max(0, Math.floor(ms));
@@ -186,20 +155,19 @@ export function formatDuration(ms) {
 
 // ─── Live durations ──────────────────────────────────────────────────────
 
-// Tick the elapsed / remaining durations on a page.
-//
-//   <span class="tnum" data-since="2026-08-22T14:00:00Z"></span>   -> "3m 12s"
-//   <span class="tnum" data-until="2026-08-22T14:45:00Z"></span>   -> "41m"
-//
-// Both render through formatDuration. A past data-until shows its data-past
-// text, or an em-dash. A data-since may also carry data-notice-after (seconds)
-// to swap a sibling's wording at a server-supplied threshold — see
-// applyNoticeWording; the client only compares, it never picks the number.
-//
-// The interval runs only while such nodes exist, so a page without them pays
-// nothing. Idempotent; re-run after any DOM change that may insert nodes.
 let _liveDurationTimer = null;
 
+// installLiveDurations ticks the elapsed and remaining durations under root
+// once a second.
+//
+//	<span class="tnum" data-since="…"></span>   time since, "3m 12s"
+//	<span class="tnum" data-until="…"></span>   time left, "41m"; once past, its data-past text or an em dash
+//
+// Both render through formatDuration. A data-since may carry data-notice-after
+// (seconds) to swap a sibling's wording at the server's threshold
+// (applyNoticeWording). The interval runs while such nodes are in the
+// document, so a page without them pays nothing. Idempotent: re-run it after a
+// DOM change that may insert nodes.
 export function installLiveDurations(root) {
     const live = renderLiveDurations(root);
     if (_liveDurationTimer || !live) return;
@@ -213,8 +181,9 @@ export function installLiveDurations(root) {
     }, 1000);
 }
 
-// Paint one frame; report whether anything remains to tick. Exported for tests
-// and for a single repaint without arming the interval.
+// renderLiveDurations paints one frame under root (default document) and
+// reports whether anything is left to tick, without arming the interval. The
+// node tests call it.
 export function renderLiveDurations(root) {
     const scope = root || document;
     let live = 0;
@@ -240,8 +209,9 @@ export function renderLiveDurations(root) {
     return live > 0;
 }
 
-// Swap a sibling's wording once elapsed crosses the server's threshold. The
-// node carries the threshold and both words, so no policy lives here.
+// applyNoticeWording swaps a sibling's wording once elapsed crosses the
+// server's threshold. The node carries the threshold and both words, so no
+// policy lives here.
 function applyNoticeWording(elem, elapsedMs) {
     const afterS = parseInt(elem.getAttribute('data-notice-after'), 10);
     if (!afterS) return;
@@ -265,10 +235,10 @@ function applyNoticeWording(elem, elapsedMs) {
     }
 }
 
-// Re-render live durations after an htmx swap, as
-// installHtmxTimestampConversion does for <time data-utc>. Without it a
-// swapped-in row's duration stays empty until the next tick, or forever if the
-// interval had already stopped.
+// installHtmxLiveDurations re-runs installLiveDurations on each htmx swap's
+// target, as installHtmxTimestampConversion does for <time data-utc>: without
+// it a swapped-in row's duration stays empty until the next tick, or for good
+// if the interval had stopped. Idempotent.
 let _htmxLiveDurInstalled = false;
 export function installHtmxLiveDurations() {
     if (_htmxLiveDurInstalled) return;
@@ -286,20 +256,13 @@ export function installHtmxLiveDurations() {
     }
 }
 
-// Rewrite <time data-utc="..."> elements to plant-local.
-//
-// UNDER THE PLANT-LOCAL CONVENTION THIS IS A ROLLOVER SHIM, not the render
-// path: the server already paints plant-local labeled text, correct on
-// first paint. The only nodes still carrying the OLD UTC-first markup are
-// partials swapped in by an edge still running pre-plant-local during a
-// rolling deploy. Rewriting them keeps one deploy from showing two clock
-// conventions. When no plant is left on the old build, this whole
-// function and its htmx hook (installHtmxTimestampConversion) can go.
-//
-// Idempotent; safe to re-run after htmx swaps insert new <time> nodes.
-// Marks rewritten nodes so a re-run targets only the unconverted — the
-// server's own plant-local text must never be touched, so no element
-// ever rewrites twice.
+// convertTimestamps rewrites to plant-local the <time data-utc> nodes under
+// root (default document) whose text is the old UTC form, a trailing " UTC",
+// and marks every node it reads data-converted, so a re-run skips it and the
+// server's plant-local text is left alone. It is a rollover shim: the server
+// paints plant-local, and a partial from an older server build that paints UTC
+// is what it rewrites, so one rolling deploy shows one clock convention.
+// PIN: TestJSUnits (utils.planttime.test.js, the convertTimestamps cases)
 export function convertTimestamps(root) {
     const scope = root || document;
     scope.querySelectorAll('time[data-utc]').forEach(elem => {
@@ -316,14 +279,9 @@ export function convertTimestamps(root) {
 }
 
 // installHtmxTimestampConversion wires a document.body listener for
-// `htmx:afterSwap` that re-runs convertTimestamps() against the
-// swapped-in subtree (event.detail.target). Without this, <time
-// data-utc=…> nodes that arrive via partial swap stay as raw UTC
-// strings until the next full page load.
-//
-// Surfaces that use HTMX (Edge admin) call this once at module
-// load. The initial DOMContentLoaded conversion is still wired
-// per-surface — this only handles the swap case. Idempotent.
+// `htmx:afterSwap` that re-runs convertTimestamps() against the swapped-in
+// subtree (event.detail.target). The Edge admin hub calls it at load; the
+// conversion of the first paint is the hub's own call. Idempotent.
 let _htmxTsInstalled = false;
 export function installHtmxTimestampConversion() {
     if (_htmxTsInstalled) return;

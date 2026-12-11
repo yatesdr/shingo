@@ -1,14 +1,11 @@
 // The station's refresh: which events rebuild this station's view, how often,
 // and what a build costs the screen.
 //
-// Loads the SHIPPING modules whole, operator.js last, into one vm with a small
-// fake DOM, a fake clock (every timer the station arms runs on it) and a fake
-// event stream, as operator-safe-taps.test.js loads the modules. The view
-// fetch is answered from `served`, held for `buildMs` of the fake clock when a
-// test needs a build in flight.
-//
-// Runs under plain Node (no npm). Exit 0 = pass, 1 = any failure. Run via the
-// Go wrapper operator_refresh_test.go.
+// A case of TestJSUnits. The SHIPPING modules load whole, operator.js last,
+// into one vm with a small fake DOM, a fake clock (every timer the station
+// arms runs on it) and a fake event stream, as operator-safe-taps.test.js
+// loads them. The view fetch is answered from `served`, held for `buildMs`
+// of the fake clock when a test needs a build in flight.
 
 'use strict';
 
@@ -217,6 +214,8 @@ let cutoverFlag = null;
 let flagFails = 0;
 let viewFails = 0;
 let postFails = 0;
+// refusals: the bodies the next POSTs are refused with (409), in order.
+let refusals = [];
 let notModified = 0;
 function etagOf(text) {
     let h = 0;
@@ -255,6 +254,7 @@ function fetchStub(url, opts) {
         return Promise.resolve(response(200, JSON.stringify(cutoverFlag ? { flagged: true, flag: cutoverFlag } : { flagged: false })));
     }
     if (method !== 'GET' && postFails > 0) { postFails--; return Promise.resolve(response(409, '{"error":"refused"}')); }
+    if (method !== 'GET' && refusals.length) return Promise.resolve(response(409, JSON.stringify(refusals.shift())));
     return Promise.resolve(response(200, '{}'));
 }
 function posts() { return requests.filter(r => r.method !== 'GET').map(r => r.url); }
@@ -289,7 +289,6 @@ let reloads = 0;
 
 // ── load the shipping modules ────────────────────────────────────────────────
 
-const toasts = [];
 let composerOpens = 0;
 let composerTarget = null;
 const ctx = vm.createContext({
@@ -367,9 +366,12 @@ served = pressView();
 ['../../../../shared/clock.js', '../../../../shared/bus.js'].forEach(loadModule);
 ctx.serverNow = () => now;
 ctx.formatClock = (iso) => String(iso);
-// notice.js's two lost-connection calls, recorded: the banner itself is held
-// by shared/testdata/components/notice.test.js, and this vm's one scope would
-// hand notice.js the station's own el (operator-util.js) in place of dom.js's.
+// The notice, real, in a scope of its own (lend-notice.js): this vm's one
+// scope would hand notice.js the station's own el (operator-util.js) in place
+// of dom.js's. The station's toasts are drawn by it, on the fake clock. Its two
+// lost-connection calls are recorded instead: the banner itself is held by
+// shared/testdata/components/notice.test.js.
+require('./lend-notice.js')(ctx);
 const bannerCalls = [];
 ctx.showLostConnectionBanner = (server, lastFrameAt) => { bannerCalls.push('show ' + server + ' ' + lastFrameAt); };
 ctx.clearLostConnectionBanner = () => { bannerCalls.push('clear'); };
@@ -377,13 +379,19 @@ ctx.clearLostConnectionBanner = () => { bannerCalls.push('clear'); };
     'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js',
     'operator-release.js', 'operator-modal.js', 'operator-render.js', 'operator-robot-panel.js',
 ].forEach(loadModule);
-const showToastShipped = ctx.showToast;
 const OP = loadModule('operator.js');
-// Toasts are counted where operator.js makes them (its module scope bound the
-// shipping showToast; the toast container records what reached it).
-const toastBox = document.getElementById('os-toast');
-function toastTexts() { return toastBox.children.map(c => c.textContent); }
-void showToastShipped; void toasts;
+// The toasts up, oldest first, as the notice's stack holds them (none before
+// the first toast makes it), and clearToasts takes the notice's region off the
+// page, so the next toast starts a new one.
+function toastsUp() {
+    const stack = document.querySelector('.notice-stack');
+    return stack ? stack.children.filter(t => !t.removed) : [];
+}
+function toastTexts() { return toastsUp().map(c => c.textContent); }
+function clearToasts() {
+    const root = document.querySelector('.notice-root');
+    if (root) root.remove();
+}
 
 // gets counts the view GETs over the next ms of the fake clock.
 async function getsOver(ms) {
@@ -407,7 +415,7 @@ async function settle() {
     keepAlive();
     fire('material-refresh', { action: 'nudge' });
     await advance(5000);
-    viewGets = []; requests = []; toastBox.children = [];
+    viewGets = []; requests = []; clearToasts();
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -435,11 +443,10 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
 }
 
 // ── which events rebuild this station ────────────────────────────────────────
-//
-// Each case: an event, then whether this station fetches its view within the
-// debounce (one build) or not at all. The station draws process 1, process
-// nodes 1 and 2 (PLN_1, PLN_2), order 501 on PLN_1, and a served row of process
-// 2 at process node 30.
+// Each case: an event, then whether the station fetches its view within the
+// debounce (one build) or not at all. It draws process 1, process nodes 1 and
+// 2 (PLN_1, PLN_2), order 501 on PLN_1, and a served row of process 2 at
+// process node 30.
 {
     const cases = [
         ['order-update', { order_id: 9, process_node_id: 1 }, 1, 'an order at one of its tiles'],
@@ -504,8 +511,8 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     fire('order-failed', { order_id: 501, order_type: 'retrieve', reason: 'no robot' });
     await advance(600);
     eq(toastTexts().length, 1, 'order-failed for its own order: the toast');
-    // A cancel Core made (HK 400t, 2026-11-04: RDS stopped the swap) is toasted
-    // with Core's reason verbatim — the fleet's code and node name intact.
+    // A cancel Core made (RDS stopped the swap) is toasted with Core's reason
+    // verbatim, the fleet's code and node name intact.
     await settle();
     fire('order-cancelled', { order_id: 9, order_type: 'complex', reason: 'fleet order stopped' });
     await advance(600);
@@ -712,12 +719,10 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
 }
 
 // ── the event stream: the backoff's cap, the URL it reopens, the banners ─────
-//
-// The bus is shared/bus.js's; these are the station's settings of it
-// (operator.js: setSSEReloadOnBuild, setSSEQuery, setSSEWatchdog). The
-// station shows notice.js's lost-connection banner from a drop to the next
-// connect, with the time of the stream's last frame, and no new-build banner:
-// it reloads (S5, ruling 4).
+// The station's settings of shared/bus.js (operator.js: setSSEReloadOnBuild,
+// setSSEQuery, setSSEWatchdog). It shows notice.js's lost-connection banner
+// from a drop to the next connect, with the time of the stream's last frame,
+// and no new-build banner: it reloads.
 {
     await settle();
     reloads = 0;
@@ -852,7 +857,7 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     eq(alertTexts(), ['PRESS-1 reports CAT-9 after the cutover to STYLE-1'],
         'the next view fetch tries the flag again (a bug fixed: a failed fetch was never retried)');
     // A part no other style runs: Changeover, Update CATID and Dismiss, and
-    // no desktop link (owner 2026-11-11: the kiosk does not open /processes).
+    // no desktop link (the kiosk does not open /processes).
     const flagButtons = () => alerts().flatMap(a => a.descendants().filter(n => n.tagName === 'BUTTON').map(n => n.textContent));
     eq(flagButtons(), ['Changeover', 'Dismiss'], 'a part another style runs: no Update CATID');
     cutoverFlag = Object.assign({}, cutoverFlag, { can_update_catid: true });
@@ -998,15 +1003,70 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     await settle();
 }
 
-// ── a sticky alert is not evicted by later toasts ────────────────────────────
+// ── the station's toasts: three at most, a sticky one not evicted ──────────
+// Through the station's own doors: a refused action (postAction, a plain error
+// toast in the refusal's words) and the two failures Core sends on the stream
+// (order-failed, order-cancelled: sticky toasts). Every message differs, so
+// folding repeated words cannot pass or fail this.
 {
-    toastBox.children = [];
-    ctx.showToast('order failed', 'error', { sticky: true });
-    for (let i = 0; i < 5; i++) ctx.showToast('note ' + i, 'info');
-    eq(toastTexts().filter(t => t.indexOf('order failed') === 0).length, 1,
+    // How this block reads the glass, in one place: the toasts up, oldest
+    // first; a toast's words; whether it stays until closed; its ×. These four
+    // lines are what re-pointed when the notice took over drawing the
+    // station's toasts (its stack, .is-sticky, .notice-dismiss).
+    const up = () => toastsUp();
+    const words = (t) => (t.children.length ? t.children[0].textContent : t.textContent);
+    const sticky = (t) => t.classList.contains('is-sticky');
+    const closeOf = (t) => t.querySelector('.notice-dismiss');
+    const glass = () => up().map(t => (sticky(t) ? 'sticky: ' : 'plain: ') + words(t));
+    const refuse = async (said) => {
+        refusals.push({ error: said });
+        eq(await ctx.postAction('/api/process-nodes/1/request', { quantity: 1 }, null), false, 'refused: ' + said);
+        await flush();
+    };
+    clearToasts();
+    refusals = [];
+
+    fire('order-failed', { order_id: 501, order_type: 'retrieve', reason: 'no robot free' });
+    await flush();
+    await refuse('refused one');
+    await refuse('refused two');
+    eq(glass(), ['sticky: retrieve: no robot free (#501)', 'plain: refused one', 'plain: refused two'],
+        'three up: the sticky failure and two refusals, oldest first');
+    await refuse('refused three');
+    eq(glass(), ['sticky: retrieve: no robot free (#501)', 'plain: refused two', 'plain: refused three'],
+        'a fourth toast evicts the oldest plain one, never the sticky one: still three up');
+    await refuse('refused four');
+    await refuse('refused five');
+    eq(glass(), ['sticky: retrieve: no robot free (#501)', 'plain: refused four', 'plain: refused five'],
         'a sticky toast survives five later toasts (a bug fixed: the container dropped the oldest, sticky or not)');
-    eq(toastTexts().length <= 4, true, 'the plain toasts still give way to each other');
-    toastBox.children = [];
+
+    // A sticky arrival makes room the same way: the oldest plain one goes.
+    fire('order-cancelled', { order_id: 501, order_type: 'complex', reason: 'fleet order stopped' });
+    await flush();
+    fire('order-failed', { order_id: 501, order_type: 'retrieve', reason: 'lane blocked' });
+    await flush();
+    eq(glass(), ['sticky: retrieve: no robot free (#501)', 'sticky: Complex cancelled: fleet order stopped (#501)',
+        'sticky: retrieve: lane blocked (#501)'],
+        'two sticky arrivals evict the two plain toasts, oldest first');
+
+    // Three stickies up: nothing can be evicted, and the next toast is shown
+    // anyway, so the glass holds four; the one after evicts only that plain one.
+    await refuse('refused six');
+    eq(glass().length, 4, 'three stickies up: a fourth toast is still shown, nothing evicted');
+    await refuse('refused seven');
+    eq(glass(), ['sticky: retrieve: no robot free (#501)', 'sticky: Complex cancelled: fleet order stopped (#501)',
+        'sticky: retrieve: lane blocked (#501)', 'plain: refused seven'],
+        'with three stickies up, a new toast evicts the plain one, never a sticky one');
+
+    // A sticky toast goes when its × is tapped, and only then.
+    const x = closeOf(up()[1]);
+    eq(!!x, true, 'a sticky toast carries a ×');
+    if (x) await x.click();
+    await flush();
+    eq(glass(), ['sticky: retrieve: no robot free (#501)', 'sticky: retrieve: lane blocked (#501)', 'plain: refused seven'],
+        'the × takes its sticky toast down');
+    clearToasts();
+    refusals = [];
 }
 
 finished = true;

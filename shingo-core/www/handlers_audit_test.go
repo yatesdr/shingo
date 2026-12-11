@@ -16,7 +16,7 @@ import (
 	"shingocore/store/audit"
 )
 
-// Item 10 audit-UI backend tests. Each endpoint round-trips a real
+// Audit endpoint tests. Each endpoint round-trips a real
 // bin_uop_ledger row through the JSON shape so a future column rename
 // surfaces here, not at a dashboard.
 
@@ -88,11 +88,9 @@ func TestApiAuditEnrichmentColumns(t *testing.T) {
 	nodeID := sd.StorageNode.ID
 	loaderID := int64(4242)
 	v := 12
-	if err := audit.AppendBinUOP(db.DB, bin.ID, &v, 6,
+	testutil.MustNoErr(t, audit.AppendBinUOP(db.DB, bin.ID, &v, 6,
 		audit.OpSetForProduction, "test", nil, sd.Payload.Code, "OP-ENRICH",
-		audit.BinUOPContext{NodeID: &nodeID, LoaderID: &loaderID, Station: "ST-ENRICH"}); err != nil {
-		t.Fatalf("seed enriched audit: %v", err)
-	}
+		audit.BinUOPContext{NodeID: &nodeID, LoaderID: &loaderID, StationUID: "ST-ENRICH"}), "seed enriched audit")
 
 	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/audit/bin/%d", bin.ID), nil)
 	rec := httptest.NewRecorder()
@@ -112,7 +110,7 @@ func TestApiAuditEnrichmentColumns(t *testing.T) {
 	if r.LoaderID == nil || *r.LoaderID != loaderID {
 		t.Errorf("LoaderID = %v, want %d", r.LoaderID, loaderID)
 	}
-	if r.Station != "ST-ENRICH" {
-		t.Errorf("Station = %q, want ST-ENRICH", r.Station)
+	if r.StationUID != "ST-ENRICH" {
+		t.Errorf("Station = %q, want ST-ENRICH", r.StationUID)
 	}
 }

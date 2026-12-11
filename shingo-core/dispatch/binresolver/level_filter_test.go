@@ -9,8 +9,8 @@ import (
 	"shingocore/store/reservations"
 )
 
-// level_filter_test.go — MG4-1. THE LEVEL IS A CAP, and this is the half that
-// makes it one.
+// level_filter_test.go: THE LEVEL IS A CAP, and this is the half that makes it
+// one.
 //
 // The keeper tops UP to the declared number. Without a filter refusing a store
 // PAST it, the level is only a floor: a group told to hold four would accept a
@@ -169,8 +169,7 @@ func TestLevelFilter_UntypedUsesTheGroupTotal(t *testing.T) {
 	}
 }
 
-// A GROUP WITH NO DECLARED LEVEL IS UNTOUCHED, which is every group in every
-// plant today.
+// A GROUP WITH NO DECLARED LEVEL IS UNTOUCHED.
 func TestLevelFilter_PlainGroupIsANoOp(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -190,8 +189,8 @@ func TestLevelFilter_PlainGroupIsANoOp(t *testing.T) {
 //
 // The direction is chosen. Allowing on a failed read overfills a group past a
 // cap somebody set, and nothing later corrects it; refusing means the push parks
-// and retries. And swallowing the error into a boolean is the MG3-1a collapse in
-// a new place — a read that did not happen reported as an answer.
+// and retries. Swallowing the error into a boolean would report a read that
+// did not happen as an answer.
 func TestLevelFilter_ReadFailureRefusesAndPropagates(t *testing.T) {
 	t.Parallel()
 	bt := int64(7)

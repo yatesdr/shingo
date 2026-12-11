@@ -12,21 +12,19 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestC2bPin_AReleaseAnotherPassMadeIsNotReportedAsThisCalls is F6's other half,
-// the packed run's order 171 (2026-10-08). 171 was digging its own lane open; the
-// chapter closed and the own-dig resume (releaseAfterOwnDig) appended its tail.
-// The floor's evaluator reached it 3 ms later, found it no longer awaiting a tail
-// ("another pass appended it"), and returned it as released anyway, so the floor
-// recorded a lane_floor_release for a release it did not make. F6's rule
-// (SweepLaneWaiters records only what its own call released) holds only if every
-// release arm says "not mine" when the reload shows someone else already went.
+// TestC2bPin_AReleaseAnotherPassMadeIsNotReportedAsThisCalls: SweepLaneWaiters
+// records only what its own call released, which holds only if every release
+// arm says "not mine" (ErrAppendNotOwed) when the reload shows another pass
+// already went. Each subtest holds the struct its pass read before the other
+// release landed, the losing side of the race.
 //
-// Each subtest holds the struct its pass read before the other release landed,
-// which is the state the losing side of the race is in.
+// MUTATION: return nil instead of ErrAppendNotOwed from appendGateTail's or
+// releaseDwellingDigLeg's "no longer awaiting a tail" arm; its subtest reports
+// the release as this call's.
 //
-// MUTATION: return nil instead of ErrAppendNotOwed from any of the "no longer
-// awaiting a tail" arms (appendGateTail, releaseGatedOrder, releaseGatedRetrieve,
-// releaseDwellingDigLeg); its subtest reports the release as this call's.
+// Scar: an own-dig resume appended an order's tail and the floor's evaluator
+// reached it 3 ms later, found no tail owed, and returned it as released
+// anyway, so the floor recorded a release it did not make.
 func TestC2bPin_AReleaseAnotherPassMadeIsNotReportedAsThisCalls(t *testing.T) {
 	t.Parallel()
 

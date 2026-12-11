@@ -1,5 +1,5 @@
 // Package globalparamsstore persists the Global Parameter tab's pulls
-// (migration v185): ONE row per robot — the LATEST pull.
+// (migration v197): ONE row per robot — the LATEST pull.
 //
 // GRAIN: robot, latest pull only (owner ruling 2026-12-11: the tab is a
 // verification tool and keeps no pull history — a new pull replaces the

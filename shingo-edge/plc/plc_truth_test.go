@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The PLC is the truth (close-out 2b). A counter that leapt past the jump
+// The PLC is the truth. A counter that leapt past the jump
 // threshold and a counter that went backward are both counts: the poll hands
 // the engine their delta in the pass that read them, so the units are charged
 // to the carrier bound at the read, and both ship to the heartbeat carrying
@@ -37,9 +37,11 @@ func (d *deltaRecorder) emitted() []emittedDelta {
 	return append([]emittedDelta(nil), d.deltas...)
 }
 
-// TestPLCTruth_JumpEmitsItsDeltaInThePass is the inverted
-// TestPin_JumpIsHeldAtThePoll: the jump's units were held for an operator's
-// Confirm, which charged whatever carrier was bound by then.
+// TestPLCTruth_JumpEmitsItsDeltaInThePass: a jump past the threshold emits its
+// whole delta in the pass that read it.
+//
+// Scar: a jump's units were once held for an operator's Confirm, which
+// charged whatever carrier was bound by then.
 func TestPLCTruth_JumpEmitsItsDeltaInThePass(t *testing.T) {
 	t.Parallel()
 	em := &deltaRecorder{}
@@ -57,10 +59,11 @@ func TestPLCTruth_JumpEmitsItsDeltaInThePass(t *testing.T) {
 	}
 }
 
-// TestPLCTruth_ResetShipsAsATick is the inverted
-// TestPin_ResetIsEmittedButNotShipped: the reset's newCount is parts, and the
-// heartbeat gets it with the anomaly on it. (The poll always emitted it; the
-// engine dropped it — see engine TestPLCTruth_ResetCountsNewCount.)
+// TestPLCTruth_ResetShipsAsATick: a reset's newCount is parts, and the
+// heartbeat gets it with the anomaly on it. The engine's half is engine's
+// TestPLCTruth_ResetCountsNewCount.
+//
+// Scar: a reset was once emitted and then dropped downstream for good.
 func TestPLCTruth_ResetShipsAsATick(t *testing.T) {
 	t.Parallel()
 	em := &deltaRecorder{}

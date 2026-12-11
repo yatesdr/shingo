@@ -14,16 +14,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// line_rebind_shapes_docker_test.go — census 25 and 32: the line rebind on the
-// two OTHER shapes that set a carrier onto their own process node mid-order.
+// The line rebind on the two other shapes that set a carrier onto their own
+// process node mid-order (single_robot_line_rebind_docker_test.go holds
+// BuildSingleSwapSteps' shape, which carries the fresh carrier from its own
+// source and re-collects it from its own staging):
 //
-// single_robot_line_rebind_docker_test.go pins the rebind for BuildSingleSwapSteps'
-// shape, where the order carries the fresh carrier from its own source and
-// re-collects it from its own staging. Two more plans place at the line and then
-// carry on, and neither had been driven:
-//
-//   - the swap leg of a single-robot CHANGEOVER pair (buildSingleRobotChangeoverSwap),
-//     which collects a carrier its PARTNER — the stage leg — delivered;
+//   - the swap leg of a single-robot CHANGEOVER pair, which collects a carrier
+//     its PARTNER, the stage leg, delivered (an older Edge sends the pair; the
+//     Edge's changeover is one order now);
 //   - a 3-position press-index R2, which sets the on-deck carrier onto the press
 //     and then re-indexes the rear one.
 
@@ -34,27 +32,16 @@ func rebindNode(t *testing.T, name string, create func(*nodes.Node) error) *node
 	return n
 }
 
-// TestSingleRobotChangeover_SwapLegRebindsTheCarrierItsPartnerStaged is census 25.
+// TestSingleRobotChangeover_SwapLegRebindsTheCarrierItsPartnerStaged: the
+// stage leg has delivered the new style's carrier to inbound staging. The swap
+// leg, unpaired, holds what a real one holds (the reserve walks every pickup):
+// the old carrier on the line AND the new one at staging. It parks the old one
+// at outbound staging and sets the staged one on the line, which must end up
+// holding the NEW carrier, named by the rebind the Edge binds its counter to
+// (resolvePickupBin reads the order_bins row the hand wrote for that pickup).
 //
-// The stage leg has delivered the new style's carrier to inbound staging and
-// finished. The swap leg goes to Core unpaired (census 24), so it sources only
-// once that carrier is standing there, and it holds what a real one holds: the
-// old carrier on the line AND the new one at staging. It lifts the old carrier,
-// parks it at outbound staging, collects the staged one and sets it on the line.
-// The line must end up recorded holding the NEW carrier, and the rebind the Edge
-// binds its counter to must name it — not the old one parked a step earlier.
-//
-// COVERAGE PIN. Passes at bcbde0d2 once the swap leg holds its real claims:
-// resolvePickupBin finds the new carrier through the order_bins row
-// confirmComplexPlan wrote for the staging pickup. MUTATION: make
-// resolvePickupBin answer from the order's bin_id first — the staging pickup then
-// moves the old carrier, and the rebind names it.
-//
-// The first RED run had this as a defect pin, and the fixture was wrong, not the
-// code: it seeded the swap leg holding only the old carrier, which no real swap
-// leg does. The reserve walks every pickup, post-wait ones included, so a swap
-// leg that dispatches has claimed the staged carrier. What kept a real swap leg
-// from ever getting that far at bcbde0d2 was census 24.
+// MUTATION: make resolvePickupBin answer from the order's bin_id first; the
+// staging pickup then moves the old carrier, and the rebind names it.
 func TestSingleRobotChangeover_SwapLegRebindsTheCarrierItsPartnerStaged(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -97,7 +84,8 @@ func TestSingleRobotChangeover_SwapLegRebindsTheCarrierItsPartnerStaged(t *testi
 
 	// Past its wait, the robot works the plan: lift the old carrier, park it,
 	// collect the staged one, set it on the line.
-	testutil.MustNoErr(t, db.UpdateOrderStatus(swap.ID, string(dispatch.StatusInTransit), "released"), "release")
+	swap = testdb.RequireOrder(t, db, "src25-swap")
+	testutil.MustNoErr(t, eng.dispatcher.Lifecycle().MarkInTransit(swap, "", "fleet", protocol.OrderUpdate{}), "past its wait")
 	eng.handlePickupBlockCompleted(BlockCompletedEvent{
 		OrderID: swap.ID, BlockID: "src25-b1", Location: line.Name, BinTask: "JackLoad",
 	})
@@ -122,9 +110,9 @@ func TestSingleRobotChangeover_SwapLegRebindsTheCarrierItsPartnerStaged(t *testi
 		t.Errorf("the OLD carrier is recorded at node %v, want outbound staging (%d) — it was parked there "+
 			"at step 3 and nothing has moved it since", old.NodeID, outStage.ID)
 	}
-	ann := boundAnnouncementsFor(t, db, line.Name)
+	ann := landingsAt(t, db, line.Name)
 	if len(ann) == 0 {
-		t.Fatalf("no Bound UOPAdjustment for %s after the swap leg set the new carrier on it", line.Name)
+		t.Fatalf("no landing for %s after the swap leg set the new carrier on it", line.Name)
 	}
 	if ann[len(ann)-1].BinID != fresh.ID {
 		t.Errorf("the rebind names bin %d, want the NEW carrier %d. The Edge binds the line's counter to "+
@@ -133,17 +121,15 @@ func TestSingleRobotChangeover_SwapLegRebindsTheCarrierItsPartnerStaged(t *testi
 	}
 }
 
-// TestPressIndex3_R2RebindsTheCarrierItSetOnThePress is census 32. A 3-position
-// R2 lifts the middle (on-deck) carrier, sets it on the press, then lifts the
-// rear carrier and puts it in the middle. The press dropoff is INTERMEDIATE, so
-// the rebind rides handleStoreBlockCompleted, and it must name the carrier R2
-// set on the press.
+// TestPressIndex3_R2RebindsTheCarrierItSetOnThePress: a 3-position R2 lifts
+// the middle (on-deck) carrier, sets it on the press, then lifts the rear
+// carrier and puts it in the middle. The press dropoff is INTERMEDIATE, so the
+// rebind rides handleStoreBlockCompleted, and it must name the carrier R2 set
+// on the press: both carriers are R2's own claims, and the middle one is the
+// only claimed bin at _TRANSIT at the press dropoff (resolveDropoffBin).
 //
-// COVERAGE PIN. Expected to pass at bcbde0d2: both carriers are R2's own claims,
-// the middle one is the only claimed bin at _TRANSIT at the press dropoff, and
-// resolveDropoffBin answers it. MUTATION: make resolvePickupBin return the
-// order's bin_id first — the middle pickup then lifts the rear carrier, which
-// bin_id names, and the press rebind names the wrong bin.
+// MUTATION: make resolvePickupBin return the order's bin_id first; the middle
+// pickup then lifts the rear carrier, and the press rebind names the wrong bin.
 func TestPressIndex3_R2RebindsTheCarrierItSetOnThePress(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -161,7 +147,7 @@ func TestPressIndex3_R2RebindsTheCarrierItSetOnThePress(t *testing.T) {
 		`{"action":"pickup","node":"` + rear.Name + `"},` +
 		`{"action":"dropoff","node":"` + mid.Name + `"}]`
 	r2 := &orders.Order{
-		EdgeUUID: "pi3-r2", StationID: "line-1", OrderType: dispatch.OrderTypeComplex,
+		EdgeUUID: "pi3-r2", StationUID: "line-1", OrderType: dispatch.OrderTypeComplex,
 		Status: dispatch.StatusInTransit, Quantity: 1, PayloadCode: sd.Payload.Code,
 		ProcessNode: press.Name, DeliveryNode: mid.Name, Coordinated: true, StepsJSON: r2Steps,
 		// bin_id names the REAR carrier on purpose. R2 holds two carriers and has
@@ -182,9 +168,9 @@ func TestPressIndex3_R2RebindsTheCarrierItSetOnThePress(t *testing.T) {
 	})
 
 	testdb.RequireBinAtNode(t, db, onDeck.ID, press.ID)
-	ann := boundAnnouncementsFor(t, db, press.Name)
+	ann := landingsAt(t, db, press.Name)
 	if len(ann) == 0 {
-		t.Fatalf("no Bound UOPAdjustment for %s after R2 set the on-deck carrier on it", press.Name)
+		t.Fatalf("no landing for %s after R2 set the on-deck carrier on it", press.Name)
 	}
 	if ann[len(ann)-1].BinID != onDeck.ID {
 		t.Errorf("the rebind names bin %d, want the carrier R2 set on the press (%d)", ann[len(ann)-1].BinID, onDeck.ID)

@@ -1,7 +1,7 @@
 // Unit test for the node modal's inventory cell on the Nodes page
 // (nodes-detail.js invCount): a bin's count, and above its part's ratio of 1
-// its whole UoP with its parts small beside it (owner, 2026-11-19). Run under
-// plain Node via nodes_inventory_count_test.go. Exit 0 on pass, 1 on failure.
+// its whole UoP with its parts small beside it. Run under
+// plain Node by TestNodeInventoryCountJS. Exit 0 on pass, 1 on failure.
 //
 // invCount is lifted out of nodes-detail.js by name, with its ratios as the page
 // reads them from #page-data, and count-words.js lent real (lend-count.js): the

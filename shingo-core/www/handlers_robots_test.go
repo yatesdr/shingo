@@ -404,7 +404,7 @@ func TestApiRobotForceComplete_BackendError(t *testing.T) {
 func TestApiRobotForceComplete_RefusedOnAShingoOrder(t *testing.T) {
 	t.Parallel()
 	h, db, sim := testHandlersWithRobotFleet(t)
-	live := &orders.Order{EdgeUUID: "force-complete-live", StationID: "line-x", OrderType: "retrieve",
+	live := &orders.Order{EdgeUUID: "force-complete-live", StationUID: "line-x", OrderType: "retrieve",
 		Status: "in_transit", Quantity: 1, SourceNode: "SRC_1", DeliveryNode: "DST_1", RobotID: "R4"}
 	testutil.MustNoErr(t, db.CreateOrder(live), "create in-flight order")
 	// CreateOrder does not write robot_id; dispatch assigns it afterwards.
@@ -415,7 +415,7 @@ func TestApiRobotForceComplete_RefusedOnAShingoOrder(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status: got %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "Terminate the order") {
+	if !strings.Contains(rec.Body.String(), "Cancel the order") {
 		t.Errorf("the refusal must say what to do instead; body=%s", rec.Body.String())
 	}
 	sim.mu.Lock()

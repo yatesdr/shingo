@@ -93,7 +93,7 @@ func TestLoaderUpdate_DrainBoxesRoundTrip(t *testing.T) {
 // inbound source and its window is free. The save that ticks "drain empty
 // bins" moves the cart to the window at once, with no other event: no window
 // freeing, no arrival, no restart. A save that leaves every box off drains
-// nothing. (DECISIONS D14.12, U.2.)
+// nothing.
 func TestLoaderUpdate_TickingABoxDrainsAtOnce(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)

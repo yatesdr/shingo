@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // kanban_pins_family_test.go — what a plant file can say about a family: its members, a pool
@@ -24,9 +26,7 @@ zones:
 func pinLoadSpec(t *testing.T, spec string) (*Plant, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "plant.yaml")
-	if err := os.WriteFile(path, []byte(spec), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte(spec), 0o600), "")
 	return Load(path)
 }
 
@@ -43,9 +43,7 @@ func TestKanbanPin_APlantFileStatesFamiliesAndAdmits(t *testing.T) {
 func TestKanbanPin_AnAdmitsCodeThatIsBothIsRefused(t *testing.T) {
 	t.Parallel()
 	p, err := pinLoadSpec(t, strings.ReplaceAll(pinFamilySpec, "code: F45", "code: CART32"))
-	if err != nil {
-		t.Fatalf("the spec does not load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the spec does not load")
 	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "both") {
 		t.Errorf("Validate = %v, want it to refuse a code that is both a type and a family", err)
 	}

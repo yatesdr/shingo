@@ -11,6 +11,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
+	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
@@ -28,18 +29,14 @@ func replenishFixture(t *testing.T, db *store.DB, prefix string, count int) (Rep
 	testdb.SetupStandardData(t, db)
 
 	source := &nodes.Node{Name: prefix + "-EMPTY-MARKET", Enabled: true}
-	if err := db.CreateNode(source); err != nil {
-		t.Fatalf("create source: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(source), "create source")
 
 	homes := make([]loaders.Home, 0, count)
 	names := map[int64]string{}
 	windowNames := make([]string, 0, count)
 	for i := range count {
 		n := &nodes.Node{Name: prefix + "-W" + string(rune('A'+i)), Enabled: true}
-		if err := db.CreateNode(n); err != nil {
-			t.Fatalf("create window: %v", err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(n), "create window")
 		homes = append(homes, loaders.Home{PositionNodeID: n.ID})
 		names[n.ID] = n.Name
 		windowNames = append(windowNames, n.Name)
@@ -80,9 +77,7 @@ func TestReplenishLoader_NeverMoreThanTheWindowsCanHold(t *testing.T) {
 	req, cfg, windows := replenishFixture(t, db, "RNM", 3)
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if res.Want != 100 {
 		t.Errorf("Want = %d, want 100 (the sizing answer is reported unbounded — it is what the loop needs)", res.Want)
 	}
@@ -98,13 +93,9 @@ func TestReplenishLoader_NeverMoreThanTheWindowsCanHold(t *testing.T) {
 		if o.SourceNode != cfg.InboundSource {
 			t.Errorf("source = %q, want the loader's inbound market %q", o.SourceNode, cfg.InboundSource)
 		}
-		// CONVERTED (D1 Lane 0, item 11): this asserted the returned order's
-		// payload was blank. That was the in-memory struct only: the row got the
-		// loader's part in a second write after the birth, and a scanner pass
-		// could read the row between the two. The part is now in the INSERT, so
-		// the order and its row both carry it from birth. The carrier is still
-		// generic: the station's projection carries no payload
-		// (TestPinCoreAsk_TheLoaderAskIsBornWithItsPart).
+		// The order and its row carry the loader's part from birth (the part is
+		// in the INSERT, so no scanner pass sees a blank row); the carrier stays
+		// generic (TestPinCoreAsk_TheLoaderAskIsBornWithItsPart).
 		if o.PayloadCode != req.PayloadCode {
 			t.Errorf("payload = %q, want the loader's part %q — the ask is the loader's demand for it, written at birth", o.PayloadCode, req.PayloadCode)
 		}
@@ -135,9 +126,7 @@ func TestReplenishLoader_FunnelTakesOneWhateverTheAsk(t *testing.T) {
 	cfg.FunnelWindows = true
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if res.Want != 100 {
 		t.Errorf("Want = %d, want 100", res.Want)
 	}
@@ -162,9 +151,7 @@ func TestReplenishLoader_AsksForFewerThanTheWindowsHold(t *testing.T) {
 	req.CurrentUOP = 0
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if res.Want != 2 {
 		t.Errorf("Want = %d, want 2", res.Want)
 	}
@@ -191,9 +178,7 @@ func TestReplenishLoader_SkipsWindowsThatCannotTakeOne(t *testing.T) {
 	makeLoaderBin(t, db, "PART-R", n.ID, "RSW-BIN", 10, time.Now().Add(-time.Hour))
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) != 2 {
 		t.Fatalf("created %d, want 2 — one window is occupied", len(res.Created))
 	}
@@ -232,9 +217,7 @@ func TestReplenishLoader_QuietRunsSayWhy(t *testing.T) {
 			tc.adjust(&req, &cfg)
 
 			res, err := d.ReplenishLoader(req, cfg)
-			if err != nil {
-				t.Fatalf("ReplenishLoader: %v", err)
-			}
+			testutil.MustNoErr(t, err, "ReplenishLoader")
 			if len(res.Created) != 0 {
 				t.Errorf("created %d orders, want none", len(res.Created))
 			}
@@ -245,10 +228,14 @@ func TestReplenishLoader_QuietRunsSayWhy(t *testing.T) {
 	}
 }
 
-// TestReplenishLoader_BrokenLedgerStillOrders pins the Springfield rule end to
-// end rather than only in the arithmetic: a negative reading is sized from zero,
-// and ordering CONTINUES. A broken count does not get to size the order and does
-// not get to cancel it.
+// TestReplenishLoader_BrokenLedgerStillOrders pins end to end that a negative
+// reading is sized from zero and ordering continues: a broken count neither sizes
+// the order nor cancels it.
+//
+// Scar: a negative ledger once stopped replenishment. Material gone missing is
+// when the loop most needs stock, and the refusal let the payload run dry and a
+// changeover arm on a dry source; Springfield's negative showed on no surface,
+// so nobody could act on it.
 func TestReplenishLoader_BrokenLedgerStillOrders(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -259,9 +246,7 @@ func TestReplenishLoader_BrokenLedgerStillOrders(t *testing.T) {
 	req.PerBinCapacity = 10
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if res.Want != 2 {
 		t.Errorf("Want = %d, want 2 (the gap sized from 0, not from -443 which would ask for 47)", res.Want)
 	}
@@ -270,16 +255,12 @@ func TestReplenishLoader_BrokenLedgerStillOrders(t *testing.T) {
 	}
 }
 
-// TestReplenishLoader_RefusesAnOperatorDrivenLoader is the Core half of a guard
-// that already exists on the Edge, where it has been quietly doing real work.
-//
-// The configuration that reaches here is legal and derivable: a produce loader
-// set to operator replenishment with a leftover threshold on one of its
-// payloads. Core's registry derivation keeps that threshold and the config
-// validation permits the pair, so the monitor fires at such a loader today and
-// the Edge silently swallows it. Without this, Core taking over ordering turns a
-// signal nobody acts on into carriers arriving at a loader whose whole
-// configuration says a person stages it.
+// TestReplenishLoader_RefusesAnOperatorDrivenLoader pins Core's half of a guard
+// the Edge also holds. A produce loader set to operator replenishment with a
+// leftover threshold on one of its payloads is legal and derivable (the registry
+// keeps the threshold, config validation permits the pair), so the monitor fires
+// at it; ordering there would send carriers to a loader whose configuration says
+// a person stages it.
 func TestReplenishLoader_RefusesAnOperatorDrivenLoader(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -288,9 +269,7 @@ func TestReplenishLoader_RefusesAnOperatorDrivenLoader(t *testing.T) {
 	cfg.Replenishment = loaders.ReplenishmentOperator
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) != 0 {
 		t.Errorf("created %d carriers for an operator-driven loader; a person stages that one", len(res.Created))
 	}
@@ -300,45 +279,26 @@ func TestReplenishLoader_RefusesAnOperatorDrivenLoader(t *testing.T) {
 }
 
 // TestReplenishLoader_SourcesFromTheInboundGroup pins the one answer to where a
-// loader's empties come from. There is no override and no second field: every
-// order this path creates names the loader's inbound_source, on both layouts.
-//
-// A dedicated loader is asserted alongside the shared-window one because that is
-// the layout the retired staging field was offered on — it is the case where a
-// second source used to be reachable, and the case a reader will come here to
-// check.
+// loader's empties come from: every order this path creates names the loader's
+// inbound_source, on both layouts; there is no override and no second field.
 func TestReplenishLoader_SourcesFromTheInboundGroup(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	d, _ := newTestDispatcher(t, db, nil)
 	req, cfg, _ := replenishFixture(t, db, "RBF", 2)
 
-	// The dedicated arm needs its OWN positions, and cannot reuse the shared
-	// fixture's. Two independent reasons, each of which makes the arm create
-	// nothing:
-	//
-	//   - DeliveryTargets matches a dedicated position on
-	//     h.PayloadCode == in.PayloadCode, and the fixture's homes are unpinned
-	//     windows. Flipping the layout field alone selects no target.
-	//   - Re-running against the same nodes hits "window-order-open": the shared
-	//     pass left a live carrier request on every one of them.
-	//
-	// A second replenishFixture call is not the way out either — it re-runs
-	// SetupStandardData and collides on nodes_name_key. So the positions are
-	// built here, pinned to the payload, reusing the fixture's source group.
-	//
-	// All three failure modes look identical from the outside: an empty
-	// res.Created. A test that only checked the sources of the orders it managed
-	// to make would pass on an empty set, which is what the Fatalf below is for.
+	// The dedicated arm needs its own positions, pinned to the payload:
+	// DeliveryTargets matches a dedicated position on h.PayloadCode, and the
+	// shared pass left a live request ("window-order-open") on every fixture
+	// node; a second replenishFixture collides on nodes_name_key. Each failure
+	// is an empty res.Created, which the Fatalf below catches.
 	dedicated := cfg
 	dedicated.Layout = loaders.LayoutDedicatedPositions
 	dedicated.Homes = nil
 	dedicated.NodeNames = map[int64]string{}
 	for i := range 2 {
 		n := &nodes.Node{Name: "RBD-POS-" + string(rune('A'+i)), Enabled: true}
-		if err := db.CreateNode(n); err != nil {
-			t.Fatalf("create dedicated position: %v", err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(n), "create dedicated position")
 		dedicated.Homes = append(dedicated.Homes, loaders.Home{
 			PositionNodeID: n.ID, PayloadCode: req.PayloadCode,
 		})
@@ -379,9 +339,7 @@ func TestReplenishLoader_NoSourceAtAllOrdersNothing(t *testing.T) {
 	cfg.InboundSource = ""
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) != 0 || res.Skipped == "" {
 		t.Errorf("created=%d skipped=%q, want nothing with a reason", len(res.Created), res.Skipped)
 	}
@@ -399,9 +357,7 @@ func TestReplenishLoader_AttachesTheDemandEpisode(t *testing.T) {
 	req.OriginID = "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) == 0 {
 		t.Fatal("created nothing")
 	}
@@ -426,9 +382,7 @@ func TestReplenishLoader_RefusesARequestWithNoLoader(t *testing.T) {
 	req.LoaderID = 0
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) != 0 || res.Skipped == "" {
 		t.Errorf("created=%d skipped=%q, want nothing with a reason", len(res.Created), res.Skipped)
 	}
@@ -444,23 +398,15 @@ func TestLoadReplenishConfig_ReadsWhatTheDecisionNeeds(t *testing.T) {
 	testdb.SetupStandardData(t, db)
 
 	win := &nodes.Node{Name: "LRC-W1", Enabled: true}
-	if err := db.CreateNode(win); err != nil {
-		t.Fatalf("create window: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(win), "create window")
 	id, err := db.CreateLoader(loaders.Loader{
 		Name: "LRC-L", Role: loaders.RoleProduce, Layout: loaders.LayoutSharedWindow,
 		Replenishment: loaders.ReplenishmentThreshold,
 		InboundSource: "LRC-MARKET", FunnelWindows: true,
 	})
-	if err != nil {
-		t.Fatalf("create loader: %v", err)
-	}
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: win.ID}); err != nil {
-		t.Fatalf("add window: %v", err)
-	}
-	if err := db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-R", UOPThreshold: 100}); err != nil {
-		t.Fatalf("add payload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create loader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: win.ID}), "add window")
+	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-R", UOPThreshold: 100}), "add payload")
 
 	cfg, found, err := d.LoadReplenishConfig(id)
 	if err != nil || !found {
@@ -505,9 +451,7 @@ func TestReplenishLoader_DedicatedGoesToTheNamedPosition(t *testing.T) {
 	req.MemberNode = windows[1]
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if len(res.Created) != 1 {
 		t.Fatalf("created %d, want 1 — dedicated positions never share a budget", len(res.Created))
 	}
@@ -516,19 +460,13 @@ func TestReplenishLoader_DedicatedGoesToTheNamedPosition(t *testing.T) {
 	}
 }
 
-// TestReplenishLoader_DoesNotReAskForWhatThisDemandAlreadyOrdered is
-// Springfield 2026-08-03, reduced to two calls.
+// TestReplenishLoader_DoesNotReAskForWhatThisDemandAlreadyOrdered pins that a
+// second call for the same demand and window creates no second carrier while the
+// first order sits unsourced: an order not yet dispatched holds no claimed bin, so
+// a capacity check alone cannot see it. Nothing needs the market to be dry.
 //
-// The empty market is dry, so the order the first call creates cannot source and
-// sits in `queued`. The second call is the same demand asking the same question
-// about the same window — and it must not create a second carrier. It did, about
-// once a minute for three and a half hours, because the only guard was a
-// capacity check whose in-flight count could not see the order it had just made:
-// an order that has not sourced holds no claimed bin.
-//
-// Nothing here needs the market to actually be dry: an order that has not been
-// dispatched yet is in exactly the same state as one that cannot be, and it is
-// the STATUS the old guard was blind to, not the reason for it.
+// Scar: at Springfield an empty market was dry and the loader re-asked about once
+// a minute for three and a half hours, each ask a new carrier request.
 func TestReplenishLoader_DoesNotReAskForWhatThisDemandAlreadyOrdered(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -540,17 +478,13 @@ func TestReplenishLoader_DoesNotReAskForWhatThisDemandAlreadyOrdered(t *testing.
 	req.CurrentUOP = 0
 
 	first, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("first ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "first ReplenishLoader")
 	if len(first.Created) != 1 {
 		t.Fatalf("first call created %d, want 1", len(first.Created))
 	}
 
 	second, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("second ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second ReplenishLoader")
 	if len(second.Created) != 0 {
 		t.Fatalf("second call created %d carriers for a demand that already has one outstanding — this is the duplicate-order bug", len(second.Created))
 	}
@@ -584,17 +518,13 @@ func TestReplenishLoader_SubtractsOutstandingFromTheAsk(t *testing.T) {
 	req.CurrentUOP = 0
 
 	first, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("first ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "first ReplenishLoader")
 	if len(first.Created) != 1 {
 		t.Fatalf("first call created %d, want 1 — the loop needs one carrier", len(first.Created))
 	}
 
 	second, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("second ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second ReplenishLoader")
 	if len(second.Created) != 0 {
 		t.Fatalf("second call created %d at the loader's other windows; the ask must shrink by what is already coming, not just avoid the window it went to", len(second.Created))
 	}
@@ -617,9 +547,7 @@ func TestReplenishLoader_UnattributedRequestIsNotBounded(t *testing.T) {
 	// No OriginID, deliberately.
 
 	first, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("first ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "first ReplenishLoader")
 	if len(first.Created) != 1 {
 		t.Fatalf("first call created %d, want 1", len(first.Created))
 	}
@@ -628,9 +556,7 @@ func TestReplenishLoader_UnattributedRequestIsNotBounded(t *testing.T) {
 	// SECOND window is the one still free. The point is that the episode bound did
 	// not fire: the request is still sized by the reading alone.
 	second, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("second ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second ReplenishLoader")
 	if second.Skipped != "" {
 		t.Errorf("Skipped = %q; an unattributed request must not be bounded by an episode it does not have", second.Skipped)
 	}
@@ -666,9 +592,7 @@ func TestReplenishLoader_WindowSpokenForByAnotherDemand(t *testing.T) {
 	other.OriginID = "c47b90e2-1f58-4a63-8d0e-5b6c2a97f314"
 
 	second, err := d.ReplenishLoader(other, cfg)
-	if err != nil {
-		t.Fatalf("second ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second ReplenishLoader")
 	if len(second.Created) != 0 {
 		t.Fatalf("a second demand put %d more carriers on a window that already has one coming", len(second.Created))
 	}
@@ -677,18 +601,12 @@ func TestReplenishLoader_WindowSpokenForByAnotherDemand(t *testing.T) {
 	}
 }
 
-// TestReplenishLoader_FailsClosedWhenTheEpisodeReadErrors pins the sizing
-// guard's fail-CLOSED posture. The whole point of the bound is that creating
-// MORE carriers when you cannot read how many are already outstanding is the
-// failure the read exists to prevent — flip this to fail-open and Springfield
-// 2026-08-03 comes straight back, only now under a broken read instead of a
-// dry market.
-//
-// Forced with a malformed origin_id: origin_id is a UUID column, so a non-UUID
-// string makes CountLiveByOrigin ERROR rather than match nothing. That is the
-// exact failure the blank-guard in episodeOutstanding is built around, and
-// reaching it with malformed-but-nonblank input is the same error class without
-// relying on the guard. No store seam or connection teardown needed.
+// TestReplenishLoader_FailsClosedWhenTheEpisodeReadErrors pins the sizing guard's
+// fail-closed posture: creating more carriers when the outstanding count cannot
+// be read is the failure the read exists to prevent. It is forced with a
+// malformed origin_id (a UUID column), so CountLiveByOrigin errors rather than
+// matching nothing, the error class episodeOutstanding's blank guard is built
+// around, reached without relying on that guard.
 func TestReplenishLoader_FailsClosedWhenTheEpisodeReadErrors(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -700,9 +618,7 @@ func TestReplenishLoader_FailsClosedWhenTheEpisodeReadErrors(t *testing.T) {
 	req.OriginClass = string(protocol.OriginClassAttached)
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader returned an error; fail-closed returns a result with Skipped set, not an error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader returned an error; fail-closed returns a result with Skipped set, not an error")
 	if len(res.Created) != 0 {
 		t.Fatalf("created %d carrier(s) with an unreadable episode count; fail-closed must order nothing", len(res.Created))
 	}
@@ -711,22 +627,12 @@ func TestReplenishLoader_FailsClosedWhenTheEpisodeReadErrors(t *testing.T) {
 	}
 }
 
-// TestReplenishLoader_FailsClosedWhenAnyReadDies pins the whole function's
-// fail-CLOSED posture against a dead store: whatever guard's read fails first,
-// no order is created and a reason is surfaced. That is the union of the two
-// fail-closed sites in ReplenishLoader (the episode read → Skipped; the
-// per-window count → HeldBy "window-check-failed") plus CheckDropoffCapacity's
-// own fail-closed. Each is individually untestable without a fault-injection
-// seam, because on a closed connection an earlier read always fails first;
-// this test asserts the property that actually matters for the order-spam
-// regression — a broken read can never produce a carrier.
-//
-// The per-window "window-check-failed" branch is the one that cannot be
-// isolated here: it only fires on a read that errors AFTER CheckDropoffCapacity
-// on the same node succeeded, i.e. a transient inter-read failure, which a
-// real database cannot be coerced into. Pinning it in isolation would require
-// a store fault-injection seam (a fake *store.DB or an error-injecting
-// decorator), deliberately not added in this pass.
+// TestReplenishLoader_FailsClosedWhenAnyReadDies pins that against a dead store,
+// whichever guard's read fails first, no order is created and a reason surfaces:
+// the episode read (Skipped), the per-window count (HeldBy "window-check-failed")
+// and CheckDropoffCapacity all fail closed. The per-window branch cannot be
+// isolated here: it fires only on a read that errors after CheckDropoffCapacity on
+// the same node succeeded, which needs a store fault-injection seam.
 func TestReplenishLoader_FailsClosedWhenAnyReadDies(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -742,14 +648,10 @@ func TestReplenishLoader_FailsClosedWhenAnyReadDies(t *testing.T) {
 	// Kill the connection. The episode read errors first and fail-closes the
 	// whole call; on a live connection with the episode read patched, the
 	// window-loop reads would fail instead. Either way: no carrier is created.
-	if err := db.Close(); err != nil {
-		t.Fatalf("close db: %v", err)
-	}
+	testutil.MustNoErr(t, db.Close(), "close db")
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader returned an error; fail-closed returns a result with a reason, not an error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader returned an error; fail-closed returns a result with a reason, not an error")
 	if len(res.Created) != 0 {
 		t.Fatalf("created %d carrier(s) against a dead connection; fail-closed was bypassed — the order-spam regression path is open", len(res.Created))
 	}
@@ -764,18 +666,9 @@ func TestReplenishLoader_FailsClosedWhenAnyReadDies(t *testing.T) {
 
 // ── THE REPLENISH EMPTY RIDES A CARRIER THE LOADER'S PART MAY RIDE ──────────
 //
-// r7 demo run, 2026-10-10 (TRACE-r7-demo-before-stranded.md in the C2c run
-// folder): the loader-replenish ask is born with no payload — an empty carrier
-// is generic — and a loader with no declared carrier mix (no bin_loader_quotas,
-// every loader in the demo plant) asked its market for ANY empty. Twice in 23
-// pulls that was a STANDARD-SM carrier for a loader whose parts (STUD, BRKT)
-// ride STANDARD only. The Edge loaded it, the carrier rule then refused it as a
-// source for good, and its 40 UOP held the loader's threshold total satisfied:
-// the loader never refilled and five orders stranded.
-//
-// The rule these pin: with no declared mix, the carrier types are the ones the
-// loader's own payloads may ride (payload_bin_types). Exactly those; a payload
-// with no rows lets any carrier through.
+// With no declared carrier mix (no bin_loader_quotas), the carrier types a
+// loader's ask takes are the ones its own payloads may ride (payload_bin_types),
+// exactly those; a payload with no rows lets any carrier through.
 
 // carrierRuleLoader builds a no-quota shared-window loader at one window whose
 // one payload rides `std` only, with its inbound market an NGRP of two slots.
@@ -844,6 +737,10 @@ func replenishAskPick(t *testing.T, d *Dispatcher, db *store.DB, market, window 
 
 // TestReplenishAsk_NoMixTakesACarrierItsPartMayRide: an accessible STANDARD-SM
 // empty ranks ahead of a STANDARD one; the STUD loader's ask takes the STANDARD.
+//
+// Scar: an ask with no payload took any empty; a loader was sent a carrier its
+// parts may not ride, the carrier rule then refused it as a source, its UOP held
+// the threshold total satisfied, and the loader never refilled.
 func TestReplenishAsk_NoMixTakesACarrierItsPartMayRide(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -938,17 +835,13 @@ func TestReplenishLoader_AnOperatorAsksForAsManyAsTheyNamed(t *testing.T) {
 	req.Origin, req.Want = ReplenishByOperator, 3
 
 	res, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader")
 	if res.Want != 3 || len(res.Created) != 2 {
 		t.Errorf("operator ask of 3 at 2 windows: want %d created %d (skipped %q), want 3 and 2", res.Want, len(res.Created), res.Skipped)
 	}
 
 	again, err := d.ReplenishLoader(req, cfg)
-	if err != nil {
-		t.Fatalf("ReplenishLoader again: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReplenishLoader again")
 	if len(again.Created) != 0 || len(again.HeldBy) != 2 {
 		t.Errorf("the same ask with both windows taken: created %d held %v, want 0 and both windows named", len(again.Created), again.HeldBy)
 	}
@@ -993,5 +886,67 @@ func TestReplenishLoader_AWindowLostAtItsIssueIsNoOrderAndTheNextWindowAsks(t *t
 	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM orders WHERE delivery_node = $1`, windows[0]).Scan(&n), "orders to the lost window")
 	if n != 0 {
 		t.Errorf("%d order(s) deliver to the lost window %s, want none: a refused issue writes nothing", n, windows[0])
+	}
+}
+
+// TestReplenishLoader_ItsOwnGroupAsInboundTakesItsOwnBuffersEmpty pins a loader
+// whose buffers stand in its own group, which is also its inbound source: a
+// refill (retrieve_empty, source the loader's own group, delivery its home) takes
+// the empty on the loader's own buffer (bins.EmptyCarrierWhereFor's arm that
+// hands a home its own loader's buffers), and not an empty on a plain node
+// outside the group.
+func TestReplenishLoader_ItsOwnGroupAsInboundTakesItsOwnBuffersEmpty(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	testdb.SetupTestData(t, db)
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-OG", Description: "OG", UOPCapacity: 10}), "payload")
+	svc := service.NewLoaderService(db, nil)
+	id, err := svc.CreateLoader(service.LoaderCreate{Name: "OG-LOADER", Role: loaders.RoleProduce,
+		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentThreshold})
+	testutil.MustNoErr(t, err, "the loader, made on the page")
+	node := func(name string) *nodes.Node {
+		n := &nodes.Node{Name: name, Enabled: true}
+		testutil.MustNoErr(t, db.CreateNode(n), name)
+		return n
+	}
+	home, buf, outside := node("OG-HOME"), node("OG-BUF"), node("OG-OUTSIDE")
+	testutil.MustNoErr(t, svc.SetHome(id, home.ID, "PART-OG", "", 10), "the home")
+	testutil.MustNoErr(t, svc.SetHome(id, buf.ID, "", loaders.HomeKindBuffer, 0), "the buffer")
+	l, err := db.GetLoader(id)
+	testutil.MustNoErr(t, err, "read the loader")
+	if l.GroupNodeID == nil {
+		t.Fatal("the loader keeps no group")
+	}
+	grp, err := db.GetNode(*l.GroupNodeID)
+	testutil.MustNoErr(t, err, "its group")
+	testutil.MustNoErr(t, svc.Update(service.LoaderUpdate{ID: id, Name: l.Name, Layout: l.Layout, Replenishment: l.Replenishment,
+		InboundSource: grp.Name}), "its inbound source, its own group")
+
+	bt, err := db.GetBinTypeByCode("DEFAULT")
+	testutil.MustNoErr(t, err, "DEFAULT bin type")
+	empty := func(label string, at *nodes.Node) *bins.Bin {
+		b := &bins.Bin{BinTypeID: bt.ID, Label: label, NodeID: &at.ID, Status: "available"}
+		testutil.MustNoErr(t, db.CreateBin(b), label)
+		return b
+	}
+	empty("OG-OUT-EMPTY", outside)
+	own := empty("OG-BUF-EMPTY", buf)
+
+	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+	cfg, ok, err := d.LoadReplenishConfig(id)
+	testutil.MustNoErr(t, err, "the replenish config")
+	if !ok || cfg.InboundSource != grp.Name {
+		t.Fatalf("replenish config ok=%v inbound %q, want the loader's own group %s", ok, cfg.InboundSource, grp.Name)
+	}
+	res, err := d.ReplenishLoader(ReplenishRequest{Origin: ReplenishByThreshold, OrderType: OrderTypeRetrieveEmpty,
+		StationID: "edge.line1", LoaderID: id, PayloadCode: "PART-OG", MemberNode: home.Name,
+		Threshold: 10, CurrentUOP: 0, PerBinCapacity: 10}, cfg)
+	testutil.MustNoErr(t, err, "ReplenishLoader")
+	if len(res.Created) != 1 {
+		t.Fatalf("created %d refills (held by %v, skipped %q), want 1", len(res.Created), res.HeldBy, res.Skipped)
+	}
+	o := dispatchSimpleViaScanner(t, d, db, res.Created[0].EdgeUUID)
+	if got := testdb.OnlyCart(t, o); got == nil || *got != own.ID {
+		t.Errorf("the refill took bin %v, want the empty on the loader's own buffer (%d)", got, own.ID)
 	}
 }

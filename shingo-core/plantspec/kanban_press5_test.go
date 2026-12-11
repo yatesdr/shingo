@@ -3,6 +3,8 @@ package plantspec
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // kanban_press5_test.go — the master's [kanban5] section, the Kanban rig at five presses
@@ -11,18 +13,14 @@ import (
 func loadKanbanPress5(t *testing.T) *Plant {
 	t.Helper()
 	p, err := Load(masterPath)
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 	return p
 }
 
 func TestKanbanPress5Plant_ValidAndCleanAtBirth(t *testing.T) {
 	t.Parallel()
 	p := loadKanbanPress5(t)
-	if err := p.Validate(); err != nil {
-		t.Fatalf("plants/master.yaml invalid: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "plants/master.yaml invalid")
 	if c := p.CensusAtBirth(); !c.Clean() {
 		t.Errorf("census: %v", c.Findings())
 	}
@@ -32,7 +30,8 @@ func TestKanbanPress5Plant_ValidAndCleanAtBirth(t *testing.T) {
 }
 
 // One shared unloader means one kanban: every window sends to it, it supports all five presses,
-// and its pools are the summed minimum with a slot for every cart.
+// and its pools are the summed minimum (26 and 22) with 45x48's ten spares for the windows
+// on top, and a slot for every cart.
 func TestKanbanPress5Plant_OneKanbanOverFivePresses(t *testing.T) {
 	t.Parallel()
 	p := loadKanbanPress5(t)
@@ -47,8 +46,8 @@ func TestKanbanPress5Plant_OneKanbanOverFivePresses(t *testing.T) {
 			}
 		}
 	}
-	if len(k.Supports) != 5 || k.Pools["45x48"] != 26 || k.Pools["CART-32"] != 22 || len(k.Sources) != 0 {
-		t.Errorf("the kanban = %+v, want supports the five presses, pools 26 and 22, no sources", k)
+	if len(k.Supports) != 5 || k.Pools["45x48"] != 36 || k.Pools["CART-32"] != 22 || len(k.Sources) != 0 {
+		t.Errorf("the kanban = %+v, want supports the five presses, pools 36 and 22, no sources", k)
 	}
 	for _, l := range k.Levels {
 		if l.Want != 2 {

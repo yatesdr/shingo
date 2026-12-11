@@ -1,13 +1,13 @@
-// part-picker.js — the part adapter over the picker's shell (style guide §34).
-// A page reads its part list ONCE (partSource: Core's payloads, or the Edge's
-// mirror of Core's catalog) and every part field on it draws from that one
-// list through partPicker, each with its own rule.
-//
-// A field that may take only some parts names them (field.allowed: a claim's
-// codes, a bin type's admitted parts), in the order it wants them; a code the
-// list does not carry is still offered, by its code alone, because the field
-// says it is allowed and the list may be the one that is behind. A part the
-// field's rule refuses is drawn greyed with the reason.
+// part-picker.js is the part adapter over the picker's shell
+// (docs/ui-style-guide/34-picker.md). A page reads its part list once
+// (partSource: Core's payloads, or the Edge's mirror of Core's catalog), and
+// every part field on it draws from that list through partPicker with its own
+// rule. A field that may take only some parts names them (field.allowed: a
+// claim's codes, a bin type's admitted parts) in the order it wants them; a
+// code the list does not carry is still offered, by its code alone, as the
+// list may be the one that is behind. A part the field's rule refuses is
+// drawn greyed with the reason.
+// PIN: TestSharedComponentSpecs (testdata/components/node-picker.test.js, the parts cases)
 
 import { mountPicker, pickerSource } from '/static/shared/node-picker.js';
 

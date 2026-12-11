@@ -347,9 +347,7 @@ func enqueue(t *testing.T, p *Poster, ids ...int64) {
 	for _, id := range ids {
 		rows = append(rows, &cms.Transaction{ID: id, SourceType: "movement"})
 	}
-	if err := p.Enqueue(rows); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
+	testutil.MustNoErr(t, p.Enqueue(rows), "Enqueue")
 }
 
 // ── the class → status map ──────────────────────────────────────────────
@@ -502,11 +500,9 @@ func TestDrain_AuthFaultMutesRatherThanBurningEveryBudget(t *testing.T) {
 	if store.get(2).Status != cms.StatusPending || store.get(3).Status != cms.StatusPending {
 		t.Error("the untried postings did not stay pending — they must survive the mute")
 	}
-	// AND POSTING 1, THE ONE THAT FAULTED. This test asserted only on the rows
-	// that were never tried, so it was blind to what happened to the row that
-	// was — which is where the bug was. A 401 is positive evidence the
-	// middleware did not book it, and the fix is a key in a yaml file, so the
-	// row is safe to send again and must be waiting to be.
+	// AND POSTING 1, THE ONE THAT FAULTED: waiting to be sent again, since a
+	// 401 is evidence the middleware did not book it
+	// (TestDrain_AuthFaultRequeuesTheFaultingPosting).
 	if got := store.get(1); got.Status != cms.StatusPending {
 		t.Errorf("the faulting posting is %q, want pending — a credential fault is a "+
 			"statement about the configuration, not about this row, and failing it makes "+
@@ -652,21 +648,19 @@ func TestEnqueue_IgnoresRowsWithNoID(t *testing.T) {
 	store := newFakeStore()
 	p := testPoster(t, store, &fakeTransport{})
 	// Unsaved rows have no id and cannot be attached to anything.
-	if err := p.Enqueue([]*cms.Transaction{{SourceType: "movement"}, nil}); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
+	testutil.MustNoErr(t, p.Enqueue([]*cms.Transaction{{SourceType: "movement"}, nil}), "Enqueue")
 	if store.get(1) != nil {
 		t.Error("a posting was created for transactions that have no ids")
 	}
 }
 
-// TestSendOne_MarkPostedFailurePersistsTxID guards the reconciler's only
-// reachable entrance.
+// TestSendOne_MarkPostedFailurePersistsTxID guards the one after-send failure
+// the reconciler can resolve: the POST succeeded and named an id, and the
+// write that would have settled the row failed. The row must end up inflight
+// AND carrying the id.
 //
-// The POST succeeded and named an id; the write that would have settled the row
-// failed. Before the id was written first, that lost it, leaving an inflight
-// row with nothing to ask about — the one inflight state nothing can resolve.
-// The row must end up inflight AND carrying the id.
+// Scar: MarkPosted wrote the id and the status in one statement, so its
+// failure lost the id and left an inflight row with nothing to ask about.
 func TestSendOne_MarkPostedFailurePersistsTxID(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore()
@@ -691,14 +685,13 @@ func TestSendOne_MarkPostedFailurePersistsTxID(t *testing.T) {
 }
 
 // TestReconcile_ResolvesInflightWithTxIDFromDBBlip drives that same production
-// path and then reconciles what it left.
+// path and then reconciles what it left; the reconcile tests below reach an
+// inflight row with an id the same way.
 //
-// The reconcile tests below used to reach into the fake and assign a
-// TransactionID by hand, under a comment saying "as a 2xx-then-timeout would
-// have" — a thing no production path did, because MarkPosted carried the id and
-// the status together and a lost acknowledgement lost both. They now drive this
-// same path, so the fixture is the production one rather than a description of
-// it.
+// Scar: those tests assigned a TransactionID in the fake by hand, "as a
+// 2xx-then-timeout would have", a state no production path made: MarkPosted
+// carried the id and the status together, and a lost acknowledgement lost
+// both.
 func TestReconcile_ResolvesInflightWithTxIDFromDBBlip(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore()
@@ -731,17 +724,14 @@ func TestReconcile_ResolvesInflightWithTxIDFromDBBlip(t *testing.T) {
 	}
 }
 
-// TestDrain_AuthFaultRequeuesTheFaultingPosting.
+// TestDrain_AuthFaultRequeuesTheFaultingPosting: a 401 is not a statement about
+// the posting but positive evidence the middleware did NOT book it, so the row
+// goes back to pending, its attempt counted, and the mute protects the rest of
+// the queue; after the yaml fix and a restart this exact posting goes out.
 //
-// A 401 is not a statement about the posting. It is positive evidence the
-// middleware did NOT book it — so the row is safe to send again, and it must
-// be, because the fix is a key in a yaml file and a restart after which this
-// exact posting should go out.
-//
-// Failing it made the row that happened to be first in the queue permanently a
-// person's problem while its identical neighbours stayed pending: an arbitrary
-// distinction between rows differing only in ordering. The mute is what
-// protects the rest of the queue, and it does not need a corpse to do it.
+// Scar: the faulting posting was failed, which made the row that happened to
+// be first in the queue a person's problem while its identical neighbours
+// stayed pending.
 func TestDrain_AuthFaultRequeuesTheFaultingPosting(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore()
@@ -773,15 +763,13 @@ func TestDrain_AuthFaultRequeuesTheFaultingPosting(t *testing.T) {
 }
 
 // ── reconcile ───────────────────────────────────────────────────────────
-// ── reconcile ───────────────────────────────────────────────────────────
 
 func TestReconcile_ConfirmedHitSettlesThePosting(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore()
 	// The row reaches inflight-with-an-id the way production does: the POST
 	// returned 2xx and named one, and the write that would have settled the
-	// row failed. This used to be set by hand under a comment claiming a
-	// 2xx-then-timeout produced it, which nothing ever did.
+	// row failed.
 	store.failMarkPosted = errors.New("connection reset by peer")
 	tr := &fakeTransport{
 		results:  []client.PostResult{{Class: client.ClassPosted, TransactionID: "MW-77", HTTPStatus: 200}},
@@ -931,17 +919,14 @@ func TestReconcile_RespectsTheSettleWindow(t *testing.T) {
 	}
 }
 
-// TestReconcile_RequeueLoopIsBounded.
+// TestReconcile_RequeueLoopIsBounded: the reconciler's requeue is a cycle (a
+// 2xx names an id, the settling write fails, the middleware says it does not
+// hold the id, the row goes back to pending, and the same can happen again),
+// and MaxRequeues ends it with `failed`. attempts does not: a requeue keeps
+// the attempt budget, so a row requeued before it exhausts its attempts would
+// turn indefinitely.
 //
-// The cycle is real and this branch made it reachable: a send that fails after
-// the bytes go out leaves the row inflight, the reconciler asks, the middleware
-// says it does not hold it, the row goes back to pending, and it can fail the
-// same way again. requeue_count was already being incremented for exactly this
-// and nothing read it — a bound with no ceiling is not a bound.
-//
-// attempts does not stop it either: a requeue deliberately PRESERVES the
-// attempt budget, so a row that is requeued before it ever exhausts its
-// attempts could turn indefinitely.
+// Scar: requeue_count was incremented for this cycle and nothing read it.
 func TestReconcile_RequeueLoopIsBounded(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore()
@@ -1021,17 +1006,12 @@ func TestReconcile_RequeuesUpToTheBound(t *testing.T) {
 	}
 }
 
-// ── backoff ─────────────────────────────────────────────────────────────
-// ── backoff ─────────────────────────────────────────────────────────────
+// ── sweep ───────────────────────────────────────────────────────────────
 
-// TestSweep_ReenqueuesOrphanedTransactions is the reconciliation half of the
-// doorbell.
-//
-// Enqueue runs on the event subscriber's goroutine. If it fails — the posting
-// insert errors, the attach errors, the process dies between them — the
-// transaction rows sit with posting_id NULL and nothing retries, because the
-// only thing that would have was the notification that already failed. You
-// cannot wire up an absence, so the sweep asks the question directly.
+// TestSweep_ReenqueuesOrphanedTransactions is the sweep beside the doorbell:
+// rows the subscriber recorded and never queued (Enqueue failed, or the
+// process died mid-way) are queued by the sweep, since the only thing that
+// would have retried them is the notification that already failed.
 func TestSweep_ReenqueuesOrphanedTransactions(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore()
@@ -1097,6 +1077,50 @@ func TestSweep_StaysQuietWhenThereIsNothingToFind(t *testing.T) {
 	}
 }
 
+// TestSweep_QueuesOnePostingPerMovement: the sweep enqueues one posting per
+// movement, as the subscriber does, keyed on (bin, order, created_at). The
+// orphans are two rows of one movement, a second movement of the same bin on
+// the same order (a there-and-back, a later created_at), and another bin's
+// movement at the first one's time: three postings of 2, 1 and 1 rows.
+//
+// Scar: the sweep handed its whole batch of orphans to one Enqueue, so the
+// recovery path alone built bodies carrying many bins' movements under one
+// ticket, a shape CMS was never shown to accept; the doorbell path it backs up
+// sends one movement per body.
+func TestSweep_QueuesOnePostingPerMovement(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	p := testPoster(t, store, &fakeTransport{})
+	bin7, bin8, order := int64(7), int64(8), int64(9)
+	first := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	back := first.Add(time.Minute)
+	row := func(id int64, bin *int64, at time.Time) *cms.Transaction {
+		return &cms.Transaction{ID: id, CatID: fmt.Sprintf("PART-%d", id), Delta: 1, BinID: bin, OrderID: &order,
+			Storeroom: "SM01", BinLabel: "B", SourceType: cms.SourceTypeMovement, CreatedAt: at}
+	}
+	store.mu.Lock()
+	store.orphans = append(store.orphans,
+		row(41, &bin7, first), row(42, &bin7, first), row(43, &bin7, back), row(44, &bin8, first))
+	store.mu.Unlock()
+
+	p.SweepOrphansOnce(context.Background())
+
+	var sizes []int
+	for id := int64(1); id <= 4; id++ {
+		if store.get(id) == nil {
+			continue
+		}
+		rows, err := store.ListCMSTransactionsByPosting(id)
+		testutil.MustNoErr(t, err, "list a posting's transactions")
+		sizes = append(sizes, len(rows))
+	}
+	sort.Ints(sizes)
+	if fmt.Sprint(sizes) != "[1 1 2]" {
+		t.Errorf("the sweep made postings of %v rows, want [1 1 2]: one posting per movement, and a "+
+			"there-and-back of one bin on one order is two movements", sizes)
+	}
+}
+
 // TestSweep_IsSilencedByTheMute. A credential fault means every send fails
 // identically; sweeping then would keep manufacturing postings to fail against
 // a credential nobody has fixed yet, which is the exact thing the mute exists
@@ -1125,9 +1149,11 @@ func TestSweep_IsSilencedByTheMute(t *testing.T) {
 	}
 }
 
-// TestNextRetry_GrowsAndIsCapped// TestNextRetry_GrowsAndIsCapped. The cap is what makes MaxAttempts a bounded
-// amount of TIME: doubling twelve times off a 30s base would put the last
-// attempt a fortnight out, by which point nobody is watching for it.
+// ── backoff ─────────────────────────────────────────────────────────────
+
+// TestNextRetry_GrowsAndIsCapped: the backoff never shrinks and stays under
+// the 15-minute cap through twelve attempts, which is what makes MaxAttempts
+// a bounded amount of TIME (uncapped, the twelfth would wait about 17 hours).
 func TestNextRetry_GrowsAndIsCapped(t *testing.T) {
 	t.Parallel()
 	base := 30 * time.Second

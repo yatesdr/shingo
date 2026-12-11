@@ -14,7 +14,7 @@ COMMIT?=$(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 # Build flags
 LDFLAGS=-ldflags "-s -w -X main.Version=$(VERSION) -X main.Commit=$(COMMIT)"
 
-.PHONY: all clean linux windows macos build run test test-explain schema-snapshot defaults-snapshot
+.PHONY: all clean linux windows macos build run test test-explain schema-baseline defaults-snapshot
 
 # Default target
 all: clean linux windows macos
@@ -74,19 +74,16 @@ clean-testcontainers:
 test-all:
 	bash ../scripts/gate.sh docker ; rc=$$? ; $(MAKE) -s clean-testcontainers ; test $$rc -eq 0
 
-# Regenerate the committed schema snapshot: boot an empty Postgres, run the
-# FULL migrate path, pg_dump --schema-only, write store/schema/schema.snapshot.sql.
-#
-# The snapshot exists because no other file in this repo IS the schema — the
-# real shape is the baseline DDL plus migrateRenames plus
-# migrateAddBaselineColumns plus every versioned migration plus how old the
-# database is. With the snapshot committed, a shape change is a readable diff.
-#
-# Requires Docker. pg_dump runs inside the container, so no Postgres client
-# tools are needed on the host. TestSchemaSnapshotIsCurrent fails with this
-# command's name when the file goes stale.
-schema-snapshot:
-	go run ./cmd/schemasnapshot ; rc=$$? ; $(MAKE) -s clean-testcontainers ; test $$rc -eq 0
+# Regenerate the committed baseline, store/schema/baseline.sql: boot an empty
+# Postgres with the retired chain's release (store.RetiredChainRelease, built
+# from git), run this tree's migrations above it, apply
+# store/schema/comments.sql, pg_dump --inserts, write the cleaned dump.
+# Requires Docker and the release's tag in this clone.
+# TestBaselineIsCurrent fails with this command's name when the file goes stale.
+# No reap after it: the command terminates the container it started, and a
+# label reap would take other worktrees' containers with it.
+schema-baseline:
+	go run ./cmd/schemabaseline
 
 # Regenerate the committed rendering of the SHIPPED defaults,
 # config/defaults.snapshot.txt, the same machinery as shingo-edge's target of
@@ -107,13 +104,6 @@ defaults-snapshot:
 # to catch index-removal regressions at production scale.
 test-explain:
 	go test -tags=explain -count=1 ./store/bins/...
-
-# Generate a coverage profile and print a per-package summary table.
-# Requires Docker (for //go:build docker tests) and runs sequentially
-# (-p 1) to avoid container contention.
-cover:
-	go test -tags=docker -count=1 -p 1 -coverprofile=build/coverage ./... ; rc=$$? ; $(MAKE) -s clean-testcontainers ; test $$rc -eq 0
-	go run scripts/cover_summary.go build/coverage
 
 # Linux builds
 linux: linux-amd64 linux-arm64
@@ -182,5 +172,4 @@ help:
 	@echo "  make deps      - Update dependencies"
 	@echo "  make fmt       - Format code"
 	@echo "  make vet       - Vet code"
-	@echo "  make cover     - Generate coverage report by package"
 	@echo "  make test-explain - Run EXPLAIN-plan regression harness for bins store"

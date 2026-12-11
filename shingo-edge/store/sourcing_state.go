@@ -6,6 +6,7 @@ package store
 // with no Core round-trip at click time. A full snapshot makes the cache equal
 // it, writing only the rows that differ (stale styles drop); a change delta
 // upserts the styles that moved.
+// PIN: TestSourcingState_SnapshotWritesOnlyDifferences
 
 import (
 	"database/sql"

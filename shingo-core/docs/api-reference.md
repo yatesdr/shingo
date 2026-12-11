@@ -1,6 +1,6 @@
 # API Reference
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 The `/api` endpoints return JSON; the routes outside `/api` are pages and form posts. Protected endpoints require authentication via session cookie (log in through the web UI).
 
@@ -10,7 +10,7 @@ Base URL: `http://<host>:8083`
 
 <!-- generated: shingo-core/www/router.go routes -->
 
-253 routes (127 behind `requireAuth`, 7 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
+258 routes (126 behind `requireAuth`, 7 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
 
 ### Pages and forms
 
@@ -48,6 +48,7 @@ Base URL: `http://<host>:8083`
 | `GET` | `/login` | `handleLoginPage` | public |
 | `POST` | `/login` | `handleLogin` | public |
 | `GET` | `/logout` | `handleLogout` | public |
+| `GET` | `/maintenance-kiosk` | `handleMaintenanceKiosk` | public |
 | `GET` | `/material-flags` | `handleMaterialFlags` | public |
 | `GET` | `/missions` | `handleMissions` | public |
 | `GET` | `/missions/{orderID}` | `handleMissionDetail` | public |
@@ -73,6 +74,9 @@ Base URL: `http://<host>:8083`
 | `GET` | `/test-orders` | `handleTestOrders` | login |
 | `GET` | `/wall-display/{id}` | `handleWallDisplay` | public |
 | `GET` | `/wall-displays` | `handleWallDisplaysMoved` | public |
+| `GET` | `/wiki` | `handleWiki` | public |
+| `GET` | `/wiki/*` | `handleWikiPage` | public |
+| `GET` | `/wiki/all` | `handleWikiIndex` | public |
 
 ### `/api/audit`
 
@@ -117,10 +121,7 @@ Base URL: `http://<host>:8083`
 | Method | Path | Handler | Auth |
 |---|---|---|---|
 | `GET` | `/api/cells` | `apiCellsList` | public |
-| `POST` | `/api/cells` | `apiCellUpsert` | login |
 | `GET` | `/api/cells/catalog` | `apiCellsCatalog` | public |
-| `GET` | `/api/cells/processes` | `apiCellProcesses` | login |
-| `DELETE` | `/api/cells/{id}` | `apiCellDelete` | login |
 | `GET` | `/api/cells/{id}/heartbeat` | `apiCellHeartbeat` | public |
 | `GET` | `/api/cells/{id}/state` | `apiCellState` | public |
 | `GET` | `/api/cells/{id}/stops` | `apiCellStops` | public |
@@ -184,6 +185,7 @@ Base URL: `http://<host>:8083`
 | `POST` | `/api/edges/claim` | `apiEdgeClaim` | login |
 | `POST` | `/api/edges/enroll` | `apiEdgeEnroll` | login |
 | `POST` | `/api/edges/rebind` | `apiEdgeRebind` | login |
+| `POST` | `/api/edges/remove` | `apiEdgeRemove` | login |
 | `POST` | `/api/edges/rename` | `apiEdgeRename` | login |
 | `POST` | `/api/edges/reregister` | `apiEdgeReregister` | login |
 
@@ -319,13 +321,13 @@ Base URL: `http://<host>:8083`
 | Method | Path | Handler | Auth |
 |---|---|---|---|
 | `GET` | `/api/orders` | `apiListOrders` | public |
+| `POST` | `/api/orders/cancel` | `apiCancelOrder` | login |
 | `GET` | `/api/orders/detail` | `apiGetOrder` | public |
 | `GET` | `/api/orders/enriched` | `apiGetOrderEnriched` | public |
 | `POST` | `/api/orders/hard-release` | `apiHardReleaseOrder` | login |
 | `POST` | `/api/orders/priority` | `apiSetOrderPriority` | login |
 | `POST` | `/api/orders/reissue-terminate` | `apiReissueTerminate` | login |
 | `POST` | `/api/orders/spot` | `apiManualOrderSubmit` | login |
-| `POST` | `/api/orders/terminate` | `apiTerminateOrder` | login |
 
 ### `/api/outbox`
 
@@ -390,10 +392,6 @@ Base URL: `http://<host>:8083`
 |---|---|---|---|
 | `GET` | `/api/robots` | `apiRobotsStatus` | public |
 | `POST` | `/api/robots/availability` | `apiRobotSetAvailability` | login |
-| `GET` | `/api/robots/cleaning` | `apiRobotCleaning` | public |
-| `POST` | `/api/robots/cleaning/clean-now` | `apiRobotCleanNow` | login |
-| `POST` | `/api/robots/cleaning/opt-out` | `apiRobotCleaningOptOut` | login |
-| `POST` | `/api/robots/cleaning/setup` | `apiRobotCleaningSetup` | login |
 | `POST` | `/api/robots/control` | `apiRobotControl` | login |
 | `GET` | `/api/robots/device-config` | `apiRobotDeviceConfig` | public |
 | `POST` | `/api/robots/device-config/pull` | `apiRobotDeviceConfigPull` | login |
@@ -404,6 +402,12 @@ Base URL: `http://<host>:8083`
 | `GET` | `/api/robots/hours` | `apiRobotHours` | public |
 | `GET` | `/api/robots/lane-change` | `apiLaneChange` | public |
 | `GET` | `/api/robots/localization` | `apiLocalizationBoard` | public |
+| `GET` | `/api/robots/maintenance` | `apiRobotMaintenance` | public |
+| `POST` | `/api/robots/maintenance/call-over` | `apiRobotCallOver` | public |
+| `GET` | `/api/robots/maintenance/kiosk-key` | `apiRobotMaintenanceKioskKey` | login |
+| `POST` | `/api/robots/maintenance/kiosk-key/regenerate` | `apiRobotMaintenanceKioskKeyRegenerate` | login |
+| `POST` | `/api/robots/maintenance/release` | `apiRobotMaintenanceRelease` | public |
+| `POST` | `/api/robots/maintenance/setup` | `apiRobotMaintenanceSetup` | login |
 | `POST` | `/api/robots/move` | `apiRobotMoveTo` | login |
 | `POST` | `/api/robots/retry` | `apiRobotRetryFailed` | login |
 
@@ -460,6 +464,7 @@ Base URL: `http://<host>:8083`
 | `POST` | `/api/test-orders/direct/receipt` | `apiDirectOrderReceipt` | login |
 | `POST` | `/api/test-orders/direct/release` | `apiDirectOrderRelease` | login |
 | `POST` | `/api/test-orders/receipt` | `apiTestOrderReceipt` | login |
+| `POST` | `/api/test-orders/release` | `apiTestOrderRelease` | login |
 | `GET` | `/api/test-orders/robots` | `apiTestRobots` | login |
 | `GET` | `/api/test-orders/scene-points` | `apiTestScenePoints` | login |
 | `POST` | `/api/test-orders/submit` | `apiTestOrderSubmit` | login |
@@ -483,7 +488,7 @@ older one — and every other event is queued in order
 |---|---|
 | `connected` | `{build, ts}`, sent once on connect. A changed `build` across a reconnect means Core restarted, and the page reloads. |
 | `heartbeat` | `{build, ts}`, every 30 s. |
-| `order-update` | `{type, order_id, …}`. One event name, several shapes, discriminated by `type`: `received`; `dispatched` (+`vendor_order_id`); `status_changed` (+`new_status`); `eta_update` (+`eta`); `completed`; `failed` (+`detail`); `cancelled` (+`reason`); `faulted` (+`detail`); `recovered` (+`robot_id`); `skipped` (+`detail`). The order key is `order_id`, not `id`. |
+| `order-update` | `{type, order_id, …}`. One event name, several shapes, discriminated by `type`: `received`; `dispatched` (+`vendor_order_id`); `status_changed` (+`new_status`); `completed`; `failed` (+`detail`); `cancelled` (+`reason`); `faulted` (+`detail`); `recovered` (+`robot_id`); `skipped` (+`detail`). The order key is `order_id`, not `id`. |
 | `mission-event` | `{order_id, vendor_order_id, old_state, new_state, robot_id}`, plus `blocks` / `errors` from the fleet snapshot and `robot_x`, `robot_y`, `robot_station`, `robot_battery` when the robot is known. |
 | `bin-update` | `{node_id, action, bin_id, actor, detail}`. A robot lifting a bin sends `{node_id, action: "lifted", bin_id}`, with the node it left. There is no `payload-update`. |
 | `bin-row` | `{bin_id}`, when what the Bins page shows for a bin changed and no `bin-update` says so: a station's count tick, or a station door's write. The Bins page repaints that bin's row. |

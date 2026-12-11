@@ -1,5 +1,5 @@
 // Unit tests for the /sourcing page's live-update triggers. Run under plain
-// Node via the Go wrapper sourcing_reload_js_test.go. Exit 0 on pass, 1 on any
+// Node by TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any
 // assertion failure.
 //
 // The bug these exist to prevent: the page shipped with

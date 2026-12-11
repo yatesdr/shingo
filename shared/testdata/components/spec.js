@@ -4,8 +4,8 @@
 // the components load unmodified, as a page loads them.
 //
 // A case names what it holds. A case that starts "cannot happen:" names a bug
-// the P0 pins found in today's copies, at the file:line the P0 report gave it
-// (REPORT-v2-stop1-P0), and holds that the component cannot do it.
+// the helper pins found in a page's own copy, and where, and holds that the
+// component cannot do it.
 
 'use strict';
 

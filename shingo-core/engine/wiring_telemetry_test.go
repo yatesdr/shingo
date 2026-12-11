@@ -35,7 +35,7 @@ func makeTelemetryOrder(t *testing.T, db *store.DB, edgeUUID, station string) *o
 	t.Helper()
 	o := &orders.Order{
 		EdgeUUID:      edgeUUID,
-		StationID:     station,
+		StationUID:    station,
 		OrderType:     dispatch.OrderTypeRetrieve,
 		Status:        dispatch.StatusInTransit,
 		VendorOrderID: "V-" + edgeUUID,
@@ -80,9 +80,7 @@ func TestRecordMissionEvent_InsertsRowWithSnapshotJSON(t *testing.T) {
 	})
 
 	events, err := db.ListMissionEvents(order.ID)
-	if err != nil {
-		t.Fatalf("ListMissionEvents: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListMissionEvents")
 	if len(events) != 1 {
 		t.Fatalf("mission_events rows = %d, want 1", len(events))
 	}
@@ -189,9 +187,7 @@ func TestRecordMissionEvent_TerminalStateWritesTelemetrySummary(t *testing.T) {
 
 	// Telemetry summary row.
 	mt, err := db.GetMissionTelemetry(order.ID)
-	if err != nil {
-		t.Fatalf("GetMissionTelemetry: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetMissionTelemetry")
 	if mt.OrderID != order.ID {
 		t.Errorf("OrderID = %d, want %d", mt.OrderID, order.ID)
 	}
@@ -201,8 +197,8 @@ func TestRecordMissionEvent_TerminalStateWritesTelemetrySummary(t *testing.T) {
 	if mt.TerminalState != "FINISHED" {
 		t.Errorf("TerminalState = %q, want FINISHED", mt.TerminalState)
 	}
-	if mt.StationID != order.StationID {
-		t.Errorf("StationID = %q, want %q (hydrated from order row)", mt.StationID, order.StationID)
+	if mt.StationUID != order.StationUID {
+		t.Errorf("StationID = %q, want %q (hydrated from order row)", mt.StationUID, order.StationUID)
 	}
 	if mt.SourceNode != order.SourceNode || mt.DeliveryNode != order.DeliveryNode {
 		t.Errorf("source/delivery = %s/%s, want %s/%s",
@@ -275,9 +271,7 @@ func TestFinalizeMissionTelemetry_HandlesNilSnapshot(t *testing.T) {
 	})
 
 	mt, err := db.GetMissionTelemetry(order.ID)
-	if err != nil {
-		t.Fatalf("GetMissionTelemetry: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetMissionTelemetry")
 	if mt.RobotID != "AMR-Z" {
 		t.Errorf("RobotID = %q, want AMR-Z", mt.RobotID)
 	}

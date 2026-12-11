@@ -26,8 +26,8 @@ func TestForecastClose(t *testing.T) {
 		{"need moved earlier keeps (an update)", domain.ForecastRecord{NeedAt: at(30 * time.Minute)}, at(5 * time.Minute), ""},
 		// A line at or below its level projects now (max(0, remaining-level)),
 		// and now slides with every pass while its supply is in flight. That is
-		// a place that is due, not stock that rose. RED at 3d8dce49: the after
-		// run closed 404 forecasts this way on 17 places.
+		// a place that is due, not stock that rose (read as a rise, one run
+		// closed 404 forecasts on 17 places).
 		{"due now is not a recovery", domain.ForecastRecord{NeedAt: at(-3 * time.Minute)}, at(0), ""},
 	} {
 		if got := forecastClose(c.rec, c.cur, now); got != c.want {

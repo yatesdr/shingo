@@ -1,7 +1,7 @@
 // Package process_groups holds the persistence for the process_groups
 // table — the UI-only organizational grouping on the Processes admin
 // page. A process belongs to at most one group (or none). Deleting a
-// group reverts its members to Ungrouped via ON DELETE SET NULL.
+// group reverts its members to Ungrouped (DeleteGroup).
 package process_groups
 
 import (

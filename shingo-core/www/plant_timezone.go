@@ -10,42 +10,23 @@ import (
 	"shingo/shared/planttime"
 )
 
-// An unconfigured core resolves to planttime.DefaultZone. The resolution itself
-// is planttime.ResolveZone.
+// An unconfigured Core resolves to planttime.DefaultZone, UTC (the resolution
+// is planttime.ResolveZone), because visibly wrong beats plausibly right: an
+// unset zone shows as an obviously foreign clock, not a subtly shifted local
+// one, and Edges report their zone to /edges, where blank is a warn badge.
 //
-// IT IS UTC BECAUSE VISIBLY WRONG BEATS PLAUSIBLY RIGHT. It used to be
-// America/Chicago, which kept both existing plants correct BY ACCIDENT — their
-// wall clocks are Central and nobody had to say so. That is a defect dressed as
-// a convenience: a plant whose clock is not Central would have rendered every
-// timestamp, and every "Today" filter, silently shifted, with nothing on any
-// screen to say the zone had never been set. Future sites are expected to be
-// Eastern and others, so that day was coming.
-//
-// UTC is nobody's plant clock, which is the point: an unset zone now shows up
-// as an obviously foreign one instead of a subtly wrong local one, and edges
-// report their zone to /edges where blank renders as a warn badge.
-//
-// DEPLOY PRECONDITION, PER PLANT: `timezone:` must be set in that site's
-// shingocore.yaml BEFORE this reaches it. A plant still relying on the old
-// default lands on UTC — not just in the labels, but in the bare YYYY-MM-DD
-// filters below, which would make "Today" start at 19:00 the previous evening.
-// Set the key first, then ship the default; never the other way round.
-//
-// Status 2026-09-08: Hopkinsville is set (America/Chicago). SPRINGFIELD IS NOT
-// — it is still running on the old default and is Central, so it needs the key
-// before a core deploy carries this there.
+// Deploy order, per plant: set `timezone:` in the site's shingocore.yaml before
+// a Core with this default reaches it. A plant relying on an old default lands
+// on UTC in the labels and in the bare YYYY-MM-DD filters, so "Today" would
+// start the previous evening.
 
 // plantLocation is the plant's IANA timezone, resolved once from the
-// PLANT_TIMEZONE env var (default UTC, planttime.DefaultZone above), then from
-// the yaml `timezone:` at router construction. The dashboards follow a
-// plant-local-at-server convention (Q-004): timestamps are stored UTC, but
-// bare YYYY-MM-DD date filters from the URL resolve in THIS zone — so "Today"
-// means the plant's calendar day, not the server's (which runs UTC). Without
-// this, a CST plant on a UTC server saw "Today" start at 6pm the prior day.
-//
-// Display rendering is plant-local for every viewer (shared/planttime), and
-// plantLocation is the one resolution point for it on core: date filters,
-// day truncation, and the formatTime template helper all read this var.
+// PLANT_TIMEZONE env var (default UTC, planttime.DefaultZone), then from the
+// yaml `timezone:` at router construction. Timestamps are stored UTC, but bare
+// YYYY-MM-DD date filters resolve in this zone, so "Today" is the plant's day,
+// not the UTC server's. Display is plant-local for every viewer
+// (shared/planttime), and this var is Core's one resolution point: date
+// filters, day truncation and the formatTime template helper read it.
 var plantLocation = loadPlantLocation()
 
 func loadPlantLocation() *time.Location {
@@ -83,15 +64,12 @@ func applyPlantTimezoneConfig(cfgTimezone string) {
 
 // OfferedPlantTimezone is the plant zone Core offers its Edges on every
 // heartbeat ack (main.go → CoreDataService.SetPlantTimezone): the zone Core was
-// EXPLICITLY told, by the same precedence applyPlantTimezoneConfig uses for
-// Core's own screens. PLANT_TIMEZONE when set, else the yaml `timezone:`, else
-// "" — never planttime.DefaultZone, which is nobody's answer
-// (protocol.EdgeHeartbeatAck.Timezone says why). So Core's screens and the
-// Edges with no zone of their own show the same clock (C9).
-//
-// An invalid PLANT_TIMEZONE is offered as written: Core's screens fall back to
-// UTC, and an Edge refuses a zone that does not parse (adoptPlantTimezone), so
-// no default goes out in its place.
+// explicitly told, by applyPlantTimezoneConfig's precedence. PLANT_TIMEZONE
+// when set, else the yaml `timezone:`, else "", never planttime.DefaultZone
+// (protocol.EdgeHeartbeatAck.Timezone says why), so Core's screens and the
+// Edges with no zone of their own show one clock. An invalid PLANT_TIMEZONE is
+// offered as written: Core falls back to UTC, and an Edge refuses a zone that
+// does not parse (adoptPlantTimezone), so no default goes out in its place.
 func OfferedPlantTimezone(cfgTimezone string) string {
 	if env := os.Getenv("PLANT_TIMEZONE"); env != "" {
 		return env

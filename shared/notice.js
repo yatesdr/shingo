@@ -1,44 +1,23 @@
-// notice.js — the one toast and the one banner (style guide §11, "The
-// notice"). Both draw into one fixed region at the top of the page, made on
-// first use: the banners across it, the toasts stacked below them on the
-// right, so a toast never covers a banner's button.
-//
-// TOAST LIFETIMES are the ones the three copies agreed on (the P0 helper
-// pins): an error 5 s, every other level 3.2 s, and {sticky:true} until it is
-// clicked. {sticky:false} is the level's own lifetime. utils.js gave an error
-// with {sticky:false} 3.2 s, because its test read "not explicitly false"
-// where it meant "not sticky"; here sticky is the only switch.
-//
-// ONE OF EACH. A toast whose words and level are already up is not stacked a
-// second time: the old one goes and the new one starts its lifetime again. A
-// page whose background reads fail every ten seconds says so once, not once
-// per read. A STICKY ONE STAYS: the same words while a sticky toast says them
-// add nothing, so a page's own "Signed out" never replaces the door's, and its
-// Sign-in link stays on screen.
-//
-// THE BANNER is a line across the top of the page, one per key, that stays
-// until it is cleared or dismissed. banner() carries no words of its own.
-//
-// THE TWO BANNERS EVERY SURFACE SHOWS are worded here, once, for Core, Edge
-// admin and the station (S5): "A new version is available" with Refresh
-// (showNewBuildBanner, on the bus's build-changed; admin pages only, ruling
-// 4: a kiosk reloads instead), and "Lost connection to <Core|this Edge> ·
-// last answered <time>" (showLostConnectionBanner on the bus's disconnected,
-// clearLostConnectionBanner on its connected). They sit under two keys, and
-// both can show at once.
-//
-// NOTHING HAPPENS AT IMPORT: the region is made by the first toast or banner.
+// notice.js is the one toast and the one banner. Their rules (the lifetimes,
+// one toast per words and level, the cap, the action, the two banners every
+// surface shows) are docs/ui-style-guide/11-dialog-ux-confirmation-prompt-toast.md's
+// "The notice: one toast, one banner". Both draw into one region at the top of
+// the page, made by the first toast or banner: the banners across it, the
+// toasts stacked below them on the right, so a toast does not cover a
+// banner's button.
+// PIN: TestSharedComponentSpecs (testdata/components/notice.test.js)
 
 import { el } from '/static/shared/dom.js';
 import { formatClock, formatTime, serverNow, simSpeed } from '/static/shared/clock.js';
 
 const LEVELS = ['info', 'success', 'warning', 'error'];
-const LIFETIME_MS = { error: 5000 };
-const DEFAULT_LIFETIME_MS = 3200;
+// LIFETIME_MS is each level's toast lifetime, and no setting changes it;
+// {sticky: true} is the one switch past it.
+const LIFETIME_MS = { success: 10000, info: 10000, warning: 10000, error: 5 * 60 * 1000 };
 
 let region = null;
 const banners = new Map();
-const live = new WeakMap();   // toast element -> { text, level, timer }
+const live = new WeakMap();   // toast element -> { text, level, timer, sticky }
 
 function parts() {
     if (!region || !region.isConnected) {
@@ -66,24 +45,45 @@ function words(m) {
     return String(m);
 }
 
-// action is a toast's or banner's one control: {label, href} is a link (the
-// sign-in link the HTTP door offers), {label, onClick} a button.
+// action is a banner's one control: {label, href} is a link, {label, onClick}
+// a button. A toast's is toastAction's, below.
 function action(a) {
     if (!a || !a.label) return null;
     if (a.href) return el('a', { className: 'notice-action', href: a.href }, a.label);
     return el('button', { className: 'notice-action', type: 'button', onclick: a.onClick || null }, a.label);
 }
 
+// toastAction is toast t's one control, action's shape: its click stops at it,
+// and an onClick's promise keeps it disabled until it settles, then drops t.
+function toastAction(a, t) {
+    if (!a || !a.label) return null;
+    const stop = (e) => e.stopPropagation();
+    if (a.href) return el('a', { className: 'notice-action', href: a.href, onclick: stop }, a.label);
+    const b = el('button', {
+        className: 'notice-action', type: 'button',
+        onclick: (e) => {
+            stop(e);
+            const run = a.onClick ? a.onClick(e) : null;
+            if (!run || typeof run.then !== 'function') return;
+            b.disabled = true;
+            run.then(() => drop(t), (err) => { drop(t); console.error('toast action', err); });
+        },
+    }, a.label);
+    return b;
+}
+
 // toast shows one message and returns its element.
 //   level  'info' (default), 'success', 'warning', 'error'
-//   opts   sticky (stays until clicked), action ({label, href} or
-//          {label, onClick})
+//   opts   sticky (stays until its × or a click on it), action ({label,
+//          href} or {label, onClick}; an onClick may return a promise),
+//          max (how many may be up; the oldest plain one goes), fold
+//          (false: the same words again are a toast of their own)
 export function toast(message, level, opts) {
     const o = opts || {};
     const lvl = LEVELS.indexOf(level) >= 0 ? level : 'info';
     const text = words(message);
     const { stack } = parts();
-    for (const old of Array.prototype.slice.call(stack.children)) {
+    for (const old of o.fold === false ? [] : Array.prototype.slice.call(stack.children)) {
         const was = live.get(old);
         if (!was || was.text !== text || was.level !== lvl) continue;
         // A sticky one already up says it, and stays with its action (the
@@ -91,17 +91,34 @@ export function toast(message, level, opts) {
         if (was.sticky) return old;
         drop(old);
     }
+    if (o.max > 0) makeRoom(stack, o.max);
     const t = el('div', {
         className: 'notice-toast notice-toast--' + lvl + (o.sticky ? ' is-sticky' : ''),
         role: lvl === 'error' ? 'alert' : null,
         title: o.sticky ? 'Click to dismiss' : null,
-    }, [el('span', { className: 'notice-text' }, text), action(o.action)]);
+    }, el('span', { className: 'notice-text' }, text));
+    const act = toastAction(o.action, t);
+    if (act) t.appendChild(act);
+    t.appendChild(el('button', {
+        className: 'notice-dismiss', type: 'button', 'aria-label': 'Dismiss',
+        onclick: (e) => { e.stopPropagation(); drop(t); },
+    }, '×'));
     const note = { text, level: lvl, timer: null, sticky: !!o.sticky };
     live.set(t, note);
     if (o.sticky) t.addEventListener('click', () => drop(t));
-    else note.timer = setTimeout(() => drop(t), LIFETIME_MS[lvl] || DEFAULT_LIFETIME_MS);
+    else note.timer = setTimeout(() => drop(t), LIFETIME_MS[lvl]);
     stack.appendChild(t);
     return t;
+}
+
+// makeRoom drops the oldest toasts that are not sticky until fewer than max
+// are up, and stops when only sticky ones are left.
+function makeRoom(stack, max) {
+    while (stack.children.length >= max) {
+        const plain = Array.prototype.find.call(stack.children, (t) => !(live.get(t) || {}).sticky);
+        if (!plain) return;
+        drop(plain);
+    }
 }
 
 function drop(t) {
@@ -151,10 +168,12 @@ export function clearBanner(key) {
 
 // ─── the build and the link ─────────────────────────────────────────────────
 
-// showNewBuildBanner says the server runs a new build, with Refresh. The bus
-// dispatches build-changed on every frame that carries the new build, so a
-// banner that is up is left as it is: redrawing it would take the focus off
-// its Refresh. Dismissed, it comes back on the next such frame.
+// showNewBuildBanner says the server runs a new build, with Refresh; the
+// admin hubs show it on the bus's build-changed, and a kiosk reloads instead
+// (bus.js setSSEReloadOnBuild). The bus dispatches build-changed on every
+// frame that carries the new build, so a banner that is up is left as it is:
+// redrawing it would take the focus off its Refresh. Dismissed, it comes back
+// on the next such frame.
 export function showNewBuildBanner() {
     const up = banners.get('build');
     if (up && up.isConnected) return up;

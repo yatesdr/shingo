@@ -11,48 +11,17 @@ import (
 	"shingoedge/store/processes"
 )
 
-// recordLinesideCarrier is THE DOORWAY for the lineside identity. Every write
-// of process_node_runtime_states.lineside_payload_code goes through here and
-// names its source.
-//
-// ── WHY A DOORWAY, AND WHY THIS FIELD ────────────────────────────────────
-//
-// The identity of the carrier at a node used to be read off active_claim_id,
-// which eighteen paths write and which most of them fill from the process's
-// active style — the REQUESTED identity. So an ordinary recovery action could
-// re-aim a cell's idea of what was standing on it, and nothing recorded that it
-// had. An operator cycle-counting a carrier they could see would stamp the
-// requested claim over the lineside one and disarm the evacuation fix for that
-// carrier's entire stay.
-//
-// The identity now lives on its own field, written only from here. That is what
-// makes the counting case safe rather than the count being forbidden: a count
-// never reaches this function, because a count is about parts.
-//
-// ── OPERATOR WRITES ARE FIRST-CLASS ──────────────────────────────────────
-//
-// This does not ban operator authorship, and banning it would be wrong. On a
-// manual load the operator IS the best instrument available — no delivery
-// envelope arrives ahead of them, so without their answer there is none. Their
-// assertion is recorded like any other, with the source naming who said it.
-//
-// ── UNKNOWN CLEARS, IT DOES NOT SKIP ─────────────────────────────────────
-//
-// Passing an unknown carrier erases what was there. Leaving a stale identity
-// standing would be worse than the gap: the readers of this field fail open on
-// an empty value and act confidently on a populated one, so a value held over
-// from the previous occupant is a confident wrong answer about this one.
-//
-// -- THE DOUBT SURVIVES THE WRITE -----------------------------------------
-//
-// All three of what this function is told go to the row: the payload, whether
-// it is an ANSWER (lineside_payload_known), and who said so (lineside_source),
-// plus the time it was said. The known bit is the load-bearing one. Without it
-// a KNOWN EMPTY carrier and an unreadable node both arrive at the readers as
-// "", and each reader guessed the same way -- fall back to the claim, which is
-// the requested identity and the exact read this doorway exists to end. With
-// it, binAtNode and the changeover planner's node state ask "was this
-// established" instead of "is the string blank".
+// recordLinesideCarrier is the doorway for the lineside identity, the carrier
+// standing on a node (process_node_runtime_states.lineside_payload_code): every
+// write should come through here or recordLinesideCarrierIn and name its
+// source. A count never reaches it, because a count is about parts. An
+// operator's answer is recorded like any other: on a manual load no envelope
+// arrives ahead of the person. An unknown carrier clears the field, since a
+// held-over identity is a confident wrong answer about the next occupant. The
+// row keeps the payload, whether it is an answer (lineside_payload_known), who
+// said so and when; the known bit lets binAtNode (RuntimeState.SeatPart) and
+// the changeover planner's NodeState tell a known empty from an unread node.
+// PIN: TestRecordBinCount_DoesNotReAimTheCarrier, TestRecordResidentCarrier_OperatorAuthorshipIsFirstClass, TestRecordResidentCarrier_UnknownClearsRatherThanHoldsOver
 func (e *Engine) recordLinesideCarrier(nodeID int64, nodeName string, carrier domain.LinesideCarrier, src domain.CarrierSource) {
 	payload, known := carrier.Recorded()
 	if err := e.db.SetProcessNodeRuntimeLinesidePayload(nodeID, string(payload), known, string(src)); err != nil {
@@ -79,14 +48,15 @@ func (e *Engine) recordLinesideCarrierIn(ex processes.DBTX, nodeID int64, carrie
 	return processes.SetRuntimeLinesidePayload(ex, nodeID, string(payload), known, string(src))
 }
 
-// recordBoundCarrier is the doorway at a bind (decision 57): what the bind
-// knows (carrier, from src), or, when it could not say, the part the
-// position's active claim names, recorded as assumed (CarrierAssumed), so the
-// seat reads the part its cart was bound under for its whole stay and a style
-// flip moves nothing. Only a consume claim that names a part, not a loader's,
-// is assumed: a produce seat's carrier is an empty being filled, and a seat
-// with no such claim stays unknown. Cost: +0 on a bind that knows its part;
-// the runtime row and its claim (two statements) on one that does not.
+// recordBoundCarrier is the doorway at a bind: what the bind knows (carrier,
+// from src), or, when it could not say, the part the position's active claim
+// names, recorded as assumed (CarrierAssumed), so the seat reads the part its
+// cart was bound under for its whole stay and a style flip moves nothing. A
+// consume claim that names a part, not a loader's, is assumed; a produce
+// seat's carrier is an empty being filled, and a seat with no such claim stays
+// unknown. Cost: +0 on a bind that knows its part; the runtime row and its
+// claim (two statements) on one that does not.
+// PIN: TestCarrierBound_ByAdjustmentIsTheClaimsPartAssumed
 func (e *Engine) recordBoundCarrier(node *processes.Node, carrier domain.LinesideCarrier, src domain.CarrierSource) {
 	if !carrier.Known() {
 		if part := e.assumedPartAt(node.ID); part != "" {

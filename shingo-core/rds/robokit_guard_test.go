@@ -7,13 +7,19 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
-// The proxy guard, against the bodies Springfield RDS actually returns.
+// TestGeneralRobokitAPI_RejectsWhatRDSActuallyReturns pins the proxy guard
+// against the bodies Springfield's RDS returned: a refusal in `code`, one in
+// the documented `ret_code`, and a status-ok envelope that relayed nothing.
 //
-// Both cases were MEASURED on 2026-08-07, and both used to pass through as
-// success: the status probe read `ret_code`, which RDS never sends, and
-// nothing at all checked for a relay that succeeded and returned no payload.
+// Scar: the status probe read only `ret_code`, which RDS does not send, and
+// nothing checked for a relay that returned no payload, so every failed relay
+// came back as success. Only the map parse refused those bodies, by luck: an
+// error body that parsed as an empty map would have versioned every area and
+// reflector to gone in one sync.
 func TestGeneralRobokitAPI_RejectsWhatRDSActuallyReturns(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -22,8 +28,7 @@ func TestGeneralRobokitAPI_RejectsWhatRDSActuallyReturns(t *testing.T) {
 		want string
 	}{
 		{
-			// The real error shape. `code`, not `ret_code` -- the whole reason
-			// the old guard never fired.
+			// The error shape RDS sends: `code`, not `ret_code`.
 			name: "non-zero code",
 			body: `{"code":50001,"create_on":"2026-08-07T19:14:26Z","msg":"generalRobokitAPI error: cmd is not json object"}`,
 			want: "code 50001",
@@ -36,9 +41,8 @@ func TestGeneralRobokitAPI_RejectsWhatRDSActuallyReturns(t *testing.T) {
 			want: "ret_code 1001",
 		},
 		{
-			// THE ONE A STATUS FIELD CANNOT CATCH. RDS accepts the call, does
-			// not reach the robot, and reports success in 56 bytes. Every valid
-			// call at Springfield returns exactly this.
+			// The one a status field cannot catch: RDS accepts the call, does
+			// not reach the robot, and reports success in 56 bytes.
 			name: "status ok but nothing relayed",
 			body: `{"code":0,"create_on":"2026-08-07T19:13:26Z","msg":"ok"}`,
 			want: "relayed no payload",
@@ -68,8 +72,8 @@ func TestGeneralRobokitAPI_RejectsWhatRDSActuallyReturns(t *testing.T) {
 	}
 }
 
-// A real payload still passes. The size floor must not reject a short but
-// genuine response.
+// TestGeneralRobokitAPI_AcceptsARelayedPayload pins that a short but genuine
+// payload passes the size floor, unaltered.
 func TestGeneralRobokitAPI_AcceptsARelayedPayload(t *testing.T) {
 	t.Parallel()
 	body := `{"code":0,"msg":"ok","current_map":"SPRAMRMAP","current_map_md5":"a54877","map_files_info":[{"name":"SPRAMRMAP","size":7654321}],"padding":"` +
@@ -81,20 +85,19 @@ func TestGeneralRobokitAPI_AcceptsARelayedPayload(t *testing.T) {
 
 	c := NewClient(srv.URL, time.Second)
 	got, err := c.GeneralRobokitAPI(GeneralRobokitRequest{
-		Vehicle: "AMR-01", Port: RobokitPortStatus, Code: RobokitCodeMapList,
+		Vehicle: "AMR-01", Port: RobokitPortStatus, Code: RobokitCodeModelFile,
 	}, 5*time.Second)
-	if err != nil {
-		t.Fatalf("rejected a genuine payload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "rejected a genuine payload")
 	if len(got) != len(body) {
 		t.Errorf("got %d bytes, want %d -- the body must arrive unaltered, or the "+
 			"content hash over it means nothing", len(got), len(body))
 	}
 }
 
-// A command is judged by the robot's ret_code, not by the size floor: the
-// robot's whole answer to #3057 is 57 bytes, which the payload floor refuses
-// every time. Measured at Hopkinsville 2026-11-10 (turn3057_145043.log).
+// TestRobokitCommand_AcceptsTheRobotsAckAndNothingElse pins that a command is
+// judged by the robot's ret_code, not by the size floor: the robot's whole
+// answer to #3057 (its fixture, as a Hopkinsville robot sent it) is 57 bytes,
+// which the payload floor would refuse every time.
 func TestRobokitCommand_AcceptsTheRobotsAckAndNothingElse(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -127,9 +130,7 @@ func TestRobokitCommand_AcceptsTheRobotsAckAndNothingElse(t *testing.T) {
 
 			err := NewClient(srv.URL, time.Second).TurnTable("AMR-05", 1.57, 5*time.Second)
 			if tc.want == "" {
-				if err != nil {
-					t.Fatalf("refused the robot's ack: %v", err)
-				}
+				testutil.MustNoErr(t, err, "refused the robot's ack")
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to mention %q", err, tc.want)
 			}
@@ -138,9 +139,7 @@ func TestRobokitCommand_AcceptsTheRobotsAckAndNothingElse(t *testing.T) {
 					got.Vehicle, got.Port, got.Code, RobokitPortNav, RobokitCodeSpin)
 			}
 			cmd, err := json.Marshal(got.Cmd)
-			if err != nil {
-				t.Fatalf("marshal the sent cmd: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal the sent cmd")
 			if string(cmd) != `{"robot_spin_angle":1.57,"spin_direction":0}` {
 				t.Errorf("sent cmd %s, want the absolute angle by the nearest way", cmd)
 			}

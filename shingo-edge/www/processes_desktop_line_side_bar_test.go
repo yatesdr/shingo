@@ -5,24 +5,23 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // processes_desktop_line_side_bar_test.go — the line-side bar over a module's
 // cards is drawn in the page's ink, so it shows in both of the desktop's
 // themes.
 //
-// The bar read --station, which shared/tokens.css holds at the same near-white
-// in both themes because the station is dark by construction. The desktop
-// Processes page draws the same picture and follows the engineer's theme, so
-// in the light theme the bar was near-white on a white card and vanished. The
-// rule reads --os-station first: the desktop maps it to --text-strong (themed),
-// the station maps it to --station itself, so the station is unchanged.
+// --station is the same near-white in both themes (shared/tokens.css), since
+// the station is dark by construction; the desktop draws the same picture in
+// the engineer's theme, where a near-white bar vanishes on a white card. So
+// the rule reads --os-station first: the desktop maps it to --text-strong
+// (themed), the station to --station itself.
 func TestLineSideBarIsThemedOnTheDesktop(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("static", "operator-station", "flow-picture.css"))
-	if err != nil {
-		t.Fatalf("read flow-picture.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read flow-picture.css")
 	press := cssRule(t, string(b), ".os-flow-picture .press")
 	if !hasDecl(press, "stroke", `var\(--os-station,\s*var\(--station\)\)`) {
 		t.Errorf(".os-flow-picture .press: want stroke: var(--os-station, var(--station)); got %q", press)
@@ -33,9 +32,7 @@ func TestLineSideBarIsThemedOnTheDesktop(t *testing.T) {
 	}
 
 	op, err := os.ReadFile(filepath.Join("static", "operator-station", "operator.css"))
-	if err != nil {
-		t.Fatalf("read operator.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read operator.css")
 	if !regexp.MustCompile(`(?m)^\s*--os-station:\s*var\(--station\);`).MatchString(string(op)) {
 		t.Errorf("operator.css must map --os-station to --station, so the station's bar keeps its colour")
 	}

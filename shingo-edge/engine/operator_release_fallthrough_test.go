@@ -1,20 +1,11 @@
-// operator_release_fallthrough_test.go — tests that exercise the
-// disposition-skip log lines added during the release-flow cleanup.
-//
-// Background: a release leg legitimately skips the manifest-sync step on four
-// paths, and each writes a release log line with a stable suffix that names
-// the skip reason: no process node and a produce-role node (Engine.applyLeg,
-// release_commit.go), the supply bin of a two-robot swap
-// (Engine.releaseOrderWithFullLineside), and no active claim (release.PlanLeg,
-// the pure plan, whose lines the act writes through emitLogs). Before the
-// cleanup two of them returned silently, so a "the prompt didn't fire"
-// investigation that landed on one of those paths had no breadcrumb to grep
-// for.
-//
-// These tests drive ReleaseOrderWithLineside, the station order's door over
-// runAct, through three of the four paths, and assert the breadcrumbs exist
-// and contain enough context to diagnose the next 04-27-style incident
-// without re-reading the engine.
+// operator_release_fallthrough_test.go: the disposition-skip log lines. A
+// release leg skips the manifest-sync step on four paths, each writing a
+// release log line with a stable suffix naming the reason: no process node and
+// a produce-role node (Engine.applyLeg, release_commit.go), the supply bin of a
+// two-robot swap (Engine.releaseOrderWithFullLineside), and no active claim
+// (release.PlanLeg, whose lines the act writes through emitLogs). These drive
+// ReleaseOrderWithLineside through three of the four and assert each line
+// carries enough context to diagnose a "the prompt didn't fire" report.
 package engine
 
 import (
@@ -36,9 +27,7 @@ import (
 func captureReleaseLogs(t *testing.T, eng *Engine) func() []string {
 	t.Helper()
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog.New: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog.New")
 	dbg.SetStderr(nil) // keep test output quiet
 	eng.debugLogger = dbg
 	return func() []string {
@@ -92,9 +81,7 @@ func TestReleaseOrderWithLineside_NoProcessNode_LogsSkip(t *testing.T) {
 	// Create a threshold-style order with no process node attached.
 	orderID, err := db.CreateOrder("uuid-no-pn", orders.TypeRetrieve,
 		nil /* processNodeID */, false, 1, "GENERIC-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusStaged)), "transition to staged")
 
 	disp := ReleaseDisposition{
@@ -127,9 +114,7 @@ func TestReleaseOrderWithLineside_ProduceRole_LogsSkip(t *testing.T) {
 	// Stage an order against the produce node.
 	orderID, err := db.CreateOrder("uuid-produce-rel", orders.TypeComplex,
 		&nodeID, false, 1, "PRODUCE-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusStaged)), "transition to staged")
 
 	disp := ReleaseDisposition{
@@ -164,9 +149,7 @@ func TestReleaseOrderWithLineside_NoActiveClaim_LogsSkip(t *testing.T) {
 	// scenario: the node row exists but no claim row points at it, so
 	// runtime.ActiveClaimID is nil and resolveReleaseClaim returns nil.
 	processID, err := db.CreateProcess("ORPHAN-PROC", "orphan", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "ORPHAN-NODE",
@@ -175,18 +158,14 @@ func TestReleaseOrderWithLineside_NoActiveClaim_LogsSkip(t *testing.T) {
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
 
 	orderID, err := db.CreateOrder("uuid-orphan-rel", orders.TypeComplex,
 		&nodeID, false, 1, "ORPHAN-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusStaged)), "transition to staged")
 
 	eng := testEngine(t, db)
@@ -222,14 +201,10 @@ func TestReleaseOrderWithLineside_FallthroughLogShape_IncludesOrderAndDispositio
 	// Drive the no_process_node path.
 	orderID, err := db.CreateOrder("uuid-shape", orders.TypeRetrieve,
 		nil, false, 1, "GENERIC", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusStaged)), "transition to staged")
-	if err := eng.ReleaseOrderWithLineside(orderID,
-		ReleaseDisposition{Mode: DispositionCaptureLineside, CalledBy: "t"}); err != nil {
-		t.Fatalf("ReleaseOrderWithLineside: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ReleaseOrderWithLineside(orderID,
+		ReleaseDisposition{Mode: DispositionCaptureLineside, CalledBy: "t"}), "ReleaseOrderWithLineside")
 
 	logs := getLogs()
 	if len(logs) == 0 {

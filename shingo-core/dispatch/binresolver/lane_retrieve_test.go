@@ -10,11 +10,9 @@ import (
 	"shingocore/store/reservations"
 )
 
-// A LANE NAMED AS A RETRIEVE SOURCE resolves inside that lane, through the
-// group scan's own ranking, buried check and dig lock
-// (GroupResolver.ResolveRetrieveInLane). It used to reach resolveRetrieve,
-// which is neither FIFO nor burial-aware, and no production caller could get
-// there; the finder now sends LANE sources here.
+// A LANE named as a retrieve source resolves inside that lane, through the
+// group scan's ranking, buried check and dig lock
+// (GroupResolver.ResolveRetrieveInLane).
 
 // countingStore counts every Store read the resolver makes, so the cost of a
 // path is a pinned number rather than a claim in a comment.
@@ -95,9 +93,10 @@ func TestResolveRetrieveInLane_TakesTheMouth(t *testing.T) {
 	}
 }
 
-// The lookpast: a partial at the mouth, an older full behind it, and a caller
-// that can only use fulls. The partial loses the comparison and the full is
-// dug for, instead of the need waiting forever on the mouth.
+// TestResolveRetrieveInLane_DigsForAFullBehindAPartial: a partial at the
+// mouth, an older full behind it, and a caller that can use only fulls; the
+// full is dug for, instead of the need waiting on the mouth. FIFO digs here on
+// age alone, so the filter's own pins are the two tests below.
 func TestResolveRetrieveInLane_DigsForAFullBehindAPartial(t *testing.T) {
 	t.Parallel()
 	c, _, lane := laneFixture(laneBin(501, 40, time.Hour), laneBin(502, 100, 2*time.Hour))
@@ -160,5 +159,39 @@ func TestResolveRetrieveInLane_ReadsNoMoreThanTheGroupPath(t *testing.T) {
 	}
 	if groupReads != 7 {
 		t.Errorf("one-lane NGRP reads = %d, want 7", groupReads)
+	}
+}
+
+// TestResolveRetrieveInLane_AFilteredMouthLosesTheComparison pins BinFilter
+// asked at selection: the mouth holds the oldest bin, a partial, and a younger
+// full stands behind it, for a caller that can use only fulls. Refused at
+// selection, the partial is not the answer and the full is dug for; vetoed
+// after the answer, the partial would win on age on every pass.
+//
+// Scar: a drain window once let the resolver pick its favourite and vetoed it
+// afterwards. The scan named the same FIFO-oldest partial 1,715 times, the
+// veto refused it 1,715 times, and three full carriers at clear lane mouths
+// were never considered.
+func TestResolveRetrieveInLane_AFilteredMouthLosesTheComparison(t *testing.T) {
+	t.Parallel()
+	c, _, lane := laneFixture(laneBin(501, 40, 2*time.Hour), laneBin(502, 100, time.Hour))
+	res, err := (&DefaultResolver{DB: c}).Resolve(lane, ResolveModeRetrieve, "PART-A", NoBinType, reservations.Anyone, fullOnly)
+	var bErr *BuriedError
+	if !errors.As(err, &bErr) || bErr.Bin == nil || bErr.Bin.ID != 502 {
+		t.Fatalf("res=%v err=%v, want a BuriedError for the full 502, not the refused partial 501", res, err)
+	}
+}
+
+// TestResolveRetrieveInLane_NoDigForABuriedBinTheCallerRefuses pins the filter
+// in the buried lookup: the oldest bin, a partial, is buried behind a younger
+// full at the mouth, for a caller that can use only fulls. The mouth's full is
+// the answer: a dig is not spent exposing a carrier the caller refuses on
+// arrival.
+func TestResolveRetrieveInLane_NoDigForABuriedBinTheCallerRefuses(t *testing.T) {
+	t.Parallel()
+	c, _, lane := laneFixture(laneBin(501, 100, time.Hour), laneBin(502, 40, 2*time.Hour))
+	res, err := (&DefaultResolver{DB: c}).Resolve(lane, ResolveModeRetrieve, "PART-A", NoBinType, reservations.Anyone, fullOnly)
+	if err != nil || res == nil || res.Bin == nil || res.Bin.ID != 501 {
+		t.Fatalf("res=%v err=%v, want the mouth's full 501 (no dig for the refused partial 502)", res, err)
 	}
 }

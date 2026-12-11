@@ -4,6 +4,7 @@ package engine
 
 import (
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -15,12 +16,12 @@ import (
 
 // TestBinMove_ATakenHolderIsReFoundAtOnce: a person's move that takes a bin
 // another order had promised itself un-points that holder (TakeSoftHolds). The
-// door then runs a scan pass, so the holder re-finds another bin at once, as
-// main's queue event did, instead of waiting for the 60 s floor. A move that
-// takes nothing runs no pass (TestAcquireOne_TriesOneOrderAndNotTheWaitingSet).
-//
-// RED at d0ca3617 (pins/bin-take-pass-red-d0ca3617.log): the holder is left
-// un-pointed with the bin-taken cause until the floor.
+// door then triggers a scan pass, so the holder re-finds another bin at once
+// instead of waiting for the 60 s floor; the door does not wait for that pass,
+// so the test does, for far less than the floor. A move that takes nothing
+// triggers no pass (TestAcquireOne_TriesOneOrderAndNotTheWaitingSet). Without
+// the trigger the holder stays un-pointed, with the bin-taken cause, until the
+// floor.
 func TestBinMove_ATakenHolderIsReFoundAtOnce(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -36,7 +37,7 @@ func TestBinMove_ATakenHolderIsReFoundAtOnce(t *testing.T) {
 	other := testdb.CreateBinAtNode(t, db, sd.Payload.Code, store2.ID, "TAKE-C")
 
 	holder := testdb.CreateOrder(t, db, func(o *orders.Order) {
-		o.StationID = "take-holder"
+		o.StationUID = "take-holder"
 		o.PayloadCode = sd.Payload.Code
 		o.DeliveryNode = sd.LineNode.Name
 		o.SourceIntent = "full"
@@ -52,8 +53,14 @@ func TestBinMove_ATakenHolderIsReFoundAtOnce(t *testing.T) {
 		t.Fatalf("the move parked (%s); this test needs it to take the bin", res.QueueReason)
 	}
 
-	after, err := db.GetOrder(holder.ID)
-	testutil.MustNoErr(t, err, "reload the holder")
+	var after *orders.Order
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		after, err = db.GetOrder(holder.ID)
+		testutil.MustNoErr(t, err, "reload the holder")
+		if after.Status == protocol.StatusDispatched || time.Now().After(deadline) {
+			break
+		}
+	}
 	if after.QueueCause == "bin-taken" {
 		t.Errorf("the holder still waits with the bin-taken cause (%s, %q): nothing asked it after the take",
 			after.Status, after.QueueReason)

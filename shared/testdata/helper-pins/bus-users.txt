@@ -18,6 +18,7 @@ core diagnostics.html: opens a stream; topics cms-transaction,debug-log,fire-ala
 core edges.html: opens a stream; topics system-status; bus frames build-changed,connected,disconnected
 core heartbeat.html: opens a stream; topics cell-heartbeat; bus frames connected,disconnected
 core inventory.html: opens a stream; topics order-update,system-status; bus frames build-changed,connected,disconnected
+core kiosk-maintenance.html: no bus
 core login.html: opens a stream; topics system-status; bus frames build-changed,connected,disconnected
 core material-flags.html: opens a stream; topics system-status; bus frames build-changed,connected,disconnected
 core mission-detail.html: opens a stream; topics mission-event,order-update,system-status; bus frames build-changed,connected,disconnected
@@ -31,6 +32,7 @@ core rds_explorer.html: opens a stream; topics system-status; bus frames build-c
 core robots.html: opens a stream; topics robot-update,system-status; bus frames build-changed,connected,disconnected
 core sourcing.html: opens a stream; topics bin-update,sourcing-update,system-status; bus frames build-changed,connected,disconnected
 core test-orders.html: opens a stream; topics order-update,system-status; bus frames build-changed,connected,disconnected
+core wiki.html: opens a stream; topics system-status; bus frames build-changed,connected,disconnected
 edge changeover.html: opens a stream; topics changeover-update,order-failed,order-update; bus frames build-changed,connected,disconnected
 edge config.html: no stream; bus frames build-changed,connected,disconnected
 edge containment.html: opens a stream; topics containment; bus frames build-changed,connected,disconnected

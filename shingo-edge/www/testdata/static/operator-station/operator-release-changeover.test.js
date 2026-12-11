@@ -1,16 +1,13 @@
-// Unit tests for the changeover release screen (operator-release.js):
-// isChangeoverRelease and releasePromptStep1HTML.
+// operator-release-changeover.test.js, a case of TestJSUnits: the changeover
+// release screen (operator-release.js isChangeoverRelease and
+// releasePromptStep1HTML). The steady-state screen's main button pulls the
+// cart's whole count to the bench; at a changeover the cutover freezes every
+// bench pile, so a changeover release does not offer the pull: the cart goes
+// back with its count, or is declared empty. The steady-state screen keeps
+// PULL PARTS.
 //
-// WHAT THIS PINS. A changeover's release is answered on the same screen as a
-// steady-state one, and that screen's main button pulls the cart's whole count
-// to the bench. At a changeover the cutover freezes every bench pile, so those
-// parts were never counted again while the cart was wiped as empty and came
-// back as new stock. A changeover release must not offer the pull at all; the
-// cart goes back with its count, or is declared empty. The steady-state screen
-// keeps PULL PARTS.
-//
-// Runs under plain Node (no npm). Exit 0 = pass, 1 = any failure. Run via the
-// Go wrapper operator_release_changeover_test.go.
+// Scar: a pull at a changeover left the parts uncounted on a frozen pile
+// while the cart was wiped as empty and came back as new stock.
 
 'use strict';
 

@@ -10,18 +10,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// unloader_gate_pins_test.go — the three unloader re-pull gates: CLEAR
+// unloader_gate_pins_test.go: the three unloader re-pull gates, CLEAR
 // (ClearBin), PUSH EMPTY (PushEmptyOut) and U2-landed (applyManualSwap). Each
 // fires only when the node's claim says AutoPush, and each asks Core only for
-// the unloader that owns the node (rePushOwnUnloader).
-//
-// BEFORE (pinned at 1bb689bc) each gate called the all-unloader sweep, which read
-// Core once per auto-pulling consume loader and pulled a full into any OTHER
-// unloader's free window too: 1 + 2 reads and a U1 at W3 in this fixture.
-//
-// The fixture has two operator-drained consume loaders: L (windows N, N2) and M
-// (window W3). L carries auto_push, which every L window's claim takes through
-// SynthClaim; M does not.
+// the unloader that owns the node (rePushOwnUnloader), not the all-unloader
+// sweep, which would read Core once per auto-pulling consume loader and pull a
+// full into another unloader's free window. The fixture has two
+// operator-drained consume loaders: L (windows N, N2), carrying auto_push,
+// which every L window's claim takes through SynthClaim, and M (window W3).
 
 type ugFixture struct {
 	eng  *Engine

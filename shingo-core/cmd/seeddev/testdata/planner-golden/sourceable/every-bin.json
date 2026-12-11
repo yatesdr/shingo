@@ -511,6 +511,26 @@
       "sourceable_sql": false
     },
     {
+      "bin": "BIN-MT-18",
+      "node": "UTN_016",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "BIN-MT-19",
+      "node": "UTN_017",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "BIN-MT-20",
+      "node": "UTN_018",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "BIN-MT-21",
+      "node": "UTN_021",
+      "sourceable_sql": false
+    },
+    {
       "bin": "BIN-PA-01",
       "payload": "PANEL-A",
       "node": "SMN_001",
@@ -804,6 +824,46 @@
       "sourceable_sql": false
     },
     {
+      "bin": "L1N-A-01",
+      "payload": "PART-1N-A",
+      "node": "SMN_1N_001",
+      "sourceable_sql": true
+    },
+    {
+      "bin": "L1N-A-02",
+      "payload": "PART-1N-A",
+      "node": "SMN_1N_002",
+      "sourceable_sql": true
+    },
+    {
+      "bin": "L1N-AT-LINE",
+      "payload": "PART-1N-A",
+      "node": "ALN_1N_01",
+      "sourceable_sql": true
+    },
+    {
+      "bin": "L1N-B-01",
+      "payload": "PART-1N-B",
+      "node": "SMN_1N_003",
+      "sourceable_sql": true
+    },
+    {
+      "bin": "L1N-B-02",
+      "payload": "PART-1N-B",
+      "node": "SMN_1N_004",
+      "sourceable_sql": true
+    },
+    {
+      "bin": "L1N-MT-01",
+      "node": "SMN_1N_005",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "L1N-MT-02",
+      "node": "SMN_1N_006",
+      "sourceable_sql": false
+    },
+    {
       "bin": "L2-AT-P10",
       "payload": "PART-W",
       "node": "PRS_010",
@@ -904,6 +964,24 @@
       "sourceable_sql": false
     },
     {
+      "bin": "L2H-A-01",
+      "payload": "PART-2H-A",
+      "node": "PLK_2H_HA",
+      "sourceable_sql": true
+    },
+    {
+      "bin": "L2H-AT-LINE",
+      "payload": "PART-2H-A",
+      "node": "ALN_2H_01",
+      "sourceable_sql": true
+    },
+    {
+      "bin": "L2H-B-01",
+      "payload": "PART-2H-B",
+      "node": "PLK_2H_HB",
+      "sourceable_sql": true
+    },
+    {
       "bin": "P5-K-01",
       "node": "P5B_001",
       "sourceable_sql": false
@@ -931,6 +1009,56 @@
     {
       "bin": "P5-K-06",
       "node": "P5B_006",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "P5-K-07",
+      "node": "P5B_007",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "P5-K-08",
+      "node": "P5B_008",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "P5-K-09",
+      "node": "P5B_009",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "P5-K-10",
+      "node": "P5B_010",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "P5-K-11",
+      "node": "P5B_011",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "P5-K-12",
+      "node": "P5B_012",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "P5-K-13",
+      "node": "P5B_013",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "P5-K-14",
+      "node": "P5B_014",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "P5-K-15",
+      "node": "P5B_015",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "P5-K-16",
+      "node": "P5B_016",
       "sourceable_sql": false
     },
     {

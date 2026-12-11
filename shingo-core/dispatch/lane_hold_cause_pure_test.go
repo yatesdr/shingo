@@ -7,20 +7,10 @@ import (
 	"shingocore/store/reservations"
 )
 
-// digRow is a foreign EXCAVATION's mouth row. It read
-//
-//	return reservations.MouthHold{OrderID: orderID, Mode: reservations.ModeDig}
-//
-// and the tag is added rather than the assertions changed, because "a dig" is
-// what this file has always meant by it and the mode was a complete spelling of
-// that until §R.101. That ruling gave every demand's SOURCE hold the dig mode
-// too, so an untagged dig-mode row is now ambiguous where it used to be exact —
-// and the classifier reads reserved_by to tell the two apart. Every assertion
-// below is unchanged and still passes: the fixture says out loud what it was
-// already relying on.
-//
-// The source-lock half of the same table is pinned in lane_hold_kind_test.go,
-// which is where the §R.101 argument lives.
+// digRow is a foreign excavation's mouth row: dig mode, tagged as an
+// excavation, since a demand's source hold is dig mode too and the classifier
+// reads reserved_by to tell the two apart. The source-lock half of the table
+// is lane_hold_kind_test.go's.
 func digRow(orderID int64) reservations.MouthHold {
 	return reservations.MouthHold{
 		OrderID:    orderID,
@@ -33,33 +23,14 @@ func inboundRow(orderID int64) reservations.MouthHold {
 	return reservations.MouthHold{OrderID: orderID, Mode: reservations.ModeInbound}
 }
 
-// TestClassifyLaneHoldCause_UnreadableLaneIsNotTraffic is a STATED BEHAVIOUR
-// CHANGE, not a characterisation — the old answer here was wrong and this test
-// exists to say what it was.
+// TestClassifyLaneHoldCause_UnreadableLaneIsNotTraffic: a lane whose mouth-row
+// read failed is reported unreadable, not lane-held-traffic: a dig stall and a
+// traffic stall are investigated differently, and a wrong tag reads as data.
+// The classifier takes the reads directly because one lane's SELECT cannot be
+// made to fail in a shared test database; the gathering loop is not covered.
 //
-// causeForLaneHolds used to `continue` past a mouth-row read it could not make
-// and fall through to lane-held-traffic. So a lane genuinely held by a DIG,
-// whose row happened to be unreadable at that instant, was filed as ordinary
-// traffic contention.
-//
-// Nothing about that was unsafe. Admission had already refused the order; this
-// only labels the refusal, and the operator sees the same "Waiting for a slot"
-// sentence either way. It is the §17.5/§17.8 family in its third form: an alarm
-// that fires under the wrong name. A dig stall and a traffic stall are
-// investigated differently — one means a reshuffle is running, the other means
-// two ordinary orders collided — so the wrong tag sends the next person reading
-// the histogram to the wrong subsystem, and unlike a missing alarm it looks like
-// data.
-//
-// The classifier is pure and takes the reads directly BECAUSE of this arm: there
-// is no way to make one SELECT fail for one lane in a shared test database
-// without breaking every other test using the table, and an error injected at
-// the seam is a truthful stand-in for one raised below it. What is not covered
-// here is the gathering loop, which is a call and an append.
-//
-// MUTATION (verified): restore the old body — `if r.err != nil { continue }`
-// with no `unreadable` flag. This test fires with lane-held-traffic, which is
-// exactly the label the plant would have recorded.
+// MUTATION: skip an unreadable read (`if r.err != nil { continue }`, no
+// `unreadable` flag); this test fires with lane-held-traffic.
 func TestClassifyLaneHoldCause_UnreadableLaneIsNotTraffic(t *testing.T) {
 	t.Parallel()
 	const self = 7
@@ -71,8 +42,8 @@ func TestClassifyLaneHoldCause_UnreadableLaneIsNotTraffic(t *testing.T) {
 			"reporting routine traffic contention states a fact nobody established", got, CauseLaneHeldUnreadable)
 	}
 
-	// One lane readable and dig-free, another unreadable: still not traffic. The
-	// order is contended on BOTH, so a clean read of one says nothing about why.
+	// One lane readable and dig-free, another unreadable: still not traffic,
+	// since the order is contended on both.
 	got = classifyLaneHoldCause(self, []laneHoldRead{
 		{rows: []reservations.MouthHold{inboundRow(99)}},
 		{err: boom},
@@ -82,22 +53,12 @@ func TestClassifyLaneHoldCause_UnreadableLaneIsNotTraffic(t *testing.T) {
 	}
 }
 
-// TestClassifyLaneHoldCause_DefiniteAnswersAreUnchanged is the characterisation
-// half: every arm that had an answer before still gives the same one.
+// TestClassifyLaneHoldCause_DefiniteAnswersAreUnchanged: every arm with a
+// definite answer keeps it, and a dig seen beats a lane not seen (reporting
+// unreadable there would discard an answer in hand).
 //
-// Without this the commit above could have been a rename of "traffic" to
-// "unreadable" and the suite would not have noticed. The two definite verdicts
-// are what the change must NOT touch.
-//
-// The last arm is the precedence rule and the one that could plausibly have gone
-// the other way: a dig SEEN beats a lane not seen. Reporting unreadable there
-// would discard an answer we actually have in favour of admitting ignorance,
-// which is caution pointed the wrong way — the point of the new value is to stop
-// claiming knowledge, not to stop reporting it.
-//
-// MUTATION (verified): make the unreadable check win by moving it above the row
-// scan. The dig-plus-unreadable arm fires; the first two arms stay green, which
-// is the split that shows precedence is what is under test.
+// MUTATION: move the unreadable check above the row scan; the
+// dig-plus-unreadable arm fires and the first two stay green.
 func TestClassifyLaneHoldCause_DefiniteAnswersAreUnchanged(t *testing.T) {
 	t.Parallel()
 	const self = 7
@@ -121,12 +82,9 @@ func TestClassifyLaneHoldCause_DefiniteAnswersAreUnchanged(t *testing.T) {
 		t.Errorf("own dig row: cause = %q, want %q — an order is never held by itself", got, CauseLaneHeldTraffic)
 	}
 
-	// Precedence: a dig we can SEE outranks a lane we could not read — in EITHER
-	// order. Both arms are here because the first version of this test had only
-	// the dig-first one, and a mutation that returned unreadable the moment it met
-	// an error still passed it: the loop hit the dig and returned before reaching
-	// the failure. A precedence rule that is only tested in the order that
-	// short-circuits is not tested at all.
+	// Precedence in either order: a version with only the dig-first arm passed
+	// a mutation that returned unreadable at the first error, since the loop hit
+	// the dig first.
 	for _, tc := range []struct {
 		name  string
 		reads []laneHoldRead

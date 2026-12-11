@@ -10,17 +10,13 @@ import (
 	"shingocore/store/loaders"
 )
 
-// TestLoaderService_RejectsConsumeThreshold pins the refusal at both write doors.
-//
-// A consume loader set to threshold replenishment is storable and completely
+// TestLoaderService_RejectsConsumeThreshold pins the refusal at both write
+// doors. A consume loader set to threshold replenishment is storable and
 // inert: Core derives its thresholds and signals against them, the Edge drops
-// every signal (its threshold path resolves produce loaders only), and the drain
-// that is a consume loader's actual job is skipped for exactly this
-// replenishment value. Nothing runs and nothing complains.
-//
-// Update is checked separately from Create because it takes no role parameter —
-// it reads the stored one — so a Create-only guard would leave the door open to
-// editing a working unloader into the inert shape.
+// every signal (its threshold path resolves produce loaders only), and the
+// drain that is a consume loader's job is skipped for that value. Update is
+// checked apart from Create because it reads the stored role, so a
+// Create-only guard would let an edit make a working unloader inert.
 func TestLoaderService_RejectsConsumeThreshold(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

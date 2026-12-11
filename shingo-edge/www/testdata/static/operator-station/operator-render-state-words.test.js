@@ -1,16 +1,12 @@
-// The station's state words, as the operator reads them in the header, on the
-// footer badge and on an empty grid. The footer badge, the header line and the
-// header's style chip must all say the same thing from the same fields: a
-// changeover is the process's target style differing from its active style, the
-// running part is current_style. The words are "Running <style>", "Changing
-// over" and "No part running". An empty grid says why it is empty in plain
-// words: no positions at all, or positions with no part running on them.
-//
-// operator-render.js isn't DOM-free, so (like operator-render-drain.test.js) we
-// strip its ES imports, stub the few imported helpers and the module-level
-// element lookups with tiny fake elements, and drive renderHeader, renderFooter
-// and renderGrid against a view. Runs under plain Node via the Go wrapper
-// operator_render_state_words_test.go. Exit 0 = pass.
+// The station's state words in the header, on the footer badge and on an
+// empty grid. Badge, header line and style chip say the same thing from the
+// same fields: a changeover is the target style differing from the active
+// one, the running part is current_style ("Running <style>", "Changing over",
+// "No part running"). An empty grid says why: no positions, or none running.
+// operator-render.js isn't DOM-free, so (as in operator-render-drain.test.js)
+// its ES imports are stripped, its imported helpers and element lookups
+// stubbed with tiny fake elements, and renderHeader, renderFooter and
+// renderGrid driven against a view. A case of TestJSUnits.
 
 'use strict';
 
@@ -114,8 +110,7 @@ eq(r.badge, 'Running PIA15', 'running: footer badge');
 eq(r.header, 'Press 4 - Running PIA15', 'running: header line says the same words as the badge');
 eq(r.chip, 'PIA15', 'running: style chip names the style');
 // The footer's status line with no changeover: UI text says screen, never
-// station (docs/terminology.md, Operator Station). It said "Operator Station
-// Ready" until 2026-11-14.
+// station (docs/terminology.md, Operator Station).
 eq(r.status, 'Operator screen ready', 'running: the footer says the screen is ready, in the UI\'s word');
 eq(/station/i.test(r.status), false, 'running: the footer status says no "station"');
 

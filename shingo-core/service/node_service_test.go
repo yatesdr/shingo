@@ -5,6 +5,7 @@ package service
 import (
 	"database/sql"
 	"sort"
+	"strings"
 	"testing"
 
 	"shingo/protocol/testutil"
@@ -52,9 +53,7 @@ func TestNodeService_ApplyAssignments_SpecificStationsAndBinTypes(t *testing.T) 
 	}
 
 	stations, err := db.ListStationsForNode(sd.StorageNode.ID)
-	if err != nil {
-		t.Fatalf("ListStationsForNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStationsForNode")
 	sort.Strings(stations)
 	want := []string{"station-a", "station-b"}
 	if !equalStrings(stations, want) {
@@ -62,9 +61,7 @@ func TestNodeService_ApplyAssignments_SpecificStationsAndBinTypes(t *testing.T) 
 	}
 
 	binTypes, err := db.ListBinTypesForNode(sd.StorageNode.ID)
-	if err != nil {
-		t.Fatalf("ListBinTypesForNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListBinTypesForNode")
 	if len(binTypes) != 2 {
 		t.Errorf("len(binTypes) = %d, want 2", len(binTypes))
 	}
@@ -84,17 +81,15 @@ func TestNodeService_ApplyAssignments_NonSpecificClearsList(t *testing.T) {
 	svc := NewNodeService(db)
 
 	// Pre-populate with assignments.
-	if err := svc.ApplyAssignments(sd.StorageNode.ID, NodeAssignments{
+	testutil.MustNoErr(t, svc.ApplyAssignments(sd.StorageNode.ID, NodeAssignments{
 		StationMode: "specific",
 		Stations:    []string{"line-1"},
 		BinTypeMode: "specific",
 		BinTypeIDs:  []int64{sd.BinType.ID},
-	}); err != nil {
-		t.Fatalf("seed ApplyAssignments: %v", err)
-	}
+	}), "seed ApplyAssignments")
 
 	// Switch to "all" mode — payload-side lists must be cleared even though
-	// we still pass non-empty lists, because the mode is no longer "specific".
+	// we still pass non-empty lists, because the mode is not "specific".
 	a := NodeAssignments{
 		StationMode: "all",
 		Stations:    []string{"ignored"},
@@ -158,9 +153,7 @@ func TestNodeService_ApplyAssignments_EmptyModesAreWritten(t *testing.T) {
 	// the source: "The mode is always written").
 	testutil.MustNoErr(t, svc.ApplyAssignments(n.ID, NodeAssignments{}), "ApplyAssignments")
 	props, err := db.ListNodeProperties(n.ID)
-	if err != nil {
-		t.Fatalf("ListNodeProperties: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListNodeProperties")
 	gotKeys := map[string]string{}
 	for _, p := range props {
 		gotKeys[p.Key] = p.Value
@@ -180,26 +173,22 @@ func TestNodeService_ApplyAssignments_SwitchFromSpecificToInheritClearsList(t *t
 	svc := NewNodeService(db)
 
 	// First seed with specific assignments.
-	if err := svc.ApplyAssignments(sd.LineNode.ID, NodeAssignments{
+	testutil.MustNoErr(t, svc.ApplyAssignments(sd.LineNode.ID, NodeAssignments{
 		StationMode: "specific",
 		Stations:    []string{"s1", "s2"},
 		BinTypeMode: "specific",
 		BinTypeIDs:  []int64{sd.BinType.ID},
-	}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	}), "seed")
 	stations, _ := db.ListStationsForNode(sd.LineNode.ID)
 	if len(stations) != 2 {
 		t.Fatalf("seed verify: expected 2 stations, got %d", len(stations))
 	}
 
 	// Now switch to inherit — the previous selections must be wiped.
-	if err := svc.ApplyAssignments(sd.LineNode.ID, NodeAssignments{
+	testutil.MustNoErr(t, svc.ApplyAssignments(sd.LineNode.ID, NodeAssignments{
 		StationMode: "inherit",
 		BinTypeMode: "inherit",
-	}); err != nil {
-		t.Fatalf("re-apply inherit: %v", err)
-	}
+	}), "re-apply inherit")
 	stations, _ = db.ListStationsForNode(sd.LineNode.ID)
 	if len(stations) != 0 {
 		t.Errorf("stations = %v, want empty after switching to inherit", stations)
@@ -242,22 +231,18 @@ func TestNodeService_ApplyAssignments_ReplacesExistingStations(t *testing.T) {
 	svc := NewNodeService(db)
 	n := makeNode(t, db, "NODE-REPLACE")
 
-	if err := svc.ApplyAssignments(n.ID, NodeAssignments{
+	testutil.MustNoErr(t, svc.ApplyAssignments(n.ID, NodeAssignments{
 		StationMode: "specific",
 		Stations:    []string{"s1", "s2", "s3"},
 		BinTypeMode: "all",
-	}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	}), "seed")
 
 	// Replace with a smaller set of different stations.
-	if err := svc.ApplyAssignments(n.ID, NodeAssignments{
+	testutil.MustNoErr(t, svc.ApplyAssignments(n.ID, NodeAssignments{
 		StationMode: "specific",
 		Stations:    []string{"s9"},
 		BinTypeMode: "all",
-	}); err != nil {
-		t.Fatalf("replace: %v", err)
-	}
+	}), "replace")
 
 	stations, _ := db.ListStationsForNode(n.ID)
 	sort.Strings(stations)
@@ -272,9 +257,7 @@ func TestNodeService_CreateNodeGroup(t *testing.T) {
 	svc := NewNodeService(db)
 
 	id, err := svc.CreateNodeGroup("NGRP-CREATE")
-	if err != nil {
-		t.Fatalf("CreateNodeGroup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateNodeGroup")
 	testdb.MarkGroup(t, db, id)
 	if id == 0 {
 		t.Fatal("CreateNodeGroup returned id=0")
@@ -297,14 +280,10 @@ func TestNodeService_AddLane(t *testing.T) {
 	svc := NewNodeService(db)
 
 	grpID, err := svc.CreateNodeGroup("NGRP-ADDLANE")
-	if err != nil {
-		t.Fatalf("CreateNodeGroup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateNodeGroup")
 	testdb.MarkGroup(t, db, grpID)
 	laneID, err := svc.AddLane(grpID, "NGRP-ADDLANE-L1")
-	if err != nil {
-		t.Fatalf("AddLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AddLane")
 	if laneID == 0 {
 		t.Fatal("AddLane returned id=0")
 	}
@@ -326,9 +305,7 @@ func TestNodeService_DeleteNodeGroup(t *testing.T) {
 	svc := NewNodeService(db)
 
 	grpID, err := svc.CreateNodeGroup("NGRP-DELETE")
-	if err != nil {
-		t.Fatalf("CreateNodeGroup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateNodeGroup")
 	testdb.MarkGroup(t, db, grpID)
 	if _, err := svc.AddLane(grpID, "NGRP-DELETE-L1"); err != nil {
 		t.Fatalf("AddLane: %v", err)
@@ -346,14 +323,10 @@ func TestNodeService_GetGroupLayout(t *testing.T) {
 	svc := NewNodeService(db)
 
 	grpID, err := svc.CreateNodeGroup("NGRP-LAYOUT")
-	if err != nil {
-		t.Fatalf("CreateNodeGroup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateNodeGroup")
 	testdb.MarkGroup(t, db, grpID)
 	laneID, err := svc.AddLane(grpID, "NGRP-LAYOUT-L1")
-	if err != nil {
-		t.Fatalf("AddLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AddLane")
 	// Create two slots and attach to the lane via reparent. (The slot ids aren't
 	// needed afterward — this test asserts on the derived group layout below.)
 	for i := 1; i <= 2; i++ {
@@ -367,9 +340,7 @@ func TestNodeService_GetGroupLayout(t *testing.T) {
 	}
 
 	layout, err := svc.GetGroupLayout(grpID)
-	if err != nil {
-		t.Fatalf("GetGroupLayout: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetGroupLayout")
 	if layout == nil {
 		t.Fatal("GetGroupLayout returned nil layout")
 	}
@@ -390,14 +361,10 @@ func TestNodeService_ListLaneSlots(t *testing.T) {
 	svc := NewNodeService(db)
 
 	grpID, err := svc.CreateNodeGroup("NGRP-LISTSLOTS")
-	if err != nil {
-		t.Fatalf("CreateNodeGroup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateNodeGroup")
 	testdb.MarkGroup(t, db, grpID)
 	laneID, err := svc.AddLane(grpID, "NGRP-LISTSLOTS-L1")
-	if err != nil {
-		t.Fatalf("AddLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AddLane")
 	for i := 1; i <= 3; i++ {
 		slot := &nodes.Node{Name: "SLOT-LIST-" + string(rune('0'+i)), Enabled: true}
 		if err := db.CreateNode(slot); err != nil {
@@ -409,9 +376,7 @@ func TestNodeService_ListLaneSlots(t *testing.T) {
 	}
 
 	got, err := svc.ListLaneSlots(laneID)
-	if err != nil {
-		t.Fatalf("ListLaneSlots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLaneSlots")
 	if len(got) != 3 {
 		t.Errorf("len(got) = %d, want 3", len(got))
 	}
@@ -423,14 +388,10 @@ func TestNodeService_ReorderLaneSlots(t *testing.T) {
 	svc := NewNodeService(db)
 
 	grpID, err := svc.CreateNodeGroup("NGRP-REORDER")
-	if err != nil {
-		t.Fatalf("CreateNodeGroup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateNodeGroup")
 	testdb.MarkGroup(t, db, grpID)
 	laneID, err := svc.AddLane(grpID, "NGRP-REORDER-L1")
-	if err != nil {
-		t.Fatalf("AddLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AddLane")
 	var slotIDs []int64
 	for i := 1; i <= 3; i++ {
 		slot := &nodes.Node{Name: "SLOT-REORDER-" + string(rune('0'+i)), Enabled: true}
@@ -448,9 +409,7 @@ func TestNodeService_ReorderLaneSlots(t *testing.T) {
 	testutil.MustNoErr(t, svc.ReorderLaneSlots(laneID, reversed), "ReorderLaneSlots")
 
 	got, err := svc.ListLaneSlots(laneID)
-	if err != nil {
-		t.Fatalf("ListLaneSlots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLaneSlots")
 	if len(got) != 3 {
 		t.Fatalf("len(got) = %d, want 3", len(got))
 	}
@@ -473,9 +432,7 @@ func TestNodeService_SetNodePayloads(t *testing.T) {
 
 	testutil.MustNoErr(t, svc.SetNodePayloads(sd.StorageNode.ID, []int64{sd.Payload.ID, p2.ID}), "SetNodePayloads")
 	nodes, err := db.ListNodesForPayload(sd.Payload.ID)
-	if err != nil {
-		t.Fatalf("ListNodesForPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListNodesForPayload")
 	found := false
 	for _, n := range nodes {
 		if n.ID == sd.StorageNode.ID {
@@ -505,9 +462,7 @@ func TestNodeService_SetNodeStations(t *testing.T) {
 
 	testutil.MustNoErr(t, svc.SetNodeStations(n.ID, []string{"s1", "s2"}), "SetNodeStations")
 	got, err := db.ListStationsForNode(n.ID)
-	if err != nil {
-		t.Fatalf("ListStationsForNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStationsForNode")
 	sort.Strings(got)
 	if !equalStrings(got, []string{"s1", "s2"}) {
 		t.Errorf("stations = %v, want [s1 s2]", got)
@@ -540,7 +495,7 @@ func equalStrings(a, b []string) bool {
 	return true
 }
 
-// ── PR 3a.1b additions: tests for methods absorbed from engine_db_methods.go ──
+// ── Node CRUD and lookups ──
 
 func TestNodeService_CreateNode_AssignsIDAndReadback(t *testing.T) {
 	t.Parallel()
@@ -554,9 +509,7 @@ func TestNodeService_CreateNode_AssignsIDAndReadback(t *testing.T) {
 	}
 
 	got, err := db.GetNode(n.ID)
-	if err != nil {
-		t.Fatalf("GetNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetNode")
 	if got.Name != "CREATE-NODE-1" {
 		t.Errorf("Name = %q, want %q", got.Name, "CREATE-NODE-1")
 	}
@@ -579,9 +532,7 @@ func TestNodeService_UpdateNode_PersistsFieldChanges(t *testing.T) {
 	testutil.MustNoErr(t, svc.UpdateNode(n), "UpdateNode")
 
 	got, err := db.GetNode(n.ID)
-	if err != nil {
-		t.Fatalf("GetNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetNode")
 	if got.Zone != "zone-b" {
 		t.Errorf("Zone = %q, want %q", got.Zone, "zone-b")
 	}
@@ -609,9 +560,7 @@ func TestNodeService_GetNode_RoundTrip(t *testing.T) {
 	n := makeNode(t, db, "GETNODE-1")
 
 	got, err := svc.GetNode(n.ID)
-	if err != nil {
-		t.Fatalf("GetNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetNode")
 	if got.ID != n.ID || got.Name != n.Name {
 		t.Errorf("got {ID:%d Name:%q}, want {ID:%d Name:%q}",
 			got.ID, got.Name, n.ID, n.Name)
@@ -625,9 +574,7 @@ func TestNodeService_ListNodes_SeesInsertedNode(t *testing.T) {
 	n := makeNode(t, db, "LISTNODES-ONE")
 
 	nodes, err := svc.ListNodes()
-	if err != nil {
-		t.Fatalf("ListNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListNodes")
 	found := false
 	for _, x := range nodes {
 		if x.ID == n.ID {
@@ -652,9 +599,7 @@ func TestNodeService_ListChildNodes_ReturnsOnlyChildren(t *testing.T) {
 	_ = makeNode(t, db, "CHILD-UNRELATED")
 
 	got, err := svc.ListChildNodes(parent.ID)
-	if err != nil {
-		t.Fatalf("ListChildNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListChildNodes")
 	if len(got) != 1 {
 		t.Fatalf("len(children) = %d, want 1", len(got))
 	}
@@ -670,15 +615,13 @@ func TestNodeService_ListNodeStates_IncludesSeededNode(t *testing.T) {
 	n := makeNode(t, db, "STATE-1")
 
 	states, err := svc.ListNodeStates()
-	if err != nil {
-		t.Fatalf("ListNodeStates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListNodeStates")
 	if _, ok := states[n.ID]; !ok {
 		t.Errorf("node %d missing from ListNodeStates result (keys=%d)", n.ID, len(states))
 	}
 }
 
-// R18-1: a transient bin-read error must not silently drop the node from the
+// A transient bin-read error must not silently drop the node from the
 // snapshot — it stays, flagged ContentsUnknown, so a consumer can tell
 // "no bins" from "couldn't read bins".
 func TestNodeService_ListNodeStates_FlagsNodeWhenBinsUnreadable(t *testing.T) {
@@ -693,9 +636,7 @@ func TestNodeService_ListNodeStates_FlagsNodeWhenBinsUnreadable(t *testing.T) {
 	}
 
 	states, err := svc.ListNodeStates()
-	if err != nil {
-		t.Fatalf("ListNodeStates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListNodeStates")
 	st, ok := states[n.ID]
 	if !ok {
 		t.Fatalf("node %d dropped from ListNodeStates on a bin-read error; want present + flagged", n.ID)
@@ -720,9 +661,7 @@ func TestNodeService_ListBinsByNode_ReturnsAttachedBin(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateBin(b), "CreateBin")
 
 	got, err := svc.ListBinsByNode(sd.StorageNode.ID)
-	if err != nil {
-		t.Fatalf("ListBinsByNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListBinsByNode")
 	found := false
 	for _, x := range got {
 		if x.ID == b.ID {
@@ -744,9 +683,7 @@ func TestNodeService_ListStationsForNode_Roundtrip(t *testing.T) {
 
 	testutil.MustNoErr(t, db.SetNodeStations(n.ID, []string{"st-a", "st-b"}), "SetNodeStations")
 	got, err := svc.ListStationsForNode(n.ID)
-	if err != nil {
-		t.Fatalf("ListStationsForNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStationsForNode")
 	sort.Strings(got)
 	if !equalStrings(got, []string{"st-a", "st-b"}) {
 		t.Errorf("stations = %v, want [st-a st-b]", got)
@@ -761,9 +698,7 @@ func TestNodeService_ListBinTypesForNode_Roundtrip(t *testing.T) {
 
 	testutil.MustNoErr(t, db.SetNodeBinTypes(sd.StorageNode.ID, []int64{sd.BinType.ID}), "SetNodeBinTypes")
 	got, err := svc.ListBinTypesForNode(sd.StorageNode.ID)
-	if err != nil {
-		t.Fatalf("ListBinTypesForNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListBinTypesForNode")
 	if len(got) != 1 || got[0].ID != sd.BinType.ID {
 		t.Errorf("bin types = %+v, want [id=%d]", got, sd.BinType.ID)
 	}
@@ -779,9 +714,7 @@ func TestNodeService_ListNodeProperties_ReturnsAllSet(t *testing.T) {
 	testutil.MustNoErr(t, db.SetNodeProperty(n.ID, "capacity", "5"), "set capacity")
 
 	props, err := svc.ListNodeProperties(n.ID)
-	if err != nil {
-		t.Fatalf("ListNodeProperties: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListNodeProperties")
 	byKey := map[string]string{}
 	for _, p := range props {
 		byKey[p.Key] = p.Value
@@ -804,9 +737,7 @@ func TestNodeService_GetEffectiveStations_SpecificMode(t *testing.T) {
 	testutil.MustNoErr(t, db.SetNodeProperty(n.ID, "station_mode", "specific"), "SetNodeProperty")
 
 	got, err := svc.GetEffectiveStations(n.ID)
-	if err != nil {
-		t.Fatalf("GetEffectiveStations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetEffectiveStations")
 	if !equalStrings(got, []string{"st-x"}) {
 		t.Errorf("effective stations = %v, want [st-x]", got)
 	}
@@ -822,9 +753,7 @@ func TestNodeService_GetEffectiveBinTypes_SpecificMode(t *testing.T) {
 	testutil.MustNoErr(t, db.SetNodeProperty(sd.StorageNode.ID, "bin_type_mode", "specific"), "SetNodeProperty")
 
 	got, err := svc.GetEffectiveBinTypes(sd.StorageNode.ID)
-	if err != nil {
-		t.Fatalf("GetEffectiveBinTypes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetEffectiveBinTypes")
 	if len(got) != 1 || got[0].ID != sd.BinType.ID {
 		t.Errorf("effective bin types = %+v, want [id=%d]", got, sd.BinType.ID)
 	}
@@ -878,9 +807,7 @@ func TestNodeService_SetNodeBinTypes_ReplacesAssignments(t *testing.T) {
 	testutil.MustNoErr(t, svc.SetNodeBinTypes(sd.StorageNode.ID, []int64{btB.ID}), "SetNodeBinTypes replace")
 
 	got, err := db.ListBinTypesForNode(sd.StorageNode.ID)
-	if err != nil {
-		t.Fatalf("ListBinTypesForNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListBinTypesForNode")
 	if len(got) != 1 || got[0].ID != btB.ID {
 		t.Errorf("after replace, bin types = %+v, want [id=%d]", got, btB.ID)
 	}
@@ -893,29 +820,23 @@ func TestNodeService_ReparentNode_MovesUnderNewParent(t *testing.T) {
 
 	// Build a group + lane to act as the new parent.
 	grpID, err := svc.CreateNodeGroup("NGRP-REPARENT-PR3A1B")
-	if err != nil {
-		t.Fatalf("CreateNodeGroup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateNodeGroup")
 	testdb.MarkGroup(t, db, grpID)
 	laneID, err := svc.AddLane(grpID, "NGRP-REPARENT-PR3A1B-L1")
-	if err != nil {
-		t.Fatalf("AddLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AddLane")
 
 	slot := &nodes.Node{Name: "REPARENT-SLOT-1", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(slot), "create slot")
 
 	testutil.MustNoErr(t, svc.ReparentNode(slot.ID, &laneID, 1), "ReparentNode")
 	got, err := db.GetNode(slot.ID)
-	if err != nil {
-		t.Fatalf("GetNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetNode")
 	if got.ParentID == nil || *got.ParentID != laneID {
 		t.Errorf("after reparent, ParentID = %v, want %d", got.ParentID, laneID)
 	}
 }
 
-// ── PR 3a.5.1 additions: tests for methods absorbed from engine_db_methods.go ──
+// ── Scene and counts ──
 
 func TestNodeService_NodeTileStates_IncludesNodeWithBin(t *testing.T) {
 	t.Parallel()
@@ -934,9 +855,7 @@ func TestNodeService_NodeTileStates_IncludesNodeWithBin(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateBin(bin), "CreateBin")
 
 	states, err := svc.NodeTileStates()
-	if err != nil {
-		t.Fatalf("NodeTileStates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NodeTileStates")
 	if _, ok := states[sd.StorageNode.ID]; !ok {
 		t.Errorf("storage node %d missing from NodeTileStates (keys=%d)",
 			sd.StorageNode.ID, len(states))
@@ -958,9 +877,7 @@ func TestNodeService_ListScenePoints_RoundTrip(t *testing.T) {
 	testutil.MustNoErr(t, db.UpsertScenePoint(sp), "UpsertScenePoint")
 
 	all, err := svc.ListScenePoints()
-	if err != nil {
-		t.Fatalf("ListScenePoints: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListScenePoints")
 	found := false
 	for _, p := range all {
 		if p.InstanceName == "INST-SVC" && p.AreaName == "AREA-SVC" {
@@ -978,18 +895,16 @@ func TestNodeService_ListEdges_ReturnsRegisteredStation(t *testing.T) {
 	db := testDB(t)
 	svc := NewNodeService(db)
 
-	_, enrErr := db.EnrollEdge("edge-svc-1", "", "edge-svc-1")
+	_, enrErr := db.EnrollEdge("edge-svc-1", "")
 	testutil.MustNoErr(t, enrErr, "EnrollEdge")
 	_, regErr := db.RegisterEdge("edge-svc-1", "host-svc", "inst-svc", "v1", "", sql.NullInt64{})
 	testutil.MustNoErr(t, regErr, "RegisterEdge")
 
 	edges, err := svc.ListEdges()
-	if err != nil {
-		t.Fatalf("ListEdges: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListEdges")
 	found := false
 	for _, e := range edges {
-		if e.StationID == "edge-svc-1" {
+		if e.StationUID == "edge-svc-1" {
 			found = true
 			break
 		}
@@ -1041,5 +956,60 @@ func TestNodeService_SetDisplayName(t *testing.T) {
 	// A sentence is not a label: refused, nothing written.
 	if err := svc.SetDisplayName(n.ID, string(make([]byte, 121)), "admin"); err == nil {
 		t.Fatal("a 121-character display name was accepted")
+	}
+}
+
+// TestNodeService_EveryWriteGoesThroughADoor: each node write the service makes
+// goes through a change door once, after it succeeded: a node, a group,
+// a reparent and an Edge's name through the plant-wide door, a node's stations
+// through the per-station door for the stations it had and has, a set that
+// names none on a node that had none through neither. A refused write calls
+// nothing.
+func TestNodeService_EveryWriteGoesThroughADoor(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	svc := NewNodeService(db)
+	var calls [][]string
+	svc.SetFeedsChangedFunc(func(stations []string) {
+		cp := append([]string{}, stations...)
+		sort.Strings(cp)
+		calls = append(calls, cp)
+	})
+	plant := []string{}
+	n := &nodes.Node{Name: "SYN-DOOR-N1", Enabled: true}
+	var groupID int64
+	for _, w := range []struct {
+		name string
+		do   func() error
+		want []string // nil: no door; empty: the plant-wide door
+	}{
+		{"create a node", func() error { return svc.CreateNode(n) }, plant},
+		{"update it", func() error { n.Enabled = false; return svc.UpdateNode(n) }, plant},
+		{"give it stations", func() error { return svc.SetNodeStations(n.ID, []string{"stn-door-b", "stn-door-a"}) }, []string{"stn-door-a", "stn-door-b"}},
+		{"move it to another", func() error { return svc.SetNodeStations(n.ID, []string{"stn-door-c"}) }, []string{"stn-door-a", "stn-door-b", "stn-door-c"}},
+		{"its assignments, none", func() error { return svc.ApplyAssignments(n.ID, NodeAssignments{StationMode: "all"}) }, []string{"stn-door-c"}},
+		{"none again", func() error { return svc.SetNodeStations(n.ID, nil) }, nil},
+		{"a group", func() error { var err error; groupID, err = svc.CreateNodeGroup("SYN-DOOR-G"); return err }, plant},
+		{"reparent the node into the group", func() error { return svc.ReparentNode(n.ID, &groupID, 0) }, plant},
+		{"delete the group", func() error { return svc.DeleteNodeGroup(groupID) }, plant},
+		{"enroll an Edge", func() error { _, err := svc.EnrollEdge("SYN DOOR EDGE"); return err }, plant},
+		{"delete the node", func() error { return svc.DeleteNode(n.ID) }, plant},
+	} {
+		before := len(calls)
+		testutil.MustNoErr(t, w.do(), w.name)
+		got := calls[before:]
+		switch {
+		case w.want == nil && len(got) != 0:
+			t.Errorf("%s went through a door %v, want none", w.name, got)
+		case w.want != nil && (len(got) != 1 || strings.Join(got[0], ",") != strings.Join(w.want, ",")):
+			t.Errorf("%s went through the doors %v, want once with %v (none: the plant-wide door)", w.name, got, w.want)
+		}
+	}
+	before := len(calls)
+	if _, err := svc.AddLane(-1, "SYN-DOOR-L2"); err == nil {
+		t.Error("a lane was added under a group that is not there")
+	}
+	if got := calls[before:]; len(got) != 0 {
+		t.Errorf("a refused write went through the doors %v, want none", got)
 	}
 }

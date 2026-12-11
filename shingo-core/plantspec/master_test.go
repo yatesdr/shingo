@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // master_test.go — plants/master.yaml, the one plant. SHAPE, not tuning: what
@@ -15,18 +17,14 @@ const masterPath = "../../plants/master.yaml"
 func loadMaster(t *testing.T) *Plant {
 	t.Helper()
 	p, err := Load(masterPath)
-	if err != nil {
-		t.Fatalf("load plants/master.yaml: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load plants/master.yaml")
 	return p
 }
 
 func TestMasterPlant_ValidAndCleanAtBirth(t *testing.T) {
 	t.Parallel()
 	p := loadMaster(t)
-	if err := p.Validate(); err != nil {
-		t.Fatalf("plants/master.yaml invalid: %v", err)
-	}
+	testutil.MustNoErr(t, p.Validate(), "plants/master.yaml invalid")
 	if p.BaselineFrozenAt != "" {
 		t.Error("the master declares itself a frozen baseline; it has nothing to excuse")
 	}
@@ -42,10 +40,8 @@ func TestMasterPlant_ValidAndCleanAtBirth(t *testing.T) {
 func TestMasterPlant_EverySectionIsMarked(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(masterPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tag := range []string{"[demo]", "[multi-cart]", "[4x2]", "[corridor]", "[kanban]", "[kanban5]", "[window]"} {
+	testutil.MustNoErr(t, err, "")
+	for _, tag := range []string{"[demo]", "[multi-cart]", "[4x2]", "[corridor]", "[kanban]", "[kanban5]", "[window]", "[one-node]", "[two-robot-home]"} {
 		if !strings.Contains(string(raw), "# ══ "+tag) && !strings.Contains(string(raw), "# "+tag) {
 			t.Errorf("no section marked %s", tag)
 		}
@@ -87,10 +83,12 @@ func TestMasterPlant_EverySectionRidesItsOwnCarriers(t *testing.T) {
 	t.Parallel()
 	p := loadMaster(t)
 	sections := map[string][]string{
-		"demo":   {"PRESS-1", "PRESS-2", "WELD-1", "WELD-2", "WELD-3", "WELD-4", "WELD-5", "LOADER-SHIM", "LOADER-COMP", "LOADER-CLIP", "LOADER-STUD", "UNLOADER-A"},
-		"4x2":    {"WELD-6", "LOADER-COMMON-1", "LOADER-COMMON-2", "LOADER-COMMON-3", "LOADER-MIRROR-L", "LOADER-MIRROR-R"},
-		"kanban": {"KP-PRESS", "KW-WELD", "KP-UNLOAD", "KW-UNLOAD", "P5-PRESS-1", "P5-PRESS-2", "P5-PRESS-3", "P5-PRESS-4", "P5-PRESS-5", "P5-UNLOAD-CELL"},
-		"window": {"LINE-2", "SMN-10-W", "SMN-10-X", "DRAIN-10"},
+		"demo":           {"PRESS-1", "PRESS-2", "WELD-1", "WELD-2", "WELD-3", "WELD-4", "WELD-5", "LOADER-SHIM", "LOADER-COMP", "LOADER-CLIP", "LOADER-STUD", "UNLOADER-A"},
+		"4x2":            {"WELD-6", "LOADER-COMMON-1", "LOADER-COMMON-2", "LOADER-COMMON-3", "LOADER-MIRROR-L", "LOADER-MIRROR-R"},
+		"kanban":         {"KP-PRESS", "KW-WELD", "KP-UNLOAD", "KW-UNLOAD", "P5-PRESS-1", "P5-PRESS-2", "P5-PRESS-3", "P5-PRESS-4", "P5-PRESS-5", "P5-UNLOAD-CELL"},
+		"window":         {"LINE-2", "SMN-10-W", "SMN-10-X", "DRAIN-10"},
+		"one-node":       {"LINE-1N", "L1N-LOAD-A", "L1N-LOAD-B"},
+		"two-robot-home": {"LINE-2H", "L2H-LOAD"},
 	}
 	placed := map[string]bool{}
 	owner := map[string]string{}

@@ -15,8 +15,8 @@ import (
 
 var updateFlag = flag.Bool("update", false, "update golden files")
 
-// Golden test scenarios capture the current behavior of each retrieve
-// algorithm. Phase 2's collapsed scanner MUST produce identical results.
+// The golden scenarios hold each retrieve algorithm's answer, over fixed
+// fakes, to testdata/golden/retrieve_algorithms.json.
 //
 // Run with -update to regenerate golden files:
 //
@@ -151,15 +151,12 @@ func TestGolden_RetrieveAlgorithms(t *testing.T) {
 			},
 			algorithms: []string{RetrieveFIFO, RetrieveCOST, RetrieveFAVL},
 		},
-		// locked_lane_buried_bin: one lane has a buried P1 bin but is
-		// locked by another retrieve. No other lanes have bins.
+		// locked_lane_buried_bin: the only lane holds a buried P1 bin and a
+		// dig holds the lane; the candidate query drops it, buried scan too.
 		//   - FIFO: skips locked lane → no accessible, no buried found → error
 		//   - COST: skips locked lane → no accessible, no buried found → error
 		//   - FAVL: skips locked lane → no first match → error
-		//
-		// This locks in the behavioral change where the buried-bin scan
-		// now respects the dig hold (old COST did not) — which is now enforced
-		// by the candidate query rather than by a check inside the scan.
+		// The error is transient (classifyEmptyGroup reads the lane).
 		{
 			name: "locked_lane_buried_bin",
 			setup: func(f *fakeStore) (*nodes.Node, string) {

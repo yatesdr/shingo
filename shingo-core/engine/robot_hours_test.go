@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/store/robothours"
 )
@@ -193,9 +194,7 @@ func TestRobotHours_BucketRowsAndRollover(t *testing.T) {
 		wroteHours, wroteOnsets = h, o
 		return nil
 	}
-	if err := tap.flush(h1, load, write); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, tap.flush(h1, load, write), "")
 	if len(loaded) != 2 || !loaded[0].Equal(h0) || !loaded[1].Equal(h1) {
 		t.Errorf("seeded %v, want both hours, oldest first", loaded)
 	}
@@ -266,9 +265,7 @@ func TestRobotHours_FailedSeedNeverWritesUnseeded(t *testing.T) {
 			return stored, storedOnsets, nil
 		},
 		func(h []robothours.Hour, o []robothours.Onset) error { got, gotOnsets = h, o; return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	g := got[0]
 	if g.ConnectedS != 602 || g.Metres != 150 || g.ChargeStarts != 1 || *g.BatteryMin != 40 || *g.LiftCount != 500 {
 		t.Errorf("merged row = %+v (battery %v lift %v), want stored + counted", g, *g.BatteryMin, *g.LiftCount)

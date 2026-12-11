@@ -1,9 +1,8 @@
-// loader_service.go — CRUD for the Core-owned bin_loaders aggregate (loader
-// refactor: Core authors loader config; the Nodes-page Create-Loader UI and the
-// per-payload UOP-threshold editors call this). Every mutating call re-derives
-// demand_registry from the aggregate and fires the threshold monitor, so a
-// config edit engages immediately; the Edge takes the new LoaderInfos with the
-// node list, which Core re-sends when the nodes digest it quotes changes.
+// loader_service.go: CRUD for the Core-owned bin_loaders aggregate, which the
+// Nodes page's Create Loader and the per-payload UOP-threshold editors call.
+// Every mutating call re-derives demand_registry from the aggregate and fires
+// the threshold monitor, so a config edit engages at once; the Edge takes the
+// new LoaderInfos with the node list, re-sent when its digest changes.
 
 package service
 
@@ -15,7 +14,9 @@ import (
 	"shingo/protocol"
 	"strings"
 
+	"shingocore/domain"
 	"shingocore/store"
+	"shingocore/store/bins"
 	"shingocore/store/demands"
 	"shingocore/store/inventory"
 	"shingocore/store/loaders"
@@ -29,21 +30,11 @@ type ThresholdNotifier interface {
 }
 
 // ErrConsumeThreshold refuses a consume loader set to threshold replenishment.
-//
-// The combination is storable (the CHECK constraint on replenishment is
-// role-blind), and its thresholds would mean nothing. Core derives them into
-// demand_registry and would fire retrieve orders at the loader, but all three
-// loader-resolution tiers on the threshold path ask for the produce role, so a
-// consume loader is never resolved. The Edge drains a consume loader whatever
-// its stored replenishment, so the loader drains like any other while the
-// thresholds it shows are acted on by nothing. The existing misconfiguration
-// warning stays silent, because that one only catches threshold mode with no
-// threshold VALUE, and this loader has values.
-//
-// Refusing it at the door keeps a setting off the page that nothing reads. A
-// consume threshold mode may exist one day (the drain is a replenishment problem
-// too), and when it does, this error is what a reader will grep to find every
-// place that has to change.
+// The pair is storable (the replenishment CHECK is role-blind) and inert: Core
+// would derive its thresholds into demand_registry, but every loader-resolution
+// tier on the threshold path asks for the produce role, and the Edge drains a
+// consume loader whatever its replenishment, so the thresholds it shows would
+// drive nothing. A consume threshold mode, if one is built, starts here.
 var ErrConsumeThreshold = errors.New("an unloader cannot be threshold-driven: consume loaders drain, and nothing acts on a consume threshold")
 
 // checkReplenishment rejects the one role/replenishment pair that is storable
@@ -73,10 +64,19 @@ var ErrAcceptPartialsPartialHome = errors.New("this loader's windows are a parti
 // it would be stored, shown, and do nothing.
 var ErrAutoPushProduce = errors.New("only an unloader can re-pull its next full: a produce loader pulls no fulls")
 
+// ErrHoldLoadedConsume refuses hold_loaded on a consume loader. The hold keeps
+// a loaded cart sourceable until the operator pushes it; a consume loader's
+// fulls are unloaded, not sourced, so the hold would store, show, and do
+// nothing.
+var ErrHoldLoadedConsume = errors.New("only a produce loader can hold its loaded carts: a consume loader's fulls are unloaded, not sourced")
+
 // LoaderService wraps the bin_loaders store CRUD with the demand re-derive.
 type LoaderService struct {
 	db       *store.DB
 	notifier ThresholdNotifier
+	// FeedDoors: every loader write goes through the plant-wide door after it
+	// (rederive, SyncPairs): every station's node list carries the loaders.
+	FeedDoors
 }
 
 // NewLoaderService constructs the service. notifier may be nil (re-derive still
@@ -99,8 +99,8 @@ func (s *LoaderService) Homes(loaderID int64) ([]loaders.Home, error) {
 }
 
 // PayloadsOrHomes is a loader's part list: its configured payloads, or for a
-// dedicated loader with none, the payload codes pinned on its homes, once each
-// (the pinned home is the binding).
+// loader with none, the payload codes its homes name, once each (a home's
+// part is the binding).
 func (s *LoaderService) PayloadsOrHomes(loaderID int64) ([]loaders.Payload, error) {
 	payloads, err := s.Payloads(loaderID)
 	if err != nil || len(payloads) > 0 {
@@ -126,24 +126,36 @@ func (s *LoaderService) Quotas(loaderID int64) ([]loaders.Quota, error) {
 }
 
 // WindowBinTypes is what each window can physically take, keyed by position
-// node id. A window absent from the map takes anything.
+// node id: its node's Allowed Bin Types as dispatch reads them
+// (GetEffectiveBinTypes, a group child's inherited list included), the
+// window's one carrier list. A window absent from the map takes anything. One
+// read a window.
 func (s *LoaderService) WindowBinTypes(loaderID int64) (map[int64][]string, error) {
-	return s.db.ListLoaderHomeBinTypes(loaderID)
+	homes, err := s.db.ListLoaderHomes(loaderID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64][]string{}
+	for _, h := range homes {
+		bts, err := s.db.GetEffectiveBinTypes(h.PositionNodeID)
+		if err != nil {
+			return nil, fmt.Errorf("window %d's Allowed Bin Types: %w", h.PositionNodeID, err)
+		}
+		for _, bt := range bts {
+			out[h.PositionNodeID] = append(out[h.PositionNodeID], bt.Code)
+		}
+	}
+	return out, nil
 }
 
 // ── Writes (re-derive after each) ─────────────────────────────────────
 
-// Create persists a new loader and re-derives. Takes primitives (not a store
-// type) so www handlers can call it without importing the store. Empty layout
-// defaults to shared_window; empty replenishment defaults role-aware
-// (produce→threshold, consume→operator). The loader's identity is the surrogate
-// id returned here; member nodes are dragged in afterward. Returns the new id.
-//
-// funnelWindows is accepted here because the KIND of loader is a property of
-// the loader, not of its members — the same way layout is, which create has
-// always taken. The form asks it first, as the question that decides which
-// other questions appear, so a create that dropped it contradicted the screen
-// that sent it.
+// Create persists a new loader and re-derives, returning its id, the loader's
+// identity; member nodes are dragged in afterward. It takes primitives (not a
+// store type) so www handlers can call it without importing the store. An
+// empty layout is shared_window; an empty replenishment follows the role
+// (produce: threshold, consume: operator). funnelWindows is the kind of loader,
+// a property of the loader as layout is, and the form's first question.
 func (s *LoaderService) Create(name, role, layout, replenishment, outboundDest, inboundSource string, funnelWindows bool) (int64, error) {
 	return s.CreateLoader(LoaderCreate{
 		Name: name, Role: role, Layout: layout, Replenishment: replenishment,
@@ -185,9 +197,9 @@ func (s *LoaderService) CreateLoader(in LoaderCreate) (int64, error) {
 		layout = loaders.LayoutSharedWindow
 	}
 	if replenishment == "" {
-		// Role-aware default: a produce loader is threshold-driven (UOP threshold replenishment
-		// autoreorder); a consume loader (unloader) is always operator (the
-		// window-queue drain — no consume threshold mode today).
+		// Role-aware default: a produce loader is threshold-driven (the UOP
+		// threshold autoreorder); a consume loader (unloader) is operator, the
+		// window-queue drain (ErrConsumeThreshold).
 		if in.Role == loaders.RoleConsume {
 			replenishment = loaders.ReplenishmentOperator
 		} else {
@@ -230,34 +242,33 @@ func (s *LoaderService) CreateLoader(in LoaderCreate) (int64, error) {
 	if err := s.checkDrains(&l); err != nil {
 		return 0, err
 	}
+	if _, err := s.plainGroupName(nil, in.Name); err != nil {
+		return 0, err
+	}
 	id, err := s.db.CreateLoader(l)
 	if err != nil {
+		return 0, err
+	}
+	// A new loader's group is made with it, empty until its positions
+	// are added (loader_group.go). One whose group cannot be made is archived.
+	l.ID = id
+	if _, _, err := s.keepGroup(&l, loaderPair{}, makeAlways); err != nil {
+		if derr := s.db.DeleteLoader(id); derr != nil {
+			log.Printf("loader_service: loader %q: its group failed and it could not be archived: %v", in.Name, derr)
+		}
 		return 0, err
 	}
 	s.rederive()
 	return id, nil
 }
 
-// boardDefaults is a new station's board settings: what the board did before
-// they were settings, when both followed replenishment (v157 backfilled the
-// same rule). A threshold station hides its idle cards and lists only what a
-// running style needs; an operator-ordered one shows every card and every part.
+// boardDefaults is a new station's board settings, both following
+// replenishment: a threshold station hides its idle cards and lists only what
+// a running style needs; an operator-ordered one shows every card and part.
 func boardDefaults(replenishment string) (hidesIdle, showsAllParts bool) {
 	return replenishment == loaders.ReplenishmentThreshold, replenishment == loaders.ReplenishmentOperator
 }
 
-// Update changes a loader's editable fields and re-derives. role + the surrogate id
-// are the identity and stay fixed; layout/replenishment default to
-// the current value when blank. The flow endpoints (inbound/outbound) are
-// passed through verbatim.
-//
-// funnelWindows is settable at Create as well as here. It used to be editable
-// only on this path, on the reasoning that a loader is created before its
-// windows are dragged in, so at creation there was nothing to funnel. That held
-// while the control was a checkbox on a form about members. It stopped holding
-// when the kind became the form's first question — the operator now answers it
-// before anything else, and a create that ignored the answer silently produced
-// a spread loader and then re-rendered the form showing it.
 // LoaderUpdate is Update's argument. A struct rather than a parameter list
 // because the list had reached two trailing booleans, where a call site says
 // `..., true, false)` and only the signature knows which is which.
@@ -283,6 +294,13 @@ type LoaderUpdate struct {
 	// whatever was sent. Any loader but a pair's stage 1
 	// (ErrPulledDirectlyStageOne).
 	PulledDirectly bool
+	// HoldLoaded: a stage-2 loader's toggle - a bin loaded onto a carrier at
+	// one of its windows holds until the operator pushes it (or the dwell
+	// expires). Produce only; set on a saved loader.
+	HoldLoaded bool
+	// DwellMinutes is HoldLoaded's safety net: the minutes a loaded cart stays
+	// held when nobody pushes. Zero reads as the default (5).
+	DwellMinutes int
 	// BoardHidesIdle: the Edge board leaves off cards and homes with nothing
 	// to do. Display only; any station.
 	BoardHidesIdle bool
@@ -292,11 +310,11 @@ type LoaderUpdate struct {
 	// NoClearPartials: Clear partials is off (loaders.Loader.NoClearPartials).
 	// A full-row write like the rest: absent leaves the clear on.
 	NoClearPartials bool
-	// EdgeStationUID: the Edge that works the station, by its station uid
-	// (loaders.Loader.EdgeStationUID). Trimmed; a newly picked uid must be an
+	// StationUID: the Edge that works the station, by its station uid
+	// (loaders.Loader.StationUID). Trimmed; a newly picked uid must be an
 	// enrolled Edge's (checkEdge). A full-row write like the rest: absent
 	// picks no Edge.
-	EdgeStationUID string
+	StationUID string
 	// Drains: the part-less carrier states an unloader drains from its inbound
 	// source (loaders.DrainStates). A full-row write like the rest: absent
 	// drains nothing. Checked on every save that leaves a box on (checkDrains).
@@ -349,6 +367,11 @@ func (s *LoaderService) checkAcceptPartials(cur *loaders.Loader, want bool) erro
 	return nil
 }
 
+// Update changes a loader's editable fields and re-derives. The role and the
+// surrogate id are the identity and stay fixed; a blank layout or
+// replenishment keeps the current value; the flow endpoints (inbound,
+// outbound) pass through verbatim. FunnelWindows is settable here as at
+// Create.
 func (s *LoaderService) Update(in LoaderUpdate) error {
 	id, name, layout, replenishment := in.ID, in.Name, in.Layout, in.Replenishment
 	outboundDest, inboundSource, funnelWindows := in.OutboundDest, in.InboundSource, in.FunnelWindows
@@ -396,11 +419,15 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	if in.AutoPush && cur.Role != loaders.RoleConsume {
 		return ErrAutoPushProduce
 	}
+	wasHolding := cur.HoldLoaded
+	if err := applyHold(cur, in); err != nil {
+		return err
+	}
 	cur.AutoPush = in.AutoPush
 	cur.BoardHidesIdle = in.BoardHidesIdle
 	cur.BoardShowsAllParts = in.BoardShowsAllParts
 	cur.NoClearPartials = in.NoClearPartials
-	if cur.EdgeStationUID, err = s.checkEdge(cur.EdgeStationUID, in.EdgeStationUID); err != nil {
+	if cur.StationUID, err = s.checkEdge(cur.StationUID, in.StationUID); err != nil {
 		return err
 	}
 	if cur.Drains, err = loaders.NewDrainStates(in.Drains); err != nil {
@@ -409,62 +436,155 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	if err := s.checkDrains(cur); err != nil {
 		return err
 	}
-	// The groups Core made for a pair are named after stage 1, and syncPair
-	// finds them by that name. Find them under the OLD name before the rename
-	// lands and carry them over, or the sync would make second, empty groups and
-	// refuse, because the windows still stand in the first
-	// (TestPairRename_KeepsItsGroup).
-	carried, err := s.pairGroupsBeforeRename(id, name)
+	pair, err := s.pairFor(cur)
 	if err != nil {
+		return err
+	}
+	if err := s.checkSavedGroupNames(cur, name, pair); err != nil {
 		return err
 	}
 	cur.Name = name
 	if err := s.db.UpdateLoader(*cur); err != nil {
 		return err
 	}
-	for _, c := range carried {
-		c.node.Name = stageGroupName(cur, c.suffix)
-		if err := s.db.UpdateNode(c.node); err != nil {
-			return fmt.Errorf("rename the group %s made for %s: %w", c.node.Name, cur.Name, err)
+	if err := s.afterSave(cur, in, pair, wasHolding); err != nil {
+		return err
+	}
+	s.rederive()
+	return nil
+}
+
+// afterSave is Update's post-save work: the hold's write (the base write
+// carries only the columns every shape names — SetHoldLoaded writes v194's),
+// the toggle's release, the loader's group, and the re-derivation the save
+// owes. The toggle's clear must follow the write (the stored loader is what
+// clears), and the group work follows it.
+func (s *LoaderService) afterSave(cur *loaders.Loader, in LoaderUpdate, pair loaderPair, wasHolding bool) error {
+	if err := s.db.SetHoldLoaded(cur.ID, cur.HoldLoaded, cur.DwellMinutes); err != nil {
+		return err
+	}
+	// THE TOGGLE WENT OFF: clear any active holds on this loader's bins. The
+	// operator's expectation is that turning the hold off reverts to the old
+	// behavior immediately - held carts release, not stay stuck until the
+	// dwell expires.
+	if wasHolding && !in.HoldLoaded {
+		if err := bins.ClearHoldsForLoader(s.db.DB, cur.ID); err != nil {
+			log.Printf("loader %d: hold toggled off but clearing holds failed: %v", cur.ID, err)
 		}
 	}
-	// Half of a pair: stage 1's destination is derived from stage 2 (a stage-1
-	// OutboundDest sent here is replaced), and a stage 2's inbound source is
-	// what switches the pair between pull and direct.
-	if err := s.syncPairOf(id); err != nil {
+	// The groups are found by the column, so a rename carries the same ones
+	// (TestPairRename_KeepsItsGroup).
+	if err := s.renameGroup(cur, pair); err != nil {
 		return err
 	}
-	s.rederive()
+	// The save makes the loader's group if it has none and needs one
+	// (loader_group.go), from the positions that are free; one standing in
+	// another group is left there and the page names it (LeftOut). Half of a
+	// pair: stage 1's destination is derived from stage 2, and a stage 2's
+	// inbound source switches the pair between pull and direct.
+	if err := s.keepGroups(cur, pair, makeIfNeeded); err != nil {
+		return err
+	}
 	return nil
 }
 
-// Delete archives a loader (a soft delete: its homes and payloads stay, and
-// ListLoaders stops returning it) and re-derives.
+// applyHold is Update's hold block: the hold is a stage-2's way of working (a
+// consume loader's fulls are unloaded, not sourced, so holding them would
+// store, show, and do nothing — refused at the door like its siblings), the
+// toggle lands, and the dwell defaults when unset.
+func applyHold(cur *loaders.Loader, in LoaderUpdate) error {
+	if in.HoldLoaded && cur.Role == loaders.RoleConsume {
+		return ErrHoldLoadedConsume
+	}
+	cur.HoldLoaded = in.HoldLoaded
+	cur.DwellMinutes = in.DwellMinutes
+	if cur.DwellMinutes <= 0 {
+		cur.DwellMinutes = 5
+	}
+	return nil
+}
+
+// checkSavedGroupNames refuses a save of cur under name, before anything is
+// written, when a group it names could take no name some other node lacks
+// (ErrGroupNameTaken): a renamed loader's group, a renamed pair's two, or the
+// group a first save makes. A stage 2's name names no group.
+func (s *LoaderService) checkSavedGroupNames(cur *loaders.Loader, name string, p loaderPair) error {
+	one, two := p.one, p.two
+	renamed := *cur
+	renamed.Name = name
+	if one == nil {
+		_, err := s.plainGroupName(cur, name)
+		return err
+	}
+	if one.ID != cur.ID {
+		return s.checkGroupName(cur, stageGroupName(one, cur))
+	}
+	for _, stage := range []*loaders.Loader{one, two} {
+		if err := s.checkGroupName(stage, stageGroupName(&renamed, stage)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Delete archives a loader and re-derives: a soft delete, so the row stays for
+// its history, ListLoaders stops returning it, and what it held (positions,
+// parts, carrier mix) is released (loaders.DeleteLoader). Each group Core
+// keeps for it is dropped (nodes.DeleteGroup), giving its positions back to
+// the grid, unless a claim or another live loader names it: then the delete
+// refuses before anything is written (refuseNamedGroup, the loaders this
+// delete archives counted as archived). Deleting either stage of a two-stage
+// unloader deletes the pair, one unloader to the plant.
+// PIN: TestApiDeleteLoader_ItsGroupGoesWithItUnlessSomethingNamesIt
 func (s *LoaderService) Delete(id int64) error {
-	// A two-stage unloader is one unloader to the plant, so deleting either
-	// stage deletes the pair: a stage 2 left behind would sit on the page as an
-	// unloader nothing feeds, and a stage 1 left behind would send carts to
-	// nothing.
-	one, two, err := s.pairOf(id)
+	l, err := s.db.GetLoader(id)
 	if err != nil {
 		return err
 	}
-	if one != nil {
-		err = s.deletePair(one, two)
-	} else {
-		err = s.db.DeleteLoader(id)
+	if l == nil {
+		return fmt.Errorf("loader %d not found", id)
 	}
+	p, err := s.pairFor(l)
 	if err != nil {
 		return err
+	}
+	going := []*loaders.Loader{l}
+	if p.one != nil {
+		going = []*loaders.Loader{p.one, p.two}
+	}
+	ids := make([]int64, 0, len(going))
+	for _, g := range going {
+		ids = append(ids, g.ID)
+	}
+	var groups []*domain.Node
+	for _, g := range going {
+		grp := s.groupOf(g)
+		if grp == nil {
+			continue
+		}
+		if err := refuseNamedGroup(s.db, grp, ids); err != nil {
+			return fmt.Errorf("delete %s: %w", l.Name, err)
+		}
+		groups = append(groups, grp)
+	}
+	for _, grp := range groups {
+		if err := s.db.DeleteNodeGroup(grp.ID); err != nil {
+			return fmt.Errorf("drop the group %s of %s: %w", grp.Name, l.Name, err)
+		}
+	}
+	for _, g := range going {
+		if err := s.db.DeleteLoader(g.ID); err != nil {
+			return fmt.Errorf("archive %s: %w", g.Name, err)
+		}
 	}
 	s.rederive()
 	return nil
 }
 
-// SetPayload assigns (or updates) a shared_window payload binding + threshold.
-// (The bin-count floor / min_stock is retired — replenishment is operator or
-// UOP-threshold, never bin-count.) by says who set the threshold and how, for
-// its audit row (recordThreshold); omitted, it is a manual change by "system".
+// SetPayload assigns (or updates) a shared_window payload binding and its
+// threshold; replenishment is operator or UOP threshold. by says who set the
+// threshold and how, for its audit row (recordThreshold); omitted, it is a
+// manual change by "system".
 func (s *LoaderService) SetPayload(loaderID int64, payloadCode string, uopThreshold int, by ...ThresholdBy) error {
 	prior, err := s.db.ListLoaderPayloads(loaderID)
 	if err != nil {
@@ -528,11 +648,10 @@ func (s *LoaderService) recordThreshold(entity string, entityID int64, payloadCo
 }
 
 // SetQuota declares how many carriers of one bin type a loader wants on hand.
-// want=0 is meaningful ("none of this type"); RemoveQuota drops the line.
-//
-// The mix is INTENT and belongs to the loader. It is a preference, not a cap:
-// never-2N still bounds how many carriers exist, and this only decides which
-// type is fetched next inside that bound.
+// want=0 is meaningful ("none of this type"); RemoveQuota drops the line. The
+// mix is intent and belongs to the loader: a preference, not a cap. The
+// never-2N rule still bounds how many carriers exist; this decides which type
+// is fetched next inside that bound.
 func (s *LoaderService) SetQuota(loaderID, binTypeID int64, want int) error {
 	bt, err := s.db.GetBinType(binTypeID)
 	if err != nil {
@@ -560,15 +679,41 @@ func (s *LoaderService) RemoveQuota(loaderID, binTypeID int64) error {
 	return nil
 }
 
-// SetWindowBinTypes replaces what ONE window can physically take. An empty list
-// means it takes anything, which is what every window does until somebody says
-// otherwise.
-//
-// Physical, so it belongs to the window rather than the loader — a slot either
-// fits a carrier or it does not. When the floor is rebuilt somebody edits this;
-// Shingo does not model why.
+// ErrNotAWindowOf refuses a carrier list for a node that is no window of the
+// loader the request names.
+var ErrNotAWindowOf = errors.New("that node is not a window of this loader")
+
+// SetWindowBinTypes replaces what one window can physically take, written as
+// its node's Allowed Bin Types: the window's one carrier list, the one the
+// nodes page shows and every reader asks (binresolver.CarrierAllowedAt),
+// written as the nodes page's "Selected types only" (bin_type_mode specific).
+// None clears the node's own list and gives it the mode the nodes page gives a
+// node with nothing of its own: inherit from its group, or any type outside
+// one. It belongs to the window, not the loader: a slot fits a carrier or not.
+// PIN: TestLoaderWindowBinTypes_ReadsAndWritesTheNodesAllowedBinTypes
 func (s *LoaderService) SetWindowBinTypes(loaderID, positionNodeID int64, binTypeIDs []int64) error {
-	if err := s.db.SetLoaderHomeBinTypes(loaderID, positionNodeID, binTypeIDs); err != nil {
+	h, err := s.db.GetLoaderHomeByPositionNode(positionNodeID)
+	if err != nil {
+		return err
+	}
+	if h == nil || h.LoaderID != loaderID {
+		return fmt.Errorf("%w (node %d, loader %d)", ErrNotAWindowOf, positionNodeID, loaderID)
+	}
+	n, err := s.db.GetNode(positionNodeID)
+	if err != nil {
+		return err
+	}
+	mode := "specific"
+	if len(binTypeIDs) == 0 {
+		mode = "all"
+		if n.ParentID != nil {
+			mode = "inherit"
+		}
+	}
+	if err := s.db.SetNodeBinTypes(positionNodeID, binTypeIDs); err != nil {
+		return err
+	}
+	if err := s.db.SetNodeProperty(positionNodeID, "bin_type_mode", mode); err != nil {
 		return err
 	}
 	s.rederive()
@@ -591,12 +736,10 @@ func (s *LoaderService) SetHome(loaderID, positionNodeID int64, payloadCode, hom
 	default:
 		return fmt.Errorf("invalid home_kind %q (want %q or %q)", homeKind, loaders.HomeKindHome, loaders.HomeKindBuffer)
 	}
-	// A loader window/position must be a real physical slot — a node a bin can
-	// actually sit in. Reject synthetic container nodes (a node group or a
-	// lane) and missing nodes. Without this guard, assigning an empty
-	// lane/group as a window yields a loader that dispatches into a location
-	// with no slots ("synthetic node has no children") — the failure behind
-	// the Springfield "lane 14" loader-window incident.
+	// A loader window must be a real physical slot, not a synthetic container
+	// (a node group or a lane) or a missing node: a window on an empty lane or
+	// group dispatches into a place with no slots.
+	// PIN: TestLoaderService_SetHome_RejectsSyntheticWindow
 	node, err := s.db.GetNode(positionNodeID)
 	if err != nil {
 		return fmt.Errorf("loader window node %d not found: %w", positionNodeID, err)
@@ -604,12 +747,31 @@ func (s *LoaderService) SetHome(loaderID, positionNodeID int64, payloadCode, hom
 	if node.IsSynthetic {
 		return fmt.Errorf("loader window must be a physical slot, not a %s container (%s)", node.NodeTypeCode, node.Name)
 	}
-	if err := s.checkPairWindow(loaderID, node); err != nil {
+	if err := s.checkPositionPayloads(loaderID, node); err != nil {
 		return err
 	}
 	existing, err := s.db.ListLoaderHomes(loaderID)
 	if err != nil {
 		return err
+	}
+	isNew := true
+	for _, h := range existing {
+		if h.PositionNodeID == positionNodeID {
+			isNew = false
+		}
+	}
+	// A new position that stands in another group is refused where Core needs
+	// it in the loader's own group; one that stands in no group joins it, made
+	// now if the loader has none. A re-set of a position the loader has (its part
+	// or threshold, the Inventory page's too) makes no group.
+	mk := keepOnly
+	if isNew {
+		if err := s.checkNewPosition(loaderID, node); err != nil {
+			return err
+		}
+		if node.ParentID == nil {
+			mk = makeIfNeeded
+		}
 	}
 	if err := s.db.UpsertLoaderHome(loaders.Home{
 		LoaderID: loaderID, PositionNodeID: positionNodeID, PayloadCode: payloadCode,
@@ -617,8 +779,8 @@ func (s *LoaderService) SetHome(loaderID, positionNodeID int64, payloadCode, hom
 	}); err != nil {
 		return err
 	}
-	if err := s.syncPairOf(loaderID); err != nil {
-		return fmt.Errorf("two-stage window %s: %w", node.Name, err)
+	if err := s.keepLoaderGroups(loaderID, mk); err != nil {
+		return fmt.Errorf("position %s: %w", node.Name, err)
 	}
 	old := 0
 	for _, h := range existing {
@@ -631,32 +793,92 @@ func (s *LoaderService) SetHome(loaderID, positionNodeID int64, payloadCode, hom
 	return nil
 }
 
-// RemoveHome clears a dedicated position from a loader. A window of a pair also
-// leaves the group Core made for its stage.
+// ErrPositionHasNodePayloads refuses a dedicated loader position whose node
+// restricts which parts it takes (node_payloads, its own or its group's).
+var ErrPositionHasNodePayloads = errors.New("a dedicated loader's position takes the part pinned to it on the loader, " +
+	"and this node already restricts which parts it takes")
+
+// checkPositionPayloads refuses a node with a payload restriction as a
+// position of a dedicated-positions loader. A position's part is its pin
+// (bin_loader_homes.payload_code): the group pick asks a pinned member its part
+// from the pin and reads no node_payloads for it (binresolver's
+// payloadAllowedFor), so a restriction on the node would be a second answer
+// read by some askers and not others. No screen writes node_payloads (only
+// seeddev does), so this door should not refuse in practice. A shared
+// window's loader is not asked: its windows carry no pin.
+// PIN: TestLoaderService_SetHome_RefusesAPositionWithNodePayloads
+func (s *LoaderService) checkPositionPayloads(loaderID int64, node *domain.Node) error {
+	l, err := s.db.GetLoader(loaderID)
+	if err != nil {
+		return err
+	}
+	if l == nil || l.Layout != loaders.LayoutDedicatedPositions {
+		return nil
+	}
+	declared, err := s.db.GetEffectivePayloads(node.ID)
+	if err != nil {
+		return fmt.Errorf("read the payload restriction on %s: %w", node.Name, err)
+	}
+	if len(declared) == 0 {
+		return nil
+	}
+	codes := make([]string, 0, len(declared))
+	for _, p := range declared {
+		codes = append(codes, p.Code)
+	}
+	return fmt.Errorf("%w: %s takes only %s. Clear that restriction on the node (or its group), then make it a position "+
+		"and pin its part here", ErrPositionHasNodePayloads, node.Name, strings.Join(codes, ", "))
+}
+
+// RemoveHome clears a position from a loader; it leaves the loader's group too
+// (a pair's window, its stage's).
 func (s *LoaderService) RemoveHome(loaderID, positionNodeID int64) error {
 	if err := s.db.RemoveLoaderHome(loaderID, positionNodeID); err != nil {
 		return err
 	}
-	if one, two, err := s.pairOf(loaderID); err != nil {
+	l, err := s.db.GetLoader(loaderID)
+	if err != nil {
 		return err
-	} else if one != nil {
-		g := s.pairGroup(one, two)
-		if one.ID == loaderID {
-			g = s.stage1Group(one)
-		}
-		if g != nil {
-			if n, err := s.db.GetNode(positionNodeID); err == nil && n.ParentID != nil && *n.ParentID == g.ID {
-				if err := s.db.ReparentNode(positionNodeID, nil, 0); err != nil {
-					return fmt.Errorf("take %s out of %s: %w", n.Name, g.Name, err)
-				}
-			}
-		}
-		if err := s.syncPair(one, two); err != nil {
+	}
+	if l != nil {
+		if err := s.leaveGroup(l, positionNodeID); err != nil {
 			return err
 		}
 	}
+	if err := s.keepLoaderGroups(loaderID, keepOnly); err != nil {
+		return err
+	}
 	s.rederive()
 	return nil
+}
+
+// checkNewPosition refuses node as a new position of loaderID when it stands
+// in another group and Core keeps the loader's positions in its own
+// (needsItsGroup: a dedicated loader's home or buffer, a pair's window stage 1
+// sends carts into), in words that say what to do next
+// (ErrWindowInAnotherGroup). A node in no group, or in the loader's own group,
+// is taken; so is a multi-window loader's window in a group the plant made,
+// which stays there.
+func (s *LoaderService) checkNewPosition(loaderID int64, node *domain.Node) error {
+	if node.ParentID == nil {
+		return nil
+	}
+	l, err := s.db.GetLoader(loaderID)
+	if err != nil || l == nil {
+		return err
+	}
+	if g := s.groupOf(l); g != nil && g.ID == *node.ParentID {
+		return nil
+	}
+	p, err := s.pairFor(l)
+	if err != nil || !needsItsGroup(l, p) {
+		return err
+	}
+	parent, err := s.db.GetNode(*node.ParentID)
+	if err != nil {
+		return fmt.Errorf("read the group %s stands in: %w", node.Name, err)
+	}
+	return fmt.Errorf("%w (%s is in %s)", ErrWindowInAnotherGroup, node.Name, parent.Name)
 }
 
 // ReorderHomes rewrites the position order to match orderedNodeIDs (the
@@ -680,16 +902,15 @@ func (s *LoaderService) RemovePayload(loaderID int64, payloadCode string) error 
 
 // rederive rebuilds demand_registry from the aggregate for every station that
 // could route this aggregate's demand, and nudges the threshold monitor. The
-// target set is the UNION of stations already present in the registry AND every
-// registered edge — keying only on existing registry rows can't bootstrap a
-// station with zero rows yet, which is exactly what left a UI-authored loader
-// with no demand routing until an edge reconnect/seed. Per-station scoping by
-// node_stations is a documented refinement.
-//
-// DeriveDemandRegistry prints one line per station, a failure included, so a
-// station that errors is skipped here without a second line. A refused
-// derivation returns no changes, so the monitor is told nothing about it.
+// targets are the stations already in the registry and every registered Edge,
+// so a station with no rows yet is bootstrapped too. DeriveDemandRegistry
+// prints one line per station, a failure included, so an erroring station is
+// skipped here silently; a refused derivation returns no changes and tells
+// the monitor nothing. Every loader write ends here, so this is also where it
+// goes through the plant-wide change door: the node list carries every loader,
+// its windows and the groups a two-stage pair makes.
 func (s *LoaderService) rederive() {
+	defer s.FeedsChangedPlantWide()
 	stationSet := map[string]struct{}{}
 	if stations, err := s.db.DemandRegistryStations(); err != nil {
 		log.Printf("loader_service: rederive: list registry stations: %v", err)
@@ -702,7 +923,7 @@ func (s *LoaderService) rederive() {
 		log.Printf("loader_service: rederive: list edges: %v", err)
 	} else {
 		for _, e := range edges {
-			stationSet[e.StationID] = struct{}{}
+			stationSet[e.StationUID] = struct{}{}
 		}
 	}
 	for st := range stationSet {
@@ -722,8 +943,8 @@ var ErrInboundSourceUnresolved = errors.New("inbound source does not resolve to 
 
 // ErrSourceIsALane is returned when a loader's inbound source or outbound
 // destination names a LANE. Lines name node groups or loader positions, never
-// lanes (owner, 2026-10-03): a need that names a lane searches that lane only,
-// so anything placed in a sibling lane of the same group is invisible to it.
+// lanes: a need that names a lane searches that lane only, so anything placed
+// in a sibling lane of the same group is invisible to it.
 var ErrSourceIsALane = errors.New(protocol.MsgLaneIsNotASource)
 
 // ErrFullsFromAKanban is returned when a CONSUME loader's inbound source
@@ -780,34 +1001,15 @@ func (s *LoaderService) checkFlowEndpoints(role, inboundSource, outboundDest str
 	return nil
 }
 
-// checkInboundSource resolve-checks a claim's inbound source at SAVE TIME.
-// MG3-3.
-//
-// ── IT WAS AN UNCHECKED STRING ──────────────────────────────────────────────
-//
-// inbound_source is typed by an operator, stored verbatim, and read months later
-// by the source finder — which resolves it, gets nothing, and falls through to
-// whatever its tier gates allow. A typo therefore produced no error at save, no
-// error at read, and a silent change of sourcing behaviour that nobody could
-// connect to the edit that caused it.
-//
-// It matters more now than it did. A kanban is named by exactly this
-// field, and phase 3 makes naming it consequential: the group either serves this
-// claim or fences it, and both of those are decisions about a node. A field that
-// might name nothing at all cannot carry either.
-//
-// SAVE TIME IS THE ONLY PLACE THIS IS CHEAP. The operator is standing there and
-// knows what they meant; at read time the finder has an order to place and no
-// way to ask.
-//
-// BLANK IS VALID and means "no scoped source" — the overwhelmingly common case,
-// and the reason this is a resolve-check rather than a required field.
-//
-// IT CHECKS EXISTENCE, NOT SUITABILITY. Whether a node is a sensible source for
-// this claim is a judgement that depends on plant layout and on config that may
-// be edited in any order; refusing a save on it would make the form unusable
-// during a reconfiguration. Existence is the part that is always knowable and
-// always wrong when it fails.
+// checkInboundSource resolve-checks a claim's inbound source at save time.
+// inbound_source is typed by an operator, stored verbatim and read later by
+// the source finder, which resolves it, gets nothing for a typo, and falls
+// through to its tier gates: a silent sourcing change nobody could connect to
+// the edit. Save time is where it is cheap, with the operator there. Blank is
+// valid ("no scoped source"). It checks existence, not suitability: whether a
+// node is a sensible source depends on layout and config edited in any order,
+// and refusing on that would block a reconfiguration.
+// PIN: TestLoaderService_InboundSourceIsResolveChecked
 func (s *LoaderService) checkInboundSource(inboundSource string) error {
 	if inboundSource == "" {
 		return nil

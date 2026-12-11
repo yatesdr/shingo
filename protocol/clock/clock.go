@@ -1,7 +1,7 @@
-// Package clock provides an injectable time source (brief D1) so sim code runs
-// on a wall clock in dev and a deterministic manual clock in tests. All new sim
-// timing (robot driver, fake-WarLink tickers, sim-operator delays) takes a Clock
-// and must never call time.Now / time.After / time.NewTicker directly.
+// Package clock provides an injectable time source, so sim code runs on a wall
+// clock in dev and a deterministic manual clock in tests. Sim timing (the robot
+// driver, the fake-WarLink tickers, the sim-operator delays) should take a Clock
+// rather than call time.Now, time.After or time.NewTicker directly.
 package clock
 
 import (
@@ -50,18 +50,12 @@ func (r realTicker) C() <-chan time.Time   { return r.t.C }
 func (r realTicker) Stop()                 { r.t.Stop() }
 func (r realTicker) Reset(d time.Duration) { r.t.Reset(d) }
 
-// --- Global default clock (G12 — injectable now-provider) ---
-//
-// The global default is used by clock.Now(), which replaces time.Now() in
-// product code paths that need sim-governed timestamps (orders, bins,
-// envelopes, www handler cutoffs, heartbeat partitioning).  In production
-// it always returns time.Now().  The sim startup calls SetDefault once
-// with its own Clock so all downstream writes use simulated time.
-//
-// Code that already holds a Clock instance (sim driver, fake WarLink) should
-// continue calling that directly.  clock.Now() is for the "middle tier"
-// (store layers, protocol envelope, www handlers) that don't have a Clock
-// wired through their constructors.
+// The process default clock, read by Now, Default and AsSimClock. It is
+// realClock until sim startup installs its SimClock (SetDefault, which the sim
+// builds' startup and tests call), so in production Now is time.Now. Now
+// serves code with no Clock wired through its constructor (store layers, the
+// protocol envelope, www handlers); code that already holds a Clock (the sim
+// driver, the fake WarLink) should call that.
 
 var (
 	defaultMu lockcheck.RWMutex[lockcheck.ClockDefault]
@@ -77,40 +71,25 @@ func Now() time.Time {
 	return c.Now()
 }
 
-// Default returns the process clock itself, for periodic loops that need
-// After/NewTicker rather than just Now().
-//
-// ── WHY A LOOP'S CADENCE IS A CLOCK QUESTION ──────────────────────────────
-//
-// Now() was enough while only TIMESTAMPS had to be sim-governed. It is not
-// enough for the loops that ACT on them, and the gap between the two is a
-// documented defect class: store/bins releases a staged bin when
-// staged_expires_at < clock.Now() — simulated time — while the sweep that calls
-// it ran on a raw time.Ticker, at wall rate. At N× the world produces expiries N
-// times faster than the loop that clears them. reconciliation_service found the
-// same seam from the other side and its own comment says so: the comparison was
-// moved to clock.Now(), the loop that drives it was not.
-//
-// So a loop whose work is simulated takes its cadence from here, and one whose
-// work is real (an SSE keepalive to an actual browser, a Kafka reconnect
-// backoff, retention over real files) keeps calling the standard library
-// directly. That distinction is not a judgement call to be re-made per site:
-// the rule, and the kinds that stay wall, are in docs/dev-env/sim.md.
-//
-// Production-identical: with no SimClock installed this IS realClock, so
-// Default().NewTicker(d) is time.NewTicker(d) with one indirection.
-//
-// Read at CALL time, never cached at construction — sim startup installs the
-// SimClock during boot, and a clock captured into a struct field before that
-// would be the real one forever.
+// Default returns the process clock itself, for periodic loops that need After
+// or NewTicker rather than just Now. A loop whose work is simulated takes its
+// cadence from here, so it keeps pace with the sim-time stamps it compares; one
+// whose work is real (an SSE keepalive, a Kafka reconnect backoff, file
+// retention) calls time directly. The rule and the kinds that stay wall are in
+// docs/dev-env/sim.md, "Which loops scale with sim time". With no SimClock
+// installed this is realClock, so Default().NewTicker(d) is time.NewTicker(d).
+// A loop should read it when it starts, not cache it at construction: sim
+// startup installs the SimClock during boot, and a clock captured before that
+// stays the real one.
 func Default() Clock {
 	defaultMu.RLock()
 	defer defaultMu.RUnlock()
 	return defaultCl
 }
 
-// SetDefault replaces the global default clock.  Call once at sim startup.
-// Not safe to call concurrently with itself; safe to call concurrently with Now().
+// SetDefault replaces the process default clock; sim startup calls it once. It
+// takes the default's lock, so it is safe beside Now, Default and AsSimClock,
+// but a loop that already read Default keeps the clock it read.
 func SetDefault(c Clock) {
 	defaultMu.Lock()
 	defaultCl = c
@@ -128,36 +107,14 @@ func AsSimClock() *SimClock {
 }
 
 // ScaleTTL converts a wall-time message-expiry budget into the clock domain the
-// envelope is stamped in. Envelope `exp` is stamped from clock.Now(); under a
-// fast-forward SimClock that is sim time, so a fixed sim-TTL T shrinks the REAL
-// pipeline budget to T/speed — at 15× a 10-minute TTL is only ~40 wall-seconds.
-// A normal pipeline hiccup (a lockstep restart's catch-up, a GC pause, a burst
-// of orders) then pushes order-lifecycle messages (order.update / order.staged /
-// order.ack) past expiry, the consumer drops them, and the order strands —
-// never released, eventually abandoned, starving the cell. Scaling the stamped
-// TTL by the effective speed keeps the real budget at T regardless of how fast
-// the sim runs.
-//
-// ── AND THE PARAGRAPH ABOVE IS ONLY TRUE WHILE THE CLOCK IS RUNNING FAST ──
-//
-// It says "under a fast-forward SimClock that is sim time". `Now()` is sim time
-// only while a fast-forward clock is CATCHING UP; once simulated time passes the
-// wall the clamp pins it, `Now()` becomes wall time, and the compression this
-// compensates for stops existing — while this goes on multiplying, making every
-// envelope TTL `speed`× more generous than the number in the config.
-//
-// Over-generous, so it strands nothing and no wedge is attributable to it. It is
-// recorded because the mechanism is compensating for a condition that is not
-// always present, and because §R.98's whole finding was that this clock's two
-// halves disagree about how fast the world is going. This function is the third
-// place that disagreement is written down (§R.98 stage D, law 14).
-//
-// A clock whose clamp is permanent from t=0 is now refused at construction
-// (BuildSimClock), so the remaining fast-forward configs genuinely do run fast
-// for the window this was written for.
-//
-// Production-safe and dormant: with no SimClock installed (AsSimClock()==nil) or
-// speed<=1 it returns d unchanged, so non-sim builds and 1× runs are untouched.
+// envelope is stamped in: protocol's NewEnvelope and NewDataEnvelope stamp exp
+// from Now. Under a SimClock at speed S a sim TTL T is T/S of wall time, short
+// enough for a pipeline hiccup to expire order-lifecycle messages (order.ack,
+// order.update, order.staged) and strand their orders; scaling by S keeps the
+// real budget at T. It reads Speed, not the rate Now advances at, so once a
+// clamping clock has caught up to wall every TTL is S times the configured one:
+// over-generous, which strands nothing. With no SimClock installed, or speed
+// <= 1, it returns d unchanged.
 func ScaleTTL(d time.Duration) time.Duration {
 	sc := AsSimClock()
 	if sc == nil {

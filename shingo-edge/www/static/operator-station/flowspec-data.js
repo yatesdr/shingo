@@ -11,7 +11,6 @@ window.FLOWSPEC = {
     "paired_core_node",
     "outbound_destination",
     "inbound_source",
-    "second_paired_core_node",
     "payload_code",
     "allowed_payload_codes",
     "reorder_point",
@@ -21,6 +20,7 @@ window.FLOWSPEC = {
     "keep_staged_node",
     "changeover_evac_nodes",
     "changeover_carryover_disposition",
+    "changeover_paired_staging",
     "reuse_compatible_bins",
     "refill_by",
     "auto_confirm",
@@ -47,6 +47,7 @@ window.FLOWSPEC = {
     "auto_reorder": "Auto reorder",
     "changeover_carryover_disposition": "Carry-over disposition",
     "changeover_evac_nodes": "Tool change",
+    "changeover_paired_staging": "Paired inbound staging",
     "curtain_required": "Curtain required",
     "hold_limit": "Most held off the cart",
     "inbound_source": "Inbound source",
@@ -65,7 +66,6 @@ window.FLOWSPEC = {
     "reorder_point": "Reorder point",
     "reuse_compatible_bins": "Reuse compatible bins",
     "role": "Role",
-    "second_paired_core_node": "Second paired core node",
     "sequence": "Board order",
     "strict_pack": "Strict pack",
     "swap_mode": "Swap mode"
@@ -89,6 +89,7 @@ window.FLOWSPEC = {
         "auto_reorder": "unused",
         "changeover_carryover_disposition": "forbidden",
         "changeover_evac_nodes": "forbidden",
+        "changeover_paired_staging": "forbidden",
         "curtain_required": "used",
         "hold_limit": "forbidden",
         "inbound_source": "unused",
@@ -106,7 +107,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "unused",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -117,6 +117,7 @@ window.FLOWSPEC = {
         "auto_reorder": "used",
         "changeover_carryover_disposition": "used",
         "changeover_evac_nodes": "used",
+        "changeover_paired_staging": "forbidden",
         "curtain_required": "used",
         "hold_limit": "forbidden",
         "inbound_source": "required",
@@ -126,15 +127,14 @@ window.FLOWSPEC = {
         "key_task": "used",
         "lineside_soft_threshold": "used",
         "outbound_destination": "required",
-        "outbound_staging": "forbidden",
+        "outbound_staging": "used",
         "pack_tolerance_pct": "forbidden",
-        "paired_core_node": "required",
+        "paired_core_node": "used",
         "partial_destination": "unused",
         "payload_code": "required",
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -145,6 +145,7 @@ window.FLOWSPEC = {
         "auto_reorder": "used",
         "changeover_carryover_disposition": "forbidden",
         "changeover_evac_nodes": "forbidden",
+        "changeover_paired_staging": "forbidden",
         "curtain_required": "used",
         "hold_limit": "forbidden",
         "inbound_source": "used",
@@ -162,7 +163,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -173,16 +173,17 @@ window.FLOWSPEC = {
         "auto_reorder": "used",
         "changeover_carryover_disposition": "used",
         "changeover_evac_nodes": "used",
+        "changeover_paired_staging": "forbidden",
         "curtain_required": "used",
         "hold_limit": "forbidden",
         "inbound_source": "used",
-        "inbound_staging": "required",
+        "inbound_staging": "used",
         "keep_staged_node": "used",
         "key_route": "used",
         "key_task": "used",
         "lineside_soft_threshold": "used",
         "outbound_destination": "required",
-        "outbound_staging": "required",
+        "outbound_staging": "used",
         "pack_tolerance_pct": "forbidden",
         "paired_core_node": "forbidden",
         "partial_destination": "unused",
@@ -190,7 +191,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -201,16 +201,17 @@ window.FLOWSPEC = {
         "auto_reorder": "used",
         "changeover_carryover_disposition": "used",
         "changeover_evac_nodes": "used",
+        "changeover_paired_staging": "forbidden",
         "curtain_required": "used",
         "hold_limit": "forbidden",
         "inbound_source": "used",
-        "inbound_staging": "required",
+        "inbound_staging": "used",
         "keep_staged_node": "used",
         "key_route": "used",
         "key_task": "used",
         "lineside_soft_threshold": "used",
         "outbound_destination": "required",
-        "outbound_staging": "forbidden",
+        "outbound_staging": "used",
         "pack_tolerance_pct": "forbidden",
         "paired_core_node": "forbidden",
         "partial_destination": "unused",
@@ -218,7 +219,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -229,6 +229,7 @@ window.FLOWSPEC = {
         "auto_reorder": "used",
         "changeover_carryover_disposition": "used",
         "changeover_evac_nodes": "used",
+        "changeover_paired_staging": "used",
         "curtain_required": "used",
         "hold_limit": "forbidden",
         "inbound_source": "used",
@@ -246,7 +247,6 @@ window.FLOWSPEC = {
         "refill_by": "used",
         "reorder_point": "used",
         "reuse_compatible_bins": "unused",
-        "second_paired_core_node": "used",
         "sequence": "used",
         "strict_pack": "forbidden"
       }
@@ -259,6 +259,7 @@ window.FLOWSPEC = {
         "auto_reorder": "unused",
         "changeover_carryover_disposition": "forbidden",
         "changeover_evac_nodes": "forbidden",
+        "changeover_paired_staging": "forbidden",
         "curtain_required": "used",
         "hold_limit": "forbidden",
         "inbound_source": "unused",
@@ -276,7 +277,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "unused",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -287,6 +287,7 @@ window.FLOWSPEC = {
         "auto_reorder": "used",
         "changeover_carryover_disposition": "used",
         "changeover_evac_nodes": "used",
+        "changeover_paired_staging": "forbidden",
         "curtain_required": "used",
         "hold_limit": "used",
         "inbound_source": "required",
@@ -296,15 +297,14 @@ window.FLOWSPEC = {
         "key_task": "used",
         "lineside_soft_threshold": "unused",
         "outbound_destination": "required",
-        "outbound_staging": "forbidden",
+        "outbound_staging": "used",
         "pack_tolerance_pct": "used",
-        "paired_core_node": "required",
+        "paired_core_node": "used",
         "partial_destination": "used",
         "payload_code": "required",
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "used"
       },
@@ -315,6 +315,7 @@ window.FLOWSPEC = {
         "auto_reorder": "used",
         "changeover_carryover_disposition": "forbidden",
         "changeover_evac_nodes": "forbidden",
+        "changeover_paired_staging": "forbidden",
         "curtain_required": "used",
         "hold_limit": "used",
         "inbound_source": "used",
@@ -332,7 +333,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "used"
       },
@@ -343,16 +343,17 @@ window.FLOWSPEC = {
         "auto_reorder": "used",
         "changeover_carryover_disposition": "used",
         "changeover_evac_nodes": "used",
+        "changeover_paired_staging": "forbidden",
         "curtain_required": "used",
         "hold_limit": "used",
         "inbound_source": "used",
-        "inbound_staging": "required",
+        "inbound_staging": "used",
         "keep_staged_node": "used",
         "key_route": "used",
         "key_task": "used",
         "lineside_soft_threshold": "unused",
         "outbound_destination": "required",
-        "outbound_staging": "required",
+        "outbound_staging": "used",
         "pack_tolerance_pct": "used",
         "paired_core_node": "forbidden",
         "partial_destination": "used",
@@ -360,7 +361,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "used"
       },
@@ -371,16 +371,17 @@ window.FLOWSPEC = {
         "auto_reorder": "used",
         "changeover_carryover_disposition": "used",
         "changeover_evac_nodes": "used",
+        "changeover_paired_staging": "forbidden",
         "curtain_required": "used",
         "hold_limit": "used",
         "inbound_source": "used",
-        "inbound_staging": "required",
+        "inbound_staging": "used",
         "keep_staged_node": "used",
         "key_route": "used",
         "key_task": "used",
         "lineside_soft_threshold": "unused",
         "outbound_destination": "required",
-        "outbound_staging": "forbidden",
+        "outbound_staging": "used",
         "pack_tolerance_pct": "used",
         "paired_core_node": "forbidden",
         "partial_destination": "used",
@@ -388,7 +389,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "used"
       },
@@ -399,6 +399,7 @@ window.FLOWSPEC = {
         "auto_reorder": "used",
         "changeover_carryover_disposition": "used",
         "changeover_evac_nodes": "used",
+        "changeover_paired_staging": "used",
         "curtain_required": "used",
         "hold_limit": "used",
         "inbound_source": "used",
@@ -416,69 +417,28 @@ window.FLOWSPEC = {
         "refill_by": "used",
         "reorder_point": "used",
         "reuse_compatible_bins": "unused",
-        "second_paired_core_node": "used",
         "sequence": "used",
         "strict_pack": "used"
       }
     }
   },
-  "changeover": {
-    "manual_swap": {
-      "from": {},
-      "to": {}
-    },
-    "press_position": {
-      "from": {
-        "outbound_destination": "required"
-      },
-      "to": {
-        "inbound_source": "required"
-      }
-    },
+  "staging_read": {
     "sequential": {
-      "from": {
-        "outbound_destination": "required",
-        "paired_core_node": "required"
-      },
-      "to": {
-        "inbound_source": "required"
-      }
-    },
-    "simple": {
-      "from": {
-        "outbound_destination": "required",
-        "outbound_staging": "required"
-      },
-      "to": {
-        "inbound_staging": "required"
-      }
+      "inbound_staging": "tool_change",
+      "outbound_staging": "carry_over"
     },
     "single_robot": {
-      "from": {
-        "outbound_destination": "required",
-        "outbound_staging": "required"
-      },
-      "to": {
-        "inbound_staging": "required"
-      }
+      "inbound_staging": "swap",
+      "outbound_staging": "swap"
     },
     "two_robot": {
-      "from": {
-        "outbound_destination": "required"
-      },
-      "to": {
-        "inbound_staging": "required"
-      }
+      "inbound_staging": "swap",
+      "outbound_staging": "carry_over"
     },
     "two_robot_press_index": {
-      "from": {
-        "outbound_destination": "required",
-        "paired_core_node": "required",
-        "second_paired_core_node": "used"
-      },
-      "to": {
-        "inbound_staging": "used"
-      }
+      "changeover_paired_staging": "tool_change",
+      "inbound_staging": "tool_change",
+      "outbound_staging": "carry_over"
     }
   }
 };

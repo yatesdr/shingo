@@ -5,20 +5,16 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/internal/testdb"
 )
 
-// U0 pin (ui-cleanup, 2026-10-07), re-pointed by U3: what /api/backups/status
-// carries with automatic backups off.
-//
-// E7: at the U0 tree refreshStaticStatus set NextScheduledAt whatever Enabled
-// said, so the JSON named a next run that would never happen. It is omitted
-// now when enabled=false. Everything else the U0 pin asserted is unchanged.
-//
-// E6: the status gains `configured` — the storage settings are complete,
-// whatever Enabled says — so the page can list and restore with automatic
-// backups off.
+// TestPinEdgeConfig_BackupStatusDisabled pins what /api/backups/status
+// carries with automatic backups off: no next run (none will happen), not
+// stale, and `configured` true exactly when the storage settings are complete,
+// whatever Enabled says, so the page can list and restore backups. Turned on,
+// the next run comes back.
 func TestPinEdgeConfig_BackupStatusDisabled(t *testing.T) {
 	db := testdb.Open(t)
 
@@ -30,20 +26,16 @@ func TestPinEdgeConfig_BackupStatusDisabled(t *testing.T) {
 	st := svc.Status()
 
 	raw, err := json.Marshal(st)
-	if err != nil {
-		t.Fatalf("marshal status: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal status")
 	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatalf("unmarshal status: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &m), "unmarshal status")
 	if m["enabled"] != false {
 		t.Errorf("enabled = %v, want false", m["enabled"])
 	}
 	if m["schedule_interval"] != "2h0m0s" {
 		t.Errorf("schedule_interval = %v, want 2h0m0s", m["schedule_interval"])
 	}
-	// E7: no next run with automatic backups off.
+	// No next run with automatic backups off.
 	if _, ok := m["next_scheduled_at"]; ok || st.NextScheduledAt != nil {
 		t.Errorf("next_scheduled_at present with enabled=false (E7 omits it): %s", raw)
 	}
@@ -53,12 +45,12 @@ func TestPinEdgeConfig_BackupStatusDisabled(t *testing.T) {
 	if _, ok := m["stale_reason"]; ok {
 		t.Errorf("stale_reason present when disabled: %s", raw)
 	}
-	// E6: no storage set → configured false.
+	// No storage set: configured false.
 	if m["configured"] != false {
 		t.Errorf("configured = %v, want false with no storage set: %s", m["configured"], raw)
 	}
 
-	// E6: complete storage with automatic backups OFF is still configured
+	// Complete storage with automatic backups off is still configured
 	// (backupsConfigured would say false here, which is why it is not reused).
 	cfg.Lock()
 	cfg.Backup.S3 = config.BackupS3Config{Endpoint: "http://s3.pin.invalid", Bucket: "b", AccessKey: "k", SecretKey: "s"}

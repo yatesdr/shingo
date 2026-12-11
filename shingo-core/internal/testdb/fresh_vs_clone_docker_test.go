@@ -4,12 +4,10 @@ package testdb
 
 import (
 	"database/sql"
-	"fmt"
-	"os"
 	"reflect"
 	"testing"
 
-	"shingocore/config"
+	"shingo/protocol/testutil"
 	"shingocore/store"
 )
 
@@ -22,47 +20,23 @@ import (
 //     every docker test runs against, and what a restarted plant looks like
 //     (migrations already recorded; the runner skips them, verify hooks run).
 //
-// Lane J moved Core's runner into protocol/migrate as a pure move. A runner
-// that recorded versions differently on first apply than on a re-open (a
-// skipped row, a self-heal that deletes and does not re-insert, a baseline
-// seeded where Core passes 0) shows up here as two different lists. Both lists
-// must also end at store.LatestMigrationVersion().
+// A runner that recorded versions differently on first apply than on a
+// re-open (a skipped row, a self-heal that deletes and does not re-insert, a
+// baseline seeded where Core passes 0) shows up here as two different lists.
+// Both must end at store.LatestMigrationVersion().
 //
-// It lives in package testdb, not store, because making an EMPTY database
-// needs the unexported admin connection; every exported opener clones the
-// template.
+// It lives in package testdb, beside OpenEmpty and the template it compares.
 func TestFreshAndTemplateCloneRecordTheSameMigrations(t *testing.T) {
 	// OpenWithConfig brings the server and template up (or skips without Docker).
 	_, cloneCfg := OpenWithConfig(t)
 
 	reopened, err := store.Open(cloneCfg)
-	if err != nil {
-		t.Fatalf("re-open the template clone through the migrate path: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-open the template clone through the migrate path")
 	defer reopened.Close()
 	cloneRows := migrationVersions(t, reopened.DB)
 
-	freshName := fmt.Sprintf("test_fresh_p%d", os.Getpid())
-	admin, err := adminConn()
-	if err != nil {
-		t.Fatalf("admin connection: %v", err)
-	}
-	defer admin.Close()
-	_, _ = admin.Exec(fmt.Sprintf("DROP DATABASE IF EXISTS %s", freshName))
-	if _, err := admin.Exec(fmt.Sprintf("CREATE DATABASE %s", freshName)); err != nil {
-		t.Fatalf("create empty database: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = admin.Exec(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, freshName)
-		_, _ = admin.Exec(fmt.Sprintf("DROP DATABASE IF EXISTS %s", freshName))
-	})
-	fresh, err := store.Open(&config.DatabaseConfig{Postgres: config.PostgresConfig{
-		Host: containerHost, Port: containerPort, Database: freshName,
-		User: "test", Password: "test", SSLMode: "disable",
-	}})
-	if err != nil {
-		t.Fatalf("open + migrate an empty database: %v", err)
-	}
+	fresh, err := store.Open(OpenEmpty(t))
+	testutil.MustNoErr(t, err, "open + migrate an empty database")
 	defer fresh.Close()
 	freshRows := migrationVersions(t, fresh.DB)
 
@@ -80,20 +54,14 @@ func TestFreshAndTemplateCloneRecordTheSameMigrations(t *testing.T) {
 func migrationVersions(t *testing.T, db *sql.DB) []int {
 	t.Helper()
 	rows, err := db.Query(`SELECT version FROM schema_migrations ORDER BY version`)
-	if err != nil {
-		t.Fatalf("read schema_migrations: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read schema_migrations")
 	defer rows.Close()
 	var out []int
 	for rows.Next() {
 		var v int
-		if err := rows.Scan(&v); err != nil {
-			t.Fatalf("scan schema_migrations: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&v), "scan schema_migrations")
 		out = append(out, v)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate schema_migrations: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "iterate schema_migrations")
 	return out
 }

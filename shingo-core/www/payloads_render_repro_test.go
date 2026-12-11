@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/payloads"
@@ -46,8 +47,6 @@ func TestPayloadsTemplateRenderRepro(t *testing.T) {
 
 	var out bytes.Buffer
 	err := clone.ExecuteTemplate(&out, "layout", data)
-	if err != nil {
-		t.Fatalf("template error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "template error")
 	t.Logf("rendered %d bytes OK", out.Len())
 }

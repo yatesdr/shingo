@@ -1,6 +1,6 @@
 # PostgreSQL Setup
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 This guide covers setting up PostgreSQL for ShinGo Core, from server installation through connection configuration.
 
@@ -59,12 +59,18 @@ Because `shingocore` is the database **owner**, it has full privileges to create
 
 When ShinGo Core connects to an empty database, it:
 
-1. Creates all tables (`CREATE TABLE IF NOT EXISTS`)
-2. Creates indexes
-3. Seeds the synthetic node types `LANE` and `NGRP` (`migrateNodeTypes` in `store/migrations.go`)
-4. Creates a default admin user (`admin` / `admin`) on a fresh install — `ensureDefaultAdmin` in `www/auth.go`. Idempotent, and it fires from the web layer rather than the migration. **Change this password before the station goes live.**
+1. Applies the baseline, `store/schema/baseline.sql`, in one transaction: every table, index and constraint, the
+   seed rows (the synthetic node types `LANE` and `NGRP`, the `_TRANSIT` node, the default load sequence) and
+   `schema_migrations` v1 to v184. It lands whole or not at all, never in part: if Core stops part-way, the
+   database server still finishes it, and the next start boots the database it made; if the database server stops
+   part-way, nothing is left and the next start applies it again.
+2. Runs the migrations above v184 in `store/migrations.go`.
+3. Creates a default admin user (`admin` / `admin`) on a fresh install — `ensureDefaultAdmin` in `www/auth.go`. Idempotent, and it fires from the web layer rather than the migration. **Change this password before the station goes live.**
 
-On subsequent startups, migrations are idempotent and safe to re-run.
+On subsequent startups only the migrations above v184 that the database lacks run. Core refuses to start on a
+database missing any of v1 to v184 (an install older than v0.17.1: start v0.17.1 on it once first), and on tables,
+sequences or functions in schema `public` restored without their `schema_migrations` rows (restore the whole dump).
+An extension's objects in `public` do not count.
 
 ### Why ownership matters
 
@@ -197,6 +203,42 @@ pg_dump -h localhost -U shingocore shingocore > shingocore_backup.sql
 ### Restore
 
 ```sh
-psql -h localhost -U shingocore shingocore < shingocore_backup.sql
+psql -h localhost -U shingocore -d shingocore -v ON_ERROR_STOP=1 --single-transaction -f shingocore_backup.sql || {
+  echo "restore FAILED on PostgreSQL $(psql -h localhost -U shingocore -d shingocore -Atc 'SHOW server_version'): nothing was restored, the reason is above" >&2
+  false
+}
 ```
+
+A custom-format backup (`pg_dump -Fc`) restores the same way, all or nothing:
+
+```sh
+pg_restore -h localhost -U shingocore -d shingocore --exit-on-error --single-transaction shingocore_backup.dump || {
+  echo "restore FAILED on PostgreSQL $(psql -h localhost -U shingocore -d shingocore -Atc 'SHOW server_version'): nothing was restored, the reason is above" >&2
+  false
+}
+```
+
+Don't drop the stop options. Without them `psql` exits 0 whatever failed, and `pg_restore` skips each table it
+cannot create and keeps the rest, `schema_migrations` with it.
+
+**`unrecognized parameter "pg_attver"`.** PostgreSQL's 2026-11-12 minors (14.25, 15.20, 16.16, 17.12, 18.7) record
+that column option, and a `pg_dump` older than those minors writes it into the dump. A server older than them
+rejects it. Restore onto one of those minors or a later one of the same branch: check with `SHOW server_version`.
+
+Restore into an empty database, and restore the whole dump: Core refuses to start on tables, sequences or functions
+that arrived without their `schema_migrations` rows, because nothing can then tell what shape they are.
+
+**A dump from an older release.** This release carries no migration below v184; a database is born on the baseline
+or already holds v1 to v184. A dump taken from a Core older than v0.17.1 (a `schema_migrations` that stops below
+v184, or has a hole) is refused at start, naming the missing versions, and nothing in it is changed. To bring one
+up:
+
+1. Restore it whole into an empty database.
+2. Start v0.17.1 on it once (`install-core.sh --tag v0.17.1`, or that release's binary by hand). It applies the
+   versions this release no longer carries.
+3. Then install this release, which applies the migrations above v184.
+
+`shingocore migrate -config /etc/shingo/shingocore.yaml check` says, without changing anything, which of these a
+database needs: `database v<cur> -> v<target>` when this build may be installed on it, or the refusal: the release to
+start first, or the tables a restore skipped.
 

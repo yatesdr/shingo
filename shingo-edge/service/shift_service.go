@@ -11,8 +11,6 @@ import (
 // shift, payroll references shift assignments. Despite today's small
 // CRUD surface (~3 methods), shifts is its own domain and earns its
 // own service.
-//
-// Phase 6.2′ extracted this from named methods on *engine.Engine.
 type ShiftService struct {
 	db *store.DB
 }

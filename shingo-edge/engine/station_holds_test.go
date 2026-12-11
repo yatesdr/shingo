@@ -175,8 +175,8 @@ func TestStation_HeldStrokeHoldsAtAPositionOnlyTheTargetClaims(t *testing.T) {
 // TestHold_StationShareTheChargeStyleDoesNotClaimStaysOpen: a station's held
 // share at a position the outgoing style claims, its CATID then pinned to a
 // style that does not claim the position: the Charge is refused with the
-// share left open, never resolved with nothing drawn (decision 25 at a
-// station). Green since the release rule; this is its station pin.
+// share left open, never resolved with nothing drawn: the release's rule, at a
+// station.
 func TestHold_StationShareTheChargeStyleDoesNotClaimStaysOpen(t *testing.T) {
 	t.Parallel()
 	eng, pid, a, _, _ := holdRig(t, "1003")

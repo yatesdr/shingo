@@ -19,8 +19,8 @@ type Payload struct {
 	// assignment. Distinct from a destination node group (NGRP).
 	RobotGroup string `json:"robot_group"`
 	// AdvancedLoadSequence names a configured load-sequence in the load_sequences
-	// registry. Empty = today's single default load block (byte-identical, no
-	// behavior change). A name set makes dispatch expand this payload's LOAD leg
+	// registry. Empty = the single default load block. A name set makes
+	// dispatch expand this payload's LOAD leg
 	// into one same-location RDS block per named binTask in the sequence (the
 	// quarter-child-cart interlock). The name IS the switch — there is no separate
 	// enable flag. Validated at config-save against the RDS binTask keys of the
@@ -29,14 +29,11 @@ type Payload struct {
 	// NearEmptyEnabled turns on the relaxation below: a bin at or under
 	// NearEmptyThresholdPct percent of capacity dispatches to
 	// NearEmptyRobotGroup instead of RobotGroup. A full bin is unaffected.
-	//
-	// IT IS A REAL COLUMN AND NOT NearEmptyRobotGroup != "", which is the
-	// AdvancedLoadSequence precedent above ("the name IS the switch"). That
-	// precedent does not hold here: a BLANK NearEmptyRobotGroup is a meaningful
-	// value — it means "relax to the vendor-default pool", i.e. any robot,
-	// which is frequently what a plant wants — and name-is-the-switch cannot
-	// tell that apart from "unconfigured". This flag is what separates them.
-	// Do not delete it in a simplification pass.
+	// It is a column of its own, not NearEmptyRobotGroup != "" (the
+	// AdvancedLoadSequence form), because a blank NearEmptyRobotGroup means
+	// "relax to the vendor-default pool", any robot, which name-is-the-switch
+	// cannot tell from "unconfigured".
+	// PIN: TestDecideRobotGroup
 	NearEmptyEnabled bool `json:"near_empty_enabled"`
 	// NearEmptyRobotGroup is the group that carries this payload's bins once
 	// they are empty or near empty. Empty string is legitimate and means the

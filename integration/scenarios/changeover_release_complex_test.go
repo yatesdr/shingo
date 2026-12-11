@@ -1,16 +1,9 @@
-// F' Phase 3 — release-is-changeover-independent scenario.
-//
-// During an active changeover, releasing an order that is NOT linked to
-// any changeover_node_task (e.g. a regular production order on a node
-// the changeover left as `unchanged`, or a complex order in flight for
-// a different process) must fire normally — no interaction with
-// HandleBinPickedUp's deferred-supply branch, no interference from the
-// changeover gate, no auto-cutover monitor side effects.
-//
-// Unit-level coverage already exists for the changeover-independent
-// release path (TestHandleBinPickedUp_NoOpForNonChangeoverOrder). This
-// scenario verifies the same invariant end-to-end through Edge's wire
-// encoding, ingestor dispatch, and outbox emission.
+// A release during an open changeover, of an order no changeover_node_task
+// links (one on a node the changeover leaves unchanged), fires as it would with
+// no changeover open: no changeover gate, no chained auto-release at its
+// pickup, no auto-cutover side effect. TestHandleBinPickedUp_NoOpForNonChangeoverOrder
+// holds the pickup arm in the engine; this carries it through the Edge's wire
+// encoding, ingestor and outbox.
 //
 //go:build docker
 
@@ -21,6 +14,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	"shingoedge/orders"
 	"shingoedge/store/processes"
@@ -29,18 +23,10 @@ import (
 	edgeengine "shingoedge/engine"
 )
 
-// TestScenario_ReleaseIsChangeoverIndependent validates that a release
-// on a non-changeover order during an active changeover:
-//
-//  1. Fires through ReleaseOrderWithLineside normally — no engine-side
-//     gate consults the changeover state for the release path.
-//  2. The OrderRelease envelope encodes the operator's disposition
-//     correctly through the wire (matches partial_release_test's
-//     manifest contract for this wire-shape sanity).
-//  3. A subsequent BinPickedUp on that order does NOT trigger any
-//     sibling auto-release — the order isn't linked to a
-//     changeover_node_task as evac, so HandleBinPickedUp's deferred-
-//     supply branch is a no-op.
+// TestScenario_ReleaseIsChangeoverIndependent releases a staged retrieve on
+// the node the changeover leaves unchanged, mid-changeover: exactly one
+// OrderRelease, for that order, reaches the outbox, and a BinPickedUp for it
+// then releases nothing more, as no changeover_node_task names it the evac.
 func TestScenario_ReleaseIsChangeoverIndependent(t *testing.T) {
 	t.Parallel()
 	const stationID = "edge.test"
@@ -51,42 +37,36 @@ func TestScenario_ReleaseIsChangeoverIndependent(t *testing.T) {
 	// no changeover-driven orders on node B. We then create an
 	// independent retrieve order on node B and exercise its release.
 	processID, err := edge.DB.CreateProcess("INDEP-PROC", "release independence", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeA, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "NODE-A", Code: "NA",
 		Name: "Node A", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node A")
 	nodeB, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "NODE-B", Code: "NB",
 		Name: "Node B", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node B")
 	fromStyleID, _ := edge.DB.CreateStyle("From", "from", processID)
 	toStyleID, _ := edge.DB.CreateStyle("To", "to", processID)
-	if err := edge.DB.SetActiveStyle(processID, &fromStyleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
-	// Node A: from-claim and to-claim differ → changeover creates Phase-3 swap orders.
+	testutil.MustNoErr(t, edge.DB.SetActiveStyle(processID, &fromStyleID), "set active style")
+	// Node A: from-claim and to-claim differ → the changeover creates swap orders.
 	if _, err := upsertClaimLegacySimple(edge.DB, processes.NodeClaimInput{
 		StyleID: fromStyleID, CoreNodeName: "NODE-A",
-		Role: "consume", SwapMode: "simple",
+		Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
 		PayloadCode: "OLD-A", UOPCapacity: 100,
-		InboundSource: "SRC-OLD-A", OutboundStaging: "OUT-STG-A", OutboundDestination: "DST-OLD-A",
+		InboundSource: "SRC-OLD-A", InboundStaging: "IN-STG-A", OutboundStaging: "OUT-STG-A",
+		OutboundDestination: "DST-OLD-A",
 	}); err != nil {
 		t.Fatalf("upsert from claim A: %v", err)
 	}
 	if _, err := upsertClaimLegacySimple(edge.DB, processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "NODE-A",
-		Role: "consume", SwapMode: "simple",
+		Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
 		PayloadCode: "NEW-A", UOPCapacity: 200,
-		InboundSource: "SRC-NEW-A", InboundStaging: "IN-STG-A",
+		InboundSource: "SRC-NEW-A", InboundStaging: "IN-STG-A", OutboundStaging: "OUT-STG-A",
+		OutboundDestination: "DST-NEW-A",
 	}); err != nil {
 		t.Fatalf("upsert to claim A: %v", err)
 	}
@@ -109,12 +89,8 @@ func TestScenario_ReleaseIsChangeoverIndependent(t *testing.T) {
 	}
 	claimA, _ := edge.DB.GetStyleNodeClaimByNode(fromStyleID, "NODE-A")
 	claimB, _ := edge.DB.GetStyleNodeClaimByNode(fromStyleID, "NODE-B")
-	if err := edge.DB.SetProcessNodeRuntime(nodeA, &claimA.ID, 50); err != nil {
-		t.Fatalf("runtime A: %v", err)
-	}
-	if err := edge.DB.SetProcessNodeRuntime(nodeB, &claimB.ID, 80); err != nil {
-		t.Fatalf("runtime B: %v", err)
-	}
+	testutil.MustNoErr(t, edge.DB.SetProcessNodeRuntime(nodeA, &claimA.ID, 50), "runtime A")
+	testutil.MustNoErr(t, edge.DB.SetProcessNodeRuntime(nodeB, &claimB.ID, 80), "runtime B")
 
 	// ── Pre-changeover: independent retrieve order on node B. ──
 	// Represents a normal production order in flight when the operator
@@ -122,22 +98,14 @@ func TestScenario_ReleaseIsChangeoverIndependent(t *testing.T) {
 	// fires (Manager.ReleaseOrder pre-dispatch guard otherwise).
 	indepOrder, err := edge.Engine.OrderManager().CreateRetrieveOrder(orders.RetrieveSpec{Process: &nodeB,
 		Delivery: "NODE-B", Source: "SRC-B", Payload: "STABLE-B", Quantity: 1, Origin: orders.NoDemand()})
-	if err != nil {
-		t.Fatalf("create independent order: %v", err)
-	}
-	if err := edge.DB.UpdateOrderStatus(indepOrder.ID, string(orders.StatusStaged)); err != nil {
-		t.Fatalf("force independent staged: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create independent order")
+	testutil.MustNoErr(t, edge.DB.UpdateOrderStatus(indepOrder.ID, string(orders.StatusStaged)), "force independent staged")
 
 	// ── Start the changeover. Affects node A only; node B task is "unchanged". ──
 	changeover, err := edge.Engine.StartProcessChangeover(processID, toStyleID, "test", "release independence")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	taskB, err := edge.DB.GetChangeoverNodeTaskByNode(changeover.ID, nodeB)
-	if err != nil {
-		t.Fatalf("get task B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get task B")
 	if taskB.Situation != "unchanged" {
 		t.Fatalf("expected task B situation=unchanged, got %q (test premise)", taskB.Situation)
 	}
@@ -145,11 +113,9 @@ func TestScenario_ReleaseIsChangeoverIndependent(t *testing.T) {
 	drainOutbox(t, edge)
 
 	// ── Release the independent order. Mid-changeover. ──
-	if err := edge.Engine.ReleaseOrderWithLineside(indepOrder.ID, edgeengine.ReleaseDisposition{
+	testutil.MustNoErr(t, edge.Engine.ReleaseOrderWithLineside(indepOrder.ID, edgeengine.ReleaseDisposition{
 		CalledBy: "indep-release-test",
-	}); err != nil {
-		t.Fatalf("release independent order during changeover: %v", err)
-	}
+	}), "release independent order during changeover")
 
 	releases := pendingReleases(t, edge)
 	if len(releases) != 1 {
@@ -169,9 +135,7 @@ func TestScenario_ReleaseIsChangeoverIndependent(t *testing.T) {
 			PickedUpAt: time.Now().UTC(),
 		},
 	)
-	if err != nil {
-		t.Fatalf("build BinPickedUp envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build BinPickedUp envelope")
 	encoded, _ := bpEnv.Encode()
 	edge.Ingestor.HandleRaw(encoded)
 

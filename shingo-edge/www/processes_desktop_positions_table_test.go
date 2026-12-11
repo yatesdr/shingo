@@ -31,16 +31,12 @@ func hasDecl(decls, prop, val string) bool {
 		MatchString(strings.TrimSpace(decls))
 }
 
-// The column headings stay on screen while the rows scroll under them. When
-// the scroller moved to bring a selected row into view, the header row went
-// up with the rows and its bottom few pixels were left showing under the
-// POSITIONS caption, reading as the caption printed over the headings.
-//
-// The rows scroll with the main column now, not inside the table's box, and a
-// box that scrolls sideways is a scroll container in both axes — a heading
-// sticky inside it would stick to a box that never scrolls vertically. So the
-// headings are their own strip (.pd-poshead), outside that box, sticky against
-// the column.
+// The column headings stay on screen while the rows scroll under them. The
+// rows scroll with the main column, not inside the table's box, and a box that
+// scrolls sideways is a scroll container in both axes, so a heading sticky
+// inside it would stick to a box that never scrolls vertically. The headings
+// are their own strip (.pd-poshead), outside that box, sticky against the
+// column.
 func TestPositionsHeaderStaysAboveTheRows(t *testing.T) {
 	t.Parallel()
 	decls := cssRule(t, desktopCSS(t), ".pd-poshead")
@@ -58,10 +54,10 @@ func TestPositionsHeaderStaysAboveTheRows(t *testing.T) {
 
 // An empty field's placeholder ellipsises its word rather than cutting it.
 // The placeholder is a flex button, and text-overflow on a flex container does
-// nothing, so `Outbound staging —` in a staging column at 1280 read
-// `Outbound stagin` with the dash gone. Each part is its own box that can
-// shrink and ellipsise; the dash after a word keeps its size, because the
-// dash is what says the field is empty. The full label is in the title.
+// nothing (`Outbound staging —` at 1280 read `Outbound stagin`). Each part is
+// its own box that can shrink and ellipsise; the dash after a word keeps its
+// size, because the dash is what says the field is empty. The full label is in
+// the title.
 func TestEmptyFieldPlaceholderEllipsises(t *testing.T) {
 	t.Parallel()
 	css := desktopCSS(t)
@@ -83,8 +79,8 @@ func TestEmptyFieldPlaceholderEllipsises(t *testing.T) {
 
 // The positions table keeps a readable width and scrolls sideways inside its
 // own box when the column is narrower than that, never the page. Without a
-// floor, ten percentage columns in the 545 px an 833 px window leaves them
-// drew every heading and chip as one or two letters.
+// floor, the percentage columns in the 545 px an 833 px window leaves them
+// draw every heading and chip as one or two letters.
 //
 // The floor must not make the table scroll on a window the page is laid out
 // for at full width: just above the 1280 breakpoint the rail is at its wide
@@ -127,12 +123,12 @@ func fullSizeTableWidth(t *testing.T, css string) int {
 
 // roleChipNeed is what the Role cell needs for `consume ▾` whole, the wider of
 // its two words: the chip measured 79 px on the live sim at 1281 (label,
-// padding, gap, caret and border), plus the cell's 4 px padding each side.
+// padding, gap, caret and border), plus the cell's 3 px padding each side.
 const roleChipNeed = 79 + 2*3
 
-// The Role chip reads whole on every full-size desktop. At 7% it was 65 px at
-// 1281 and drew `co…`; the role is one word and the column exists to show it.
-// Below fullSizeWindow the table's min-width floor applies instead.
+// The Role chip reads whole on every full-size desktop (at 7% it is 65 px at
+// 1281 and draws `co…`); the role is one word and the column exists to show
+// it. Below fullSizeWindow the table's min-width floor applies instead.
 func TestRoleColumnHoldsItsWord(t *testing.T) {
 	t.Parallel()
 	css := desktopCSS(t)

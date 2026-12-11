@@ -18,6 +18,7 @@ type fakeEphemeralLink struct {
 	starts  []string
 	stops   int
 	watches []protocol.RobotWatch
+	from    []string // each watch's envelope station
 	open    bool
 }
 
@@ -50,6 +51,7 @@ func (l *fakeEphemeralLink) Publish(env *protocol.Envelope) error {
 		return err
 	}
 	l.watches = append(l.watches, w)
+	l.from = append(l.from, env.Src.Station)
 	return nil
 }
 
@@ -121,7 +123,7 @@ func TestRobotWatch_SentOnlyWhileShownAndNamed(t *testing.T) {
 		t.Error("the link is open and RobotPositionsAvailable says not")
 	}
 	_, _, watches := link.state()
-	if w := watches[0]; w.StationID != "edge.a" || !slices.Equal(w.OrderUUIDs, []string{"u-1", "u-2"}) {
+	if w := watches[0]; link.from[0] != "edge.a" || !slices.Equal(w.OrderUUIDs, []string{"u-1", "u-2"}) {
 		t.Errorf("first watch = %+v, want edge.a watching [u-1 u-2]", w)
 	}
 
@@ -131,13 +133,15 @@ func TestRobotWatch_SentOnlyWhileShownAndNamed(t *testing.T) {
 		_, _, ws := link.state()
 		return slices.Equal(ws[len(ws)-1].OrderUUIDs, []string{"u-1", "u-2", "u-3"})
 	})
-	// And again on the interval while shown.
+	// And again on the interval while shown: two resends with no change. Waited
+	// for (eventually's 2 s, about 65 intervals), not counted over a fixed 150
+	// ms: under a gate's load the timer can fire once in 150 ms, which reads as
+	// "not resent". A loop that stops resending still fails here.
 	_, _, before := link.state()
-	time.Sleep(150 * time.Millisecond)
-	_, _, after := link.state()
-	if len(after)-len(before) < 2 {
-		t.Errorf("in 150 ms at a 30 ms interval %d watches were resent, want several", len(after)-len(before))
-	}
+	eventually(t, "two watches resent on the interval with nothing changed", func() bool {
+		_, _, after := link.state()
+		return len(after)-len(before) >= 2
+	})
 
 	// Nothing shown: nothing sent.
 	e.SetRobotWatch(1, nil)

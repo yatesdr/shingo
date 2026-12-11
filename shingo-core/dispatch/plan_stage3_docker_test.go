@@ -3,6 +3,9 @@
 package dispatch
 
 import (
+	"database/sql"
+	"errors"
+	"reflect"
 	"testing"
 
 	"shingo/protocol"
@@ -17,18 +20,17 @@ func mkPlainOrder(t *testing.T, db interface {
 }, uuid string, otype protocol.OrderType, payload, destName string) *orders.Order {
 	t.Helper()
 	o := &orders.Order{
-		EdgeUUID: uuid, StationID: "ST", OrderType: otype, Status: StatusQueued,
+		EdgeUUID: uuid, StationUID: "ST", OrderType: otype, Status: StatusQueued,
 		Quantity: 1, PayloadCode: payload, DeliveryNode: destName,
 	}
 	testutil.MustNoErr(t, db.CreateOrder(o), "create plain order")
 	return o
 }
 
-// TestStage3_IsStorageDropoff pins the corrected reserve predicate: it must be
-// TRUE for a standalone STOR node (the store's own destination, frequently
-// top-level and so false to a LANE/NGRP-parent test — that bare predicate would have
-// regressed C2) AND for a deep-lane LANE-child slot, and FALSE for a line/consume
-// node.
+// TestStage3_IsStorageDropoff pins the reserve predicate: true for a standalone
+// STOR node (a store's own destination, often top-level, which a LANE/NGRP
+// parent test would miss) and for a deep-lane slot, false for a line or
+// consume node.
 func TestStage3_IsStorageDropoff(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -65,11 +67,100 @@ func TestStage3_IsStorageDropoff(t *testing.T) {
 	}
 }
 
-// TestStage3_MoveToStorageRace_ExactlyOneWins pins the ★ fix: two concurrent
-// moves to the same empty storage node now go through the node-driven reserve —
-// exactly one wins, the other must requeue. Pre-Stage-3 a move had only a
-// CheckDropoffCapacity read, so both would have dropped (the #115/#117 race the
-// store had before C2).
+// TestAttemptNodes_AnswerAsTheStoreDoes pins one complex attempt's read of its
+// plan (attemptNodes) to the store's doors: for every name the steps name, a
+// name they do not, a wait's node, a dotted child and an unknown one, the
+// view's GetNodeByDotName answers what the store's does (the same node, or
+// sql.ErrNoRows), asked once and asked again; for every node it finds, GetNode
+// and LaneOf answer as the store's, and the storage question
+// (isStorageDropoff) answers the same over both. The want columns state each
+// node's lane and storage answer, so a fixture that stops building what it says
+// fails here rather than agreeing vacuously.
+func TestAttemptNodes_AnswerAsTheStoreDoes(t *testing.T) {
+	t.Parallel()
+	db := testDBShared(t)
+	testdb.SetupStandardData(t, db) // the node types, STOR among them
+	storType, err := db.GetNodeTypeByCode("STOR")
+	testutil.MustNoErr(t, err, "get STOR type")
+	laneType, err := db.GetNodeTypeByCode("LANE")
+	testutil.MustNoErr(t, err, "get LANE type")
+	mk := func(n *nodes.Node) *nodes.Node {
+		t.Helper()
+		n.Enabled = true
+		testutil.MustNoErr(t, db.CreateNode(n), "create "+n.Name)
+		return n
+	}
+	grp := testdb.MarkedGroup(t, db, "AN-GRP")
+	lane := mk(&nodes.Node{Name: "AN-LANE", IsSynthetic: true, NodeTypeID: &laneType.ID, ParentID: grp})
+	s1 := mk(&nodes.Node{Name: "AN-S1", ParentID: &lane.ID})
+	mk(&nodes.Node{Name: "AN-S2", ParentID: &lane.ID})
+	mk(&nodes.Node{Name: "AN-FLAT", ParentID: grp})
+	mk(&nodes.Node{Name: "AN-STOR", NodeTypeID: &storType.ID})
+	mk(&nodes.Node{Name: "AN-LINE"})
+
+	steps := []resolvedStep{
+		{Action: protocol.ActionPickup, Node: s1.Name},
+		{Action: protocol.ActionDropoff, Node: "AN-STOR"},
+		{Action: protocol.ActionPickup, Node: "AN-FLAT"},
+		{Action: protocol.ActionDropoff, Node: "AN-LANE.AN-S2"},
+		{Action: protocol.ActionDropoff, Node: "AN-NOPE"},
+		{Action: protocol.ActionPickup, Node: s1.Name},
+		{Action: protocol.ActionWait, Node: "AN-LINE"},
+		{Action: protocol.ActionDropoff},
+	}
+	view := readAttemptNodes(db, steps)
+	cases := []struct {
+		name    string
+		lane    string // "" in no lane; "-" not found
+		storage bool
+	}{
+		{"AN-S1", "AN-LANE", true},
+		{"AN-STOR", "", true},
+		{"AN-FLAT", "", true},
+		{"AN-LANE.AN-S2", "AN-LANE", true},
+		{"AN-NOPE", "-", false},
+		{"AN-LINE", "", false},          // a wait's node: not in the batch, read through
+		{"AN-GRP", "", false},           // named by no step: read through
+		{"AN-LANE.AN-NOPE", "-", false}, // a dotted name with no such child
+	}
+	for _, c := range cases {
+		for ask := 1; ask <= 2; ask++ {
+			want, wErr := db.GetNodeByDotName(c.name)
+			got, gErr := view.GetNodeByDotName(c.name)
+			if (wErr == nil) != (gErr == nil) || (wErr != nil && !errors.Is(gErr, sql.ErrNoRows)) ||
+				!reflect.DeepEqual(want, got) {
+				t.Errorf("%q (ask %d): the store answers %+v, %v; the view %+v, %v", c.name, ask, want, wErr, got, gErr)
+				continue
+			}
+			if (got == nil) != (c.lane == "-") {
+				t.Errorf("%q (ask %d) found %+v, want found=%v", c.name, ask, got, c.lane != "-")
+			}
+			if got == nil {
+				continue
+			}
+			wantRaw, err := db.GetNode(got.ID)
+			wantByID := testutil.Must(t, wantRaw, err, "the store's GetNode")
+			if byID, err := view.GetNode(got.ID); err != nil || !reflect.DeepEqual(byID, wantByID) {
+				t.Errorf("%q: GetNode(%d) over the view = %+v, %v; the store's %+v", c.name, got.ID, byID, err, wantByID)
+			}
+			wantLane, wlErr := db.LaneOf(got)
+			gotLane, glErr := view.LaneOf(got)
+			if wlErr != nil || glErr != nil || !reflect.DeepEqual(wantLane, gotLane) {
+				t.Errorf("%q: LaneOf over the store %+v, %v; over the view %+v, %v", c.name, wantLane, wlErr, gotLane, glErr)
+			}
+			if name := nodeName(gotLane); (gotLane == nil && c.lane != "") || (gotLane != nil && name != c.lane) {
+				t.Errorf("%q stands in lane %q, want %q", c.name, name, c.lane)
+			}
+		}
+		if s, v := isStorageDropoff(db, c.name), isStorageDropoff(view, c.name); s != v || s != c.storage {
+			t.Errorf("%q: isStorageDropoff over the store %v, over the view %v, want %v", c.name, s, v, c.storage)
+		}
+	}
+}
+
+// TestStage3_MoveToStorageRace_ExactlyOneWins: two concurrent moves to the same
+// empty storage node go through the node-driven reserve; exactly one wins and
+// the other requeues. A CheckDropoffCapacity read alone would let both drop.
 func TestStage3_MoveToStorageRace_ExactlyOneWins(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -97,9 +188,9 @@ func TestStage3_MoveToStorageRace_ExactlyOneWins(t *testing.T) {
 	}
 }
 
-// TestStage3_MoveVsStore_ExactlyOneWins proves the reserve is NODE-driven, not
-// type-driven: a move and a store racing for the same empty storage node — exactly
-// one wins, regardless of which type it is.
+// TestStage3_MoveVsStore_ExactlyOneWins: the reserve is node-driven, not
+// type-driven: a move and a store racing for the same empty storage node,
+// exactly one wins, whichever type it is.
 func TestStage3_MoveVsStore_ExactlyOneWins(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -130,13 +221,13 @@ func TestStage3_MoveVsStore_ExactlyOneWins(t *testing.T) {
 	}
 }
 
-// TestStage3_ALoaderWindowIsHeldAtAcquire: a loader's window is one carrier's at
-// a time, so a plain order delivering to it holds it at its acquire
+// TestStage3_ALoaderWindowIsHeldAtAcquire: a loader's window is one carrier's
+// at a time, so a plain order delivering to it holds it at its acquire
 // (holdPosition: the storage question or the loader-home read), as a storage
-// slot is held: the first of two moves to the window holds its pending slot row
-// and the second waits on the slot. A line holds nothing, as before. The window
-// is a plain node (no STOR type, no group parent), so only its home row says it
-// is a window.
+// slot is held: the first of two moves to the window holds its pending slot
+// row and the second waits on the slot. A line holds nothing. The window is a
+// plain node (no STOR type, no group parent), so only its home row says it is
+// a window.
 func TestStage3_ALoaderWindowIsHeldAtAcquire(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

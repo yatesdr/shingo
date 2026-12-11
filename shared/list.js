@@ -1,18 +1,17 @@
-// list.js — lists on a page, shared by Core and Edge: click-to-sort tables
+// list.js is lists on a page, shared by Core and Edge: click-to-sort tables
 // (installTableSort), keyed reconciling for lists a live stream updates
-// (reconcileList), and the small store behind a filter bar (createStore).
-//
-// ES module, served at /static/shared/list.js; a page imports each helper from
-// here. No imports, and nothing runs at import: loading it only defines.
+// (reconcileList), and the small store behind a filter bar (createStore). It
+// imports nothing, and loading it only defines.
 
 // ─── Table sort ─────────────────────────────────────────────────────────
+
+// installTableSort(root) wires click-to-sort onto any <table data-sortable>
+// under root (default: document). One column at a time, client-side, not
+// kept: the first click on a header sorts ascending, a repeat toggles. A cell
+// sorts by its data-sort-value (for a time whose text is localized), else its
+// trimmed text, through Intl.Collator with numeric: true, so "Order #2" comes
+// before "Order #10" with no per-column type.
 //
-// installTableSort(root) wires click-to-sort onto any
-// <table data-sortable> under `root` (default: document). Single-column,
-// client-side, no persistence — first click on a header sorts ascending,
-// repeat clicks toggle direction.
-//
-// Markup contract:
 //   <table data-sortable>                      — opt in for the table
 //     <thead>
 //       <tr><th data-sort>Col</th>             — sortable column
@@ -20,19 +19,11 @@
 //     </thead>
 //     <tbody>
 //       <tr><td>foo</td><td>…</td></tr>
-//       <tr data-no-sort>…</tr>                 — pinned to bottom (e.g.
+//       <tr data-no-sort>…</tr>                 — kept at the bottom (a
 //                                                 "no rows" placeholder)
 //     </tbody>
 //   </table>
-//
-// Cell value selection (in order):
-//   1. <td data-sort-value="X">  — explicit override; use for ISO time
-//                                  cells whose visible text is localized.
-//   2. The cell's textContent (trimmed).
-//
-// Comparison uses Intl.Collator with numeric:true so mixed text/number
-// columns ("Order #2", "Order #10") sort intuitively without per-column
-// type hints.
+// PIN: TestJSUnits (utils.tablesort.test.js)
 export function installTableSort(root) {
     root = root || document;
     const tables = root.querySelectorAll('table[data-sortable]');
@@ -107,25 +98,15 @@ function cellSortValue(row, columnIndex) {
     return (td.textContent || '').trim();
 }
 
-// ─── Dashboard primitives (mission-telemetry plan §6) ─────────────────────
-//
-// Four additions take the micro-framework from "good for page-scoped
-// scripts" to "good for cross-page shared components driven by live event
-// streams": reconcileList (keyed list diffing), createStore (observable for
-// the global filter bar), and onSSE (single-connection multi-subscriber SSE
-// bus). The fourth piece — the static/components/ directory — lives in Core.
-// onSSE is bus.js's.
+// ─── Live lists ─────────────────────────────────────────────────────────
 
-// reconcileList — keyed create-or-update-or-remove for SSE-driven lists.
-//
-// Manages ALL direct children of `container` as a keyed set. For each item
-// (in order) it looks up the existing node by key, creates one via
-// create(item, key) if absent or updates it via update(node, item, key) if
-// present, and reorders nodes to match `items`. Nodes whose key is absent
-// from `items` are removed, and destroy(node, key) is called first so the
-// node can release resources it owns — Chart.js instances, intervals,
-// animation loops, onSSE unsubscribes. The destroy callback is mandatory
-// for any item that owns such resources.
+// reconcileList is keyed create-or-update-or-remove for the lists a live
+// stream updates. Every direct child of container is a managed item, so give
+// it a container of its own. For each item in order it updates the node under
+// the item's key, or creates one, and moves the nodes into the items' order;
+// a node whose key is gone is passed to destroy first (to free a chart, an
+// interval, an onSSE unsubscribe) and removed. nodeKey, optional, lets the
+// first reconcile adopt server-rendered children in place (no flash).
 //
 //   reconcileList(grid, robots, {
 //     key:     r => r.vehicle_id,
@@ -134,16 +115,7 @@ function cellSortValue(row, columnIndex) {
 //     destroy: node => { if (node.__chart) node.__chart.destroy(); },
 //     nodeKey: node => node.dataset.name,   // optional: adopt server DOM
 //   });
-//
-// `nodeKey` (optional) lets the first reconcile adopt server-rendered
-// children in place instead of rebuilding them (avoids a flash on pages
-// whose initial list is template-rendered, e.g. /robots).
-//
-// NOT for the /heartbeat plant-rhythm strip — that is a streaming animation
-// over a fixed pre-allocated ring buffer, not a keyed list (see §13).
-//
-// Assumes every direct child of `container` is a managed list item; give it
-// a dedicated container, not one that also holds headers or other chrome.
+// PIN: TestJSUnits (utils.dashboard.test.js, the reconcileList cases)
 export function reconcileList(container, items, opts) {
     if (!container || !opts) return;
     const key = opts.key;
@@ -192,7 +164,7 @@ export function reconcileList(container, items, opts) {
     });
 }
 
-// createStore — minimal observable backing the global filter bar.
+// createStore is a minimal observable, the store behind a page's filter bar.
 //
 //   const store = createStore({ range: 'today', station: '', robot: '' });
 //   const off = store.subscribe(s => rerender(s));   // returns unsubscribe
@@ -200,10 +172,9 @@ export function reconcileList(container, items, opts) {
 //   store.get();                                     // current snapshot
 //
 // set() shallow-merges the patch and notifies every subscriber with the new
-// state. subscribe() returns an unsubscribe fn; sections MUST call it on
-// teardown/re-render or the subscriber set grows on every filter change
-// (slow leak). Wrap re-fetching subscribers in debounce() so one filter
-// toggle doesn't fire N simultaneous HTTP requests.
+// state. A section should call subscribe's unsubscribe on teardown or
+// re-render, or the subscriber set grows with every filter change; wrap a
+// subscriber that refetches in debounce(), so one toggle is one request.
 export function createStore(initial) {
     let state = Object.assign({}, initial || {});
     const subs = new Set();

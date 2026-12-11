@@ -54,7 +54,7 @@ func claimedBin(id int64, payloadCode string, owner int64) *bins.Bin {
 
 // laneChild returns a LANE-type enabled child. LANE nodes trigger the
 // lane-aware branches in the group resolver (FindSourceBinInLane,
-// FindStoreSlotInLane, etc.).
+// FindStoreSlotInLaneExcluding, etc.).
 func laneChild(id int64, name string) *nodes.Node {
 	return &nodes.Node{
 		ID:           id,

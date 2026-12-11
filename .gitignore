@@ -14,9 +14,7 @@
 /shingo-core/shingocore
 /shingo-core/seeddev
 /shingo-core/simcalc
-/shingo-core/schemasnapshot
 /shingo-core/defaultssnapshot
-/shingo-edge/schemasnapshot
 /shingo-edge/defaultssnapshot
 build/
 
@@ -119,3 +117,6 @@ composer-shots/
 # Built by a sim run, never tracked.
 /bin/shingocore-sim
 /bin/shingoedge-sim
+# Built Linux artifacts of every kind - committed by mistake through the
+# hold/maintenance work and purged from the branch's history (2026-12-04).
+/bin/

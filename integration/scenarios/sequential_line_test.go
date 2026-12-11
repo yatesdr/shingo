@@ -7,17 +7,29 @@
 package scenarios
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
+
+	corebins "shingocore/store/bins"
+	coreorders "shingocore/store/orders"
 
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
 )
 
-// seqDoors are the request buttons of a role: the material request on a
-// consume line, the produce request and the empty-bin request on a produce
-// line.
+// seqDoors are the request buttons this test and
+// TestScenario_LineInbound_FromASiblingStation carry end to end: the material
+// request on a consume line and the produce request on a produce line. The
+// empty-bin request is not among them: on a swap-mode line it goes through
+// produceRequest, the same guards and plan, and that all three doors give one
+// answer in every line state these tests reach is
+// TestRequestButtons_OneAnswerPerLineState's.
 var seqDoors = []struct {
 	name  string
 	role  protocol.ClaimRole
@@ -29,10 +41,6 @@ var seqDoors = []struct {
 	}},
 	{"produce request", protocol.ClaimRoleProduce, func(c *ksrCell) error {
 		_, err := c.edge.Engine.RequestProduceSwap(c.nodeID, 0)
-		return err
-	}},
-	{"empty-bin request", protocol.ClaimRoleProduce, func(c *ksrCell) error {
-		_, err := c.edge.Engine.RequestEmptyBin(c.nodeID, ksrPartA)
 		return err
 	}},
 }
@@ -85,11 +93,15 @@ func (c *ksrCell) backfillOf(removal domain.Order) domain.Order {
 }
 
 // seqRelease is the operator's RELEASE of the removal at the line, which calls
-// the backfill; it is returned.
+// the backfill; it is returned. The cell's disposition when it has one (the
+// release modal's choice), else a plain release.
 func (c *ksrCell) seqRelease(label string, removal domain.Order) domain.Order {
 	c.t.Helper()
-	mustNil(c.t, c.edge.Engine.ReleaseOrderWithLineside(removal.ID,
-		edgeengine.ReleaseDisposition{CalledBy: "ksr-operator"}), label+": release")
+	disp := edgeengine.ReleaseDisposition{CalledBy: "ksr-operator"}
+	if c.disp != nil {
+		disp = *c.disp
+	}
+	mustNil(c.t, c.edge.Engine.ReleaseOrderWithLineside(removal.ID, disp), label+": release")
 	c.settle()
 	var backfill domain.Order
 	c.eventually(label+": the release at the line made the backfill", func() bool {
@@ -104,7 +116,7 @@ func (c *ksrCell) seqRelease(label string, removal domain.Order) domain.Order {
 func (c *ksrCell) seqLand(label string, removal, backfill domain.Order) {
 	c.t.Helper()
 	c.drive(c.coreOf(removal), "RUNNING", "FINISHED")
-	c.eventually(label+": the backfill delivered", func() bool {
+	c.driveUntil(label+": the backfill delivered", func() bool {
 		if co := c.coreOf(backfill); co.VendorOrderID != "" {
 			switch c.vendorState(co.VendorOrderID) {
 			case "CREATED", "RUNNING":
@@ -165,13 +177,14 @@ func (c *ksrCell) seqRefused(label string, press func(c *ksrCell) error) {
 	c.t.Logf("%s: refused: %v", label, err)
 }
 
-// One line, one live swap, as in the other swap modes: a second request while
-// the removal waits at the line, or while the backfill is delivered and not yet
-// confirmed, is refused and makes nothing. The backfill is called by the
-// removal's release at the line, not before. Once the operator confirms the
-// backfill, the next request starts the next cycle: two cycles back to back on
-// every button, each release making one backfill and each cycle ending with one
-// bin on the line.
+// TestScenario_SequentialLine_SecondRequestWaitsForTheSwap: one line, one live
+// swap, as in the other swap modes. A second request while the removal waits
+// at the line, or while the backfill is delivered and not yet confirmed, is
+// refused and makes nothing. The backfill is called by the removal's release
+// at the line, not before. Once the operator confirms the backfill, the next
+// request starts the next cycle: two cycles back to back on each of seqDoors'
+// buttons, each release making one backfill and each cycle ending with one bin
+// on the line.
 func TestScenario_SequentialLine_SecondRequestWaitsForTheSwap(t *testing.T) {
 	t.Parallel()
 	for _, d := range seqDoors {
@@ -195,6 +208,525 @@ func TestScenario_SequentialLine_SecondRequestWaitsForTheSwap(t *testing.T) {
 			backfill = c.seqRelease("the next request", next)
 			c.seqLand("the next request", next, backfill)
 			c.seqConfirm("the next request", next, backfill)
+		})
+	}
+}
+
+// TestScenario_SequentialLine_OneNodeHoldsOneBinAtEveryStep: a sequential A/B
+// position with no partner, a one-node consume line. At every step of a swap
+// the line holds at most one bin, and the new one is set down on an empty
+// line: in steady state (Order A lifts the old bin, Order B made at A's release
+// brings the next, both riding one robot back to back) and at a changeover
+// that changes the part (its one leg lifts, drops at the outbound destination,
+// fetches the new part and sets it down). After each the line holds one bin,
+// the new one, and the old one stands in the outbound destination.
+//
+// Scar: the planner asked a one-node line's changeover for the partner it does
+// not have, and left the line's task in error.
+func TestScenario_SequentialLine_OneNodeHoldsOneBinAtEveryStep(t *testing.T) {
+	t.Parallel()
+	t.Run("steady state", func(t *testing.T) {
+		t.Parallel()
+		c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSequential, plain: true})
+		mustNil(t, c.edge.DB.SetProcessNodeRuntime(c.nodeID, &c.claimA, 30), "count")
+		c.settle()
+		c.lineHolds("before the request", "KSR-LINE-BIN")
+		removal := c.seqRemoval("the request", seqDoors[0].press)
+		c.seqAtTheLine("the request", removal)
+		c.lineHolds("the removal waits at the line", "KSR-LINE-BIN")
+		backfill := c.seqRelease("the request", removal)
+		c.lineHolds("the removal released, not yet lifted", "KSR-LINE-BIN")
+		a := c.pastItsWait("the removal", removal)
+		c.drive(a, "RUNNING")
+		if !c.pickupAt(a, ksrLine) {
+			c.notReached("the removal has no pickup block at " + ksrLine)
+		}
+		c.lineHolds("the removal lifted the old bin")
+		c.drive(c.coreOf(removal), "FINISHED")
+		c.eventually("the removal set the old bin down", func() bool {
+			return c.binAtDest("KSR-LINE-BIN")
+		})
+		// ONE ROBOT: the backfill rides the removal's robot.
+		var b *coreorders.Order
+		c.eventually("the backfill with the fleet", func() bool {
+			b = c.coreOf(backfill)
+			return b.VendorOrderID != ""
+		})
+		c.robots[b.VendorOrderID] = c.robotFor(a.VendorOrderID)
+		c.lineHolds("the backfill on its way")
+		c.drive(b, "RUNNING", "FINISHED")
+		c.driveUntil("the cycle delivered", func() bool {
+			if c.edgeRow(removal.ID).Status == protocol.StatusDelivered {
+				mustNil(t, c.edge.Engine.OrderManager().ConfirmDelivery(removal.ID, 1), "confirm the removal")
+			}
+			return c.edgeRow(backfill.ID).Status == protocol.StatusDelivered
+		})
+		c.lineHoldsOneNew("the backfill set the next bin down", c.typeA)
+		c.seqConfirm("the cycle", removal, backfill)
+		if ra, rb := c.robotFor(a.VendorOrderID), c.robotFor(b.VendorOrderID); ra != rb {
+			t.Errorf("the removal rode %s and the backfill %s, want one robot for both", ra, rb)
+		}
+	})
+	t.Run("changeover", func(t *testing.T) {
+		t.Parallel()
+		c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSequential, plain: true})
+		c.lineHolds("before the changeover", "KSR-LINE-BIN")
+		before := c.lastID()
+		co, err := c.edge.Engine.StartProcessChangeover(c.processID, c.styleB, "ksr", "")
+		if err != nil {
+			c.dump("START")
+			t.Fatalf("START refused: %v", err)
+		}
+		c.tick()
+		var leg domain.Order
+		for _, o := range c.newRows(before) {
+			if o.OrderType == protocol.OrderTypeComplex && o.ProcessNodeID != nil && *o.ProcessNodeID == c.nodeID {
+				leg = o
+			}
+		}
+		if leg.ID == 0 {
+			task, err := c.edge.DB.GetChangeoverNodeTaskByNode(co.ID, c.nodeID)
+			mustNil(t, err, "the line's task")
+			c.dump("no leg")
+			t.Fatalf("the changeover made no leg for the one-node line: its task is a %s at %s",
+				task.Situation, task.State)
+		}
+		c.eventually("the leg with the fleet", func() bool { return c.coreOf(leg).VendorOrderID != "" })
+		c.drive(c.coreOf(leg), "RUNNING", "WAITING")
+		c.eventually("the leg waits at the line", func() bool {
+			return c.edgeRow(leg.ID).Status == protocol.StatusStaged
+		})
+		c.lineHolds("the leg waits at the line", "KSR-LINE-BIN")
+		if _, err := c.edge.Engine.ReleaseChangeoverWaitForNode(c.processID, c.nodeID,
+			edgeengine.ReleaseDisposition{CalledBy: "ksr-operator"}); err != nil {
+			c.dump("release")
+			t.Fatalf("the release at the line was refused: %v", err)
+		}
+		l := c.pastItsWait("the leg", leg)
+		c.drive(l, "RUNNING")
+		if !c.pickupAt(l, ksrLine) {
+			c.notReached("the leg has no pickup block at " + ksrLine)
+		}
+		c.lineHolds("the leg lifted the old bin")
+		c.drive(c.coreOf(leg), "FINISHED")
+		c.driveUntil("the leg done", func() bool {
+			if c.edgeRow(leg.ID).Status == protocol.StatusDelivered {
+				mustNil(t, c.edge.Engine.OrderManager().ConfirmDelivery(leg.ID, 1), "confirm the leg")
+			}
+			return protocol.IsTerminal(c.edgeRow(leg.ID).Status) && protocol.IsTerminal(c.coreOf(leg).Status)
+		})
+		if !c.binAtDest("KSR-LINE-BIN") {
+			c.dump("old bin")
+			t.Errorf("the old bin is not in the outbound destination")
+		}
+		c.lineHoldsOneNew("the leg set B's bin down", c.typeB)
+		c.driveUntil("the cutover gate open", func() bool {
+			ok, _, err := c.edge.Engine.ChangeoverGateStatus(c.processID)
+			return err == nil && ok
+		})
+		mustNil(t, c.edge.Engine.CompleteProcessProductionCutover(c.processID), "CUTOVER")
+		c.settle()
+		proc, err := c.edge.DB.GetProcess(c.processID)
+		mustNil(t, err, "process")
+		if proc.ActiveStyleID == nil || *proc.ActiveStyleID != c.styleB {
+			t.Errorf("the process is on style %v after CUTOVER, want %d", proc.ActiveStyleID, c.styleB)
+		}
+		c.lineHoldsOneNew("after CUTOVER", c.typeB)
+	})
+}
+
+// binsAt is the bins Core holds at node.
+func (c *ksrCell) binsAt(node string) []*corebins.Bin {
+	c.t.Helper()
+	bins, err := c.core.eng.DB().ListBins()
+	mustNil(c.t, err, "bins")
+	var out []*corebins.Bin
+	for _, b := range bins {
+		if c.nodeName(b.NodeID) == node {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// lineHolds asserts the line holds exactly the bins labelled, and none when
+// none is named.
+func (c *ksrCell) lineHolds(label string, want ...string) {
+	c.t.Helper()
+	var got []string
+	for _, b := range c.binsAt(ksrLine) {
+		got = append(got, b.Label)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		c.dump(label)
+		c.t.Errorf("%s: the line holds %v, want %v", label, got, want)
+	}
+}
+
+// lineHoldsOneNew asserts the line holds one bin, of type bt, and not the one
+// it started with.
+func (c *ksrCell) lineHoldsOneNew(label string, bt *corebins.BinType) {
+	c.t.Helper()
+	on := c.binsAt(ksrLine)
+	if len(on) != 1 || on[0].Label == "KSR-LINE-BIN" || on[0].BinTypeID != bt.ID {
+		var got []string
+		for _, b := range on {
+			got = append(got, fmt.Sprintf("%s (type %d)", b.Label, b.BinTypeID))
+		}
+		c.dump(label)
+		c.t.Errorf("%s: the line holds %v, want one new bin of %s", label, got, bt.Code)
+	}
+}
+
+// binAtDest reports whether the bin labelled stands in the outbound
+// destination's slots.
+func (c *ksrCell) binAtDest(label string) bool {
+	c.t.Helper()
+	bins, err := c.core.eng.DB().ListBins()
+	mustNil(c.t, err, "bins")
+	for _, b := range bins {
+		if b.Label == label {
+			return strings.HasPrefix(c.nodeName(b.NodeID), ksrDest+"-")
+		}
+	}
+	return false
+}
+
+// pastItsWait waits until Core has let the order's robot past its station wait
+// (every block of the order is with the fleet) and returns Core's row.
+func (c *ksrCell) pastItsWait(label string, o domain.Order) *coreorders.Order {
+	c.t.Helper()
+	c.eventually(label+": Core lets the robot past its wait", func() bool {
+		v := c.core.sim.GetOrder(c.coreOf(o).VendorOrderID)
+		return v != nil && v.Complete
+	})
+	return c.coreOf(o)
+}
+
+// pickupAt is the fleet reporting the order's pickup block at node done, as
+// the real poller does mid-order, and the messages that follow pumped. liftAt
+// takes the first block at the node, which on a sequential leg is its station
+// wait there.
+func (c *ksrCell) pickupAt(o *coreorders.Order, node string) bool {
+	c.t.Helper()
+	v := c.core.sim.GetOrder(o.VendorOrderID)
+	if v == nil {
+		return false
+	}
+	for _, b := range v.Blocks {
+		if b.Location == node && b.Action == protocol.ActionPickup {
+			ok := c.core.sim.CompleteBlock(o.VendorOrderID, b.BlockID, b.Location, b.BinTask, 0, 0)
+			c.settle()
+			return ok
+		}
+	}
+	return false
+}
+
+// TestScenario_SequentialLine_SwapsThroughItsOwnMarket: the line's outbound
+// destination is its inbound source, A's market, so the removal (Order A)
+// takes the line's bin back where the backfill (Order B) fetches the next. On
+// a paired A/B side and on a one-node line the steady-state swap runs to the
+// end with a slot of the market free. With no slot free it waits, by the
+// mode's rule: B is made only at A's release (ensureSequentialBackfill) and
+// goes out with no sibling uuid (Manager.CreateComplexOrder), so A has no
+// partner's lift to credit and waits queued at Core on the market's capacity,
+// its sentence ("Waiting for a slot at" the market) on Core's row and the
+// station's, until a slot frees by another door (here a person's move).
+func TestScenario_SequentialLine_SwapsThroughItsOwnMarket(t *testing.T) {
+	t.Parallel()
+	for _, shape := range []struct {
+		name string
+		pair bool
+	}{{"a paired A/B side", true}, {"a one-node line", false}} {
+		for _, free := range []int{1, 0} {
+			t.Run(fmt.Sprintf("%s, %d slot free", shape.name, free), func(t *testing.T) {
+				t.Parallel()
+				c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSequential,
+					plain: true, bareSpot: true, pair: shape.pair, loopA: true, freeA: free})
+				mustNil(t, c.edge.DB.SetProcessNodeRuntime(c.nodeID, &c.claimA, 30), "count")
+				c.settle()
+				removal := c.seqRemoval("the request", seqDoors[0].press)
+				if free == 0 {
+					// The wait and its sentence, held over the cell's passes.
+					const sentence = "Step 2: Waiting for a slot at " + ksrMktA
+					waiting := func() bool {
+						co, row := c.coreOf(removal), c.edgeRow(removal.ID)
+						return co.Status == protocol.StatusQueued && co.QueueCause == "ngrp-resolve" &&
+							co.QueueReason == sentence && co.VendorOrderID == "" &&
+							row.Status == protocol.StatusQueued && row.QueueReason == sentence &&
+							row.QueueCode == string(protocol.QueueWaitingForSlot)
+					}
+					c.eventually("the removal waits for a slot, with its sentence", waiting)
+					for i := 0; i < 5; i++ {
+						c.tick()
+					}
+					if !waiting() {
+						co, row := c.coreOf(removal), c.edgeRow(removal.ID)
+						c.dump("still waiting")
+						t.Fatalf("five passes on, Core reads %s cause=%q reason=%q vendor=%q and the Edge %s "+
+							"reason=%q code=%q; want both queued on %q, no robot", co.Status, co.QueueCause,
+							co.QueueReason, co.VendorOrderID, row.Status, row.QueueReason, row.QueueCode, sentence)
+					}
+					// A slot frees by another door: a person moves one of the
+					// market's bins off it. The removal goes, and the swap runs on.
+					slot := ksrMktA + "-8"
+					in := c.binsAt(slot)
+					if len(in) != 1 {
+						c.dump("no bin to move")
+						t.Fatalf("%s holds %d bins, want the one a person moves off it", slot, len(in))
+					}
+					out, err := c.core.eng.DB().GetNodeByName(ksrOutStg)
+					mustNil(t, err, "the node a person moves the bin to")
+					c.moveByHand(in[0], out.ID, "a person moves a bin out of the market")
+				}
+				c.seqAtTheLine("the request", removal)
+				backfill := c.seqRelease("the request", removal)
+				c.seqLand("the request", removal, backfill)
+				c.seqConfirm("the request", removal, backfill)
+			})
+		}
+	}
+}
+
+// binAt is the node Core holds the bin labelled at, "" for none.
+func (c *ksrCell) binAt(label string) string {
+	c.t.Helper()
+	bins, err := c.core.eng.DB().ListBins()
+	mustNil(c.t, err, "bins")
+	for _, b := range bins {
+		if b.Label == label {
+			return c.nodeName(b.NodeID)
+		}
+	}
+	return ""
+}
+
+// coreRoute logs each order's route as Core holds it: its source, its
+// delivery and its plan's stops.
+func (c *ksrCell) coreRoute(label string, ords ...domain.Order) {
+	c.t.Helper()
+	for _, o := range ords {
+		co := c.coreOf(o)
+		var stops []string
+		var steps []protocol.ComplexOrderStep
+		if err := json.Unmarshal([]byte(co.StepsJSON), &steps); err == nil {
+			for _, s := range steps {
+				stops = append(stops, s.Action+"("+s.Node+")")
+			}
+		}
+		c.t.Logf("%s: Core order %d (edge %d) %s -> %s status=%s cause=%q: %s", label, co.ID, o.ID,
+			co.SourceNode, co.DeliveryNode, co.Status, co.QueueCause, strings.Join(stops, " "))
+	}
+}
+
+// TestScenario_SequentialLine_SwapsThroughItsOwnHome: the line's part has a
+// pinned home on a dedicated-positions loader, holding the full the backfill
+// fetches. With a buffer free or a second home bare the swap runs to the end
+// (A's drop moves off the occupied home); with one home and no buffer free A
+// waits queued (loader-park-no-slot), which the style's preview notes at setup
+// (engine.noSpotFindings), until a person moves the buffer's empty out.
+// cost: 10 leaves, two shapes by five loader layouts, each its own Core, Edge and databases driven
+// through a whole Sequential cycle or held five passes on its wait: choreography across Core and
+// Edge that neither module's tests can drive (the park's own answers: dispatch TestLoaderPark_TheBriefsRows).
+//
+// Scar: the loader park moved B's drop from the line onto the home it lifts
+// from (a no-wait leg off a loader spot read as a return there), so B ran
+// circular and the line was left bare; and with no buffer the bare second home
+// was never offered, though Core's wait sentence named it.
+func TestScenario_SequentialLine_SwapsThroughItsOwnHome(t *testing.T) {
+	t.Parallel()
+	for _, shape := range []struct {
+		name string
+		pair bool
+	}{{"a paired A/B side", true}, {"a one-node line", false}} {
+		for _, lc := range []struct {
+			name                      string
+			extraHomes, buffers, held int
+			// waits is the spots the removal's wait sentence names when it waits.
+			waits string
+		}{
+			{"one home, a free buffer", 0, 1, 0, ""},
+			{"one home, its buffer holding an empty", 0, 1, 1, ksrHomeA + ", KSR-BUF-1"},
+			{"one home, no buffer", 0, 0, 0, ksrHomeA},
+			{"two homes, the second bare, no buffer", 1, 0, 0, ""},
+			{"two homes, the second bare, a free buffer", 1, 1, 0, ""},
+		} {
+			t.Run(shape.name+", "+lc.name, func(t *testing.T) {
+				t.Parallel()
+				c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSequential,
+					plain: true, bareSpot: true, pair: shape.pair, home: true, nodeList: true,
+					extraHomesA: lc.extraHomes, buffers: lc.buffers, heldBuffers: lc.held})
+				// RELEASE EMPTY: the cart goes back empty, to be loaded.
+				c.disp = &edgeengine.ReleaseDisposition{Mode: edgeengine.DispositionCaptureLineside, CalledBy: "ksr-operator"}
+				mustNil(t, c.edge.DB.SetProcessNodeRuntime(c.nodeID, &c.claimA, 30), "count")
+				c.settle()
+				// THE SETUP CHECK SAYS IT WHERE THE LAYOUT MAKES CORE WAIT: the
+				// style's preview notes each position on the "one home, no buffer"
+				// leaves and says nothing on the others. A buffer holding an empty
+				// is stock, which Core's wait sentence names at run time.
+				loaders, err := c.edge.DB.ListCoreLoaders()
+				mustNil(t, err, "the Edge's loader cache")
+				if len(loaders) == 0 {
+					t.Fatal("the Edge holds no loader from Core's node list: the setup check has nothing to read")
+				}
+				claims, err := c.edge.DB.ListStyleNodeClaims(c.styleA)
+				mustNil(t, err, "style A's claims")
+				var cells []domain.FlowCell
+				for _, cl := range claims {
+					cells = append(cells, domain.Collapse(cl))
+				}
+				pv, err := c.edge.Engine.PreviewFlow(context.Background(), c.processID,
+					edgeengine.FlowPreviewRequest{ToStyleID: c.styleA, Cells: cells, Steps: true})
+				mustNil(t, err, "the preview of style A")
+				var noted, want []string
+				for _, f := range pv.Findings {
+					if strings.Contains(f.Message, "which still holds the next bin") {
+						noted = append(noted, f.CoreNodeName+": "+f.Message)
+					}
+				}
+				if lc.extraHomes == 0 && lc.buffers == 0 {
+					positions := []string{ksrLine}
+					if shape.pair {
+						positions = append(positions, ksrPair)
+					}
+					for _, pos := range positions {
+						want = append(want, pos+": "+pos+"'s old bin goes back to "+ksrHomeA+", which still holds the "+
+							"next bin, and that loader has no buffer and no second home for "+ksrPartA+
+							". Each swap waits until someone frees a spot")
+					}
+				}
+				if !slices.Equal(noted, want) {
+					t.Errorf("the setup check notes\n\t%q\nwant\n\t%q", noted, want)
+				}
+				removal := c.seqRemoval("the request", seqDoors[0].press)
+				defer func() { c.coreRoute("at the end", c.rows()...) }()
+				if lc.waits != "" {
+					// The wait and its sentence, held over the cell's passes.
+					sentence := "Waiting for a slot at " + ksrHomeA + " — empty one of " + lc.waits + " and it goes"
+					waiting := func() bool {
+						co, row := c.coreOf(removal), c.edgeRow(removal.ID)
+						return co.Status == protocol.StatusQueued && co.QueueCause == "loader-park-no-slot" &&
+							co.QueueReason == sentence && co.VendorOrderID == "" &&
+							row.Status == protocol.StatusQueued && row.QueueReason == sentence &&
+							row.QueueCode == string(protocol.QueueWaitingForSlot)
+					}
+					c.eventually("the removal waits for a spot of the loader, with its sentence", waiting)
+					for i := 0; i < 5; i++ {
+						c.tick()
+					}
+					if !waiting() {
+						co, row := c.coreOf(removal), c.edgeRow(removal.ID)
+						c.dump("still waiting")
+						t.Fatalf("five passes on, Core reads %s cause=%q reason=%q vendor=%q and the Edge %s "+
+							"reason=%q code=%q; want both queued on %q, no robot", co.Status, co.QueueCause,
+							co.QueueReason, co.VendorOrderID, row.Status, row.QueueReason, row.QueueCode, sentence)
+					}
+					if lc.held == 0 {
+						return
+					}
+					// A person moves the buffer's empty out: the removal goes there.
+					in := c.binsAt("KSR-BUF-1")
+					if len(in) != 1 {
+						c.dump("no empty to move")
+						t.Fatalf("KSR-BUF-1 holds %d bins, want the empty a person moves off it", len(in))
+					}
+					out, err := c.core.eng.DB().GetNodeByName(ksrOutStg)
+					mustNil(t, err, "the node a person moves the empty to")
+					c.moveByHand(in[0], out.ID, "a person moves the empty out of the buffer")
+				}
+				c.seqAtTheLine("the request", removal)
+				backfill := c.seqRelease("the request", removal)
+				c.tick()
+				c.coreRoute("after the release", removal, backfill)
+				c.seqLand("the request", removal, backfill)
+				c.seqConfirm("the request", removal, backfill)
+				c.lineHolds("after the cycle", "KSR-HOME-A-FULL")
+				if at := c.binAt("KSR-LINE-BIN"); !strings.HasPrefix(at, "KSR-HOME-A") && !strings.HasPrefix(at, "KSR-BUF-") {
+					t.Errorf("the old cart is at %q after the cycle, want it on a spot of the loader", at)
+				}
+			})
+		}
+	}
+}
+
+// TestScenario_SequentialLine_PartChangeThroughItsHomes: the old and new
+// part's homes stand on one dedicated-positions loader with a free buffer, and
+// the changeover's one leg lifts the line's old cart, sets it down at the old
+// part's home, fetches the new part's full from its home and sets it on the
+// line. With the old part's home bare the old cart lands there; with it
+// holding the old part's spare full, the old cart goes to the free buffer and
+// the spare stays put. Core reads the leg's delivery as the line, so the
+// loader park asks every set-down at a loader member (placeForDedicatedLoader).
+//
+// Scar: the park asked only the leg's last stop, the line, so the leg set the
+// old cart down on the occupied home and the landing evicted the spare's
+// record to _TRANSIT.
+func TestScenario_SequentialLine_PartChangeThroughItsHomes(t *testing.T) {
+	t.Parallel()
+	for _, hc := range []struct {
+		name string
+		bare bool
+	}{{"the old part's home bare", true}, {"the old part's home holding its spare", false}} {
+		t.Run(hc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSequential,
+				plain: true, bareSpot: true, home: true, bareHomeA: hc.bare, buffers: 1})
+			before := c.lastID()
+			co, err := c.edge.Engine.StartProcessChangeover(c.processID, c.styleB, "ksr", "")
+			if err != nil {
+				c.dump("START")
+				t.Fatalf("START refused: %v", err)
+			}
+			c.tick()
+			var leg domain.Order
+			for _, o := range c.newRows(before) {
+				if o.OrderType == protocol.OrderTypeComplex && o.ProcessNodeID != nil && *o.ProcessNodeID == c.nodeID {
+					leg = o
+				}
+			}
+			if leg.ID == 0 {
+				task, err := c.edge.DB.GetChangeoverNodeTaskByNode(co.ID, c.nodeID)
+				mustNil(t, err, "the line's task")
+				c.dump("no leg")
+				t.Fatalf("the changeover made no leg for the one-node line: its task is a %s at %s",
+					task.Situation, task.State)
+			}
+			defer func() { c.coreRoute("at the end", c.rows()...) }()
+			c.eventually("the leg with the fleet", func() bool { return c.coreOf(leg).VendorOrderID != "" })
+			c.coreRoute("the leg dispatched", leg)
+			c.drive(c.coreOf(leg), "RUNNING", "WAITING")
+			c.eventually("the leg waits at the line", func() bool {
+				return c.edgeRow(leg.ID).Status == protocol.StatusStaged
+			})
+			if _, err := c.edge.Engine.ReleaseChangeoverWaitForNode(c.processID, c.nodeID,
+				edgeengine.ReleaseDisposition{Mode: edgeengine.DispositionCaptureLineside, CalledBy: "ksr-operator"}); err != nil {
+				c.dump("release")
+				t.Fatalf("the release at the line was refused: %v", err)
+			}
+			l := c.pastItsWait("the leg", leg)
+			c.coreRoute("the leg released", leg)
+			c.drive(l, "RUNNING", "FINISHED")
+			c.driveUntil("the leg done", func() bool {
+				if c.edgeRow(leg.ID).Status == protocol.StatusDelivered {
+					mustNil(t, c.edge.Engine.OrderManager().ConfirmDelivery(leg.ID, 1), "confirm the leg")
+				}
+				return protocol.IsTerminal(c.edgeRow(leg.ID).Status) && protocol.IsTerminal(c.coreOf(leg).Status)
+			})
+			c.lineHolds("after the leg", "KSR-HOME-B-FULL")
+			want := ksrHomeA
+			if !hc.bare {
+				want = "KSR-BUF-1"
+				if at := c.binAt("KSR-HOME-A-FULL"); at != ksrHomeA {
+					t.Errorf("the old part's spare is at %q after the leg, want it still on %s", at, ksrHomeA)
+				}
+			}
+			if at := c.binAt("KSR-LINE-BIN"); at != want {
+				c.dump("the old cart")
+				t.Errorf("the old cart is at %q after the leg, want %s", at, want)
+			}
 		})
 	}
 }

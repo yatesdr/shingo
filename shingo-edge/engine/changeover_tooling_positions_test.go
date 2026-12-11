@@ -12,19 +12,13 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// N1-a — THE FIRST CHANGEOVER MUST SEE EVERY POSITION.
-//
-// A press position that owns no style_node_claims row of its own also owns no
-// process_nodes row until something creates one, and the thing that creates one
-// is ChangeoverService.Create — which runs AFTER the plan is built. So on the
-// FIRST changeover of any marked press, the paired position was invisible to
-// planning: no clearance, no hold, no order, no warning. On the second it
-// worked, because the first had left the row behind.
-//
-// The sim proved it twice on a pristine seed (SIM-REPORT-n1-2026-08-24, N1-a):
-// two previews minutes apart, one action then two, with nothing changed but the
-// existence of the row. It is the same disease N1 itself was — a marked position
-// silently getting no treatment — one layer down.
+// THE FIRST CHANGEOVER SEES EVERY POSITION. A press position that owns no
+// style_node_claims row also owns no process_nodes row until something creates
+// one, and ChangeoverService.Create runs after the plan is built; the planner
+// has to see the paired position on the first changeover of a marked press, not
+// only on the second, after the first left the row behind. (On the sim, two
+// previews minutes apart gave one action, then two, with nothing changed but
+// the row's existence.)
 // ---------------------------------------------------------------------------
 
 // seedMarkedPressScenario builds a press-index cell whose PAIRED position has no
@@ -34,9 +28,7 @@ func seedMarkedPressScenario(t *testing.T, db *store.DB) (processID, fromStyleID
 	t.Helper()
 
 	processID, err := db.CreateProcess("POSITION-PRESS", "marked press", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	// ONLY the front position gets a row. PRESS-B is named by the claims and by
 	// nothing else — exactly the shipped condition.
 	if _, err := db.CreateProcessNode(processes.NodeInput{
@@ -47,13 +39,9 @@ func seedMarkedPressScenario(t *testing.T, db *store.DB) (processID, fromStyleID
 	}
 
 	fromStyleID, err = db.CreateStyle("POSITION-FROM", "outgoing, marks both positions", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err = db.CreateStyle("POSITION-TO", "incoming, stages", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
@@ -98,9 +86,7 @@ func TestToolingFirstChangeoverPreviewsEveryPosition(t *testing.T) {
 	coreNeverAnswers(t, eng)
 
 	plan, err := eng.PreviewChangeoverPlan(processID, toStyleID)
-	if err != nil {
-		t.Fatalf("preview: %v", err)
-	}
+	testutil.MustNoErr(t, err, "preview")
 	covered := map[string]bool{}
 	for _, a := range plan.Actions {
 		covered[a.CoreNodeName] = true
@@ -130,13 +116,9 @@ func TestToolingFirstChangeoverGivesEveryPositionAnOrder(t *testing.T) {
 	coreNeverAnswers(t, eng)
 
 	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "first changeover")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	tasks, err := db.ListChangeoverNodeTasks(co.ID)
-	if err != nil {
-		t.Fatalf("list node tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list node tasks")
 	byNode := map[string]processes.NodeTask{}
 	for _, task := range tasks {
 		node, err := db.GetProcessNode(task.ProcessNodeID)
@@ -165,7 +147,7 @@ func TestToolingFirstChangeoverGivesEveryPositionAnOrder(t *testing.T) {
 // TestToolingPositionsMaterializeOnceIsIdempotent guards the obvious way to get the
 // fix wrong: creating the row on every plan would duplicate process_nodes, and
 // this schema has been through one duplicate-node cleanup already
-// (collapseDuplicateProcessNodes) after PLC ticks were counted three times.
+// (the retired chain's boot collapse) after PLC ticks were counted three times.
 func TestToolingPositionsMaterializeOnceIsIdempotent(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -185,9 +167,7 @@ func TestToolingPositionsMaterializeOnceIsIdempotent(t *testing.T) {
 	}
 
 	nodes, err := db.ListProcessNodesByProcess(processID)
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	count := map[string]int{}
 	for _, n := range nodes {
 		count[n.CoreNodeName]++
@@ -200,67 +180,6 @@ func TestToolingPositionsMaterializeOnceIsIdempotent(t *testing.T) {
 	if count["PRESS-B"] != 1 {
 		t.Errorf("PRESS-B has %d process_nodes rows after a preview, a preview and a start; want exactly 1",
 			count["PRESS-B"])
-	}
-}
-
-// TestDeliverMaterialForPositionDeliversSomething is the remedy hole: the button an
-// operator presses to unblock a position returned 200, marked the task released,
-// and delivered NOTHING.
-//
-// SynthesizePositionClaim clears InboundStaging — deliberately, because the
-// diff pipeline relies on a synthesized Add falling through to a direct retrieve
-// that the tooling decorator then adds the hold to. But
-// DeliverNewMaterialForChangeover read that same cleared field as "this node
-// does not stage", took the no-staging branch, and marked the position released
-// while its bin never moved. Observed twice on the sim, both shapes.
-//
-// The staging node is a property of the CELL, not of one position in it, so the
-// position's answer is its parent's answer.
-func TestDeliverMaterialForPositionDeliversSomething(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, _, toStyleID := seedMarkedPressScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-	coreNeverAnswers(t, eng)
-
-	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "remedy hole")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
-	positionNode, err := db.GetProcessNodeByCoreNodeName("PRESS-B")
-	if err != nil || positionNode == nil {
-		t.Fatalf("paired position has no node after start: %v", err)
-	}
-	// Stand in for the position's leg being gone — cancelled, abandoned, or never
-	// created — which is the only reason an operator reaches for this button.
-	if _, err := db.DB.Exec(
-		`UPDATE changeover_node_tasks SET next_material_order_id=NULL WHERE process_changeover_id=? AND process_node_id=?`,
-		co.ID, positionNode.ID); err != nil {
-		t.Fatalf("clear position leg: %v", err)
-	}
-
-	order, err := eng.DeliverNewMaterialForChangeover(processID, positionNode.ID)
-	if err != nil {
-		t.Fatalf("deliver-material on a marked position: %v", err)
-	}
-	if order == nil {
-		task, terr := db.GetChangeoverNodeTaskByNode(co.ID, positionNode.ID)
-		state := "?"
-		if terr == nil && task != nil {
-			state = string(task.State)
-		}
-		t.Fatalf("deliver-material created no order for position PRESS-B and left the task %q.\n"+
-			"The cell stages its inbound material, so a position of that cell stages too — reporting "+
-			"success while delivering nothing is how the operator's one remedy became a no-op.",
-			state)
-	}
-	steps, err := db.GetOrderStepsJSON(order.ID)
-	if err != nil {
-		t.Fatalf("read steps for order %d: %v", order.ID, err)
-	}
-	if !strings.Contains(steps, "IN-STAGE") {
-		t.Errorf("position delivery does not come from the staging node: steps = %q", steps)
 	}
 }
 
@@ -284,9 +203,7 @@ func keysOf[V any](m map[string]V) string {
 func seedDisjointPressScenario(t *testing.T, db *store.DB) (processID, toStyleID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess("DISJOINT-PRESS", "moves nodes", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "OLD-A", Code: "OLD-A", Name: "OLD-A",
 		Sequence: 1, Enabled: true,
@@ -294,13 +211,9 @@ func seedDisjointPressScenario(t *testing.T, db *store.DB) (processID, toStyleID
 		t.Fatalf("create node: %v", err)
 	}
 	fromStyleID, err := db.CreateStyle("DJ-FROM", "outgoing", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err = db.CreateStyle("DJ-TO", "incoming, elsewhere", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	base := processes.NodeClaimInput{
@@ -323,9 +236,8 @@ func seedDisjointPressScenario(t *testing.T, db *store.DB) (processID, toStyleID
 	return processID, toStyleID
 }
 
-// TestDisjointChangeoverGivesEveryTouchedNodeAnOrder is the second half of
-// N1-a, found by the spot-check rather than by the round-3 report: the fix
-// covered the nodes a MARK names, and the plan touches more nodes than that.
+// TestDisjointChangeoverGivesEveryTouchedNodeAnOrder: the plan touches more
+// nodes than a MARK names, and every one of them gets an order.
 //
 // An Add exists because the cross-mode pass synthesized it, so nothing about it
 // is marked — but it still has to be planned, and a node with no row at plan
@@ -339,19 +251,13 @@ func TestDisjointChangeoverGivesEveryTouchedNodeAnOrder(t *testing.T) {
 	coreNeverAnswers(t, eng)
 
 	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "disjoint")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	tasks, err := db.ListChangeoverNodeTasks(co.ID)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tasks")
 	got := map[string]processes.NodeTask{}
 	for _, task := range tasks {
 		node, err := db.GetProcessNode(task.ProcessNodeID)
-		if err != nil {
-			t.Fatalf("get node: %v", err)
-		}
+		testutil.MustNoErr(t, err, "get node")
 		got[node.CoreNodeName] = task
 	}
 	for _, node := range []string{"OLD-A", "OLD-B", "NEW-A", "NEW-B"} {

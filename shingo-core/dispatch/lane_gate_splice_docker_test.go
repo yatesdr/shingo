@@ -7,23 +7,16 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/orders"
 )
 
-// lane_gate_splice_docker_test.go — the transform, on the population it was
-// built for.
-//
-// The valve used to AUTHOR a three-step plan, which is why coordinated orders
-// were excluded from it: overwriting steps_json destroys an Edge-authored
-// choreography. An inserted wait has nothing to destroy. These are the tests that
-// could not exist while the valve authored.
-//
-// The plain shapes are NOT re-asserted here: lane_gate_dispatch_docker_test.go
-// and lane_gate_retrieve_docker_test.go already pin them step by step, and they
-// pass unchanged against the splice — which is the byte-identical claim, made by
-// the tests that were written against the builders the splice replaced.
+// lane_gate_splice_docker_test.go — the splice on coordinated plans: an inserted
+// wait destroys nothing, where an authored plan would overwrite an Edge-authored
+// choreography. The plain shapes are pinned step by step by
+// lane_gate_dispatch_docker_test.go and lane_gate_retrieve_docker_test.go.
 
 // complexIntoGatedLane submits a complex store whose dropoff is a slot of a
 // gated lane, and returns the order after dispatch.
@@ -76,9 +69,7 @@ func TestSplice_ComplexStoreDoesItsPreLaneWorkThenDwells(t *testing.T) {
 	// The PLAN was transformed, not replaced: the Edge-authored pickup and dropoff
 	// are both still there, with a wait inserted between them.
 	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(o.StepsJSON), &steps); err != nil {
-		t.Fatalf("parse persisted plan: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(o.StepsJSON), &steps), "parse persisted plan")
 	if len(steps) != 3 {
 		t.Fatalf("plan has %d steps, want 3 (%+v) — the authored pickup and dropoff must survive "+
 			"with one wait spliced between them", len(steps), steps)
@@ -151,23 +142,17 @@ func TestSplice_FenceHoldsOnASplicedPlan(t *testing.T) {
 
 	// The robot drives to the gate and parks; RDS says WAITING and Core writes
 	// `staged`, which is what makes the board offer a RELEASE at all.
-	if err := d.lifecycle.MarkInTransit(o, "ROBOT-9", "fleet", protocol.OrderUpdate{}); err != nil {
-		t.Fatalf("mark in_transit: %v", err)
-	}
-	if err := d.lifecycle.MarkStaged(o, "fleet", protocol.OrderUpdate{}); err != nil {
-		t.Fatalf("mark staged: %v", err)
-	}
+	testutil.MustNoErr(t, d.lifecycle.MarkInTransit(o, "ROBOT-9", "fleet", protocol.OrderUpdate{}), "mark in_transit")
+	testutil.MustNoErr(t, d.lifecycle.MarkStaged(o, "fleet", protocol.OrderUpdate{}), "mark staged")
 	staged, err := db.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload")
 	if !IsGateStaged(staged) {
 		t.Fatal("precondition: the order must be gate-staged or the refusal below proves nothing")
 	}
 
 	// DIRECTION 1: the station must not advance a lane wait.
 	before := len(backend.ReleaseCalls())
-	d.HandleOrderRelease(d.syntheticEnvelope(staged.StationID),
+	d.HandleOrderRelease(d.syntheticEnvelope(staged.StationUID),
 		&protocol.OrderRelease{OrderUUID: staged.EdgeUUID})
 	if n := len(backend.ReleaseCalls()); n != before {
 		t.Fatalf("append calls after a station release = %d, want %d — a station advanced a wait "+
@@ -182,37 +167,21 @@ func TestSplice_FenceHoldsOnASplicedPlan(t *testing.T) {
 			"strand the order; the evaluator is the decider", n, before+1)
 	}
 	sealed, err := db.GetOrder(o.ID)
-	if err != nil {
-		t.Fatalf("reload after release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload after release")
 	if sealed.WaitIndex != 1 {
 		t.Errorf("wait_index = %d, want 1 — the evaluator consumed the lane wait", sealed.WaitIndex)
 	}
 }
 
-// TestSplice_TwoGatedLanesGetOneWaitEach pins rule 2, AND IT REPLACES A TEST THAT
-// ASSERTED THE OPPOSITE.
+// TestSplice_TwoGatedLanesGetOneWaitEach pins that a plan touching two marked
+// lanes gets a wait per lane, each released by its own lane's admission, and the
+// first is what the create sends the robot to. splitSegment walks to any wait
+// index and reports whether more remain, appendSegmentAndAdvance computes
+// complete = !moreWaits, and IsGateStaged reads the wait the order is parked at;
+// refusing the plan would terminate demand for a legitimately shaped request.
 //
-// TestSplice_RefusesTwoGatedLanesInOnePlan stood here and pinned the refusal: a
-// plan touching two marked lanes was rejected at splice time, which failed the
-// order, which terminated the demand. Its stated justification was that "per-wait
-// release machinery is the plan-rewriting layer the design declined to build".
-//
-// That justification did not survive being looked at. Nothing per-wait needed
-// building: splitSegment already walks to an arbitrary wait index and reports
-// whether more remain, appendSegmentAndAdvance already computes complete =
-// !moreWaits, and IsGateStaged already reads the wait the order is parked AT. The
-// assert was standing in front of machinery that could already do this — and it
-// was standing there terminating demand for a legitimately shaped request, which
-// the wait-not-fail law forbids in the one place that was supposed to enforce it.
-//
-// So the plan gets a wait per lane, each released by its own lane's admission,
-// and the FIRST is what the create sends the robot to.
-//
-// MUTATION (run 2026-08-10): make the splice loop `break` after the first gate.
-// Only lane A gets a wait, the robot drives into lane B with no gate at all, and
-// the second-wait assertion below fires — which is the failure the gate exists to
-// prevent, shipped by the thing that installs it.
+// MUTATION: make the splice loop `break` after the first gate: the robot drives
+// into lane B with no gate and the second-wait assertion fires.
 func TestSplice_TwoGatedLanesGetOneWaitEach(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -229,7 +198,7 @@ func TestSplice_TwoGatedLanesGetOneWaitEach(t *testing.T) {
 		{Action: protocol.ActionPickup, Node: b0.Name},
 		{Action: protocol.ActionDropoff, Node: line.Name},
 	}
-	spliced, target, gated, err := d.spliceLaneWait(plan, 0, spliceFrom{})
+	spliced, target, gated, err := d.spliceLaneWait(d.db, plan, 0, spliceFrom{})
 	if err != nil {
 		t.Fatalf("a swap picking in one marked lane and dropping in another is an ordinary request "+
 			"and must splice: %v", err)
@@ -262,13 +231,10 @@ func TestSplice_TwoGatedLanesGetOneWaitEach(t *testing.T) {
 	if waits[1].WaitLane != laneB || waits[1].Node != "SPL-2B-GATE" {
 		t.Errorf("second wait names lane %d at %q, want %d at SPL-2B-GATE", waits[1].WaitLane, waits[1].Node, laneB)
 	}
-	// Each wait must sit immediately before the step that enters ITS lane. The
-	// splice asserts this itself; this is the assertion on the assertion, because
-	// a wait in the wrong place reads exactly like a wait in the right one.
-	//
-	// The plan opens with a pickup at the LINE, so the inserted waits land at 1 and
-	// 3 and their entries at 2 and 4 — the point being that neither wait goes to
-	// the front of the plan. Everything an order can do before it dwells, it does.
+	// Each wait sits immediately before the step that enters its lane (the
+	// splice asserts this; this asserts the assertion). The plan opens with
+	// a pickup at the LINE, so the waits land at 1 and 3 and their entries
+	// at 2 and 4: no wait goes to the front of the plan.
 	if spliced[2].Node != a0.Name || spliced[4].Node != b0.Name {
 		t.Errorf("waits are not immediately before their entries: %+v", spliced)
 	}
@@ -298,10 +264,8 @@ func TestSplice_SameGatedLaneTwiceIsFine(t *testing.T) {
 		{Action: protocol.ActionPickup, Node: s1.Name},
 		{Action: protocol.ActionDropoff, Node: line.Name},
 	}
-	out, target, gated, err := d.spliceLaneWait(plan, 0, spliceFrom{})
-	if err != nil {
-		t.Fatalf("two touches of the SAME lane were refused: %v", err)
-	}
+	out, target, gated, err := d.spliceLaneWait(d.db, plan, 0, spliceFrom{})
+	testutil.MustNoErr(t, err, "two touches of the SAME lane were refused")
 	if !gated || target.lane.ID != laneID {
 		t.Fatalf("gated=%v target=%v, want a splice for lane %d", gated, target.lane, laneID)
 	}
@@ -310,13 +274,11 @@ func TestSplice_SameGatedLaneTwiceIsFine(t *testing.T) {
 	}
 }
 
-// TestSplice_RefusesAnUnresolvedStepBeforeTheEntry pins rule 1.
-//
-// A deferred dropoff (Node == "") is resolved after intake by
-// placeForDedicatedLoader. Until it is, nothing can say which lane it enters — so
-// a blank sitting BEFORE the entry we picked means we cannot know our pick is
-// really the first, and guessing would splice the wait at the wrong boundary: a
-// gate that gates nothing while the robot enters somewhere else.
+// TestSplice_RefusesAnUnresolvedStepBeforeTheEntry pins rule 1: a dropoff with no
+// node (Node == "") before the entry the splice picked means it cannot know the
+// pick is really the first lane entered, and guessing would splice the wait at
+// the wrong boundary. Nothing in Core fills such a dropoff and intake refuses one
+// (complex_intake.go), so only a row stored before carries one.
 func TestSplice_RefusesAnUnresolvedStepBeforeTheEntry(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -332,7 +294,7 @@ func TestSplice_RefusesAnUnresolvedStepBeforeTheEntry(t *testing.T) {
 		{Action: protocol.ActionPickup, Node: s0.Name},
 		{Action: protocol.ActionDropoff, Node: line.Name},
 	}
-	if _, _, _, err := d.spliceLaneWait(plan, 0, spliceFrom{}); err == nil {
+	if _, _, _, err := d.spliceLaneWait(d.db, plan, 0, spliceFrom{}); err == nil {
 		t.Fatal("a plan with an unresolved step BEFORE its gated entry was spliced. That blank may " +
 			"itself be the lane entry once it resolves, in which case the wait is in the wrong place")
 	}
@@ -344,7 +306,7 @@ func TestSplice_RefusesAnUnresolvedStepBeforeTheEntry(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: s0.Name},
 		{Action: protocol.ActionDropoff}, // deferred, but after the entry
 	}
-	if _, _, gated, err := d.spliceLaneWait(ok, 0, spliceFrom{}); err != nil || !gated {
+	if _, _, gated, err := d.spliceLaneWait(d.db, ok, 0, spliceFrom{}); err != nil || !gated {
 		t.Errorf("a blank AFTER the gated entry refused the splice (gated=%v err=%v)", gated, err)
 	}
 }
@@ -364,7 +326,7 @@ func TestSpliceCoreWaits_NoLaneNoAngleIsUntouched(t *testing.T) {
 			{Action: protocol.ActionPickup, Node: line.Name}, {Action: protocol.ActionDropoff, Node: src.Name}},
 	} {
 		before := string(mustJSON(t, plan))
-		out, _, gated, err := d.spliceCoreWaits(plan, 0)
+		out, _, gated, err := d.spliceCoreWaits(d.db, plan, 0)
 		if err != nil || gated {
 			t.Fatalf("%s: gated=%v err=%v, want it through untouched", name, gated, err)
 		}
@@ -387,7 +349,7 @@ func TestSpliceCoreWaits_OwnerCheckedWithNoLane(t *testing.T) {
 		{Action: protocol.ActionWait, Node: line.Name, WaitKind: "supervisor"},
 		{Action: protocol.ActionPickup, Node: line.Name},
 	}
-	if _, _, _, err := d.spliceCoreWaits(plan, 0); err == nil {
+	if _, _, _, err := d.spliceCoreWaits(d.db, plan, 0); err == nil {
 		t.Fatal("a wait declaring an owner nobody implements went through with no lane on the path")
 	}
 }

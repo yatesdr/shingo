@@ -5,20 +5,15 @@ import (
 	"slices"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 )
 
-// station_composer_staging_test.go — the composer's own picture, and what it
-// costs.
-//
-// THE COMPOSER DREW THE BOARD'S PICTURE. The old station composer (torn out in
-// pick-a-part U4) read the POLLED view's
-// cell, which is the board's: the staging the RUNNING flow parks at, and
-// nothing the cell merely could park at. So the one screen whose job is
-// choosing where a bin goes was the surface with no options drawn on it —
-// the opposite of the complaint this work started from.
+// The tests in this file hold the composer's own picture (what the cell could
+// park at, not only what the running flow parks at, which is the board's) and
+// what it costs.
 
 func stagingComposerFixture(t *testing.T) (*StationService, int64, testdb.SeededPlant) {
 	t.Helper()
@@ -51,9 +46,7 @@ func TestComposerForStation_CarriesItsOwnPictureWithTheStagingItMayUse(t *testin
 	}
 
 	data, err := svc.ComposerForStation(stationID)
-	if err != nil {
-		t.Fatalf("ComposerForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForStation")
 	if data.Cell == nil {
 		t.Fatal("the station's composer read carries no picture; buildModel would draw the board's")
 	}
@@ -75,9 +68,7 @@ func TestComposerForStation_CarriesItsOwnPictureWithTheStagingItMayUse(t *testin
 	// AND THE BOARD'S PICTURE DOES NOT CARRY IT. The board draws what the flow
 	// IS; the composer draws what it could be.
 	board, err := svc.CellPictureForStation(stationID)
-	if err != nil {
-		t.Fatalf("CellPictureForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CellPictureForStation")
 	for _, st := range board.Staging {
 		if st.CoreNodeName == "SLN_OFFERED" {
 			t.Error("the board's picture draws a staging lane the running flow does not use")
@@ -96,14 +87,12 @@ func TestComposerForStation_ThePictureAddsNoQueries(t *testing.T) {
 
 	fx.counter.Reset()
 	withPicture, err := fx.svc.ComposerForStation(fx.stationID)
-	if err != nil {
-		t.Fatalf("ComposerForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForStation")
 	queries := fx.counter.Count()
 	if withPicture.Cell == nil {
 		t.Fatal("no picture on the station's composer read")
 	}
-	// The pin the brief asks for: the budget this read has always had.
+	// The read's budget with its picture.
 	const budget = 12
 	if queries > budget {
 		t.Errorf("the station's composer read issues %d queries with its picture, budget %d", queries, budget)
@@ -112,9 +101,7 @@ func TestComposerForStation_ThePictureAddsNoQueries(t *testing.T) {
 	// AND IT IS SMALL. The picture is one cell — six positions, its staging
 	// band and the waypoints inside its own region — not the plant.
 	raw, err := json.Marshal(withPicture.Cell)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	const pictureBudget = 8 * 1024
 	if len(raw) > pictureBudget {
 		t.Errorf("the composer's picture serialises to %d bytes, budget %d — it is one cell, and if "+

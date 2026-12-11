@@ -4,17 +4,13 @@ import (
 	"shingocore/fleet"
 )
 
-// ── Live reconfiguration ────────────────────────────────────────────
-//
-// The config page's save door (www/handlers_config.go) calls these after
-// the file is written and the saved draft is swapped into the live
-// *config.Config. Each Reconfigure* applies the live config to its subsystem;
-// an error means the file was saved but the subsystem did not take it, and the
-// door reports it in its `failed` list. The database has no Reconfigure: its
-// settings apply after a restart (R27). The lane lock and the ETA cache hold
-// the *sql.DB they were built with, so swapping the pool under a running Core
-// left them on a closed one. The door pings the draft before it writes and
-// nothing swaps a live pool.
+// Live reconfiguration: the config page's save door (www/handlers_config.go)
+// calls these after the file is written and the draft is swapped into the
+// live *config.Config. Each Reconfigure* applies it to its subsystem; an
+// error means the file was saved and the subsystem did not take it, and the
+// door lists it as failed. The database has no Reconfigure: its settings
+// apply after a restart, since the lane lock and the ETA cache hold the
+// *sql.DB they were built with, and the door pings the draft before it writes.
 
 // ReconfigureFleet applies fleet config changes live.
 func (e *Engine) ReconfigureFleet() error {

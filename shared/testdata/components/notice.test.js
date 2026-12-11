@@ -11,6 +11,12 @@ function notice() {
     return { r: p.r, N: p.mods[0], stack: () => p.r.doc.querySelector('.notice-stack'), banners: () => p.r.doc.querySelector('.notice-banners') };
 }
 
+// said is a toast's words: its text, without its controls (the ×, the action).
+function said(t) { return t.querySelector('.notice-text').textContent; }
+
+// settle lets the promises a click started run out.
+function settle() { return new Promise((r) => setImmediate(r)); }
+
 // gone says when (ms after it was shown) t left the page, stepping 100 ms.
 async function gone(r, t, maxMs) {
     for (let ms = 100; ms <= maxMs; ms += 100) {
@@ -25,18 +31,18 @@ test('nothing happens at import: no element, no listener, no timer', async () =>
     eq([f.r.doc.body.children.length, f.r.doc.listenerTypes(), f.r.clock.timers.length], [0, [], 0]);
 });
 
-test('lifetimes are the goldens\': an error 5 s, every other level 3.2 s', async () => {
+test('lifetimes are one table (the owner, 2026-11-21): a success, an info and a warning 10 s, an error 5 min', async () => {
     const out = {};
     for (const lvl of ['info', 'success', 'warning', 'error', undefined, 'bogus']) {
         const f = notice();
-        out[String(lvl)] = await gone(f.r, f.N.toast('Msg', lvl), 8000);
+        out[String(lvl)] = await gone(f.r, f.N.toast('Msg', lvl), 301000);
     }
-    eq(out, { info: 3200, success: 3200, warning: 3200, error: 5000, undefined: 3200, bogus: 3200 });
+    eq(out, { info: 10000, success: 10000, warning: 10000, error: 300000, undefined: 10000, bogus: 10000 });
 });
 
-test('cannot happen: an error toast with {sticky:false} lives 3.2 s, not 5 s (shared/utils.js:753)', async () => {
+test('cannot happen: an error toast with {sticky:false} lives a plain toast\'s 10 s, not 5 min (utils.js toast)', async () => {
     const f = notice();
-    eq(await gone(f.r, f.N.toast('Msg', 'error', { sticky: false }), 8000), 5000);
+    eq(await gone(f.r, f.N.toast('Msg', 'error', { sticky: false }), 301000), 300000);
 });
 
 test('{sticky:true} stays until it is clicked, and arms no timer', async () => {
@@ -52,7 +58,7 @@ test('{sticky:true} stays until it is clicked, and arms no timer', async () => {
 test('a toast that goes takes its timer with it', async () => {
     const f = notice();
     f.N.toast('a');
-    await f.r.advance(3200);
+    await f.r.advance(10000);
     eq(f.r.clock.timers.length, 0);
 });
 
@@ -63,13 +69,14 @@ test('the same words at the same level are one toast, its lifetime restarted', a
     const t = f.N.toast('Could not reach this edge', 'error');
     f.N.toast('Could not reach this edge', 'warning');
     eq([f.stack().children.length, f.r.clock.timers.length], [2, 2], 'one per level');
-    eq(await gone(f.r, t, 8000), 5000, 'the refreshed one lives its full 5 s');
+    eq(await gone(f.r, t, 301000), 300000, 'the refreshed one lives its full 5 min');
 });
 
 // A lapsed session on a Core page: the door puts its sticky "Signed out" with
 // the Sign-in link on the notice, and the page then toasts the same words for
-// the hub api's rejection. The plain toast used to replace the sticky one, and
-// the link went with it (lead ruling: the sticky one stays).
+// the hub api's rejection.
+//
+// Scar: the plain toast replaced the sticky one, and the link went with it.
 test('a toast with the words and level of a sticky one already up is not added; the sticky one stays, link and all', async () => {
     const f = notice();
     const s = f.N.toast('Signed out', 'error', { sticky: true, action: { label: 'Sign in', href: '/login?next=%2Fnodes' } });
@@ -85,7 +92,48 @@ test('different words beside a sticky one are their own toast', async () => {
     f.N.toast('Signed out', 'error', { sticky: true });
     f.N.toast('Save failed: Signed out', 'error');
     f.N.toast('Signed out', 'warning');
-    eq(f.stack().children.map((t) => t.textContent), ['Signed out', 'Save failed: Signed out', 'Signed out']);
+    eq(f.stack().children.map(said), ['Signed out', 'Save failed: Signed out', 'Signed out']);
+});
+
+test('{fold:false}: the same words at the same level again are a toast of their own, with a lifetime of their own', async () => {
+    const f = notice();
+    const a = f.N.toast('sent', 'info', { fold: false });
+    await f.r.advance(4000);
+    f.N.toast('sent', 'info', { fold: false });
+    eq([f.stack().children.map(said), f.r.clock.timers.length], [['sent', 'sent'], 2]);
+    eq(await gone(f.r, a, 10000), 6000, 'the first keeps its own lifetime');
+});
+
+// The station's cap (operator-util.js STATION_TOASTS).
+//
+// Scar: with no cap that spared a sticky toast, about 9 s of failed polls
+// cleared the station's order-failed alert.
+test('{max: 3}: the oldest plain toast goes to make room, a sticky one never; with three sticky up a new one still shows', async () => {
+    const f = notice();
+    const cap = { max: 3 };
+    const sticky = Object.assign({ sticky: true }, cap);
+    f.N.toast('alert one', 'error', sticky);
+    ['one', 'two', 'three'].forEach((w) => f.N.toast(w, 'error', cap));
+    const fourth = f.stack().children.map(said);
+    f.N.toast('alert two', 'error', sticky);
+    f.N.toast('alert three', 'error', sticky);
+    const stickies = f.stack().children.map(said);
+    f.N.toast('four', 'error', cap);
+    const over = f.stack().children.map(said);
+    f.N.toast('five', 'warning', cap);
+    eq([fourth, stickies, over, f.stack().children.map(said), f.r.clock.timers.length], [
+        ['alert one', 'two', 'three'],
+        ['alert one', 'alert two', 'alert three'],
+        ['alert one', 'alert two', 'alert three', 'four'],
+        ['alert one', 'alert two', 'alert three', 'five'],
+        1,
+    ]);
+});
+
+test('no max, no cap: a page that passes none keeps every toast it shows', async () => {
+    const f = notice();
+    for (let i = 0; i < 5; i++) f.N.toast('n' + i, 'error', { sticky: i === 0 });
+    eq(f.stack().children.length, 5);
 });
 
 test('toasts stack in the order shown, under one region that is one child of body', async () => {
@@ -93,14 +141,14 @@ test('toasts stack in the order shown, under one region that is one child of bod
     f.N.toast('one');
     f.N.toast('two', 'error');
     f.N.toast('three', 'success');
-    eq([f.stack().children.map((t) => t.textContent), f.r.doc.body.children.length], [['one', 'two', 'three'], 1]);
+    eq([f.stack().children.map(said), f.r.doc.body.children.length], [['one', 'two', 'three'], 1]);
 });
 
 test('a message is text, never markup; an Error is its message; a refusal body is its error', async () => {
     const f = notice();
     const t = f.N.toast('<img src=x onerror=alert(1)>', 'error');
-    eq([t.querySelector('.notice-text').childNodes.length, t.textContent], [1, '<img src=x onerror=alert(1)>']);
-    eq([f.N.toast(new f.r.TypeError('boom')).textContent, f.N.toast({ error: 'held' }).textContent, f.N.toast(null).textContent], ['boom', 'held', '']);
+    eq([t.querySelector('.notice-text').childNodes.length, said(t)], [1, '<img src=x onerror=alert(1)>']);
+    eq([said(f.N.toast(new f.r.TypeError('boom'))), said(f.N.toast({ error: 'held' })), said(f.N.toast(null))], ['boom', 'held', '']);
 });
 
 test('an error toast is an alert; the others are read through the polite region', async () => {
@@ -119,7 +167,51 @@ test('a toast carries one action: a link or a button', async () => {
     eq([a.querySelector('a').getAttribute('href'), a.querySelector('a').textContent, pressed], ['/login?next=%2Fprocesses', 'Sign in', 1]);
 });
 
-// ── the banner: what S5 puts on it ──────────────────────────────────────────
+test('every toast has a ×, last: it takes a plain or a sticky toast down at once, its timer with it', async () => {
+    const f = notice();
+    const p = f.N.toast('Saved', 'success');
+    const s = f.N.toast('Lost', 'error', { sticky: true, action: { label: 'Retry', onClick: () => {} } });
+    const xs = [p, s].map((t) => t.lastChild);
+    eq(xs.map((x) => [x.className, x.textContent, x.getAttribute('aria-label')]),
+        [['notice-dismiss', '×', 'Dismiss'], ['notice-dismiss', '×', 'Dismiss']]);
+    xs.forEach((x) => x.click());
+    eq([p.isConnected, s.isConnected, f.r.clock.timers.length], [false, false, 0]);
+});
+
+// The station's exit toast is a sticky error whose button the operator taps:
+// the tap used to reach the toast's own click and take it down before the
+// exit was answered.
+test('a click on a toast\'s action does not take it down, sticky or not, button or link', async () => {
+    const f = notice();
+    let pressed = 0;
+    const s = f.N.toast('Held', 'error', { sticky: true, action: { label: 'Release', onClick: () => { pressed++; } } });
+    const l = f.N.toast('Signed out', 'error', { sticky: true, action: { label: 'Sign in', href: '/login' } });
+    const p = f.N.toast('Held', 'warning', { action: { label: 'Release', onClick: () => { pressed++; } } });
+    [s, l, p].forEach((t) => t.querySelector('.notice-action').click());
+    eq([pressed, s.isConnected, l.isConnected, p.isConnected, s.querySelector('.notice-action').disabled], [2, true, true, true, false]);
+});
+
+test('an action whose onClick returns a promise: run once, its button dead until it settles, then the toast goes', async () => {
+    const f = notice();
+    const runs = [];
+    const take = () => new Promise((resolve, reject) => { runs.push({ resolve, reject }); });
+    const a = f.N.toast('Armed', 'error', { sticky: true, action: { label: 'Cancel changeover', onClick: take } });
+    const b = a.querySelector('.notice-action');
+    b.click();
+    await settle();
+    const during = [runs.length, b.disabled, a.isConnected];
+    runs[0].resolve();
+    await settle();
+    eq(during.concat([a.isConnected]), [1, true, true, false], 'done');
+
+    const c = f.N.toast('Armed again', 'error', { sticky: true, action: { label: 'Cancel changeover', onClick: take } });
+    c.querySelector('.notice-action').click();
+    runs[1].reject(new f.r.TypeError('refused'));
+    await settle();
+    eq(c.isConnected, false, 'failed: the toast goes too');
+});
+
+// ── the banner ──────────────────────────────────────────────────────────────
 
 test('the banner shows both of S5\'s lines at once, each under its own key', async () => {
     const f = notice();
@@ -154,7 +246,7 @@ test('a banner\'s × takes it down and tells the page; the next banner call puts
     eq(f.banners().children.length, 1);
 });
 
-// ── S5's two banners, worded once for Core, Edge admin and the station ──────
+// ── the two banners, worded once for Core, Edge admin and the station ───────
 
 // at is 14:02:30 UTC on a fixed day; the page's clock starts there.
 const AT = Date.UTC(2026, 10, 11, 14, 2, 30);

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"testing"
 
 	"shingo/protocol"
@@ -189,6 +190,120 @@ func TestSingleRobotCancel_StageNotYetFlownMovesNothing(t *testing.T) {
 	testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
 	if moves := parkMoves(t, fx, "SPOT"); len(moves) != 0 {
 		t.Fatalf("moves off inbound staging = %+v, want none", moves)
+	}
+}
+
+// THE CANCEL MEETING A DELIVERED LEG. A changeover leg is minted
+// auto-confirmed, so the Edge confirms it as Core's delivered lands; it reads
+// delivered longer only when Core's delivered facts land late or an Edge
+// restart drops them (orders coreDelivered), until Core's sweep confirms it. A
+// cancel in that window leaves the leg as it is: the abort refuses a delivered
+// order (orders.ErrDelivered), so the cancel sends nothing for it, and it
+// counts no park for a leg it did not abort (taskLeftOnStaging), so a bin on
+// outbound staging is not moved for it. The style stays the outgoing one, the
+// changeover ends cancelled, and the leg's later confirm changes nothing at the
+// line.
+func TestSingleRobotCancel_ADeliveredLeg(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		onPark bool // Core reports a bin on outbound staging
+	}{
+		{"the leg's trip finished", false},
+		{"a bin stands on outbound staging", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			const out = "KSCO-OUT-L1"
+			fx := seedKeepStagedChangeover(t,
+				[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, false, false}},
+				[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, false, false}},
+				map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"}})
+			coID := startKSChangeover(t, fx)
+			leg := singleRobotLegOf(t, fx, coID)
+			testutil.MustNoErr(t, fx.db.UpdateOrderStatus(leg, string(protocol.StatusDelivered)), "the leg delivered")
+			// What Core reports once the leg has delivered: the incoming bin on
+			// the line, the line's old bin at the outbound destination, staging
+			// empty but for the case's bin.
+			rows := map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-NEW"},
+				"KSCO-DEST": {Occupied: true, PayloadCode: "PART-OLD"}}
+			if c.onPark {
+				rows[out] = protocol.NodeBinInfo{Occupied: true, PayloadCode: "PART-OTHER"}
+			}
+			bridgeCore(t, fx.eng, ksNodeBinsStub(t, rows).URL)
+			fx.holdRows(t, rows)
+			before := orderHistory(t, fx.db, leg)
+
+			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+
+			// What it sends: nothing for the delivered leg.
+			msgs, err := fx.db.ListUnsentOutboxByType([]string{protocol.TypeOrderCancel})
+			testutil.MustNoErr(t, err, "read the outbox")
+			var sent []string
+			for _, m := range msgs {
+				var env protocol.Envelope
+				testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "decode an outbox envelope")
+				var cancel protocol.OrderCancel
+				testutil.MustNoErr(t, env.DecodePayload(&cancel), "decode an order.cancel")
+				sent = append(sent, cancel.OrderUUID+" "+cancel.Reason)
+			}
+			expectRows(t, "the order.cancel rows queued", sent, nil)
+
+			// What the operator sees: the leg still delivered, so the Orders page
+			// offers its Confirm, and the changeover cancelled.
+			if o := orderRow(t, fx.db, leg); o.Status != protocol.StatusDelivered {
+				t.Errorf("the delivered leg reads %s after the cancel, want delivered: its abort is refused", o.Status)
+			}
+			expectRows(t, "the leg's history", orderHistory(t, fx.db, leg), before)
+			co, err := fx.db.GetProcessChangeoverByID(coID)
+			testutil.MustNoErr(t, err, "read the changeover")
+			if co.State != domain.ChangeoverCancelled {
+				t.Errorf("the changeover reads %s, want cancelled", co.State)
+			}
+
+			// What it counts, and where the bin on outbound staging ends: no park
+			// for a leg the cancel did not abort, so nothing is moved for it.
+			if moves := parkMoves(t, fx, out); len(moves) != 0 {
+				t.Errorf("moves off %s = %+v, want none: the delivered leg's park is not counted", out, moves)
+			}
+
+			// The leg's confirm, as its auto-confirm makes it once Core's
+			// delivered facts land: the line stays as the cancel left it.
+			proc, err := fx.db.GetProcess(fx.processID)
+			testutil.MustNoErr(t, err, "read the process")
+			rt, err := fx.db.GetProcessNodeRuntime(fx.nodeIDs["L1"])
+			testutil.MustNoErr(t, err, "read the line's runtime")
+			live, err := fx.db.ListActiveOrders()
+			testutil.MustNoErr(t, err, "read the live orders")
+			testutil.MustNoErr(t, fx.eng.OrderManager().ConfirmDelivery(leg, 1), "the leg's confirm")
+			if o := orderRow(t, fx.db, leg); o.Status != protocol.StatusConfirmed {
+				t.Errorf("the leg reads %s after its confirm, want confirmed", o.Status)
+			}
+			after, err := fx.db.GetProcess(fx.processID)
+			testutil.MustNoErr(t, err, "read the process")
+			if styleOf(after.ActiveStyleID) != styleOf(proc.ActiveStyleID) || after.TargetStyleID != nil {
+				t.Errorf("after the leg's confirm the process runs style %s, target %s; want %s, none",
+					styleOf(after.ActiveStyleID), styleOf(after.TargetStyleID), styleOf(proc.ActiveStyleID))
+			}
+			rtAfter, err := fx.db.GetProcessNodeRuntime(fx.nodeIDs["L1"])
+			testutil.MustNoErr(t, err, "read the line's runtime")
+			if styleOf(rtAfter.ActiveClaimID) != styleOf(rt.ActiveClaimID) {
+				t.Errorf("after the leg's confirm the line points at claim %s, want %s as the cancel left it",
+					styleOf(rtAfter.ActiveClaimID), styleOf(rt.ActiveClaimID))
+			}
+			liveAfter, err := fx.db.ListActiveOrders()
+			testutil.MustNoErr(t, err, "read the live orders")
+			had := map[int64]bool{}
+			for _, o := range live {
+				had[o.ID] = true
+			}
+			for _, o := range liveAfter {
+				if !had[o.ID] {
+					t.Errorf("the leg's confirm made order %d (%s %s->%s), want nothing new", o.ID, o.OrderType,
+						o.SourceNode, o.DeliveryNode)
+				}
+			}
+		})
 	}
 }
 

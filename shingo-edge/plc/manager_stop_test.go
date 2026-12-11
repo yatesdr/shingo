@@ -5,6 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // countingEmitter is mockEmitter that counts the counter deltas it is handed.
@@ -56,9 +58,7 @@ func TestStop_NoTickAfterReturn(t *testing.T) {
 
 	snapshots := func() int {
 		var n int
-		if err := r.db.QueryRow(`SELECT COUNT(*) FROM counter_snapshots WHERE delta > 0`).Scan(&n); err != nil {
-			t.Fatalf("count snapshots: %v", err)
-		}
+		testutil.MustNoErr(t, r.db.QueryRow(`SELECT COUNT(*) FROM counter_snapshots WHERE delta > 0`).Scan(&n), "count snapshots")
 		return n
 	}
 

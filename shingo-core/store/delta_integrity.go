@@ -19,51 +19,16 @@ import (
 	"shingocore/store/audit"
 )
 
-// deltaIntegrityByPayload reports, per payload over a window, how much count
-// was DROPPED and how many bins were rebound onto mixed contents — set beside
-// that payload's current plant-wide ledger total.
-//
-// WHY THIS IS READ-ONLY. Every drop is already recorded. The applier writes an
-// observation row into bin_uop_ledger (before_uop == after_uop, because the
-// count did not move) with the dropped quantity in the metadata JSONB, and
-// flags the bin via anomaly_at. So the whole panel is a query; there is nothing
-// new to write.
-//
-// WHY THE COMPARISON IS THE POINT. The ledger-exceptions panel beside this one
-// says "this payload is negative". This says "and here is the mechanism that
-// probably did it". If a payload reads -443 and shows ~443 UOP of dropped
-// credits over the same window, the leading hypothesis for the negative counts
-// is confirmed on sight instead of argued.
-//
-// WHY THE REBIND IS NOT SUMMED IN. payload_rebound_with_inventory is NOT a
-// drop. The applier rebinds the payload and then APPLIES the delta — its own
-// comment says "counting CONTINUES (the tote's unit total stays correct), and
-// the bin is anomaly-flagged for a later cycle count of the mixed contents".
-// It appears in the discrepancy ledger because it is worth seeing, not because
-// units were lost. Summing it into UOP lost inflates the figure and corrupts
-// the -443-vs-~443 comparison that is the entire point. It is reported as a
-// count with no UOP total.
-//
-// SIGN CONVENTION. uop_lost is the NET effect on the ledger: dropped credits
-// (positive deltas that never landed) minus dropped consumes (negative deltas
-// that never landed). Positive means the count reads BELOW reality by that
-// much, which is the shape that produces a negative in-loop total — so the
-// number can be read directly against the ledger total beside it.
-//
-// RECOVERED IS SUBTRACTED. A payload-mismatch drop rolls its transaction back
-// without consuming the scope's dedup seq, so the running net carries the
-// refused units into the next accepted message for that bin, and that
-// message's ledger row (op bin_uop_delta) records them in metadata.healed. The
-// drop happened and stays counted in drop_rows; its units are not lost. For
-// each bin with a mismatch drop in the window, recovered is the healed units
-// on that bin's applied rows since its first drop, capped at what the drops
-// carried and in their direction: a heal can also cover a delta that was lost
-// in transport rather than refused, and that is not this panel's to claim.
-// The drop row carries the WIRE payload and the heal row the bin's, so the two
-// are joined by bin, and the recovery is reported under the drop's payload.
-//
-// Payloads with no drops in the window are omitted. Blank on a good day, like
-// its neighbour.
+// deltaIntegrityByPayload reports, per payload over a window, the count dropped
+// and the bins rebound onto mixed contents, beside the payload's ledger total,
+// so a payload at -443 with ~443 UOP dropped names its mechanism on sight. It
+// only reads: the applier records each drop as a ledger observation row. A
+// rebind is counted, not summed in (it applies its delta). uop_lost is the net
+// (dropped credits minus dropped consumes; positive reads below reality), less
+// what a payload-mismatch drop's next accepted message healed (metadata.healed,
+// capped at the drops' units in their direction, joined by bin). Payloads with
+// no drops are omitted. PIN: TestDeltaIntegrity_ReboundIsNotALoss
+// PIN: TestDeltaIntegrity_NetIsSignedTowardTheLedger
 func deltaIntegrityByPayload(db *sql.DB, since time.Time) ([]domain.DeltaIntegrity, error) {
 	// The delta lives in metadata as a JSON number; all three ops write it
 	// under the same key. COALESCE guards a row whose metadata failed to

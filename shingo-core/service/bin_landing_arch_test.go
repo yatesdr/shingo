@@ -10,23 +10,19 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// TestArch_EveryArrivalWriterAnnouncesOrIsNamed — Lane H, H.2 (BRIEF-
-// unification-C2c 2026-10-10; DESIGN-H §3): every Core writer that puts a bin
-// at a node announces the landing through the one verb (announceLanding, or
-// its hook form, OnPlaced / LandingHook) in the transaction that moves the bin,
-// or is named here with the reason it does not.
-//
-// Two halves. The CENSUS walks every non-test Core file for a statement that
-// writes bins.node_id (or inserts a bin), and fails on one whose function is
-// not in the table: a new arrival writer cannot arrive without somebody
-// deciding whether its seat hears of it. The CALL check reads each announcing
-// writer's body for the call that announces, so deleting the call fails here
-// rather than in a sim.
-//
-// Expiry: a writer whose disposition changes (a named one starts announcing,
-// or the verb moves) edits its row in the same change.
+// TestArch_EveryArrivalWriterAnnouncesOrIsNamed pins that every Core writer
+// that puts a bin at a node announces the landing through the one verb
+// (announceLanding, or its hook form OnPlaced / LandingHook) in the move's
+// transaction, or is named here with the reason it does not. The census walks
+// every non-test Core file for a statement that writes bins.node_id or inserts
+// a bin, and fails on one not in the table; the call check reads each
+// announcing writer's body for its call, so deleting it fails here, not in a
+// sim. It reads function bodies as text, comments included. A writer whose
+// disposition changes edits its row in the same change.
 func TestArch_EveryArrivalWriterAnnouncesOrIsNamed(t *testing.T) {
 	t.Parallel()
 
@@ -43,7 +39,7 @@ func TestArch_EveryArrivalWriterAnnouncesOrIsNamed(t *testing.T) {
 		"store/internal/helpers/place_bin.go:PlaceBinTx": {
 			why: "THE placement; it returns what its UPDATE moved (helpers.Placed), and every caller announces it (placeCallers below)"},
 		"store/bins/bins.go:move": {calls: "onPlaced(tx, placed)",
-			why: "the hand move's statement; MoveByHandAnnounced passes the verb (BinService.Move, so MoveByHand and the engine's carrier parking, onto a synthetic deck node where nothing is sent). MoveAndClearStaging / MoveOffTransit pass nil and have no production caller"},
+			why: "the hand move's statement; MoveByHandAnnounced passes the verb (BinService.move, so Move, the engine's carrier parking, onto a synthetic deck node where nothing is sent, and MoveByHand, which also writes the Released of the node the bin left). MoveAndClearStaging passes nil and has no production caller"},
 		"store/bins/bins.go:RecoverToNode": {calls: "onPlaced(tx, placed)",
 			why: "the recovery's statement; RecoverTransitAnomaly passes the verb: a person placed the found carrier, and it told nobody before"},
 
@@ -70,7 +66,7 @@ func TestArch_EveryArrivalWriterAnnouncesOrIsNamed(t *testing.T) {
 		"store/order_bins.go:PlaceBinTx":                            "return helpers.PlaceBinTx(tx, p)",
 	}
 	callers := map[string]string{
-		"service/bin_service.go:Move":                       "s.announceLanding(",
+		"service/bin_service.go:move":                       "s.announceLanding(",
 		"service/bin_service.go:RecoverTransitAnomaly":      "s.announceLanding(",
 		"service/bin_landing.go:ApplyMultiBinArrival":       "s.LandingHook(",
 		"engine/recovery_service.go:ReapplyOrderCompletion": "LandingHook(",
@@ -121,9 +117,7 @@ func TestArch_EveryArrivalWriterAnnouncesOrIsNamed(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	if !found["store/internal/helpers/place_bin.go:PlaceBinTx"] {
 		t.Fatal("the census did not find the placement primitive's own node_id write; the needle no longer matches and every assertion here is vacuous")
 	}

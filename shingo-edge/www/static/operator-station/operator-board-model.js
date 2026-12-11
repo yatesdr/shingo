@@ -1,22 +1,13 @@
-// operator-board-model.js — the loader and unloader board's model: the layout
-// a station's tiles make, the parts each loader tile draws and which of them a
-// running style uses, each served cell's coverage, the CLEAR panel's
-// highlight, and the board a station of loader tiles draws (boardModel) with
-// its fit (fitBoard).
-//
-// Every read of a loader tile is here, off tile.loader and view.serves, the
-// keys BuildView ships for the board (domain.TileLoader, domain.ServedRow),
-// but a window's role, which tileRole reads through windowRole
-// (operator-window-state.js, the bottom of the board's imports);
-// operator-render.js, operator-modal.js and operator-window-state.js draw from
-// what these return. The Go test TestStationView_ModelReadsAreWireKeys
-// (shingo-edge/www/board_model_keys_test.go) reads the `tile.`, `loader.`,
-// `row.`, `bin.` and `view.` reads out of this file and checks each one is a key of the
-// station's JSON: a key renamed in Go cannot leave the board drawing blanks.
-//
-// Pure: no DOM and no fetch. The board reads the model; the model reads only
-// its arguments (and operator-window-state.js, pure as well, for the acts the
-// old boards offered a part).
+// operator-board-model.js: the loader and unloader board's model: the layout
+// a station's tiles make, the parts each loader tile draws and which a running
+// style uses, each served cell's coverage, the CLEAR panel's highlight, and the
+// board a station of loader tiles draws (boardModel) with its fit (fitBoard).
+// Every read of a loader tile is here, off tile.loader and view.serves (the
+// keys BuildView ships, domain.TileLoader and domain.ServedRow), but a window's
+// role, which tileRole reads through windowRole; a Go test reads this file's
+// `tile.`, `loader.`, `row.`, `bin.` and `view.` reads and checks each is a key
+// of the station's JSON. PIN: TestStationView_ModelReadsAreWireKeys
+// Pure: no DOM and no fetch; it reads its arguments and operator-window-state.js.
 
 'use strict';
 
@@ -41,7 +32,7 @@ export function ratioFor(templates, entry, code) {
 }
 
 // tileCount is what a node tile shows of its count and its pack, press and
-// assembly alike (owner, 2026-11-19: UOP big, the parts small beside it). Above
+// assembly alike: UoP big, the parts small beside it. Above
 // a ratio of 1 (the claim's part's, NodeClaim.PiecesPerCycle) the count and the
 // pack read in UoP where they stood, and the parts the bin holds go under them:
 // 404 of a pack of 800 at 8 a cycle reads 50 / 100 with "404 parts" under. At a
@@ -97,6 +88,19 @@ export function stageTwoOn(tile) {
     return { side: side, empty: empty, full: full, partial: partial, copy: copy };
 }
 
+// stageTwoBanner is the running banner's rows: the lines a stage-2 feeds, one
+// chip per line and the bin type its running payload uses. The server filters
+// them (view.stage_two_banner: the served produce rows whose claim's inbound
+// source names this stage 2's windows — no other line, however close, rides);
+// this gate keeps the banner off every board that is not a stage-2's, and
+// returns null when there is no row to show: no banner, not an empty bar.
+export function stageTwoBanner(view, tiles) {
+    if (!tiles || !tiles.some(function (t) { return takesBare(t); })) return null;
+    const rows = view.stage_two_banner;
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    return rows;
+}
+
 // partCodes is the parts a loader tile can load, in the loader's order.
 export function partCodes(tile) {
     const loader = loaderOf(tile);
@@ -110,14 +114,6 @@ export function partCodes(tile) {
 export function carriersOf(tile) {
     const loader = loaderOf(tile);
     return (loader && loader.carriers) || [];
-}
-
-// isOperatorReplenished: a person stages this loader (Core's replenishment
-// `operator`). A board set to hide idle cards still keeps such a loader's
-// EMPTY spot, where the operator orders the next empty.
-export function isOperatorReplenished(tile) {
-    const loader = loaderOf(tile);
-    return !!loader && loader.replenishment === 'operator';
 }
 
 // showsAllParts: the station's board lists every part this loader takes, not
@@ -151,18 +147,17 @@ export function isUnloaderWindow(tile) {
 
 // ── the layout ───────────────────────────────────────────────────────────────
 
-// boardLayout is the layout the old boards gave a station's claimed tiles. A
-// station whose every tile is a loader's now draws the board (isBoard), which
-// keeps kind to give each tap the act the old board gave it (windowAct,
-// boardBar); header is read only where loader and press tiles mix, on the node
-// grid's header (renderHeader).
+// boardLayout is the layout a station's claimed tiles make. A station whose
+// every tile is a loader's draws the board (isBoard), which reads kind to give
+// each tap its act (windowAct, boardBar); header is read only where loader and
+// press tiles mix, on the node grid's header (renderHeader).
 //
 //   kind   'empty'    no tiles;
 //          'homes'    every tile a loader's and one of them dedicated;
 //          'payload'  every tile a loader's, none dedicated, not every one an
-//                     unloader (the old payload board, with the board bar);
-//          'grid'     every other station: a shared unloader's windows (the
-//                     old slot grid), or a loader beside a press.
+//                     unloader (with the board bar);
+//          'grid'     every other station: a shared unloader's windows, or
+//                     a loader beside a press.
 //   header 'pull-full-from-home' on a station with a dedicated loader whose
 //          Clear partials is on (clearsPartials);
 //          'none' on a station whose dedicated loaders all have it off, on a
@@ -367,23 +362,14 @@ export function wantedHeights(view, binType) {
 }
 
 // clearChoices is what the CLEAR panels offer for a window's bin types: per
-// type, the plain type, {bin_type}, which posts no layers on every window;
-// then, for a type the group wants heights of, each wanted height,
-// {bin_type, layers}, lowest first; and last, tops & bottoms ({bin_type,
-// layers: 0}), only where the group has a "Tops & bottoms" row (a wanted
-// height at 0). Only that choice declares 0. A choice with layers posts them
-// with the CLEAR; one without posts none. A type the group wants no heights of
-// keeps its one choice, so a window with one type keeps its one tap.
-//
-// THE CART'S FAMILY BOUNDS THE TYPES, as it bounds Core's walk (kanban.SameFamily).
-// cartType is the type of the cart at the window, view.family Core's family per type: with
-// both, only the types of the cart's own family are offered. No cart named, or a Core that
-// sends no families: every type. Heights are the kept types', untouched.
-//
-// THE LIT CHOICE IS ALWAYS OFFERED, whatever its family and whether or not the window
-// has a part in it: the card says to send the cart back as it, and a whole kanban's
-// lit choice is a source's, whose type may be none of this loader's parts. Appended
-// last when nothing above is it, so the panels' PUSH AS and CLEAR both show it.
+// type, the plain type {bin_type}, posting no layers; for a type the group
+// wants heights of, each wanted height {bin_type, layers}, lowest first; last,
+// tops & bottoms {bin_type, layers: 0}, where the group has that row. A type
+// with no wanted heights keeps its one choice. The cart's family bounds the
+// types, as it bounds Core's walk (kanban.SameFamily): with cartType and
+// view.family, only the cart's family; else every type. The lit choice is
+// offered whatever its family (a whole kanban's is a source's type), appended
+// last when nothing above is it, so PUSH AS and CLEAR both show it. PIN: TestJSUnits/operator-board-model.test.js
 export function clearChoices(view, carriers, cartType, lit) {
     const out = [];
     const families = (view && view.family) || {};
@@ -462,7 +448,7 @@ export function binsKnown(view) {
 //   "Live"                               none of these
 //
 // The dot: offline while not answering, stale while anything else is said,
-// online when live. Pinned by operator-refresh.test.js.
+// online when live. PIN: TestJSUnits/operator-refresh.test.js
 export function staleSign(view, link, clock) {
     const words = [];
     const answering = !link || link.answering !== false;
@@ -483,17 +469,13 @@ export function staleSign(view, link, clock) {
 // ═════════════════════════════════════════════════════════════════════════════
 // The board: a station whose every tile is a loader's
 // ═════════════════════════════════════════════════════════════════════════════
-//
 // What the board draws, decided here and drawn by operator-board.js. Colour is
 // an instruction on one ladder: 'red' (act now, the word NOW), 'amber' (act
 // soon, SOON) and 'plain' (no word); beside it 'green', a full at an unloader
 // window ready to unload (ARRIVED). The reason beside a word is three words
 // or fewer.
-//
-// The card is the button, and it opens what that tile's primary act opened on
-// the old boards: an act is {kind, node, ...} and operator-board.js maps each
-// kind onto the same panel, so a tap posts what it posted
-// (operator-loader-station.test.js pins every post).
+// The card is the button: an act is {kind, node, ...}, and operator-board.js
+// maps each kind onto its panel. PIN: TestJSUnits/operator-loader-station.test.js
 //
 //   load              the load modal for the parts (openLoadBin)
 //   unload            the CLEAR panel (confirmUnloadSwap; BIN OFF at stage 1)
@@ -529,12 +511,15 @@ function shortNode(name) {
 // spotWords is what a spot holds, from a closed set: "holds a full bin",
 // "holds a partial" (Core's row flag: parts, fewer than the part's capacity),
 // "holds an empty <bin>" (words "holds an empty", code the bin), "holds an
-// empty bin", "no bin" (a cart with no bin on it too), "count unknown" (a bin
-// with a part and a count of 0 or below) and "could not look" (no bin read).
+// empty bin", "cart here" (a cart with no bin on it - it says what stands
+// there, amended from the R2 "no bin" word, which denied the cart's
+// presence on the stage-2 screen), "count unknown" (a bin with a part and a
+// count of 0 or below) and "could not look" (no bin read).
 export function spotWords(tile) {
     const bin = tile.bin_state;
     if (!bin) return { words: 'could not look', code: '' };
-    if (!bin.occupied || bin.bare) return { words: 'no bin', code: '' };
+    if (bin.bare) return { words: 'cart here', code: bin.bin_type_code || '' };
+    if (!bin.occupied) return { words: 'no bin', code: '' };
     if (bin.payload_code && bin.stocked && bin.partial) return { words: 'holds a partial', code: '' };
     if (bin.payload_code) return { words: bin.stocked ? 'holds a full bin' : 'count unknown', code: '' };
     if (bin.bin_type_code) return { words: 'holds an empty', code: bin.bin_type_code };
@@ -838,7 +823,7 @@ export function partialsState(spots) {
 
 // ── the acts ─────────────────────────────────────────────────────────────────
 
-// partAct is the old boards' act for a part on a loader tile (cardModel):
+// partAct is a loader tile's act for a part (cardModel):
 // 'load', 'unload' or '' for none.
 function partAct(tile, code) {
     return cardModel(tile, code).action;
@@ -846,12 +831,10 @@ function partAct(tile, code) {
 
 function unloadAct(tile, lit) {
     const bin = tile.bin_state || {};
-    // A HELD partial in its partial home is not cleared on the plain CLEAR: the
-    // count is what makes it worth finishing. Its tap (operator-render.js
-    // confirmUnloadHeld) is, at a stage-2 window (stageTwo, takesBare), one
-    // button, PARTIAL OFF · EMPTY ON, with COUNT small beside it; at any other
-    // unloader window UNLOAD and COUNT. Both post the clear with unload, Core's
-    // count of it riding along (bin.held_uop, which does not tick while held).
+    // A held partial in its partial home is not cleared on the plain CLEAR:
+    // its tap (operator-render.js confirmUnloadHeld) offers PARTIAL OFF · EMPTY
+    // ON with COUNT beside it at a stage 2 (takesBare), else UNLOAD and COUNT;
+    // both post the clear with unload, Core's held_uop riding along.
     if (bin.held_since) {
         return { kind: 'unload-held', node: tile.node.id, heldFor: bin.held_for || '', count: bin.held_uop || 0,
             stageTwo: takesBare(tile), pack: bin.uop_capacity || 0, part: bin.payload_code || '' };
@@ -870,6 +853,11 @@ function unloadAct(tile, lit) {
 function windowAct(tile, kind, lit) {
     const bin = tile.bin_state || {};
     if (kind === 'grid') {
+        // THE BIN HOLD: a holding cart's tap is the push panel - the
+        // release rides the same tap-panel flow as the load did.
+        if (bin.payload_code && bin.locked_at) {
+            return { kind: 'push', node: tile.node.id, bin: bin.bin_id, payload: bin.payload_code, cart: bin.bin_type_code };
+        }
         if (bin.payload_code) return unloadAct(tile, lit);
         // A bare cart at a stage-2 window (takesBare) carries its card
         // (stageTwo, stageTwoOn); anywhere else stageTwo is null.
@@ -924,8 +912,8 @@ function headlineOf(tile) {
 
 // refusalReason is a standing refusal's colour and reason. Red while a cell
 // runs the part and no stocked bin of it is on the board: the line will not
-// get it, and the floor asked to see that in red (as the old boards drew a
-// refused call). Plain when no cell runs it or a stocked bin covers it. The
+// get it, so it shows red, as a refused call does. Plain when no cell runs it
+// or a stocked bin covers it. The
 // reason is the cell and when it was said, short enough for a 1024 px card:
 // "CELL out", "CELL waiting", "CELL 212 left", "CELL running" (a count the
 // Edge cannot read); plain "CELL bin ready" (covered) or "No cell runs it".
@@ -1030,27 +1018,15 @@ function loaderCards(t, ctx) {
 // ── the unloader's cards ─────────────────────────────────────────────────────
 
 // windowCards is the unloader's one list: one card per cart at a window, in
-// three lines (window: true; operator-board.js windowCard). The first is the
-// spot's name and the cart's state beside it: ARRIVED (a full to unload,
-// green), CLEARED · ROBOT COMING or CLEARED · WAITING TO MOVE (its move off
-// the window is live), NOW (a stopped press's red, lightStoppedPresses), or
-// nothing for a cart that waits. The second, the headline, is what is on the
-// cart: a full's part and its count, an empty's type, "empty" and its height
-// (heightLabel), a bare cart "no bin". The count is Core's as of its last push
-// of the row (bin.display_uop; nothing draws at a window, so it is the cart's
-// while it stands), a held partial's held_uop from a Core that sends only
-// that, and none where Core sent none, never a 0 (a bug fixed 2026-11-10:
-// every full read "· 0", the tile's own count, which nothing ticks here). The
-// third is the instruction, the reason: "Change to <bin>" (change: amber) on
-// any cart whose send-back type is not its own, or whose send-back height is
-// not the one it stands at; "Send back <bin>" on a full of its own type and
-// "Send it" on an empty of its own type, these two only on a station that
-// handles more than one bin type. What to send back is clearHighlight's: the
-// window's assignment, else a waiting press's bin type, else the cart's own;
-// the instruction names it with its height where it has one ("Change to
-// TOTE-1 · 3 high"). The spot is named once, on the first line (a bug fixed
-// 2026-11-10: "at <spot>" led the reason and pushed "Send back <bin>" off the
-// card). A delivered order with no cart yet is the old boards' Unload card.
+// three lines (window: true; operator-board.js windowCard). First the spot's
+// name and the cart's state: ARRIVED (a full to unload, green), CLEARED · ROBOT
+// COMING or CLEARED · WAITING TO MOVE (its move off is live), NOW (a stopped
+// press's red), or nothing. Then what is on the cart: a full's part and count
+// (Core's bin.display_uop, or a held partial's held_uop; none where Core sent
+// none, not a 0), an empty's type, "empty" and its height, a bare cart "no
+// bin". Then the instruction: "Change to <bin>" (amber) when the send-back
+// type or height (clearHighlight) is not the cart's own, else "Send back <bin>"
+// or "Send it" on a station of more than one bin type. The spot is named once.
 function windowCards(consumers, ctx) {
     // While the bins are not known no cart is drawn: what stands at a window is
     // what each card and its act read.
@@ -1062,6 +1038,9 @@ function windowCards(consumers, ctx) {
         const bin = t.bin_state;
         const loader = loaderOf(t);
         if (!bin || !bin.occupied) {
+            // A window with nothing on it draws no card: there is nothing to
+            // load onto and nothing to push. The operator requests an empty
+            // and the system brings a cart; the card appears when it lands.
             if (ctx.kind === 'grid') return;
             const code = partCodes(t).find(function (c) { return partAct(t, c) === 'unload'; });
             if (code) {
@@ -1081,8 +1060,8 @@ function windowCards(consumers, ctx) {
         const changes = !!back && !!own && (back !== own || (typeof lit.layers === 'number' && lit.layers !== atLayers));
         // A cart cleared and on its way out: its move off this window is live
         // (the stage-1 cart to stage 2, an emptied cart's U2). It stands here
-        // until a robot lifts it, and says so rather than nothing (SPR
-        // 2026-10-28: a cleared cart read as if nobody had dealt with it).
+        // until a robot lifts it, and says so rather than read as if nobody
+        // had dealt with it.
         const home = (t.node && t.node.core_node_name) || '';
         const outbound = !full ? liveOrders(t).filter(function (o) {
             return o.order_type === 'move' && shortNode(o.source_node) === shortNode(home);
@@ -1110,23 +1089,47 @@ function windowCards(consumers, ctx) {
         else if (changes) note = 'Change to ' + choiceLabel(lit) + forGroup;
         else if (back && (multi || forGroup)) note = (full ? 'Send back ' + choiceLabel(lit) : 'Send it') + forGroup;
         // A full at the window has arrived, ready to unload: green and ARRIVED,
-        // pulsing until it is (flash; SPR 2026-10-28, shipping could not see a
-        // bin arrive or at which spot). A held partial is no full to unload and
+        // pulsing until it is (flash), so shipping sees a bin arrive and at
+        // which spot. A held partial is no full to unload and
         // stays plain: its card's act is the held panel (unloadAct).
-        const arrived = full && !bin.held_since;
+        // THE BIN HOLD: a hold-enabled loader's loaded cart holds until the
+        // operator pushes it (or the dwell expires) - the tile says holding,
+        // carries the countdown, and its act is the push panel. The deadline is
+        // the lock's timestamp (bin.locked_at, RFC 3339) against the loader's dwell:
+        // the deadline is locked_at + dwell minutes. Once it passes the hold is over - the bin is sourceable
+        // again and the tile drops back to the normal loaded view.
+        const dwellMs = (loader.dwell_minutes || 5) * 60000;
+        const deadline = Date.parse(bin.locked_at) + dwellMs;
+        const holding = full && !!bin.locked_at && deadline > Date.now();
+        const arrived = full && !bin.held_since && !holding;
         let state = arrived ? 'ARRIVED' : '';
+        if (holding) state = 'HOLDING';
         if (leaving && !noneShort) state = robot ? 'CLEARED · ROBOT COMING' : 'CLEARED · WAITING TO MOVE';
         const count = typeof bin.display_uop === 'number' ? bin.display_uop
             : (bin.held_since && typeof bin.held_uop === 'number' ? bin.held_uop : null);
         let headline = 'no bin';
-        // The count at its part's ratio: "PART-A · 50 UoP (404 parts)" above 1.
+        // The count at its part's ratio: "PART-A — 50 UoP (404 parts)" above 1.
         if (full) {
             headline = bin.payload_code + (count !== null ? ' · ' +
                 countBracketed(count, ratioFor(ctx.view && ctx.view.load_templates, null, bin.payload_code), fmtCount(count), '') : '');
         }
-        else if (!bin.bare) {
+        else if (bin.bare) {
+            // A bare cart names itself and its type: "no bin" denied the cart's
+            // presence (the stage-2 screen read an occupied window as empty).
+            headline = (own || bin.bin_label || 'Cart') + ' · cart, no bin';
+        }
+        else {
             const height = heightLabel(bin);
             headline = (own || bin.bin_label || 'Unknown bin') + ' · empty' + (height ? ' · ' + height : '');
+        }
+        if (holding) {
+            if (!isNaN(deadline)) {
+                const secs = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+                const label = secs >= 120 ? Math.ceil(secs / 60) + ' min' : secs + ' sec';
+                headline += ' — holding, push to release (' + label + ')';
+            } else {
+                headline += ' — holding, push to release';
+            }
         }
         ctx.windows.push(ctx.card(t, 'cart', [arrived ? 1 : 2], {
             window: true, headline: headline,
@@ -1185,12 +1188,11 @@ function lightStoppedPresses(presses, windows) {
 // ui: {partialsOpen: the partials opened by a tap, when(iso): the time a
 // refusal was said, sign: the station's stale sign}.
 //
-// WHILE THE BINS ARE NOT KNOWN (binsKnown) the board claims nothing about what
-// stands at a spot: no Load card, no cart at a window, no partial or Check bin
-// card (each card and its act read bin_state); Load, At the windows and an
-// opened Bring partials home say "Could not look" in place of their empty
-// sentence, and neither their titles nor the top line give a count. No parts available, the
-// cells row and the strip ("?") stay. Pinned by operator-board-model.test.js.
+// While the bins are not known (binsKnown) the board claims nothing about what
+// stands at a spot: no Load card, cart at a window, partial or Check bin card;
+// Load, At the windows and an opened Bring partials home say "Could not look",
+// with no count in their titles or the top line. No parts available, the cells
+// row and the strip ("?") stay. PIN: TestJSUnits/operator-board-model.test.js
 export function boardModel(view, ui) {
     ui = ui || {};
     const tiles = (view.nodes || []).filter(function (t) { return !!loaderOf(t); });
@@ -1322,8 +1324,7 @@ export function boardModel(view, ui) {
     }
 
     // Show all has no Bring partials home section to colour its cards, so each
-    // carries the section's tone itself (SPR 2026-11-18: Show all lost the
-    // amber, while the red refusal cards kept theirs).
+    // carries the section's tone itself.
     const bufferTone = partials ? partials.tone : 'plain';
     const byTile = tiles.map(function () { return []; });
     cards.forEach(function (c) {
@@ -1353,6 +1354,7 @@ export function boardModel(view, ui) {
         title: (view.station && view.station.name) || '',
         words: counts.concat(words),
         tileCount: tiles.length,
+        banner: stageTwoBanner(view, tiles),
         bar: boardBar(tiles, ctx.kind, view),
         sign: ui.sign || null,
         cells: cells,
@@ -1362,17 +1364,14 @@ export function boardModel(view, ui) {
     };
 }
 
-// boardBar is the old payload board's bar, wherever that board was drawn (a
-// board of shared windows, not every one an unloader's): REQUEST EMPTY on a
+// boardBar is the board's bar on a board of shared windows: REQUEST EMPTY on a
 // loader, REQUEST FULL with the first part the board lists on an unloader,
 // offered while a window of the loader's role holds no bin and nothing is
-// coming to it, and posting for the first window (the server stages at the
-// free one); PULL FROM MARKET on a loader with an outbound destination. The
-// same doors and guards as that board, in sentence case. While the bins are not
-// known its request is not offered ("could not look"): whether a window holds a
-// bin is what it asks (a bug fixed: an unread window offered the request). No
-// bar for a stage-2 window first (takesBare): nothing is asked into one (a bug
-// fixed: one listing a part offered Request full).
+// coming to it, posting for the first window (the server stages at the free
+// one); PULL FROM MARKET on a loader with an outbound destination. Its request
+// is not offered while the bins are not known (whether a window holds a bin is
+// what it asks), nor at a stage-2 window (takesBare), which nothing is asked
+// into. PIN: TestJSUnits/operator-board-model.test.js
 function boardBar(tiles, kind, view) {
     if (kind !== 'payload') return null;
     const entry = tiles[0];
@@ -1405,24 +1404,18 @@ function boardBar(tiles, kind, view) {
 //
 // The board does not scroll (Show all is the one view that may). fitBoard picks
 // the largest step at which every zone fits; where none does, the last zone
-// gives way first to a "+N more" card, then the one before it. Pinned, with
-// the clip proofs, by operator-board-model.test.js ("fit").
+// gives way first to a "+N more" card, then the one before it.
+// PIN: TestJSUnits/operator-board-model.test.js ("fit", with the clip proofs)
 
-// STEPS are the board's four sizes: a card's height (its least: a card with
-// more lines than that holds grows, cardHeight) and headline, a section title
-// and its header row, the spot line, the note, the gap between a card's lines
-// and each line of the reason; and on the reason line the word (NOW, SOON,
-// ARRIVED), the reason's words and the mark: 20, 17 and 18 px on a 24 px line
-// at every step but the compact one (16, 15 and 16 px on 18 px). The "Also"
-// line is 17 px a line. A window card's instruction (windowCards) has a size
-// of its own between the note and the title, on its own line (instruction,
-// instructionLine), and its state the spot line's size beside the spot's
-// name. The compact step is what a 10-inch tablet
-// falls to before any card goes behind "+N more" (SPR 2026-10-28). spotName is
-// the spot's own name on that line, larger than the words beside it: where the
-// card is matters most to the person walking to it (shipping, SPR 2026-10-28).
-// The two small steps take its room from their line gap and the compact reason
-// line, so a card is no taller than it was and no card more goes behind "+N".
+// STEPS are the board's four sizes: a card's least height (cardHeight grows
+// one with more lines) and headline, a section title and its header row, the
+// spot line, the note, the gap between a card's lines and each line of the
+// reason; on the reason line the word (NOW, SOON, ARRIVED), its words and the
+// mark: 20, 17 and 18 px on a 24 px line at every step but the compact one
+// (16, 15 and 16 px on 18 px). A window card's instruction has its own size on
+// its own line. The compact step is what a 10-inch tablet falls to before any
+// card goes behind "+N more"; spotName, larger than the words beside it, is
+// where the card is, what matters most to the person walking to it.
 export const STEPS = [
     { card: 120, headline: 32, title: 24, header: 34, spot: 15, spotName: 19, note: 15, lineGap: 5, reason: 24, word: 20, why: 17, mark: 18,
         instruction: 22, instructionLine: 26 },
@@ -1435,18 +1428,12 @@ export const STEPS = [
 ];
 
 // GEOM is the board's fixed geometry in px, shared with operator.css's
-// .os-pc-* rules: the page's padding, the top line, the gap between bands, the
-// board bar, a section's padding and widest outline, the gap under its header
-// and between cards, a card's padding, widest outline, chevron and the
-// numbered badge of a partial, a folded section (its Show button is 48 px),
-// the partials header's strip box and Show button, the partials section's line
-// under its header when no partial can come home, and the status row's label
-// with the gap under it, a tile's padding, its head (outline, padding, name)
-// and each line under it with the gap above it (a row with its words beside
-// the bar or under it, a covered row's bare bar, the "+N"), the press tile and
-// an Empties line, the gap between a reason line's mark, word and words, and
-// on a window card the gap between the spot's name and the cart's state.
-// Measured on the glass in headless Chrome at each step.
+// .os-pc-* rules: the page's padding, the top line, the gaps between bands and
+// cards, the board bar, a section's padding and outline, a card's padding,
+// outline, chevron and numbered badge, a folded section and the partials
+// header's strip box and Show button, the status row's label, a tile's padding,
+// head and lines, the press tile and an Empties line, the gaps on a reason line
+// and on a window card. Measured on the glass in headless Chrome at each step.
 export const GEOM = {
     padX: 20, padTop: 14, padBottom: 16, topLine: 40, gap: 10, bar: 56,
     sectionPadX: 12, sectionPadY: 22, sectionBorder: 3, headerGap: 10, cardGap: 10,
@@ -1464,18 +1451,14 @@ export const DESIGN = { width: 1024, height: 768 };
 export const MAX_SCALE = 2;
 
 // boardViewport is a screen (viewport {width, height}, CSS px) as the board
-// lays it out: {scale, width, height}. scale is how many times its design
-// size the board draws at: the smaller of the screen's width and height over
-// DESIGN's, never under 1 (a smaller screen keeps the design's sizes and the
-// fit shrinks them, as on the tablet), at most MAX_SCALE, and floored to a
-// thousandth, so the screen over it is never a rounding error short of the
-// design. width and height are the screen over scale, in the design's px.
-// operator.css multiplies every size by --os-pc-scale (renderBoard sets it to
-// scale), so the board fits the screen at scale exactly where it fits width x
-// height at 1: the fit (fitBoard) and the status row (statusRowLayout) lay out
-// in these, which is every number of theirs times scale on the screen itself.
-// A 1024-px tablet is scale 1, its own width and height. Pinned by
-// operator-board-model.test.js ("scale").
+// lays it out: {scale, width, height}. scale is the smaller of the screen's
+// width and height over DESIGN's, not under 1 (a smaller screen keeps the
+// design's sizes and the fit shrinks them), at most MAX_SCALE, floored to a
+// thousandth so the screen over it is not a rounding error short. width and
+// height are the screen over scale, in the design's px: operator.css
+// multiplies every size by --os-pc-scale (renderBoard sets it), so the fit
+// and the status row lay out in these. A 1024-px tablet is scale 1.
+// PIN: TestJSUnits/operator-board-model.test.js ("scale")
 export function boardViewport(viewport) {
     const ratio = Math.min(viewport.width / DESIGN.width, viewport.height / DESIGN.height);
     const scale = ratio > 1 ? Math.min(MAX_SCALE, Math.floor(ratio * 1000) / 1000) : 1;
@@ -1485,8 +1468,8 @@ export function boardViewport(viewport) {
 // columnsFor is the card columns at a width: 2 under 1000 px, 3 from 1000, 4
 // from 1360, 5 from 1800 (each the narrowest at which the compact step holds a
 // numbered 18-character part). A 10-inch tablet lays the station out at 1024
-// px (operator-display.html's viewport); two columns there drew each card as a
-// half-screen strip and cut the rest behind "+N more" (SPR, 2026-10-28).
+// px (operator-display.html's viewport), where two columns would draw each card
+// as a half-screen strip and cut the rest behind "+N more".
 export function columnsFor(width) {
     if (width >= 1800) return 5;
     if (width >= 1360) return 4;
@@ -1551,9 +1534,8 @@ export function noteLines(card, step, inner) {
 // word (NOW, ARRIVED; bold and spaced .05 em) first, then the reason, which
 // wraps in what the column has left beside them, measured high as the note
 // is. The reason is the card's instruction ("Send back TOTE-2", "Change to
-// TOTE-1 · 3 high") and is never cut (a bug fixed 2026-11-10: it was cut to
-// "Send back T…" on a window card); where it takes more than two lines the
-// card does not fit the step.
+// TOTE-1 · 3 high") and is not cut ("Send back T…" says nothing); where it
+// takes more than two lines the card does not fit the step.
 export function reasonLines(card, step, inner) {
     if (!card.word && !card.reason) return 0;
     if (!card.reason) return 1;
@@ -1761,8 +1743,7 @@ export function fitBoard(viewport, statusHeight, zones, hasBar) {
     }
     // Give back what fits: a cut that saved no height (a zone of one row cut to
     // its "+N more"), or room a later cut freed, draws its cards again, the
-    // first zone first. Pinned by operator-board-model.test.js ("draws every
-    // card row that fits").
+    // first zone first. PIN: TestJSUnits/operator-board-model.test.js ("draws every card row that fits")
     zones.forEach(function (z, i) {
         while (shown[i] < full[i]) {
             shown[i]++;

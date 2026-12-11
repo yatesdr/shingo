@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/registry"
 )
 
@@ -15,12 +16,11 @@ import (
 // half a caller uses decides whether this feature is safe.
 //
 // Every consumer is a picker or a filter that SUBMITS something:
-// dashboards.stations_json stores the selected ids, cell_config.station stores
-// the typed one, and the missions/overview filters put theirs in a query string
-// matched against orders.station_id exactly. If a caller ever submits `label`,
-// a mutable display name lands in a stored column and the board it scopes
-// matches nothing — silently, because no row errors on a station that does not
-// exist.
+// dashboards.stations_json stores the selected ids, and the missions/overview
+// filters put theirs in a query string matched against an order's requester
+// exactly. If a caller ever submits `label`, a mutable display name lands in a
+// stored column and the board it scopes matches nothing — silently, because no
+// row errors on a station that does not exist.
 
 func TestAPIStations_ReturnsIDAndLabelSeparately(t *testing.T) {
 	t.Parallel()
@@ -28,7 +28,7 @@ func TestAPIStations_ReturnsIDAndLabelSeparately(t *testing.T) {
 
 	const uid = "plant-a.line-1"
 	const label = "SPRINGFIELD / LINE 1"
-	if _, err := registry.Enroll(db.DB, uid, label, uid); err != nil {
+	if _, err := registry.Enroll(db.DB, uid, label); err != nil {
 		t.Fatalf("Enroll: %v", err)
 	}
 
@@ -86,9 +86,7 @@ func TestAPIStations_UnenrolledStationsLabelAsThemselves(t *testing.T) {
 		ID    string `json:"id"`
 		Label string `json:"label"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &got), "decode")
 	for _, s := range got {
 		if s.Label == "" {
 			t.Errorf("station %q came back with an empty label — an unenrolled "+

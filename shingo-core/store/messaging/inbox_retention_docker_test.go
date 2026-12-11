@@ -6,49 +6,44 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/messaging"
 )
 
-// TestCoverage_PurgeOldInbox closes the retention gap between inbox and its
-// outbox twin. This will never be a size fix — 5,525 rows and 1.2 MB after
-// 123 days on the busiest plant — so what is worth pinning is that the
-// cutoff is honoured in both directions and that expiring a record does not
-// break the idempotency it provides while it is alive.
-//
-// Verified red: with PurgeOldInbox's WHERE clause removed (`DELETE FROM
-// inbox`), this fails with "purged 2 rows, want 1" and then "a record
-// inside the window was purged".
+// TestCoverage_PurgeOldInbox pins that the inbox purge honours its cutoff in
+// both directions and that expiring a record does not break the idempotency
+// it provides while it is alive.
+// MUTATION: remove PurgeOldInbox's WHERE clause and this fails with "purged 2
+// rows, want 1" and then "a record inside the window was purged".
 func TestCoverage_PurgeOldInbox(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 
 	if _, err := db.Exec(
-		`INSERT INTO inbox (msg_id, msg_type, station_id, processed_at) VALUES ($1, $2, $3, $4)`,
-		"msg-old", "order.ack", "line-1", time.Now().UTC().AddDate(0, 0, -120)); err != nil {
+		`INSERT INTO inbox (msg_id, msg_type, processed_at) VALUES ($1, $2, $3)`,
+		"msg-old", "order.ack", time.Now().UTC().AddDate(0, 0, -120)); err != nil {
 		t.Fatalf("insert old inbox row: %v", err)
 	}
-	isNew, err := db.RecordInboundMessage("msg-recent", "order.ack", "line-1")
+	isNew, err := db.RecordInboundMessage("msg-recent", "order.ack")
 	if err != nil || !isNew {
 		t.Fatalf("record recent: isNew=%v err=%v", isNew, err)
 	}
 
 	n, err := db.PurgeOldInbox(90 * 24 * time.Hour)
-	if err != nil {
-		t.Fatalf("purge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "purge")
 	if n != 1 {
 		t.Errorf("purged %d rows, want 1", n)
 	}
 
 	// The recent record still suppresses its replay.
-	if isNew, err := db.RecordInboundMessage("msg-recent", "order.ack", "line-1"); err != nil || isNew {
+	if isNew, err := db.RecordInboundMessage("msg-recent", "order.ack"); err != nil || isNew {
 		t.Errorf("a record inside the window was purged: isNew=%v err=%v", isNew, err)
 	}
-	// The expired one no longer does — the accepted cost of retaining
-	// dedup records for a finite time, three months against a redelivery
-	// window the outbox bounds at 24 hours.
-	if isNew, err := db.RecordInboundMessage("msg-old", "order.ack", "line-1"); err != nil || !isNew {
+	// The expired one no longer does: the accepted cost of keeping dedup
+	// records for a finite time, three months against a resend that comes
+	// within the outbox's retry window.
+	if isNew, err := db.RecordInboundMessage("msg-old", "order.ack"); err != nil || !isNew {
 		t.Errorf("expired record still suppressing: isNew=%v err=%v", isNew, err)
 	}
 }
@@ -59,13 +54,11 @@ func TestPurgeOldInbox_PreservesEverythingInsideTheWindow(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 
-	if isNew, err := db.RecordInboundMessage("msg-fresh", "order.ack", "line-1"); err != nil || !isNew {
+	if isNew, err := db.RecordInboundMessage("msg-fresh", "order.ack"); err != nil || !isNew {
 		t.Fatalf("record: isNew=%v err=%v", isNew, err)
 	}
 	n, err := db.PurgeOldInbox(messaging.InboxRetentionPeriod)
-	if err != nil {
-		t.Fatalf("purge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "purge")
 	if n != 0 {
 		t.Errorf("purged %d rows, want 0 (the retention window covers it)", n)
 	}
@@ -89,19 +82,15 @@ func TestAskReplay_TheInboxRecordsItsAnswer(t *testing.T) {
 	if rings != 1 {
 		t.Errorf("rings after the answer's enqueue = %d, want 1", rings)
 	}
-	if err := db.AckOutbox(id); err != nil {
-		t.Fatalf("ack: %v", err)
-	}
+	testutil.MustNoErr(t, db.AckOutbox(id), "ack")
 
-	if inserted, err := db.RecordInboundMessage("ask-1", "edge.ask", "line-1"); err != nil || !inserted {
+	if inserted, err := db.RecordInboundMessage("ask-1", "edge.ask"); err != nil || !inserted {
 		t.Fatalf("record ask: inserted %v err %v", inserted, err)
 	}
 	if _, ok, err := db.InboundReply("ask-1"); err != nil || ok {
 		t.Errorf("before its answer is recorded: ok %v err %v, want not ok", ok, err)
 	}
-	if err := db.RecordInboundReply("ask-1", id); err != nil {
-		t.Fatalf("record reply: %v", err)
-	}
+	testutil.MustNoErr(t, db.RecordInboundReply("ask-1", id), "record reply")
 	if got, ok, err := db.InboundReply("ask-1"); err != nil || !ok || got != id {
 		t.Fatalf("recorded answer = %d ok %v err %v, want %d", got, ok, err, id)
 	}

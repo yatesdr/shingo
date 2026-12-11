@@ -10,17 +10,13 @@ import (
 	"shingoedge/internal/testdb"
 )
 
-// TestRace_ApplyWarLinkLeavesTheConfigAlone pins the shape the 2026-10-20
-// stop installed: the WarLink settings are a VALUE the save hands the manager,
-// and the poll loop reads only that value.
-//
-// The writer does what apiSaveConfig → Config.Adopt → Engine.ApplyWarLinkConfig
-// does — write the live config under its lock, then hand the manager a copy —
-// while the poll loop ticks on the same leaves. Under -race this fires if the
-// manager goes back to reading the live config: the loop holds no lock, so its
-// read and the save's write would share no happens-before edge.
-//
-// Run: go test -race -run TestRace_ ./plc/
+// TestRace_ApplyWarLinkLeavesTheConfigAlone: the WarLink settings are a value
+// the save hands the manager, and the poll loop reads only that value. The
+// writer does what apiSaveConfig → Config.Adopt → Engine.ApplyWarLinkConfig
+// does (write the live config under its lock, then hand the manager a copy)
+// while the poll loop ticks; under -race it fires if the manager reads the
+// live config again, since the loop holds no lock. Run: go test -race -run
+// TestRace_ ./plc/
 func TestRace_ApplyWarLinkLeavesTheConfigAlone(t *testing.T) {
 	if !raceEnabled {
 		t.Skip("race detector not enabled; this test is meaningful only under -race")

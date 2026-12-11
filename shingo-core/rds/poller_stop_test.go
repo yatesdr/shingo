@@ -3,35 +3,36 @@ package rds
 import (
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// TestPollerStop_IsSynchronous asserts the contract directly rather than by
-// waiting and hoping.
+// TestPollerStop_IsSynchronous pins that Stop waits for the loop: called while
+// a poll is in flight, it does not return until that poll has finished, and no
+// poll follows it. The handler holds its poll until the test releases it, so
+// an in-flight poll is certain when Stop is called, and a Stop that only asks
+// the loop to end returns while it is still held.
 //
-// It replaces TestPollerStopHaltsPolling, deleted in `test(rds): retire the
-// wall-clock Stop duplicate`, which proved the same property THROUGH wall-clock
-// sleeps: stop, wait, and check nothing arrived. That is a fair thing to
-// assert, but on a loaded box the sleeps were the flakiest part of the suite
-// — about one run in eight — because an in-flight poll could outlast the
-// window it was given to drain. Stop now waits for the loop, so the property
-// can be checked without any timing at all: count the requests the moment Stop
-// returns, and no later request is possible.
+// Scar: Stop only asked: the loop ended at its own pace and a running poll
+// carried on after Stop returned. A wall-clock test that stopped, waited and
+// counted failed about one run in eight on a loaded box, and the check that
+// replaced it counted requests only, which an asking Stop passes too.
 func TestPollerStop_IsSynchronous(t *testing.T) {
 	t.Parallel()
 
 	var requests atomic.Int64
-	// A deliberately SLOW handler, so a poll is reliably in flight when Stop is
-	// called. This is the exact case the old asynchronous Stop could not cover:
-	// the poll carried on to completion after Stop returned.
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	letGo := func() { releaseOnce.Do(func() { close(release) }) }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		time.Sleep(60 * time.Millisecond)
+		<-release
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
+	defer letGo() // before srv.Close, which waits for the held handler
 
 	p := NewPoller(NewClient(srv.URL, 5*time.Second), &mockPollerEmitter{}, &mockResolver{}, 5*time.Millisecond)
 	p.Track("rds-1")
@@ -46,21 +47,34 @@ func TestPollerStop_IsSynchronous(t *testing.T) {
 		}
 	}
 
-	p.Stop()
+	stopped := make(chan struct{})
+	go func() {
+		p.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		t.Fatal("Stop returned while a poll was still in flight")
+	case <-time.After(100 * time.Millisecond):
+	}
+	letGo()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not return after the in-flight poll finished")
+	}
 	atStop := requests.Load()
 
-	// No sleep, no tolerance: Stop returning IS the guarantee. Anything arriving
-	// after this point means the loop outlived the call that stopped it.
-	time.Sleep(150 * time.Millisecond)
+	// A request arriving after Stop returned means the loop outlived it.
+	time.Sleep(50 * time.Millisecond)
 	if after := requests.Load(); after != atStop {
 		t.Errorf("polls continued after Stop returned: %d at Stop, %d after", atStop, after)
 	}
 }
 
 // TestPollerStop_BeforeStartDoesNotBlock covers the case the `started` gate
-// exists for. Stop is documented as safe before Start, and a naive wait on the
-// done channel would hang forever on a loop that was never launched — turning
-// a no-op into a deadlock.
+// exists for: Stop is safe before Start, and a wait on the done channel of a
+// loop that never launched would hang forever.
 func TestPollerStop_BeforeStartDoesNotBlock(t *testing.T) {
 	t.Parallel()
 

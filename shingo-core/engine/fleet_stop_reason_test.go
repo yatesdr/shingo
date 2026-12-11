@@ -11,9 +11,9 @@ import (
 // TestFleetStopReason pins the sentence a fleet stop writes onto the order row,
 // its history, the Edge's OrderCancelled and the swap partner's reason.
 //
-// The first case is HK core order 3166 (2026-11-04) as /orderDetails returned
-// it: one error, the code and text that explained a morning of cancelled swaps
-// on the 400t press, and which the old literal "fleet order stopped" dropped.
+// The first case is a Hopkinsville order as /orderDetails returned it: one
+// error, the code and text that explained a morning of cancelled swaps on a
+// press, which a bare "fleet order stopped" would drop.
 func TestFleetStopReason(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -35,7 +35,7 @@ func TestFleetStopReason(t *testing.T) {
 		},
 		{
 			// A hand terminate in RoboShop carries no errors[]. The station
-			// toasts this text, so an absent reason stays absent (owner, 2026-11-04).
+			// toasts this text, so an absent reason stays absent.
 			name: "snapshot with no errors: the bare detail, no suffix",
 			snap: &fleet.OrderSnapshot{State: "STOPPED"},
 			want: "fleet order stopped",

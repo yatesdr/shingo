@@ -8,24 +8,11 @@
 //	W6-P4     MIRROR-L          MIRROR-R
 //	W6-P5     MIRROR-L          MIRROR-R
 //
-// The two styles share three parts and differ at the two mirror positions;
-// both CATIDs are pinned by a person and the cell has run both before (the
-// Edge boots with both observed, as a plant Edge does). The PLC is
-// simwarlink.Line: a load takes one part from the cart at every position
-// (the load station clicks), and the production counter ticks w6Depth loads
-// later. The scenario turns the line one machine cycle at a time and runs one
-// Edge poll pass per cycle (w6Clock hands the scenario the poll's ticker), so
-// it knows every load and every count; the CATID monitor and its windows run
-// on the process clock, which reads the wall here, as at a plant.
-//
-// Each scenario asserts three ledgers against the line: the carts (every
-// cart's count is its stated count less what was drawn from it, and per
-// position the draws, the seat's hold and the holds ledger add up to the parts
-// counted at the position's counter; a cart is drawn for the strokes made
-// under its own part, share), the holds, and the production record
-// (counter_snapshots by CATID is what the PLC made; by style it agrees with
-// hourly and with what Core received). Every order the run placed lands and is
-// confirmed.
+// The styles differ only at the two mirror positions; a person pins both
+// CATIDs, and the Edge boots having observed both. The PLC is simwarlink.Line,
+// turned one machine cycle at a time with one Edge poll pass per cycle
+// (w6LoopClock), while the CATID monitor's windows run on the wall clock. The
+// ledgers each scenario checks against the line are w6Cell.ledger's.
 //
 //go:build docker
 
@@ -33,6 +20,7 @@ package scenarios
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -45,13 +33,11 @@ import (
 	"shingo/integration/harness"
 	"shingo/protocol"
 	"shingo/protocol/clock"
-	"shingo/protocol/router"
 
-	coremessaging "shingocore/messaging"
-	"shingocore/service"
 	corebins "shingocore/store/bins"
 	corenodes "shingocore/store/nodes"
 	corepayloads "shingocore/store/payloads"
+	coreharness "shingocore/testharness"
 
 	edgeconfig "shingoedge/config"
 	"shingoedge/domain"
@@ -95,11 +81,12 @@ var (
 // ── the clock ───────────────────────────────────────────────────────────────
 
 // w6LoopClock is one loop's clock on one Edge the cell starts: the PLC poll's,
-// the demand reconciler's or the parked-ticks monitor's, given to the Edge
-// through its Config (PollClock, DemandReconcileClock, StrandedClock). It is
-// the real clock but for the loop's ticker, which it hands the cell to fire
-// (passTicker). Nothing here is process-wide, so the scenarios run beside the
-// package's others; a restarted Edge is built with clocks of its own.
+// the demand reconciler's, the parked-ticks monitor's or, in S8, the slot
+// watch's, given to the Edge through its Config (PollClock,
+// DemandReconcileClock, StrandedClock, SlotWatchClock). It is the real clock
+// but for the loop's ticker, which it hands the cell to fire (passTicker).
+// Nothing here is process-wide, so the scenarios run beside the package's
+// others; a restarted Edge is built with clocks of its own.
 type w6LoopClock struct {
 	mu sync.Mutex
 	tk *passTicker
@@ -126,28 +113,30 @@ func (k *w6LoopClock) ticker() *passTicker {
 	return k.tk
 }
 
-// w6Clocks are one Edge's three loop clocks.
+// w6Clocks are one Edge's loop clocks. watch is given only to an Edge whose
+// scenario fires the slot watch (w6Opts.passWatch).
 type w6Clocks struct {
-	poll, sweep, stranded w6LoopClock
+	poll, sweep, stranded, watch w6LoopClock
 }
 
 // w6Tickers are one Edge's driven tickers: the poll's, the reconciler's and
-// the parked-ticks monitor's (stranded).
+// the parked-ticks monitor's (stranded), and the slot watch's (watch), nil
+// unless the scenario fires it.
 type w6Tickers struct {
-	poll, sweep, stranded *passTicker
+	poll, sweep, stranded, watch *passTicker
 }
 
-// started waits for each of the Edge's three loops to take its ticker, and
-// returns them.
-func (k *w6Clocks) started(t *testing.T) *w6Tickers {
+// started waits for each loop the Edge was given a clock for to take its
+// ticker, and returns them.
+func (k *w6Clocks) started(t *testing.T, passWatch bool) *w6Tickers {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		c := &w6Tickers{poll: k.poll.ticker(), sweep: k.sweep.ticker(), stranded: k.stranded.ticker()}
-		if c.poll != nil && c.sweep != nil && c.stranded != nil {
+		c := &w6Tickers{poll: k.poll.ticker(), sweep: k.sweep.ticker(), stranded: k.stranded.ticker(), watch: k.watch.ticker()}
+		if c.poll != nil && c.sweep != nil && c.stranded != nil && (c.watch != nil || !passWatch) {
 			return c
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the Edge's poll, reconciler or parked-ticks monitor never took its ticker")
+			t.Fatal("the Edge's poll, reconciler, parked-ticks monitor or driven slot watch never took its ticker")
 		}
 	}
 }
@@ -229,9 +218,9 @@ type w6WarLink struct {
 	// (the one it was loaded under, LineState.ByIdentity) and of each count it
 	// has made (the one the counter read), in order: load k is loadIDs[k].
 	loadIDs, countIDs []int64
-	// structReads are the times the struct was read whole: the Edge's slot
+	// structReads counts the reads of the whole struct: the Edge's slot
 	// watch reads so the members WarLink does not publish.
-	structReads []time.Time
+	structReads int
 }
 
 var _ plc.WarlinkClient = (*w6WarLink)(nil)
@@ -317,17 +306,11 @@ func (f *w6WarLink) values() map[string]float64 {
 	return out
 }
 
-// structReadAfter is the first read of the whole struct after t, zero when
-// there has been none.
-func (f *w6WarLink) structReadAfter(t time.Time) time.Time {
+// structReadCount is how many times the whole struct has been read.
+func (f *w6WarLink) structReadCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, r := range f.structReads {
-		if r.After(t) {
-			return r
-		}
-	}
-	return time.Time{}
+	return f.structReads
 }
 
 func (f *w6WarLink) ListPLCs(context.Context) ([]plc.WarlinkPLC, error) {
@@ -364,7 +347,7 @@ func (f *w6WarLink) ReadTagValue(_ context.Context, _, tag string) (any, error) 
 	defer f.mu.Unlock()
 	all := f.members()
 	if tag == w6Struct {
-		f.structReads = append(f.structReads, time.Now())
+		f.structReads++
 		out := map[string]any{}
 		for t, v := range all {
 			if m, ok := strings.CutPrefix(t, w6Struct+"."); ok {
@@ -402,22 +385,26 @@ func (w6Preflight) PreflightInventory([]string) (*edgeservice.PreflightCoreResul
 // startW6Edge boots an Edge on db with the cell's PLC behind WarLink, wired as
 // testharness.NewEdge wires one (its handlers and ingestor), and returns it
 // with its driven tickers. A restart is this again on the same database.
-func startW6Edge(t *testing.T, db *store.DB, wl plc.WarlinkClient) (*edgeharness.Edge, *w6Tickers, *edgeuop.Mutator) {
+func startW6Edge(t *testing.T, db *store.DB, wl plc.WarlinkClient, boot *w6Boot) (*edgeharness.Edge, *w6Tickers, *edgeuop.Mutator) {
 	t.Helper()
 	cfg := edgeconfig.Defaults()
-	cfg.StationUID, cfg.Namespace, cfg.LineID = w6Edge, "test", "edge-test"
-	cfg.Messaging.StationID = w6Edge
+	cfg.StationUID = w6Edge
 	// No WarLink poller: the scenario writes each read into the PLC cache
 	// (w6Cell.publish) and the poll reads it there; WarLink's own verbs (the
 	// tag lists, publishing, a direct read) answer from the line.
 	cfg.WarLink.Enabled = false
 	clocks := &w6Clocks{}
-	eng := edgeengine.New(edgeengine.Config{AppConfig: cfg, DB: db, LogFunc: t.Logf, Warlink: wl,
-		PollClock: &clocks.poll, DemandReconcileClock: &clocks.sweep, StrandedClock: &clocks.stranded})
+	ecfg := edgeengine.Config{AppConfig: cfg, DB: db, LogFunc: boot.log.logf(t), Warlink: wl,
+		PollClock: &clocks.poll, DemandReconcileClock: &clocks.sweep, StrandedClock: &clocks.stranded}
+	ecfg.CatidStableWindow = boot.window
+	if boot.passWatch {
+		ecfg.SlotWatchClock = &clocks.watch
+	}
+	eng := edgeengine.New(ecfg)
 	eng.SetReleasePointSource(releasefake.DB{DB: db})
 	eng.SetPreflightSource(w6Preflight{})
 	eng.Start()
-	tickers := clocks.started(t)
+	tickers := clocks.started(t, boot.passWatch)
 	t.Cleanup(eng.Stop) // a second Stop, after a restart's, is a no-op
 	// The inventory sink, as a plant runs it: a pickup clears the seat and a
 	// draw reaches Core's bin through it (flushed at a pickup, and by the
@@ -425,46 +412,9 @@ func startW6Edge(t *testing.T, db *store.DB, wl plc.WarlinkClient) (*edgeharness
 	sink := edgeuop.New(db, w6Edge, db, db)
 	eng.SetInventoryDeltaSink(sink)
 
-	h := edgemessaging.NewEdgeHandler(eng.OrderManager())
-	subjects := router.NewSubject()
-	router.RegisterSubject(subjects, protocol.SubjectNodeListResponse, func(_ *protocol.Envelope, r *protocol.NodeListResponse) {
-		eng.SetCoreNodes(r.Nodes, false)
-	})
-	router.RegisterSubject(subjects, protocol.SubjectBinPickedUp, func(_ *protocol.Envelope, bp *protocol.BinPickedUp) {
-		eng.HandleBinPickedUpMessage(*bp)
-	})
-	router.RegisterSubject(subjects, protocol.SubjectBinLanded, func(_ *protocol.Envelope, bl *protocol.BinLanded) {
-		eng.HandleBinLanded(*bl)
-	})
-	router.RegisterSubject(subjects, protocol.SubjectBinReturn, func(_ *protocol.Envelope, br *protocol.BinReturn) {
-		eng.HandleBinReturn(*br)
-	})
-	router.RegisterSubject(subjects, protocol.SubjectEdgeAnswer, eng.HandleEdgeAnswer)
-	router.RegisterSubject(subjects, protocol.SubjectSourcingState, func(_ *protocol.Envelope, r *protocol.SourcingStateReport) {
-		eng.HandleSourcingState(*r)
-	})
-	ing := protocol.NewIngestor(func(hdr *protocol.RawHeader) bool {
-		return hdr.Dst.Station == w6Edge || hdr.Dst.Station == protocol.StationBroadcast
-	})
-	r := router.New[string]()
-	router.Register(r, protocol.TypeData, func(env *protocol.Envelope, p *protocol.Data) { subjects.Dispatch(env, p) })
-	router.Register(r, protocol.TypeOrderRequest, func(*protocol.Envelope, *protocol.OrderRequest) {})
-	router.Register(r, protocol.TypeOrderCancel, func(*protocol.Envelope, *protocol.OrderCancel) {})
-	router.Register(r, protocol.TypeOrderReceipt, func(*protocol.Envelope, *protocol.OrderReceipt) {})
-	router.Register(r, protocol.TypeOrderRedirect, func(*protocol.Envelope, *protocol.OrderRedirect) {})
-	router.Register(r, protocol.TypeComplexOrderRequest, func(*protocol.Envelope, *protocol.ComplexOrderRequest) {})
-	router.Register(r, protocol.TypeOrderRelease, func(*protocol.Envelope, *protocol.OrderRelease) {})
-	router.Register(r, protocol.TypeOrderIngest, func(*protocol.Envelope, *protocol.OrderIngestRequest) {})
-	router.Register(r, protocol.TypeOrderAck, h.HandleOrderAck)
-	router.Register(r, protocol.TypeOrderWaybill, h.HandleOrderWaybill)
-	router.Register(r, protocol.TypeOrderUpdate, h.HandleOrderUpdate)
-	router.Register(r, protocol.TypeOrderDelivered, h.HandleOrderDelivered)
-	router.Register(r, protocol.TypeOrderError, h.HandleOrderError)
-	router.Register(r, protocol.TypeOrderCancelled, h.HandleOrderCancelled)
-	router.Register(r, protocol.TypeOrderStaged, h.HandleOrderStaged)
-	router.Register(r, protocol.TypeOrderSkipped, h.HandleOrderSkipped)
-	ing.Dispatch = func(env *protocol.Envelope) { r.Dispatch(env, env.Type) }
-	return &edgeharness.Edge{Engine: eng, Ingestor: ing, DB: db}, tickers, sink
+	// Wired as every harness Edge is (testharness.WireEdge): its tables, its
+	// direct sends through the outbox, its heartbeat.
+	return edgeharness.WireEdge(t, eng, db, w6Edge), tickers, sink
 }
 
 // ── the cell ────────────────────────────────────────────────────────────────
@@ -480,6 +430,23 @@ type w6Opts struct {
 	// reorder is every claim's reorder point; 0 is 10. The demand sweep runs
 	// only when a scenario fires it (sweep).
 	reorder int
+	// passWatch hands the slot watch's ticker to the scenario to fire
+	// (watchPass); without it the watch passes on the process clock.
+	passWatch bool
+	// migrate opens the cell's Edge database through store.Open's migration
+	// chain, the path a plant's boot takes. S7 keeps it. The other cells take
+	// a copy of the migrated template (testharness.OpenDB).
+	migrate bool
+	// window is the monitor's stability window on this cell's Edges
+	// (Config.CatidStableWindow); zero is production's 60 s.
+	window time.Duration
+}
+
+// w6Boot is what the cell gives each Edge it starts.
+type w6Boot struct {
+	passWatch bool          // w6Opts.passWatch
+	window    time.Duration // w6Opts.window
+	log       *w6Log
 }
 
 // w6Tenure is one cart's stay at a position: the station clicks and the
@@ -501,10 +468,8 @@ type w6Cell struct {
 	plc      *w6WarLink
 	tickers  *w6Tickers
 	sink     *edgeuop.Mutator
-	push     *harness.BinsPush
 	shipper  *edgemessaging.TickShipper
 	coreIn   *protocol.Ingestor
-	askKinds []string
 	nodes    [5]int64
 	run, alt int64
 	counter  int64 // the load station's counter, 0 when the cell has none
@@ -512,9 +477,8 @@ type w6Cell struct {
 	unbound  bool // the load station's counter is made, bound to no position
 	tenures  [5][]*w6Tenure
 	reorder  int
-	// lastPublish is when the scenario last wrote the PLC's tags into the
-	// Edge's cache (publish).
-	lastPublish time.Time
+	// boot is what every Edge the cell starts is given, a restart's included.
+	boot *w6Boot
 }
 
 // newW6Cell builds the cell on RUN, each position holding a full RUN cart
@@ -527,6 +491,7 @@ func newW6Cell(t *testing.T, o w6Opts) *w6Cell {
 		c.station[p] = true
 	}
 	c.unbound = o.unbound
+	c.boot = &w6Boot{passWatch: o.passWatch, window: o.window, log: &w6Log{}}
 	c.reorder = o.reorder
 	if c.reorder == 0 {
 		c.reorder = 10
@@ -537,10 +502,18 @@ func newW6Cell(t *testing.T, o w6Opts) *w6Cell {
 	mustNil(t, c.core.eng.DB().EnsureHeartbeatPartitions(time.Now()), "part-event partitions")
 	c.seedCore()
 
-	db, err := store.Open(filepath.Join(t.TempDir(), "edge.db"))
-	mustNil(t, err, "edge db")
-	t.Cleanup(func() { _ = db.Close() })
-	c.edge, c.tickers, c.sink = startW6Edge(t, db, c.plc)
+	var (
+		db  *store.DB
+		err error
+	)
+	if o.migrate {
+		db, err = store.Open(filepath.Join(t.TempDir(), "edge.db"))
+		mustNil(t, err, "edge db")
+		t.Cleanup(func() { _ = db.Close() })
+	} else {
+		db = edgeharness.OpenDB(t)
+	}
+	c.edge, c.tickers, c.sink = startW6Edge(t, db, c.plc, c.boot)
 	c.configureEdge()
 	// The cell has run both styles: the Edge has seen both CATIDs, and boots
 	// knowing it (the monitor reads the observations at its start).
@@ -694,18 +667,16 @@ func (c *w6Cell) anyStation() bool {
 
 // restart stops the Edge and boots another on the same database, as a
 // process restart does: what was in memory is gone, the database stays. The
-// shutdown is the composition root's: the delta sink's final flush, then the
-// engine.
+// shutdown here flushes the delta sink, then stops the engine; the composition
+// root does the reverse (cmd/shingoedge main.go stops the engine first, so its
+// last ticks reach the deferred flush).
 func (c *w6Cell) restart(label string) {
 	c.t.Helper()
-	if c.push != nil {
-		c.push.Stop()
-	}
 	c.sink.Stop()
 	c.edge.Engine.Stop()
 	v := c.plc.state().Identity
 	seen := c.observations(v)
-	c.edge, c.tickers, c.sink = startW6Edge(c.t, c.edge.DB, c.plc)
+	c.edge, c.tickers, c.sink = startW6Edge(c.t, c.edge.DB, c.plc, c.boot)
 	c.wireBus()
 	c.publish()
 	// The monitor's first read after a start is its baseline.
@@ -714,39 +685,30 @@ func (c *w6Cell) restart(label string) {
 
 // wireBus routes the Edge and Core to each other, as ksrCell does: Core's
 // order handlers, the Edge's register, its draws (bin_uop_delta), its
-// production ticks, its claims and Core's asks.
+// production ticks, its claims and Core's asks. Core is composed on the first
+// call and kept, as a plant's Core runs on while its Edge restarts (a cell
+// whose ksrCell composed it, counted, keeps that one): NewCore's, less the
+// redirect, every other subject (its Edge also sends demand origins, never
+// routed here) and every hook but the bins feed's (FeedHooks). Each call
+// takes a new Bus for the Edge it has now, on Core's real bins feed: a
+// restarted Edge sends its watch list and heartbeat as a booted one does.
 func (c *w6Cell) wireBus() {
 	t, coreDB := c.t, c.core.eng.DB()
-	h := coremessaging.NewCoreHandler(coreDB, nil, "core", "shingo.dispatch", c.core.eng.Dispatcher())
-	in := protocol.NewIngestor(nil)
-	r := router.New[string]()
-	router.Register(r, protocol.TypeOrderRequest, h.HandleOrderRequest)
-	router.Register(r, protocol.TypeComplexOrderRequest, h.HandleComplexOrderRequest)
-	router.Register(r, protocol.TypeOrderCancel, h.HandleOrderCancel)
-	router.Register(r, protocol.TypeOrderReceipt, h.HandleOrderReceipt)
-	router.Register(r, protocol.TypeOrderRelease, h.HandleOrderRelease)
-	router.Register(r, protocol.TypeOrderIngest, h.HandleOrderIngest)
-	data := coremessaging.NewCoreDataService(coreDB, h, service.EpochAnnounce{Topic: "shingo.dispatch", CoreStation: "core"})
-	subjects := router.NewSubject()
-	router.RegisterSubject(subjects, protocol.SubjectEdgeRegister, data.HandleEdgeRegister)
-	router.RegisterSubject(subjects, protocol.SubjectBinUOPDelta, data.HandleBinUOPDelta)
-	router.RegisterSubject(subjects, protocol.SubjectProductionTicks, data.HandleProductionTicks)
-	router.RegisterSubject(subjects, protocol.SubjectPlantClaims, data.HandlePlantClaims)
-	router.Register(r, protocol.TypeData, func(env *protocol.Envelope, p *protocol.Data) { subjects.Dispatch(env, p) })
-	if c.askKinds == nil {
-		c.askKinds = registerAsks(subjects, coreDB, c.core.doors, h)
-	} else {
-		registerAsks(subjects, coreDB, c.core.doors, h)
+	if c.side == nil {
+		c.side = coreharness.NewCore(t, c.core.eng,
+			coreharness.RoutesOnly(protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel,
+				protocol.TypeOrderReceipt, protocol.TypeOrderRelease, protocol.TypeOrderIngest,
+				protocol.SubjectEdgeRegister, protocol.SubjectBinUOPDelta, protocol.SubjectProductionTicks,
+				protocol.SubjectPlantClaims, protocol.SubjectEdgeAsk, protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat),
+			coreharness.HooksOnly(coreharness.FeedHooks...))
 	}
-	in.Dispatch = func(env *protocol.Envelope) { r.Dispatch(env, env.Type) }
-	c.coreIn = in
+	coreSide := c.side
+	c.coreIn = coreSide.Ingestor
 	c.bus = harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: c.edge.DB, EdgeIngestor: c.edge.Ingestor},
-		harness.CoreSide{CoreStore: coreDB, CoreIngestor: in},
+		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor},
 	)
-	c.push = harness.StartBinsPush(t, coreDB, c.edge.Engine, 20*time.Millisecond)
-	c.bus.SetBinsPush(c.push)
-	c.push.AnswerAsks(c.askKinds)
+	harness.StartBinsFeed(t, c.bus, coreSide.Data, c.edge)
 	c.registerEdge()
 	c.settle()
 }
@@ -783,7 +745,6 @@ func (c *w6Cell) publish() {
 	for tag, v := range c.plc.values() {
 		pm.SetTagValueForTest(w6PLC, tag, v)
 	}
-	c.lastPublish = time.Now()
 }
 
 // cycle turns the line n machine cycles, one Edge poll pass after each. When
@@ -833,9 +794,14 @@ func (c *w6Cell) awaitConfirm(what string, v, seen int64) {
 	time.Sleep(600 * time.Millisecond)
 }
 
-// waitFor polls ok, settling the bus, until it holds or the budget is spent.
+// waitFor polls ok, a read that changes nothing, settling the bus, until it
+// holds or the budget is spent. It checks first: a condition already true costs
+// no settle.
 func (c *w6Cell) waitFor(what string, budget time.Duration, ok func() bool) {
 	c.t.Helper()
+	if ok() {
+		return
+	}
 	for deadline := time.Now().Add(budget); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		c.settle()
 		if ok() {
@@ -900,8 +866,8 @@ func (c *w6Cell) truth(tn *w6Tenure) int64 {
 
 // counts are the counter's counts a cart is charged: the counts made under its
 // own part during its stay (share). A count between carts is logged, never the
-// next cart's (decision 55); the scenarios land carts between cycles, so none
-// falls between them.
+// next cart's; the scenarios land carts between cycles, so none falls between
+// them.
 func (c *w6Cell) counts(tn *w6Tenure) int64 {
 	_, counts := c.plc.strokes()
 	return c.share(tn, counts, func(t *w6Tenure) (int64, int64) {
@@ -912,14 +878,14 @@ func (c *w6Cell) counts(tn *w6Tenure) int64 {
 	})
 }
 
-// share is a cart's strokes (decision 55): over ids (the identity each stroke
+// share is a cart's strokes: over ids (the identity each stroke
 // at the position was made under, its loads or its counts) and the cart's span
 // of them, the strokes of the cart's own part (partOfStroke). Any other stroke
 // in its stay — ALT's part at a cart of RUN's where the two differ, RUN's at a
 // cart of ALT's — is logged, and no cart's; nothing a cart did not take carries
 // to the next one. A part no style pins is the standing cart's: its draw is the
 // ledger's until a person Charges it there (read apart: the cart check skips a
-// position with an open row).
+// position holding such a row, cartsAgainstLine).
 func (c *w6Cell) share(tn *w6Tenure, ids []int64, span func(*w6Tenure) (int64, int64)) int64 {
 	in, out := span(tn)
 	var got int64
@@ -957,6 +923,15 @@ func (c *w6Cell) count(tn *w6Tenure) int64 {
 		}
 	}
 	return int64(b.UOPRemaining)
+}
+
+// drawnNow is each position's standing cart's draw.
+func (c *w6Cell) drawnNow() [5]int64 {
+	var d [5]int64
+	for i := range w6Pos {
+		d[i] = w6Full - c.count(c.cart(i))
+	}
+	return d
 }
 
 // flush sends the Edge's draws to Core and lets Core apply them.
@@ -1086,8 +1061,10 @@ func (c *w6Cell) loggedAt(h w6Holds, i int) int64 {
 	return n
 }
 
-// w6Ledger is the run's three ledgers, read at one instant: the carts' draws
-// and the ledger's logged strokes, against the loads.
+// w6Ledger is the run's three ledgers: the carts' draws and the ledger's logged
+// strokes, against the loads. They are read one after another, after a flush
+// (ledger), and agree as one instant's would only because nothing ticks while
+// they are read.
 type w6Ledger struct {
 	carts, logged, loads int64
 	// holdsOpen is the open held and off-plan shares (shares); noCart the
@@ -1100,13 +1077,15 @@ type w6Ledger struct {
 }
 
 // ledger reads the three ledgers and fails on the first disagreement with the
-// line: at each position, carts + logged + written off = loads (decision 55);
-// checkCarts is false for a position-by-position check the scenario makes
-// itself.
+// line: each cart against its own stream (cartStreams) and against the line
+// (cartsAgainstLine), then at each position carts + logged + written off =
+// loads; checkCarts is false for a position-by-position check
+// the scenario makes itself.
 func (c *w6Cell) ledger(label string, checkCarts bool) w6Ledger {
 	c.t.Helper()
 	c.flush()
 	c.noteCarts()
+	c.cartStreams(label)
 	st := c.plc.state()
 	h := c.holds()
 	l := w6Ledger{}
@@ -1131,6 +1110,9 @@ func (c *w6Cell) ledger(label string, checkCarts bool) w6Ledger {
 			c.t.Fatalf("%s: %s: the seat holds %d of %q; a consume seat holds nothing (decision 55)", label, w6Pos[i],
 				rt.PendingUOPDelta, rt.PendingUOPPayload)
 		}
+		if checkCarts {
+			c.cartsAgainstLine(label, h, i)
+		}
 		logged := c.loggedAt(h, i)
 		got := drawn + logged
 		want := st.Loads
@@ -1140,29 +1122,149 @@ func (c *w6Cell) ledger(label string, checkCarts bool) w6Ledger {
 		if got != want {
 			c.dump(label)
 			c.t.Fatalf("%s: %s: carts drew %d and the ledger logged %d (= %d), the line counted %d at "+
-				"its counter (%d loads, %d in flight)", label, w6Pos[i], drawn, logged, got, want, st.Loads, st.InFlight)
+				"its counter (%d loads, %d in flight)\n%s", label, w6Pos[i], drawn, logged, got, want, st.Loads, st.InFlight,
+				c.cartDraws(i))
 		}
 		l.carts += drawn
 		l.logged += logged
 		l.loads += want
-		if !checkCarts || logged != 0 {
-			continue
-		}
-		for _, tn := range c.tenures[i] {
-			want := c.truth(tn)
-			if !c.station[i] {
-				want = c.counts(tn)
-			}
-			got := w6Full - c.count(tn)
-			if got != want {
-				c.dump(label)
-				c.t.Fatalf("%s: cart %s at %s drew %d, want %d (%d loads of its part, %d counts of its part)",
-					label, tn.label, w6Pos[i], got, want, c.truth(tn), c.counts(tn))
-			}
-		}
 	}
 	c.record(label, &l)
 	return l
+}
+
+// cartsAgainstLine fails unless every cart position i has held drew what the
+// line took from it: the strokes of its own part in its stay (share), loads at
+// the load station, counts at the cell counter. It runs before the position's
+// sum, so a draw on the wrong cart or a count applied twice names its cart. It
+// skips a position holding a logged stroke of a part no style pins (a row with
+// no part, open or written off; at the cell counter the node-0 row): share
+// gives that stroke to the standing cart, and the Edge holds it in the ledger
+// until a person charges it there. A row of a part a style pins is no cart's
+// draw at either end, so it does not stop the read.
+// Scar: integration-cart-check-reads-pinned-part-rows
+// PIN: TestCatid4x2_S6_MixedCell, whose 1003 strokes are held that way, fails here without the skip.
+func (c *w6Cell) cartsAgainstLine(label string, h w6Holds, i int) {
+	c.t.Helper()
+	for _, r := range h.rows {
+		open := r.ResolvedAt == nil || r.Resolution == "written-off"
+		if open && r.PayloadCode == "" && (r.ProcessNodeID == c.nodes[i] || (r.ProcessNodeID == 0 && !c.station[i])) {
+			return
+		}
+	}
+	for _, tn := range c.tenures[i] {
+		want := c.truth(tn)
+		if !c.station[i] {
+			want = c.counts(tn)
+		}
+		if got := w6Full - c.count(tn); got != want {
+			c.dump(label)
+			c.t.Fatalf("%s: cart %s at %s drew %d, want %d (%d loads of its part, %d counts of its part)\n%s",
+				label, tn.label, w6Pos[i], got, want, c.truth(tn), c.counts(tn), c.cartDraws(i))
+		}
+	}
+}
+
+// w6Stream is one generation of a cart's count stream as each end holds it:
+// the Edge's last seq and running net of the windows it has flushed
+// (inventory_delta_seq), and Core's cursor for the same scope
+// (inventory_delta_dedup: the last seq and the net it has applied). core is
+// false when Core holds no cursor for it.
+type w6Stream struct {
+	epoch            int64
+	edgeSeq, edgeNet int64
+	core             bool
+	coreSeq, coreNet int64
+}
+
+// streams reads every generation of a cart's stream at both ends, by
+// generation. Call after a flush: the Edge's net is what it has flushed.
+func (c *w6Cell) streams(bin int64) []w6Stream {
+	c.t.Helper()
+	key := fmt.Sprint(bin)
+	var out []w6Stream
+	rows, err := c.edge.DB.Query(`SELECT epoch, next_seq, net FROM inventory_delta_seq
+		WHERE scope_kind = ? AND scope_key = ? ORDER BY epoch`, protocol.InvDeltaScopeBin, key)
+	mustNil(c.t, err, "the Edge's streams")
+	for rows.Next() {
+		var s w6Stream
+		mustNil(c.t, rows.Scan(&s.epoch, &s.edgeSeq, &s.edgeNet), "an Edge stream")
+		out = append(out, s)
+	}
+	mustNil(c.t, rows.Err(), "the Edge's streams")
+	mustNil(c.t, rows.Close(), "the Edge's streams")
+	for i := range out {
+		var net *int64
+		err := c.core.eng.DB().QueryRow(`SELECT last_seq, applied_net FROM inventory_delta_dedup
+			WHERE station_uid = $1 AND scope_kind = $2 AND scope_key = $3 AND epoch = $4`,
+			w6Edge, protocol.InvDeltaScopeBin, key, out[i].epoch).Scan(&out[i].coreSeq, &net)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		mustNil(c.t, err, "Core's cursor")
+		out[i].core = true
+		if net != nil {
+			out[i].coreNet = *net
+		}
+	}
+	return out
+}
+
+// cartStreams is the guard under the ledger: at ledger time, in every
+// generation of a cart's stream, Core has applied exactly the net the Edge
+// flushed, and the cart's count at Core is its stated count plus that net
+// (every cart here is loaded once, at w6Full: seedCore). The ledger's sum adds
+// a position's carts up, so a count applied twice to one cart shows there only
+// as a sum that is off; this names the cart. A release fenced at net 0 over
+// unflushed draws fails it on the count, as both ends' nets agree
+// (TestIntentWorker_AStoppedEngineReleasesNothing tells that run).
+func (c *w6Cell) cartStreams(label string) {
+	c.t.Helper()
+	for i := range w6Pos {
+		for _, tn := range c.tenures[i] {
+			var net int64
+			for _, s := range c.streams(tn.bin) {
+				net += s.edgeNet
+				if s.edgeSeq > 0 && (!s.core || s.coreNet != s.edgeNet) {
+					c.dump(label)
+					c.t.Fatalf("%s: cart %s at %s, generation %d: the Edge flushed a net of %d through seq %d, Core applied %d "+
+						"through seq %d (cursor held: %t)\n%s", label, tn.label, w6Pos[i], s.epoch, s.edgeNet, s.edgeSeq,
+						s.coreNet, s.coreSeq, s.core, c.cartDraws(i))
+				}
+			}
+			if applied := c.count(tn) - w6Full; applied != net {
+				c.dump(label)
+				c.t.Fatalf("%s: cart %s at %s counts %d at Core, %d from its stated %d, and its stream nets %d at the Edge: "+
+					"Core applied %d the stream does not hold\n%s", label, tn.label, w6Pos[i], c.count(tn), applied, w6Full, net,
+					applied-net, c.cartDraws(i))
+			}
+		}
+	}
+}
+
+// cartDraws is position i's carts for a failure: each cart's count and draw at
+// Core, what the line took from it, and its stream at both ends.
+func (c *w6Cell) cartDraws(i int) string {
+	c.t.Helper()
+	var b strings.Builder
+	fmt.Fprintf(&b, "  the carts at %s:", w6Pos[i])
+	for _, tn := range c.tenures[i] {
+		state := "gone"
+		if tn.open {
+			state = "standing"
+		}
+		count, took := c.count(tn), c.truth(tn)
+		if !c.station[i] {
+			took = c.counts(tn)
+		}
+		fmt.Fprintf(&b, "\n    cart %s (bin %d, %s, %s): Core counts %d, drew %d; the line took %d (%d loads, %d counts of its part)",
+			tn.label, tn.bin, tn.part, state, count, w6Full-count, took, c.truth(tn), c.counts(tn))
+		for _, s := range c.streams(tn.bin) {
+			fmt.Fprintf(&b, "\n      generation %d: the Edge flushed net %d through seq %d; Core applied net %d through seq %d (cursor held: %t)",
+				s.epoch, s.edgeNet, s.edgeSeq, s.coreNet, s.coreSeq, s.core)
+		}
+	}
+	return b.String()
 }
 
 // record reads the production record three ways and checks it against the
@@ -1237,7 +1339,7 @@ func (c *w6Cell) wantRecord(label string, l w6Ledger, run, alt int64) {
 }
 
 // wantRecordRunOut fails unless the record holds RUN's counts to the landing
-// and past it the run-out at least (decision 55: the run-out is RUN's), every
+// and past it the run-out at least (the run-out is RUN's), every
 // other count ALT's: the counts the cell made before the monitor confirmed the
 // new part are RUN's too, by the CATID it still read.
 func (c *w6Cell) wantRecordRunOut(label string, l w6Ledger, run int64) {
@@ -1261,7 +1363,7 @@ func (c *w6Cell) wantRecordRunOut(label string, l w6Ledger, run int64) {
 func (c *w6Cell) carryAll(label string, after int64, hold map[int]bool) {
 	c.t.Helper()
 	disp := edgeengine.ReleaseDisposition{CalledBy: "w6-operator"}
-	c.eventually(label+": every order landed and confirmed", func() bool {
+	c.driveUntil(label+": every order landed and confirmed", func() bool {
 		c.fleetStep()
 		done := true
 		for _, o := range c.newRows(after) {
@@ -1357,4 +1459,66 @@ func (c *w6Cell) confirmedAll(label string) int {
 		n++
 	}
 	return n
+}
+
+// w6Log is what a cell's Edges logged, across its restarts: the monitor logs
+// each decision, so a scenario can wait for the decision itself where a sleep
+// past the window could not tell one that was taken from one that never was.
+type w6Log struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+// logf is an Edge's LogFunc: the test's log, and the lines kept.
+func (l *w6Log) logf(t *testing.T) func(string, ...any) {
+	return func(format string, args ...any) {
+		t.Logf(format, args...)
+		line := fmt.Sprintf(format, args...)
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.lines = append(l.lines, line)
+	}
+}
+
+// mark is how many lines have been kept.
+func (l *w6Log) mark() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.lines)
+}
+
+// since reports whether a line kept after mark has every one of parts.
+func (l *w6Log) since(mark int, parts ...string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+next:
+	for _, line := range l.lines[mark:] {
+		for _, p := range parts {
+			if !strings.Contains(line, p) {
+				continue next
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// w6ShortWindow is the stability window of the leaves that wait for a window
+// decision (S2, S4, S7, S9 and the common-position pins). S1, S3, S6 and S8
+// are built at production's window (w6Opts{}) and do not wait for one. The
+// orders of events at production's windows (the 60 s declaration, the minute
+// a refused cutover waits, the two-minute post-cutover verify) are the Edge's
+// unit tests on its manual clock, in shingoedge/engine's
+// catid_engine_clock_test.go, so no leaf here waits one out.
+const w6ShortWindow = 10 * time.Second
+
+// declared is how long the cell waits for a decision the monitor takes when
+// its window closes. With a short window it is shorter than the monitor's
+// retry of a refusal (cutoverRetryInterval, a minute), so a decision taken
+// before what it needed fails here and cannot pass late on the retry.
+func (c *w6Cell) declared() time.Duration {
+	if c.boot.window == 0 {
+		return declareWindow + 10*time.Second
+	}
+	return c.boot.window + 12*time.Second
 }

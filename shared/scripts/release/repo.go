@@ -185,10 +185,10 @@ type Registry struct {
 	File   string // slash-separated, from the repo root
 }
 
-// Registries are Core's migration chain (migrationList) and the Edge's
-// (edgeMigrations). A migration declared anywhere else is not seen, so the
-// working tree's copy is read for liveness: a registry that is gone or yields
-// no migration is an error, never an empty set.
+// Registries are Core's migrations (migrationList, and the RetiredChain its
+// baseline records) and the Edge's (edgeMigrations). A migration declared
+// anywhere else is not seen, so the working tree's copy is read for liveness: a
+// registry that is gone or yields no migration is an error, never an empty set.
 var Registries = []Registry{
 	{"Core", "shingo-core/store/migrations.go"},
 	{"Edge", "shingo-edge/store/migrations.go"},
@@ -198,8 +198,9 @@ var Registries = []Registry{
 // every element of a slice or array literal that is itself a literal opening
 // with a version and a name, positionally — {176, "add x", fn, verify}, Core's
 // shape, as it was at v0.0.14 too — or by key — {Version: 45, Name: "x", ...},
-// the Edge's migrate.Migration. A version
-// declared twice is an error: the runner would apply one of the two.
+// the Edge's migrate.Migration; and 1..N for a `const RetiredChain = N`, the
+// chain Core's baseline records. A version declared twice by two entries is an
+// error: the runner would apply one of the two.
 func MigrationVersions(file string, src []byte) ([]int, error) {
 	f, err := parser.ParseFile(token.NewFileSet(), file, src, parser.SkipObjectResolution)
 	if err != nil {
@@ -236,8 +237,44 @@ func MigrationVersions(file string, src []byte) ([]int, error) {
 	if len(dups) > 0 {
 		return nil, fmt.Errorf("%s declares %s more than once", file, FormatVersions(dups))
 	}
+	// A retired chain (migrations.go's RetiredChain = N): a generated baseline
+	// records migrations 1..N, so they count as declared, and a release since
+	// a tag that carried them as entries adds none (AddedMigrations covers the
+	// ones the tag's entries did not spell).
+	// PIN: TestCheckChangelog_ARetiredChainAddsNoMigration
+	for v, n := 1, retiredChain(f); v <= n; v++ {
+		if !seen[v] {
+			seen[v] = true
+			versions = append(versions, v)
+		}
+	}
 	sort.Ints(versions)
 	return versions, nil
+}
+
+// retiredChain is the value of a top-level `const RetiredChain = N`, or 0.
+func retiredChain(f *ast.File) int {
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, s := range g.Specs {
+			vs, ok := s.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if name.Name != "RetiredChain" || i >= len(vs.Values) {
+					continue
+				}
+				if n, ok := intLit(vs.Values[i]); ok {
+					return n
+				}
+			}
+		}
+	}
+	return 0
 }
 
 // migrationVersion reads one element literal as a migration, when it is one.
@@ -332,21 +369,29 @@ func readAt(root, rev string, paths []string) (map[string][]byte, error) {
 
 // tipMigrations reads reg's versions in the working tree, where the registry
 // must exist and declare one, or the reader is stale.
-func tipMigrations(root string, reg Registry) ([]int, error) {
+func tipMigrations(root string, reg Registry) (versions []int, retired int, err error) {
 	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(reg.File)))
 	if err != nil {
-		return nil, fmt.Errorf("%s migrations: %w (the registry moved: update Registries in shared/scripts/release)", reg.Binary, err)
+		return nil, 0, fmt.Errorf("%s migrations: %w (the registry moved: update Registries in shared/scripts/release)", reg.Binary, err)
 	}
-	vs, err := MigrationVersions(reg.File, src)
-	if err == nil && len(vs) == 0 {
-		err = fmt.Errorf("%s declares no migration (the registry moved: update Registries in shared/scripts/release)", reg.File)
+	if versions, err = MigrationVersions(reg.File, src); err != nil {
+		return nil, 0, err
 	}
-	return vs, err
+	if len(versions) == 0 {
+		return nil, 0, fmt.Errorf("%s declares no migration (the registry moved: update Registries in shared/scripts/release)", reg.File)
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), reg.File, src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, 0, err
+	}
+	return versions, retiredChain(f), nil
 }
 
 // AddedMigrations is, per binary, the versions the working tree declares and
 // tag does not. At the tag a registry may not exist yet (the Edge had no
-// versioned migrations at v0.0.14): that is no migration.
+// versioned migrations at v0.0.14): that is no migration. Nor is a version the
+// tip's chain retires at or below the tag's head: the Edge's v1 was an adopted
+// baseline no entry declared, and a chain retired at v59 declares it.
 func AddedMigrations(root, tag string) (map[string][]int, error) {
 	var files []string
 	for _, reg := range Registries {
@@ -358,7 +403,7 @@ func AddedMigrations(root, tag string) (map[string][]int, error) {
 	}
 	added := map[string][]int{}
 	for _, reg := range Registries {
-		tip, err := tipMigrations(root, reg)
+		tip, retired, err := tipMigrations(root, reg)
 		if err != nil {
 			return nil, err
 		}
@@ -368,10 +413,15 @@ func AddedMigrations(root, tag string) (map[string][]int, error) {
 				return nil, err
 			}
 		}
+		head := 0
+		if len(old) > 0 {
+			head = slices.Max(old)
+		}
 		for _, v := range tip {
-			if !slices.Contains(old, v) {
-				added[reg.Binary] = append(added[reg.Binary], v)
+			if slices.Contains(old, v) || (v <= retired && v <= head) {
+				continue
 			}
+			added[reg.Binary] = append(added[reg.Binary], v)
 		}
 	}
 	return added, nil

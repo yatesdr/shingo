@@ -2,25 +2,14 @@ import { onSSE, setSSEQuery } from '/static/shared/bus.js';
 import { delegateActions, escapeHtml } from '/static/shared/dom.js';
 
 (function() {
-  // Debug-log rendering.
-  //
-  // Plain rows, matching Core's shingo-core/www/static/pages/diagnostics.js.
-  // This page used to carry an Edge-only formatting layer from May 2026 — a
-  // message tokenizer painting uuids, key=value pairs and error words into
-  // spans, a JSON pretty-printer with per-value colouring and collapsible field
-  // summaries, and run-detection that folded consecutive same-subsystem entries
-  // into expandable groups. All of it was removed on 2026-08-19: it was ~380
-  // lines of browser-side presentation that existed on one of the two surfaces
-  // reading the same protocol/debuglog ring buffer, and the two pages showing
-  // the same entries differently is a cost paid by whoever has to compare them
-  // during an incident.
-  //
-  // The ring buffer itself is untouched and always was shared.
+  // Debug-log rendering: plain rows, as Core's diagnostics.js draws them,
+  // since both pages read the same protocol/debuglog ring buffer and showing
+  // the same entries differently costs whoever compares them in an incident.
   var body = document.getElementById('debug-log-body');
   var wrap = document.querySelector('.debug-log-wrap');
   var autoScroll = document.getElementById('log-autoscroll');
   var filterEl = document.getElementById('log-filter');
-  // R25: the page shows the newest 100 lines of the ring (the server's
+  // The page shows the newest 100 lines of the ring (the server's
   // historyPageSize). Live lines join only the newest page, which keeps its
   // 100; an older page is history and stays as it was served.
   var maxRows = 100;

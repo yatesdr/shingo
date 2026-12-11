@@ -9,17 +9,12 @@ import (
 	"shingo/shared/scripts/internal/docindex"
 )
 
-// DOCS (-docs). The in-scope markdown docs (shared/scripts/internal/docindex
-// says which, and how a doc is read) are read in place of Go comments, by the
-// same citations(): the prose of each line, for the call, selector and
-// retired-name shapes, and each inline code span whole, read as markdown
-// reads it (a span may wrap across lines, which a per-line backtick match
-// would cut in two). Not read: fenced blocks (a shell session or a JSON body
-// is not a citation of a Go name), link targets and HTML comments. A line
-// that reads as a gravestone is exempt, as a comment line is; a span is
-// judged by the line it starts on. The live set is the same.
-//
-// Three shapes a doc writes that a comment does not:
+// DOCS (-docs). The in-scope markdown docs (internal/docindex) are read in
+// place of Go comments by the same citations(): each prose line for the call,
+// selector and retired-name shapes, and each inline code span whole, as
+// markdown reads it. Fenced blocks, link targets and HTML comments are not
+// read; a gravestone line is exempt; the live set is the same. Three shapes a
+// doc writes that a comment does not:
 //
 //   - a file's name, a Makefile or a Dockerfile with a suffix. A word that is
 //     a tracked path or a tracked file's basename is a path, and repolint's
@@ -31,9 +26,7 @@ import (
 //     field (`http.Request.URL`, a kafka-go config field): every part of it
 //     is that module's, as the first selector after the package already is.
 //
-// And a code span that starts with `/` is a route or a host path
-// (`/api/orders`, `/etc/shingo`), never a Go name; repolint
-// skips the same spans as paths.
+// A code span that starts with `/` is a route or a host path, never a Go name.
 var (
 	fileWordRe = regexp.MustCompile(`[A-Za-z0-9_./-]+`)
 	braceRe    = regexp.MustCompile(`([A-Za-z0-9_]*)\{([A-Za-z0-9_]+(?:,[A-Za-z0-9_]+)*)\}([A-Za-z0-9_]*)`)

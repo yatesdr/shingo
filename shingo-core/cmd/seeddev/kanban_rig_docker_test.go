@@ -27,26 +27,16 @@ import (
 	"shingocore/www"
 )
 
-// kanban_rig_docker_test.go — the kanban family: the rig's loop on the master in the
-// docker shards, on every gate. plants/master.yaml seeded whole by seedCore, the real
-// keeper, doors and walk, with no compose stack; the runs drive the [kanban] and
-// [kanban5] sections. scripts/kanban-rig.sh R1..R6 on the stack is the certification
-// pair before a merge (docs/dev-env/kanban-rig.md).
-//
-// WHAT IS REAL. The orders come in through the wire's door (HandleOrderRequest) as the
-// Edge sends them. The fleet is the simulator, its orders driven to FINISHED, and each
-// delivery is confirmed by the receipt the Edge would send. The window's lit type is read
-// off the snapshot Core sends the Edge, the tap is the CLEAR's door and the Edge's
-// empty-out, and the keeper is Tick.
-//
-// WHAT IS NOT. A press-index swap's two complex legs are plain moves here: a full off the
-// front, the back indexed forward and a refill from K. The legs' choreography has its own
-// tests and the stack runs it. What these pin is the loop's counts. The process's parts
-// are stood on a cart by SetBinManifest: no counter runs here.
-//
-// THE ENGINE IS STARTED AND STOPPED, as newGoldenPlant's is and for its reason: from then
-// on every decision is made by a synchronous call from this test, so a statement count
-// has nothing else in it and a keeper tick never lands between two of its steps.
+// The kanban family: the rig's loop on plants/master.yaml, seeded whole by
+// seedCore, in the docker shards with no compose stack; the runs drive the
+// [kanban] and [kanban5] sections (scripts/kanban-rig.sh R1..R6 on the stack
+// is the certification pair, docs/dev-env/kanban-rig.md). Orders come in
+// through the wire's door (HandleOrderRequest), the simulator's orders are
+// driven to FINISHED and receipted, the window's lit type is read off Core's
+// snapshot, the tap is the CLEAR's door, and the keeper is Tick. A press-index
+// swap's complex legs are plain moves here (their choreography has its own
+// tests). The engine is started and stopped, as newGoldenPlant's is, so every
+// decision is a synchronous call from the test and a statement count is clean.
 
 const (
 	rigStation = "edge1.line1"
@@ -64,8 +54,10 @@ const (
 	rigSnapshotBuild    = 9
 	rigIntakeDoor       = 8
 	rigParkedArm        = 8
-	// rigClearStatements is the CLEAR door measured at ec95f722 on this plant.
-	rigClearStatements = 22
+	// rigClearStatements is the CLEAR door's statement count on this plant.
+	// The clear's transaction also releases the bin hold (UnlockHoldTx, the
+	// emptied cart must not sit unsourced), one UPDATE: was 22.
+	rigClearStatements = 23
 )
 
 // rigSide is one side of the two-off press: a claim's front and back, and its part.
@@ -98,11 +90,12 @@ func newKanbanRig(t *testing.T) *kanbanRig {
 	return r
 }
 
-// newKanbanRigOf seeds a rig's plant, on the windows its unloader has.
+// newKanbanRigOf is a rig on its plant, cloned from the plant's template
+// (openSeededPlant) with its claims mirror its own, on the windows its unloader
+// has.
 func newKanbanRigOf(t *testing.T, plant *plantspec.Plant, windows []string) *kanbanRig {
 	t.Helper()
-	db, dbcfg := testdb.OpenWithConfig(t)
-	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seed the rig")
+	db, dbcfg := openSeededPlant(t, plant)
 	seedClaimsMirror(t, db, rigClaimedPlant(plant))
 
 	cdb, counter, err := store.OpenCounting(dbcfg)
@@ -223,7 +216,7 @@ func (r *kanbanRig) fly() {
 		for _, o := range r.live() {
 			switch {
 			case o.Status == protocol.StatusDelivered:
-				r.eng.Dispatcher().HandleOrderReceipt(rigEnvelope(o.StationID),
+				r.eng.Dispatcher().HandleOrderReceipt(rigEnvelope(o.StationUID),
 					&protocol.OrderReceipt{OrderUUID: o.EdgeUUID, ReceiptType: "confirmed", FinalCount: 1})
 				moved = true
 			case o.VendorOrderID != "" && r.sim.HasOrder(o.VendorOrderID):
@@ -440,11 +433,9 @@ func (r *kanbanRig) atRest(when string) {
 // TestKanbanRig_R1_SteadyLoop: the press's loop on the rig's plant. Each cycle a pair of fulls
 // leaves the positions for the windows and K refills the backs; K then holds none of the running
 // type, the windows' carts are lit small for K and land on a slot that allows them, and K is
-// back at its 2 with nothing parked. Then the counts on the plant file,
-// after the loop has gone round.
-//
-// RED with the walk lighting nothing (kanban.AssignAcross): the windows' carts light
-// nothing. Checked by mutation.
+// back at its 2 with nothing parked. Then the counts on the plant file, after the loop has
+// gone round.
+// MUTATION: the walk lighting nothing (kanban.AssignAcross); the windows' carts light nothing.
 func TestKanbanRig_R1_SteadyLoop(t *testing.T) {
 	t.Parallel()
 	r := newKanbanRig(t)
@@ -503,37 +494,26 @@ func TestKanbanRig_R1_SteadyLoop(t *testing.T) {
 	r.counts()
 }
 
-// settled waits out what a bin's move arms and Stop does not stop: the sourceability
-// monitor's debounced recompute (engine/sourceability_monitor.go arm, time.AfterFunc at
-// engine.SourceabilityDebounceWindow) reads through the counting store, and landed in a
-// counted window under a loaded package run. The count holding still for twice that window
-// is the last of it: the arm's own statements moved the count, so a still count that long
-// means the timer fired a full window ago and its first read would have moved it since.
-// Polled every 50 ms: the stillness is the wait, not the poll (a 1 s poll made every call
-// cost at least a second). Nothing in a counted window arms it before the window ends: a
-// tick, a build and a door's reads move no bin.
-func (r *kanbanRig) settled() {
+// still fails if a statement reaches the counting store in two debounce windows with
+// nobody driving the rig. A stopped engine arms and fires nothing (Engine.Stop stops the
+// sourceability monitor, TestSourceabilityMonitor_StopCancelsAnArmedDebounce), so there is
+// nothing to wait out before a count. It is asserted where a leak shows: before the intake
+// door, the CLEAR's door and the parked arm, which follow a move that would arm the
+// monitor. With that stop removed the timer's statements land there
+// (TestKanbanRig_R1_SteadyLoop, TestKanbanRig_WalkCounts, TestKanbanPin_TheClearCostsWhatItCost).
+func (r *kanbanRig) still() {
 	r.t.Helper()
-	quiet := 2 * engine.SourceabilityDebounceWindow
-	deadline := time.Now().Add(30 * time.Second)
-	last, since := r.counter.Count(), time.Now()
-	for time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-		if n := r.counter.Count(); n != last {
-			last, since = n, time.Now()
-			continue
-		}
-		if time.Since(since) >= quiet {
-			return
-		}
+	n, seen := r.counter.Count(), len(r.counter.Statements())
+	time.Sleep(2 * engine.SourceabilityDebounceWindow)
+	if got := r.counter.Count(); got != n {
+		r.t.Fatalf("%d statements reached the store with nobody driving the rig: something Engine.Stop left running\n%s",
+			got-n, testutil.StatementBreakdown(r.counter.Statements()[seen:]))
 	}
-	r.t.Fatalf("the store did not go quiet in 30 s: %d statements so far", last)
 }
 
 // countTick is one keeper tick's statements.
 func (r *kanbanRig) countTick() []string {
 	r.t.Helper()
-	r.settled()
 	r.counter.Reset()
 	r.tick()
 	return r.counter.Statements()
@@ -542,7 +522,6 @@ func (r *kanbanRig) countTick() []string {
 // countBuild is one snapshot build's statements, up to its row on the outbox.
 func (r *kanbanRig) countBuild() []string {
 	r.t.Helper()
-	r.settled()
 	r.counter.Reset()
 	r.lit()
 	stmts := r.counter.Statements()
@@ -560,7 +539,7 @@ func (r *kanbanRig) countBuild() []string {
 // order's birth, and the order it left.
 func (r *kanbanRig) countDoor(window string, cart int64) ([]string, *orders.Order) {
 	r.t.Helper()
-	r.settled()
+	r.still()
 	r.next++
 	r.counter.Reset()
 	o, _, lerr := r.eng.Dispatcher().Lifecycle().CreateInboundOrder(rigStation, &protocol.OrderRequest{
@@ -620,7 +599,7 @@ func (r *kanbanRig) counts() {
 		t.Fatalf("the push is %s (%s), want parked with no slot", got.Status, got.QueueCause)
 	}
 	r.byHand(r.oneOf(rigK, rigSmall), s.back)
-	r.settled()
+	r.still()
 	r.counter.Reset()
 	r.eng.RunFulfillmentScan()
 	stmts = r.counter.Statements()
@@ -792,7 +771,7 @@ func (r *kanbanRig) openChangeover(part string) string {
 	r.next++
 	id := fmt.Sprintf("c0c0c0c0-0000-4000-8000-%012d", r.next)
 	testutil.MustNoErr(r.t, r.db.UpsertDemandOrigin(store.DemandOrigin{OriginID: id, Revision: 1, EpisodeKey: "co|" + id,
-		Kind: protocol.EpisodeKindChangeover, StationID: rigStation, ProcessID: "KP-PRESS", CoreNodeName: "PLN_021",
+		Kind: protocol.EpisodeKindChangeover, StationUID: rigStation, ProcessID: "KP-PRESS", CoreNodeName: "PLN_021",
 		PayloadCode: part, OpenedAt: time.Now().UTC()}), "open the changeover")
 	return id
 }
@@ -817,6 +796,9 @@ func TestKanbanRig_WalkCounts(t *testing.T) {
 		if len(settled) > 4 {
 			t.Logf("WALK %s: the settled tick\n%s", state, testutil.StatementBreakdown(settled))
 		}
+		if len(build) > 10 {
+			t.Logf("WALK %s: the build\n%s", state, testutil.StatementBreakdown(build))
+		}
 		t.Logf("WALK %s: cards %s", state, r.cardsSaid())
 		if len(settled) > 4 || len(build) > 10 || len(door) > 8 {
 			t.Errorf("WALK %s: over budget: tick %d of 4, build %d of 10, door %d of 8\n%s", state, len(settled), len(build), len(door), testutil.StatementBreakdown(door))
@@ -829,6 +811,10 @@ func TestKanbanRig_WalkCounts(t *testing.T) {
 	build := r.countBuild()
 	r.leave(s)
 	w := r.standing()[0]
+	// The door counted should be the board's tap, so the CLEAR below should stamp what is lit.
+	if lit := r.lit()[w].BinType; lit != rigSmall {
+		t.Errorf("WALK steady KP-SMALL: %s lit %q, want %q: fix what lights it, or the door counted below is not the board's tap", w, lit, rigSmall)
+	}
 	door, o := r.countDoor(w, r.clear(w, rigSmall))
 	log("steady KP-SMALL", first, settled, build, door, o)
 	r.fly()
@@ -921,20 +907,20 @@ func (r *kanbanRig) cardsSaid() string {
 	return strings.Join(out, "; ")
 }
 
-// TestKanbanRig_FivePressSteady: the master's [kanban5] on its one kanban: steady, each press
-// lets a pair go and takes a pair back, the family stays whole, and the counts are the one-press
-// counts whatever the presses.
+// TestKanbanRig_FivePressSteady: the master's [kanban5] on its one kanban, as seeded and at rest:
+// small stands at its mix and the ten spares, the family is whole, nothing is asked, and the tick
+// costs the one-press count whatever the presses. No cart moves here; the push-in is
+// TestKanbanRig_PressAndP5KanbansKeepThePushIn's.
 func TestKanbanRig_FivePressSteady(t *testing.T) {
 	t.Parallel()
 	windows := []string{"ULN_501", "ULN_502", "ULN_503", "ULN_504", "ULN_505", "ULN_506", "ULN_507", "ULN_508", "ULN_509", "ULN_510"}
 	plant, err := plantspec.Load("../../../plants/master.yaml")
 	testutil.MustNoErr(t, err, "the plant file")
 	r := newKanbanRigOf(t, plant, windows)
-	r.settled()
 	const k = "P5-KANBAN"
 	line := func() engine.KanbanLineState { return r.card(k, rigSmall) }
-	if got := line(); got.Want != 22 || got.Resident != 2 || got.Gap != 0 || got.Held != 20 {
-		t.Fatalf("steady: %+v, want 22 wanted, 2 standing, 20 on the line, short 0", got)
+	if got := line(); got.Want != 22 || got.Resident != 12 || got.Gap != -10 || got.Held != 20 {
+		t.Fatalf("steady: %+v, want 22 wanted, 12 standing, 20 on the line, the 10 spares over", got)
 	}
 	if stmts := r.countTick(); len(stmts) > 3 {
 		t.Errorf("tick = %d statements on five presses\n%s", len(stmts), testutil.StatementBreakdown(stmts))
@@ -949,5 +935,64 @@ func TestKanbanRig_FivePressSteady(t *testing.T) {
 		if f.GroupNode == k && f.Found != f.Pool {
 			t.Errorf("%s: found %d of its pool %d", f.Family, f.Found, f.Pool)
 		}
+	}
+}
+
+// TestKanbanRig_PressAndP5KanbansKeepThePushIn: the push-into-kanban path on
+// the two lineside press kanbans of the master, end to end: a full at a window
+// of the unloader, the CLEAR (one as the lit type, one plain, which a station
+// with no tap setting sends), the empty-out to the kanban, counted Coming while
+// it is on its way and landed in the kanban. The path does not lean on
+// UNLOADER-A: these two keep it.
+func TestKanbanRig_PressAndP5KanbansKeepThePushIn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		kanban, unload string
+		windows        []string
+		sides          []rigSide
+	}{
+		{rigK, "PRESS-UNLOAD", []string{"ULN_021", "ULN_022", "ULN_023", "ULN_024"}, rigSides},
+		{"P5-KANBAN", "P5-UNLOAD",
+			[]string{"ULN_501", "ULN_502", "ULN_503", "ULN_504", "ULN_505", "ULN_506", "ULN_507", "ULN_508", "ULN_509", "ULN_510"},
+			[]rigSide{{"PLN_511", "PLN_512", "P5-SM-L"}, {"PLN_513", "PLN_514", "P5-SM-R"}}},
+	} {
+		t.Run(tc.kanban, func(t *testing.T) {
+			t.Parallel()
+			plant, err := plantspec.Load("../../../plants/master.yaml")
+			testutil.MustNoErr(t, err, "the plant file")
+			r := newKanbanRigOf(t, plant, tc.windows)
+			before := r.residents(tc.kanban, rigSmall)
+			for _, s := range tc.sides {
+				full := r.cartAt(s.front)
+				r.fill(full, s.part)
+				r.move(s.front, tc.unload, full)
+			}
+			r.fly()
+			standing := r.standing()
+			if len(standing) != len(tc.sides) {
+				t.Fatalf("%d carts on %s, want %d: %s", len(standing), tc.unload, len(tc.sides), r.said(r.live()))
+			}
+			as := []string{rigSmall, ""}
+			var pushes []*orders.Order
+			for i, w := range standing {
+				pushes = append(pushes, r.tap(w, tc.kanban, as[i]))
+			}
+			for _, o := range pushes {
+				if got := r.groupOf(o.DeliveryNode); got != tc.kanban {
+					t.Errorf("the push off %s is aimed at %s, want %s", o.SourceNode, got, tc.kanban)
+				}
+			}
+			r.tick()
+			if got := r.card(tc.kanban, rigSmall); got.Coming != len(pushes) || got.Created != 0 {
+				t.Errorf("the pushes on their way read %+v, want Coming %d and no ask", got, len(pushes))
+			}
+			r.fly()
+			if left := r.live(); len(left) != 0 {
+				t.Errorf("orders left live: %s", r.said(left))
+			}
+			if got := r.residents(tc.kanban, rigSmall); got != before+len(pushes) {
+				t.Errorf("%s holds %d small after the pushes, want %d", tc.kanban, got, before+len(pushes))
+			}
+		})
 	}
 }

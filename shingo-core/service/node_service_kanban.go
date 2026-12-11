@@ -9,21 +9,15 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// Kanban configuration, service side.
-//
-// A kanban is an NGRP whose EMPTY-CARRIER level Core holds: so many unclaimed
-// carriers of each declared type, near the equipment that consumes them. This
-// file is the read/write surface the group settings modal talks to.
-//
-// The level keeper (engine/kanban_keeper.go) holds the levels saved here. The
-// layer wants saved beside them tell the unloader which heights the group is
-// short of; the one at 0 layers (tops & bottoms) is a cap of its own, beside
-// the type's stack level, and the keeper fetches neither.
-//
-// ONE WRITE. Everything is reached through SaveKanban: the rules, then one
-// transaction that applies the change and appends one audit row per changed
-// field or list entry (store.SaveKanban). The per-thing methods below each carry
-// their partial to it.
+// Kanban configuration, service side: the read/write surface of the group
+// settings modal. A kanban is an NGRP whose empty-carrier level Core holds, so
+// many unclaimed carriers of each declared type near the equipment that
+// consumes them; the level keeper (engine/kanban_keeper.go) holds the levels
+// saved here. The layer wants saved beside them tell the unloader which
+// heights the group is short of; the one at 0 layers (tops & bottoms) is a cap
+// of its own, and the keeper fetches neither. Everything goes through
+// SaveKanban: the rules, then one transaction applying the change with one
+// audit row per changed field or list entry (store.SaveKanban).
 
 // KanbanConfig is one group's whole configuration, as the settings modal
 // reads it: the scalars, the levels with every level's wanted heights
@@ -96,7 +90,7 @@ func (s *NodeService) GetKanban(groupNodeID int64) (*KanbanConfig, error) {
 	if k != nil {
 		cfg.hasRow = true
 		cfg.StrictSourcing = k.Strict
-		cfg.MaintenanceStation = k.StationID
+		cfg.MaintenanceStation = k.StationUID
 	}
 	return cfg, nil
 }
@@ -167,6 +161,10 @@ func (s *NodeService) SaveKanban(save KanbanSave) (KanbanCheck, error) {
 	if err := s.db.SaveKanban(change, actor); err != nil {
 		return chk, err
 	}
+	// The node lists mark the groups that keep a level (Kanban): the save goes
+	// through the plant-wide door once its writes are done, and the push
+	// sends only a list that moved.
+	defer s.FeedsChangedPlantWide()
 	if change.EnsureRow {
 		said, err := s.familyWarnings(save.GroupNodeID, actor)
 		if err != nil {
@@ -180,10 +178,11 @@ func (s *NodeService) SaveKanban(save KanbanSave) (KanbanCheck, error) {
 	return chk, nil
 }
 
-// changesTheLine says the save changes what an Edge shown the group's line sees:
-// a level or its heights, or the supports the cover counts over. The snapshot does not carry a
-// kanban's sources or pool, so those do not ring. A ring is latency: a save it misses reaches the Edge on the heartbeat's
-// compare. Pin: TestKanbanSaves_RingTheLineOnlyWhenTheLineMoves.
+// changesTheLine says the save changes what an Edge shown the group's line
+// sees: a level or its heights, or the supports the cover counts over. The
+// snapshot carries no kanban sources or pool, so those do not ring. A ring is
+// latency: a save it misses reaches the Edge on the heartbeat's compare.
+// PIN: TestKanbanSaves_RingTheLineOnlyWhenTheLineMoves
 func (s KanbanSave) changesTheLine() bool {
 	if len(s.RemoveLevels) > 0 || s.Supports != nil {
 		return true
@@ -329,7 +328,7 @@ func (s *NodeService) kanbanChange(post *KanbanConfig, save KanbanSave) store.Ka
 	change := store.KanbanChange{
 		NodeID:       save.GroupNodeID,
 		EnsureRow:    post.isKanban(),
-		Station:      save.Station,
+		StationUID:   save.Station,
 		Strict:       save.Strict,
 		Pools:        save.Pools,
 		RemoveLevels: save.RemoveLevels,

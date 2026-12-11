@@ -1,6 +1,7 @@
 package seerrds
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,16 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 )
 
-// §R.98 stage A2 — the production twin of the simulator's never-issued shrug.
-//
-// The vehicle read is what stops RDS re-dispatching an appended tail to a
-// different robot. When it did not answer, the adapter appended anyway with an
-// empty pin. A read that failed and a read that named a robot produced the same
-// append; so did RDS answering "I have no such order", which arrives here as an
-// error from GetOrderDetails.
+// These pin ReleaseOrder's vehicle read as a refusal point: it is what stops
+// RDS re-dispatching an appended tail to a different robot.
 
 func tailBlocks() []fleet.OrderBlock {
 	return []fleet.OrderBlock{
@@ -25,7 +22,12 @@ func tailBlocks() []fleet.OrderBlock {
 	}
 }
 
-// A read that does not answer refuses, and nothing is appended.
+// TestReleaseOrder_RefusesWhenVehicleReadFails pins that a read that does not
+// answer refuses, and nothing is appended.
+//
+// Scar: a vehicle read that errored was taken as "RDS picks freely" and the
+// tail appended with an empty pin, so a failed read, RDS's "no such order" and
+// a read naming a robot all produced the same append.
 func TestReleaseOrder_RefusesWhenVehicleReadFails(t *testing.T) {
 	t.Parallel()
 	var addBlocksCalls int32
@@ -58,8 +60,8 @@ func TestReleaseOrder_RefusesWhenVehicleReadFails(t *testing.T) {
 	}
 }
 
-// RDS answering "no such order" arrives as a read error and takes the same arm —
-// this is the plant's version of the simulator's never-issued mission.
+// TestReleaseOrder_RefusesWhenRDSDoesNotHoldTheOrder pins that RDS answering
+// "no such order", which arrives as a read error, takes the same refusal.
 func TestReleaseOrder_RefusesWhenRDSDoesNotHoldTheOrder(t *testing.T) {
 	t.Parallel()
 	var addBlocksCalls int32
@@ -89,9 +91,9 @@ func TestReleaseOrder_RefusesWhenRDSDoesNotHoldTheOrder(t *testing.T) {
 	}
 }
 
-// A read that answers and names no robot is a different fact from a read that
-// failed, and it gets its own words — but it is still a refusal: these blocks
-// are work, and there is nobody to hand them to.
+// TestReleaseOrder_RefusesWhenNoVehicleIsAssigned pins that a read that answers
+// and names no robot refuses in its own words: the blocks are work, and there
+// is nobody to hand them to.
 func TestReleaseOrder_RefusesWhenNoVehicleIsAssigned(t *testing.T) {
 	t.Parallel()
 	var addBlocksCalls int32
@@ -124,10 +126,10 @@ func TestReleaseOrder_RefusesWhenNoVehicleIsAssigned(t *testing.T) {
 	}
 }
 
-// The mark-complete call carries no blocks: it hands nobody work, so it has no
-// pin to lose and no robot to insist on. It fires microseconds after /setOrder
-// on the no-wait complex path, before RDS can plausibly have assigned one, so
-// refusing it would shut that path down at both plants. It does not even read.
+// TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses pins that the blockless
+// mark-complete hands nobody work and does not read: it fires microseconds
+// after /setOrder on the no-wait complex path, before RDS can plausibly have
+// assigned a robot, so refusing it would shut that path down.
 func TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses(t *testing.T) {
 	t.Parallel()
 	var addBlocksCalls, detailCalls int32
@@ -149,13 +151,60 @@ func TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses(t *testing.T) {
 
 	adapter := New(Config{BaseURL: srv.URL, Timeout: 5 * time.Second, DebugLog: func(string, ...any) {}})
 
-	if err := adapter.ReleaseOrder("sg-9-nowait", nil, true); err != nil {
-		t.Fatalf("mark-complete must not be gated on a vehicle: %v", err)
-	}
+	testutil.MustNoErr(t, adapter.ReleaseOrder("sg-9-nowait", nil, true), "mark-complete must not be gated on a vehicle")
 	if n := atomic.LoadInt32(&detailCalls); n != 0 {
 		t.Fatalf("mark-complete has no pin to read; orderDetails called %d times", n)
 	}
 	if n := atomic.LoadInt32(&addBlocksCalls); n != 1 {
 		t.Fatalf("mark-complete must reach the fleet; addBlocks called %d times", n)
+	}
+}
+
+// TestReleaseOrder_MarkCompleteRefusedByRDSIsAnEndedOrder pins the completion's
+// classification: RDS answering AND refusing the blockless mark (an envelope
+// refusal, fleet.VendorError) is fleet.ErrOrderEnded - the order is unknown or
+// already terminal, no mission holds anyone, and a caller finding it with
+// errors.Is carries on (a maintenance release still closes the call). A
+// transport failure takes the plain error: nothing answered, and the order may
+// still hold its robot.
+func TestReleaseOrder_MarkCompleteRefusedByRDSIsAnEndedOrder(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/addBlocks" {
+			w.Write([]byte(`{"code":7,"msg":"no such order"}`))
+			return
+		}
+		t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	adapter := New(Config{BaseURL: srv.URL, Timeout: 5 * time.Second, DebugLog: func(string, ...any) {}})
+
+	err := adapter.ReleaseOrder("sg-9-gone", nil, true)
+	if err == nil {
+		t.Fatal("a refused mark must not report success")
+	}
+	if !errors.Is(err, fleet.ErrOrderEnded) {
+		t.Fatalf("RDS's own refusal of the mark is an ended order: got %q", err)
+	}
+}
+
+// TestReleaseOrder_MarkCompleteTransportFailureIsNotEnded pins the other half:
+// nothing answering is not ErrOrderEnded, because the order may still hold its
+// robot and the caller must refuse. (An HTTP refusal IS an answer - a
+// VendorError by the client's own vocabulary - so it classifies as ended.)
+func TestReleaseOrder_MarkCompleteTransportFailureIsNotEnded(t *testing.T) {
+	t.Parallel()
+
+	adapter := New(Config{BaseURL: "http://127.0.0.1:1", Timeout: 2 * time.Second, DebugLog: func(string, ...any) {}})
+
+	err := adapter.ReleaseOrder("sg-9-silent", nil, true)
+	if err == nil {
+		t.Fatal("a transport failure must not report success")
+	}
+	if errors.Is(err, fleet.ErrOrderEnded) {
+		t.Fatalf("nothing answered - the order may still hold its robot: got %q", err)
 	}
 }

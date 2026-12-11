@@ -14,19 +14,9 @@ import (
 	"shingocore/store/payloads"
 )
 
-// threshold_station_registry_test.go — what happens to a station's demand when
-// its demand_registry loses every binding it had.
-//
-// THE INCIDENT THAT TAUGHT THIS. A station's rows went away and nothing told
-// the monitor. Its bindings then lived in memory, so evaluatePayload kept
-// minting threshold episodes for config that no longer existed; the
-// reconciling sweep closed each mint `threshold_removed` on its next pass, and
-// the close re-armed the mint. Springfield logged 1293 threshold_removed closes
-// across five close days, twelve nodes and two station ids — one demand
-// rendered as a stream of instantaneous ones.
-//
-// The monitor now reads demand_registry on every evaluation, so a binding that
-// is gone is not evaluated and cannot mint. What these tests pin is the rest of
+// What happens to a station's demand when its demand_registry loses every
+// binding it had. The monitor reads demand_registry on every evaluation, so a
+// binding that is gone is not evaluated and cannot mint. These hold the rest of
 // the whole-station grain: a read error is not an empty binding set, one
 // station's withdrawal leaves another's demand alone, a withdrawal ends the
 // demand exactly once, and a restored station mints afresh.
@@ -47,15 +37,11 @@ func emptyStationRegistry(t *testing.T, db *store.DB, stationID string) {
 func stationBinding(t *testing.T, eng *Engine, stationID, node, payload string, capacity int) thresholdEntry {
 	t.Helper()
 	if capacity > 0 {
-		// LOOKUP THEN CREATE, because two bindings in the same test share one
-		// payload and the second call would otherwise be a duplicate-key error
-		// that has to be swallowed. Swallowing it would also swallow a real
-		// failure to write the catalog row, which is the denominator every
-		// expected_orders in this file is computed from.
-		//
-		// payloads.GetByCode reports a MISS as sql.ErrNoRows rather than a nil
-		// payload, so that one error is the "not there yet" answer and every
-		// other one is a fault.
+		// Look up, then create: two bindings in a test share one payload, and
+		// swallowing a duplicate-key error would swallow a real failure to write
+		// the catalog row every expected_orders here is computed from.
+		// GetPayloadByCode reports a miss as sql.ErrNoRows, the one "not there
+		// yet" answer; every other error is a fault.
 		existing, err := eng.db.GetPayloadByCode(payload)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			testutil.MustNoErr(t, err, "look up payload")
@@ -95,7 +81,7 @@ func openThresholdEpisodes(t *testing.T, db *store.DB) []store.DemandOrigin {
 func episodesForPayload(t *testing.T, db *store.DB, payload string) []episodeRow {
 	t.Helper()
 	rows, err := db.Query(`
-		SELECT origin_id, station_id, COALESCE(close_reason, ''), COALESCE(closed_by, ''), closed_at IS NULL
+		SELECT origin_id, station_uid, COALESCE(close_reason, ''), COALESCE(closed_by, ''), closed_at IS NULL
 		  FROM demand_origins
 		 WHERE payload_code = $1
 		 ORDER BY opened_at, origin_id`, payload)
@@ -106,14 +92,10 @@ func episodesForPayload(t *testing.T, db *store.DB, payload string) []episodeRow
 	var out []episodeRow
 	for rows.Next() {
 		var e episodeRow
-		if err := rows.Scan(&e.originID, &e.stationID, &e.closeReason, &e.closedBy, &e.open); err != nil {
-			t.Fatalf("scan episode: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&e.originID, &e.stationID, &e.closeReason, &e.closedBy, &e.open), "scan episode")
 		out = append(out, e)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate episodes: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "iterate episodes")
 	return out
 }
 
@@ -277,7 +259,7 @@ func TestThresholdEpisode_WithdrawingOneStationLeavesAnotherStationsBindingAlone
 	stillOpen := openThresholdEpisodes(t, db)
 	survivors := 0
 	for _, o := range stillOpen {
-		if o.StationID == survivor.stationID {
+		if o.StationUID == survivor.stationID {
 			survivors++
 		}
 	}
@@ -286,18 +268,16 @@ func TestThresholdEpisode_WithdrawingOneStationLeavesAnotherStationsBindingAlone
 	}
 }
 
-// THE OSCILLATOR, WHICH CAN NO LONGER RUN.
+// TestThresholdEpisode_WithdrawnStationStopsMintingAndClosesExactlyOnce: the
+// station's demand_registry is emptied (the loader retired) and the station
+// reconnects; nothing evaluates a binding the registry does not hold, so one
+// withdrawn config is ONE ending. The assertion is a row count, not a state: an
+// oscillator (mint, sweep close, re-arm) reads healthy to a count of open
+// episodes, as each is closed at once.
 //
-// The station's demand_registry is emptied — the loader was retired — and the
-// station reconnects. Under the memory the monitor used to keep, every delta
-// after that re-evaluated a binding whose config no longer existed and the
-// sweep closed each mint, re-arming the next. Springfield: 1293
-// threshold_removed closes across five close days, twelve nodes and two
-// station ids. Now nothing evaluates a binding the registry does not hold.
-//
-// One withdrawn config is ONE ending. The assertion is therefore a row count,
-// not a state: counting only open episodes would report a perfectly healthy
-// plant, because every one of the 1293 was closed again immediately.
+// Scar: while the monitor kept bindings in memory, Springfield logged 1293
+// threshold_removed closes across five days, twelve nodes and two station ids:
+// one demand rendered as a stream of instantaneous ones.
 func TestThresholdEpisode_WithdrawnStationStopsMintingAndClosesExactlyOnce(t *testing.T) {
 	t.Parallel()
 
@@ -342,12 +322,10 @@ func TestThresholdEpisode_WithdrawnStationStopsMintingAndClosesExactlyOnce(t *te
 		t.Errorf("close_reason = %q, want %q — the need did not recover, it stopped being watched",
 			got.closeReason, protocol.CloseReasonThresholdRemoved)
 	}
-	// CLOSED BY THE SWEEP. The reconnect's derive discards its change list, and
-	// Resync evaluates what the registry holds — it has no memory to compare
-	// against, so it cannot notice what is missing. The sweep, which reads both
-	// tables, is the closer of a binding that vanished with nothing announcing
-	// it. A loader edit is different: its change list carries the removal and
-	// closes it by=notification
+	// Closed by the sweep: the reconnect's derive discards its change list, and
+	// Resync, with no memory to compare against, cannot notice what is missing;
+	// the sweep reads both tables. A loader edit's change list carries the
+	// removal and closes it by=notification
 	// (TestStaleStation_LoaderRetiredWhileDownClosesAsRemovedOnce).
 	if got.closedBy != protocol.ClosedBySweep {
 		t.Errorf("closed_by = %q, want %q — nothing on the reconnect path announced the removal",
@@ -358,19 +336,14 @@ func TestThresholdEpisode_WithdrawnStationStopsMintingAndClosesExactlyOnce(t *te
 	}
 }
 
-// THE RECOVERY HALF. A withdrawn station that comes back must be monitored again.
-//
-// The withdrawal ends the demand because the config went away; restoring the
-// loader brings the config back, and the place is still hungry, so that is a NEW
-// demand and it gets its own episode. Re-joining the closed one would make a
-// single row span a gap in which nothing was being asked for.
-//
-// The registry write here is the one HandleEdgeRegister performs, with the
-// aggregate derivation itself standing outside the test, which only cares that
-// the rows come back. The reconciling sweep runs in between, as it does every
-// minute in production: it is what ends the withdrawn demand. A withdrawal and
-// a restore that both land inside one sweep interval are never observed by
-// anything that reads the table, and the one demand simply continues.
+// TestThresholdEpisode_WithdrawnStationIsRestoredAndMintsAfresh: a withdrawn
+// station that comes back is monitored again. Restoring the loader brings the
+// config back while the place is still hungry, so that is a NEW demand with
+// its own episode; re-joining the closed one would make a row span a gap in
+// which nothing was asked for. The registry write is HandleEdgeRegister's, and
+// the reconciling sweep runs in between, as it does every minute in production,
+// ending the withdrawn demand; a withdrawal and a restore inside one sweep
+// interval are seen by nothing, and the one demand continues.
 func TestThresholdEpisode_WithdrawnStationIsRestoredAndMintsAfresh(t *testing.T) {
 	t.Parallel()
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
@@ -36,14 +37,10 @@ func (f *fakeCorePoster) PreflightInventory(payloads []string) (*PreflightCoreRe
 func seedPreflightStyle(t *testing.T, db *store.DB) int64 {
 	t.Helper()
 	res, err := db.Exec(`INSERT INTO processes (name, description) VALUES ('PREFLIGHT-LINE', '')`)
-	if err != nil {
-		t.Fatalf("insert process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert process")
 	processID, _ := res.LastInsertId()
 	res, err = db.Exec(`INSERT INTO styles (process_id, name, description) VALUES (?, 'STYLE-TO', '')`, processID)
-	if err != nil {
-		t.Fatalf("insert style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert style")
 	styleID, _ := res.LastInsertId()
 	for _, c := range []processes.NodeClaimInput{
 		{StyleID: styleID, CoreNodeName: "NODE-1", PayloadCode: "PART-A", Role: protocol.ClaimRoleConsume, SwapMode: "single_robot", InboundStaging: "ISTG-1", OutboundStaging: "OSTG-1", OutboundDestination: "DEST-1"},
@@ -62,9 +59,7 @@ func seedPreflightStyle(t *testing.T, db *store.DB) int64 {
 func checkStyle(t *testing.T, db *store.DB, checker *PreflightChecker, styleID int64) ([]string, error) {
 	t.Helper()
 	claims, err := db.ListStyleNodeClaims(styleID)
-	if err != nil {
-		t.Fatalf("list claims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list claims")
 	got, err := checker.PreflightPayloads(context.Background(), PayloadCodesOf(claims))
 	return got.Missing, err
 }
@@ -81,9 +76,7 @@ func TestChangeoverPreflight_BuildsPayloadListFromToStyle(t *testing.T) {
 	checker := NewPreflightChecker(core)
 
 	missing, err := checkStyle(t, db, checker, toStyleID)
-	if err != nil {
-		t.Fatalf("check the style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "check the style")
 	if missing != nil {
 		t.Errorf("expected nil missing, got %v", missing)
 	}
@@ -118,9 +111,7 @@ func TestChangeoverPreflight_FailsWhenNoBinAvailable(t *testing.T) {
 	checker := NewPreflightChecker(core)
 
 	missing, err := checkStyle(t, db, checker, toStyleID)
-	if err != nil {
-		t.Fatalf("check the style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "check the style")
 	if len(missing) != 1 || missing[0] != "PART-A" {
 		t.Errorf("missing = %v, want [PART-A]", missing)
 	}
@@ -178,9 +169,7 @@ func TestChangeoverPreflight_PayloadsSkipsSentinelAndDuplicates(t *testing.T) {
 	checker := NewPreflightChecker(core)
 
 	got, err := checker.PreflightPayloads(context.Background(), []string{"PART-A", "__empty__", "PART-A", "", "PART-B"})
-	if err != nil {
-		t.Fatalf("PreflightPayloads: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PreflightPayloads")
 	if got.Missing != nil {
 		t.Errorf("missing = %v, want nil", got.Missing)
 	}

@@ -16,11 +16,11 @@ import (
 	"shingocore/store"
 )
 
-// Pins for the four Overview numbers the owner ruled on (R1–R4): fleet
-// utilization, peak concurrency, the stuck-order count on the alert line, and
-// the cancel-origin split on the Cancelled tile. One synthetic fixture per
-// endpoint, built from raw rows so every timestamp is chosen, not inherited from
-// whatever the lifecycle happened to stamp.
+// Pins for four Overview numbers: fleet utilization, peak concurrency, the
+// stuck-order count on the alert line, and the cancel-origin split on the
+// Cancelled tile. One synthetic fixture per endpoint, built from raw rows so
+// every timestamp is chosen, not inherited from whatever the lifecycle
+// happened to stamp.
 //
 // The expected values are worked out by hand in the test bodies; each one says
 // which robot or order produced it.
@@ -47,7 +47,7 @@ func seedPinOrder(t *testing.T, db *store.DB, uuid, status, robot string, create
 func seedPinOrderJob(t *testing.T, db *store.DB, uuid, status, robot, job string, created time.Time, completed *time.Time) int64 {
 	t.Helper()
 	var id int64
-	err := db.DB.QueryRow(`INSERT INTO orders (edge_uuid, station_id, status, robot_id, vendor_order_id, created_at, updated_at, completed_at)
+	err := db.DB.QueryRow(`INSERT INTO orders (edge_uuid, station_uid, status, robot_id, vendor_order_id, created_at, updated_at, completed_at)
 		VALUES ($1, 'pin-station', $2, $3, $4, $5, $5, $6) RETURNING id`,
 		uuid, status, robot, job, created, completed).Scan(&id)
 	testutil.MustNoErr(t, err, "seed order "+uuid)
@@ -71,7 +71,7 @@ func seedPinHistoryCode(t *testing.T, db *store.DB, orderID int64, status, detai
 // seedPinMission writes the mission_telemetry summary row a finished mission has.
 func seedPinMission(t *testing.T, db *store.DB, orderID int64, robot string, created, completed time.Time, durationMS int64) {
 	t.Helper()
-	_, err := db.DB.Exec(`INSERT INTO mission_telemetry (order_id, robot_id, station_id, terminal_state, core_created, core_completed, duration_ms)
+	_, err := db.DB.Exec(`INSERT INTO mission_telemetry (order_id, robot_id, station_uid, terminal_state, core_created, core_completed, duration_ms)
 		VALUES ($1, $2, 'pin-station', 'FINISHED', $3, $4, $5)`,
 		orderID, robot, created, completed, durationMS)
 	testutil.MustNoErr(t, err, "seed mission")
@@ -93,8 +93,8 @@ func seedFinishedMission(t *testing.T, db *store.DB, uuid, robot string, start, 
 
 func almostEqual(a, b float64) bool { return math.Abs(a-b) <= 1e-6*math.Max(1, math.Abs(b)) }
 
-// overviewFleetFixture seeds the R1/R2 day on 2026-03-10 (plant time), a day
-// wholly in the past so every window edge is fixed:
+// overviewFleetFixture seeds the R1/R2 day, a fixed day wholly in the past
+// (plant time, the fixture's `day`), so every window edge is fixed:
 //
 //	R2  finished 01:10:00–01:20:00 (600 s), then held on an OPEN order:
 //	    in_transit 02:00, staged 02:30, never released.
@@ -174,8 +174,8 @@ func getFleet(t *testing.T, h *Handlers, query string) fleetResponse {
 
 // TestOverviewPin_FleetDay pins /api/robots/fleet over the one-day window.
 //
-// The window is since=until=2026-03-10, which parseMissionFilter turns into
-// [00:00, 24:00 − 1ns): 86,399,999 ms once Milliseconds() truncates.
+// The window is since=until=the fixture's day, which parseMissionFilter turns
+// into [00:00, 24:00 − 1ns): 86,399,999 ms once Milliseconds() truncates.
 func TestOverviewPin_FleetDay(t *testing.T) {
 	t.Parallel()
 	h, _ := overviewFleetFixture(t)
@@ -184,8 +184,8 @@ func TestOverviewPin_FleetDay(t *testing.T) {
 	const windowMS = 86_399_999.0
 
 	// Per robot. busy_ms is time on an order: R2's 600 s finished mission plus
-	// the 22 hours (02:00 to the window's end) it was held on the open order
-	// (R2). A mission crossing an edge counts only inside the window: R3's
+	// the 22 hours (02:00 to the window's end) it was held on the open order.
+	// A mission crossing an edge counts only inside the window: R3's
 	// 00:00–00:20 and R1's 23:45–24:00. missions counts what finished in the
 	// window, so R3's crossing mission is one and R1's is not.
 	wantBusy := map[string]int64{"R1": 150_000 + 900_000, "R2": 600_000 + 79_200_000, "R3": 60_000 + 1_200_000}
@@ -205,9 +205,9 @@ func TestOverviewPin_FleetDay(t *testing.T) {
 		t.Fatalf("robots = %d rows, want 3", len(got.Robots))
 	}
 
-	// Hourly curve: the most robots on an order at one instant (R1). Hour 00
+	// Hourly curve: the most robots on an order at one instant. Hour 00
 	// has R3's crossing mission; hour 01 is touched by all three but never by
-	// two at once, so 1; from 02:00 R2 is held (R2), so every hour is at least
+	// two at once, so 1; from 02:00 R2 is held, so every hour is at least
 	// 1; at 10:00 and from 23:45 R1 runs beside it, 2. The peak is the first.
 	if got.LoadGranularity != "hour" || len(got.LoadSeries) != 24 {
 		t.Fatalf("load series = %s × %d, want hour × 24", got.LoadGranularity, len(got.LoadSeries))
@@ -230,7 +230,7 @@ func TestOverviewPin_FleetDay(t *testing.T) {
 	if f.PeakConcurrency != 2 || f.PeakHour != "10:00" || f.CeilingReached {
 		t.Errorf("peak = %d @ %s ceiling=%v, want 2 @ 10:00 ceiling=false", f.PeakConcurrency, f.PeakHour, f.CeilingReached)
 	}
-	// util = Σ busy ÷ (robots × window) (R1); avg_load is the same in robots.
+	// util = Σ busy ÷ (robots × window); avg_load is the same in robots.
 	const fleetBusy = 1_050_000 + 79_800_000 + 1_260_000
 	if want := fleetBusy / windowMS; !almostEqual(f.AvgLoad, want) {
 		t.Errorf("avg_load = %v, want %v", f.AvgLoad, want)
@@ -241,7 +241,7 @@ func TestOverviewPin_FleetDay(t *testing.T) {
 }
 
 // TestOverviewPin_FleetWeek pins the multi-day (daily rollup) path over the
-// same fixture: 2026-03-04..2026-03-10.
+// same fixture: the seven days ending on the fixture's day.
 func TestOverviewPin_FleetWeek(t *testing.T) {
 	t.Parallel()
 	h, _ := overviewFleetFixture(t)
@@ -251,11 +251,11 @@ func TestOverviewPin_FleetWeek(t *testing.T) {
 		t.Fatalf("granularity = %s, want day", got.LoadGranularity)
 	}
 	f := got.Fleet
-	// Peak: R2 held plus R1 at 10:00 on the 10th (R1 + R2).
+	// Peak: R2 held plus R1 at 10:00 on the 10th.
 	if f.PeakConcurrency != 2 || f.CeilingReached {
 		t.Errorf("peak = %d ceiling=%v, want 2 ceiling=false", f.PeakConcurrency, f.CeilingReached)
 	}
-	// util = Σ busy ÷ (robots × seven days − 1 ns) (R1 + R2). R3's crossing
+	// util = Σ busy ÷ (robots × seven days − 1 ns). R3's crossing
 	// mission is wholly inside the week; R1's counts its 15 minutes before the
 	// week's end.
 	const weekMS = 7*86_400_000.0 - 1
@@ -289,7 +289,7 @@ func TestOverviewPin_FleetWeek(t *testing.T) {
 	}
 }
 
-// overviewOverlapFixture seeds one robot on two orders at once, on 2026-03-22
+// overviewOverlapFixture seeds one robot on two orders at once, on a fixed day
 // (plant time, no DST change in the day or the week before it):
 //
 //	R1  open order A: in_transit 02:00, staged 02:30, never released;
@@ -346,7 +346,7 @@ func overviewOverlapFixture(t *testing.T) *Handlers {
 // TestOverviewPin_OverlapIsCountedOnce pins one robot on two overlapping
 // intervals. A robot is busy or it is not: two orders at once are not twice the
 // work, so busy time is the union of a robot's intervals, not their sum, and the
-// daily average is the union per hour. Faulted time is busy (R9): a faulted
+// daily average is the union per hour. Faulted time is busy: a faulted
 // robot is on its order and cannot take other work. Every figure reads the same
 // intervals, so the day's avg_load is the day's average.
 func TestOverviewPin_OverlapIsCountedOnce(t *testing.T) {
@@ -473,7 +473,7 @@ func TestOverviewPin_StuckAlerts(t *testing.T) {
 	testutil.MustNoErr(t, json.NewDecoder(rec.Body).Decode(&got), "decode alerts")
 
 	// Stuck = in the current status, with no transition, for more than twice
-	// that status's 7-day p95 dwell (R3):
+	// that status's 7-day p95 dwell:
 	//	A  in_transit 30 min > 2 × 10 min transit           → stuck
 	//	B  in_transit 1 min                                   → moving
 	//	C  staged 8 h 40 min; no staged samples, 30 min floor → stuck
@@ -513,7 +513,7 @@ func equalIDs(a, b []int64) bool {
 }
 
 // TestOverviewPin_CancelSplit pins the Cancelled tile's origin split
-// (/api/missions/stats/v2) over cancels on 2026-03-10, one per kind of writer,
+// (/api/missions/stats/v2) over cancels on one fixed day, one per kind of writer,
 // each carrying the order_history.code its real writer sets: a person, the
 // fleet, two of Core's own teardowns, an Edge changeover and the compound child
 // it cascades to, a swap peer, and an Edge changeover written before the code
@@ -550,7 +550,7 @@ func TestOverviewPin_CancelSplit(t *testing.T) {
 		UnclassifiedStops int64 `json:"unclassified_stops"`
 	}
 	testutil.MustNoErr(t, json.NewDecoder(rec.Body).Decode(&got), "decode stats")
-	// A coded row is classified by its code (R4 extended): the two coded Edge
+	// A coded row is classified by its code: the two coded Edge
 	// changeover rows join the person, Core's two teardowns and the swap peer
 	// as shingo. The fleet stop is RDS. The changeover written before the code
 	// column has only its prose, which matches no pattern, and stays visible.
@@ -562,12 +562,12 @@ func TestOverviewPin_CancelSplit(t *testing.T) {
 
 // TestOverviewPin_FleetPlantDays pins the seven-day Fleet Load rollup's day
 // buckets under a plant zone that is not UTC (America/Chicago), over a window
-// that spans the 2026-11-01 fall-back (a 25-hour plant day). Two missions
+// that spans the November 1 fall-back (a 25-hour plant day). Two missions
 // finish between 00:00 and 05:00 UTC, which is the previous evening at the
 // plant:
 //
-//	R1  2026-10-30 03:00Z–03:30Z (1800 s) = Oct 29 22:00 CDT
-//	R2  2026-11-02 02:00Z–02:10Z (600 s)  = Nov 1 20:00 CST
+//	R1  Oct 30 03:00Z–03:30Z (1800 s) = Oct 29 22:00 CDT
+//	R2  Nov 2 02:00Z–02:10Z (600 s)   = Nov 1 20:00 CST
 //
 // Not parallel: it swaps the package's plantLocation and the default clock
 // (the window is after today's date, so "now" is pinned past it), both of

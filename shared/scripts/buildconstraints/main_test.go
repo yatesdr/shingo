@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func TestCheck(t *testing.T) {
@@ -24,12 +26,8 @@ func TestCheck(t *testing.T) {
 	}
 	for name, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	}
 	var sb strings.Builder
 	if check(root, &sb) {
@@ -68,9 +66,7 @@ FAIL c/y_arm.go
 
 func TestCheck_CleanTree(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "plain.go"), []byte("package a\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(root, "plain.go"), []byte("package a\n"), 0o644), "")
 	var sb strings.Builder
 	if !check(root, &sb) || sb.String() != "ok   Go filenames (no accidental GOOS/GOARCH build constraints)\n" {
 		t.Errorf("clean tree: %q", sb.String())

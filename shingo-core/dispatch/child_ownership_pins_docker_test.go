@@ -4,26 +4,24 @@ package dispatch
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
+	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 )
 
-// child_ownership_pins_docker_test.go — P0 pin for lane F's child-order refusal
-// log (getOwnedOrder; the child branch is checkOwnership), taken at 5c0beb74
-// and moved by lane F.
-//
-// Two halves, and only one may move:
-//   - the WIRE replies: invalid_state on release (complex_release.go:31-35),
-//     not_found on cancel and redirect. These must NOT change.
-//   - the LOG line: at 5c0beb74 it said the station "does not own" the order and
-//     then named that same station as the owner. AFTER (lane F, child refusal
-//     log): it says the order is a leg of a compound order Core runs. A
-//     genuinely foreign station keeps the does-not-own line.
+// TestPinDispatch_ChildOrderRefusal pins the child-order refusal (getOwnedOrder;
+// the child branch is checkOwnership) in two halves:
+//   - the wire replies: invalid_state on release (HandleOrderRelease),
+//     not_found on cancel and redirect;
+//   - the log line: the order is a leg of a compound order Core runs; a genuinely
+//     foreign station keeps the does-not-own line.
 func TestPinDispatch_ChildOrderRefusal(t *testing.T) {
 	t.Parallel()
 
@@ -44,10 +42,10 @@ func TestPinDispatch_ChildOrderRefusal(t *testing.T) {
 			}
 
 			parent := testdb.CreateOrder(t, db, func(o *orders.Order) {
-				o.EdgeUUID, o.StationID, o.OrderType, o.Status = "pin-parent-"+door, "line-1", OrderTypeComplex, StatusInTransit
+				o.EdgeUUID, o.StationUID, o.OrderType, o.Status = "pin-parent-"+door, "line-1", OrderTypeComplex, StatusInTransit
 			})
 			child := testdb.CreateOrder(t, db, func(o *orders.Order) {
-				o.EdgeUUID, o.StationID, o.Status = "pin-child-"+door, "line-1", StatusStaged
+				o.EdgeUUID, o.StationUID, o.Status = "pin-child-"+door, "line-1", StatusStaged
 				o.ParentOrderID = &parent.ID
 				o.DeliveryNode = lineNode.Name
 			})
@@ -72,9 +70,7 @@ func TestPinDispatch_ChildOrderRefusal(t *testing.T) {
 				t.Errorf("wire reply codes = %v, want [%s]", codes, wantCode)
 			}
 			got, err := db.GetOrder(child.ID)
-			if err != nil {
-				t.Fatalf("get child: %v", err)
-			}
+			testutil.MustNoErr(t, err, "get child")
 			if got.Status != StatusStaged {
 				t.Errorf("child status = %q, want %q (refused, untouched)", got.Status, StatusStaged)
 			}
@@ -118,7 +114,7 @@ func TestPinDispatch_ForeignStationRefusal(t *testing.T) {
 	}
 
 	o := testdb.CreateOrder(t, db, func(o *orders.Order) {
-		o.EdgeUUID, o.StationID, o.Status = "pin-foreign", "line-2", StatusStaged
+		o.EdgeUUID, o.StationUID, o.Status = "pin-foreign", "line-2", StatusStaged
 	})
 	d.HandleOrderCancel(testdb.Envelope(), &protocol.OrderCancel{OrderUUID: o.EdgeUUID, Reason: "pin"})
 
@@ -134,4 +130,75 @@ func TestPinDispatch_ForeignStationRefusal(t *testing.T) {
 		}
 	}
 	t.Errorf("no line %q; dbg lines: %q", wantLog, lines)
+}
+
+// TestPinDispatch_OwnershipBySender pins checkOwnership for the five kinds of order
+// whose station Core writes, each born through its sender's door: an Edge's
+// retrieve (its station uid) and the test page's Kafka retrieve (core-test), both
+// HandleOrderRequest from an Edge-role envelope; the orders page's Manual Order
+// (core-operator, Core-role, www apiManualOrderSubmit); the test page's direct
+// complex order (core-direct, www dispatchComplex); and a Core-born order with no
+// actor (engine orderCarriedBinDown). The rule is the sender's station equal to
+// the order's, so each actor owns its own orders, a Core-role sender owns all, and
+// a blank-station Edge envelope owns the Core-born order (blank equals blank),
+// which looks wrong and is pinned as it is.
+func TestPinDispatch_OwnershipBySender(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	storage, line, bp := testdb.SetupTestData(t, db)
+	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+
+	envFrom := func(role, station string) *protocol.Envelope {
+		return &protocol.Envelope{Src: protocol.Address{Role: role, Station: station},
+			Dst: protocol.Address{Role: protocol.RoleCore, Station: "core"}}
+	}
+	retrieve := func(env *protocol.Envelope, uuid, origin, desc string) {
+		d.HandleOrderRequest(env, &protocol.OrderRequest{OrderUUID: uuid, OrderType: OrderTypeRetrieve,
+			PayloadCode: bp.Code, PayloadDesc: desc, Quantity: 1, DeliveryNode: line.Name, OriginClass: origin})
+	}
+	retrieve(envFrom(protocol.RoleEdge, "stn-aaaa1111"), "own-edge", "", "")
+	retrieve(envFrom(protocol.RoleCore, "core-operator"), "own-operator", protocol.OriginClassNoDemand, "")
+	retrieve(envFrom(protocol.RoleEdge, "core-test"), "own-test", "", "test order from shingo core")
+	d.HandleComplexOrderRequest(envFrom(protocol.RoleEdge, "core-direct"), &protocol.ComplexOrderRequest{
+		OrderUUID: "own-direct", PayloadCode: bp.Code, PayloadDesc: "test complex order", Quantity: 1,
+		Steps: []protocol.ComplexOrderStep{
+			{Action: protocol.ActionPickup, Node: storage.Name},
+			{Action: protocol.ActionDropoff, Node: line.Name},
+		},
+	})
+	_, _, err := d.IssueOrder(Need{Type: OrderTypeMove, Ref: "own-core", Quantity: 1,
+		OriginClass: protocol.OriginClassNoDemand, Source: storage.Name, Delivery: line.Name}, plan.Plan{})
+	testutil.MustNoErr(t, err, "issue the Core-born order")
+
+	senders := []struct {
+		name string
+		env  *protocol.Envelope
+	}{
+		{"edge stn-aaaa1111", envFrom(protocol.RoleEdge, "stn-aaaa1111")},
+		{"edge core-operator", envFrom(protocol.RoleEdge, "core-operator")},
+		{"edge core-direct", envFrom(protocol.RoleEdge, "core-direct")},
+		{"edge core-test", envFrom(protocol.RoleEdge, "core-test")},
+		{"edge blank", envFrom(protocol.RoleEdge, "")},
+		{"core", envFrom(protocol.RoleCore, "core-operator")},
+	}
+	want := map[string][]string{
+		"own-edge":     {"edge stn-aaaa1111", "core"},
+		"own-operator": {"edge core-operator", "core"},
+		"own-direct":   {"edge core-direct", "core"},
+		"own-test":     {"edge core-test", "core"},
+		"own-core":     {"edge blank", "core"},
+	}
+	for _, uuid := range []string{"own-edge", "own-operator", "own-direct", "own-test", "own-core"} {
+		o, err := db.GetOrderByUUID(uuid)
+		testutil.MustNoErr(t, err, "read "+uuid+" (its door made no order)")
+		owners := []string{}
+		for _, s := range senders {
+			if d.checkOwnership(s.env, o) {
+				owners = append(owners, s.name)
+			}
+		}
+		if !reflect.DeepEqual(owners, want[uuid]) {
+			t.Errorf("%s is owned by %q, want %q", uuid, owners, want[uuid])
+		}
+	}
 }

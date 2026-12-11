@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: node_properties CRUD lives in store/nodes/.
+// Delegate file: node_properties CRUD lives in store/nodes/.
 
 import "shingocore/store/nodes"
 

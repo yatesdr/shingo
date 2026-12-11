@@ -54,12 +54,11 @@ func assertCarrierLeft(t *testing.T, db *store.DB, nodeID int64, door string) {
 	}
 }
 
-// TestCarrierLeft_EveryDoorClearsTheIdentity walks the doors the brief names
-// (Lane H1): the admin-Move release announcement, the bin pickup, the
-// cancel reconcile's confirmed-empty arm, and the produce finalize reset.
-// Order B's completion (applyOrderBSimple) calls the same verb as the
-// produce reset and is covered by its own completion tests' pointer
-// assertions.
+// TestCarrierLeft_EveryDoorClearsTheIdentity walks the doors a carrier leaves
+// by: the admin-Move release announcement, the bin pickup, the cancel
+// reconcile's confirmed-empty arm, and the produce finalize reset. Order B's
+// completion (applyOrderBSimple) calls the same verb as the produce reset and
+// is covered by its own completion tests' pointer assertions.
 func TestCarrierLeft_EveryDoorClearsTheIdentity(t *testing.T) {
 	t.Parallel()
 
@@ -128,8 +127,12 @@ func TestCarrierBound_ByAdjustmentIsTheClaimsPartAssumed(t *testing.T) {
 		db := testEngineDB(t)
 		nodeID, _, core := seedCarrierAtSlot(t, db, "CB-MOVE")
 		eng := testEngine(t, db)
-		eng.HandleUOPAdjustment(protocol.UOPAdjustment{
-			CoreNodeName: core, BinID: 31008, Bound: true, NewRemaining: 60, Epoch: 3,
+		eng.HandleBinLanded(protocol.BinLanded{
+			BinID:        31008,
+			CoreNodeName: core,
+			Count:        60,
+			Epoch:        3,
+			PlacedSeq:    testPlacedSeq.Add(1),
 		})
 		rt, err := db.GetProcessNodeRuntime(nodeID)
 		testutil.MustNoErr(t, err, "read runtime")

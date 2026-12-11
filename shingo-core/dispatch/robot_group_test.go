@@ -37,10 +37,8 @@ func TestDecideRobotGroup(t *testing.T) {
 	}{
 		// ── the unconfigured plant ────────────────────────────────────────
 		{
-			// THE REGRESSION THAT MATTERS MOST. Every plant that has not
-			// touched this feature must dispatch exactly what
-			// robotGroupForPayload used to: the payload's own group, which for
-			// blank facts is "" — the vendor default.
+			// Every plant that has not configured relaxation dispatches the payload's
+			// own group, which for blank facts is "": the vendor default.
 			name:      "zero value decides the vendor default",
 			facts:     groupFacts{},
 			wantGroup: "",
@@ -218,15 +216,10 @@ func TestDecideRobotGroup(t *testing.T) {
 	}
 }
 
-// The five carriers that were sitting negative at Hopkinsville when this was
-// written, as a fixture rather than a remembered anecdote.
-//
-// All five carry payload_code=” with a count around -1500 — a state
-// ClearForReuse cannot produce, since it writes the blank code and the zeroed
-// count in one UPDATE. Something applies deltas after the clear. That is not
-// this feature's bug, but it is the shape the rule table has to survive: every
-// one of them must exit at ruleNoPayload, decided by the carrier and never by
-// the count.
+// The negative carriers seen at Hopkinsville, as a fixture: each carries a
+// blank payload_code with a count around -1500, a state ClearForReuse cannot
+// produce (it writes the blank code and the zeroed count in one UPDATE), and
+// each exits at ruleNoPayload, decided by the carrier and never by the count.
 func TestDecideRobotGroup_HopkinsvilleNegativeCarriers(t *testing.T) {
 	t.Parallel()
 

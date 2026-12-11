@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // The tests below run the changelog check and the release against throwaway
@@ -33,21 +35,15 @@ func write(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(p), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(p, []byte(body), 0o644), "")
 	}
 }
 
 func read(t *testing.T, root, name string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return string(b)
 }
 
@@ -182,9 +178,7 @@ func template(t *testing.T) string {
 			templateErr = errors.New(string(out))
 		}
 	})
-	if templateErr != nil {
-		t.Fatalf("template repo: %v", templateErr)
-	}
+	testutil.MustNoErr(t, templateErr, "template repo")
 	return filepath.Join(templateDir, "template.git")
 }
 
@@ -229,9 +223,7 @@ func withUnreleased(body string) string {
 func check(t *testing.T, root string) *CheckResult {
 	t.Helper()
 	r, err := CheckChangelog(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return r
 }
 
@@ -334,12 +326,44 @@ func TestCheckChangelog_TheDeployLineNamesEveryAddedMigration(t *testing.T) {
 	}
 }
 
+// TestCheckChangelog_ARetiredChainAddsNoMigration: Core's registry squashed to
+// a RetiredChain covering the tag's entries declares no migration added since
+// the tag, and one entry above the chain is a migration the Deploy line names.
+func TestCheckChangelog_ARetiredChainAddsNoMigration(t *testing.T) {
+	t.Parallel()
+	work, _ := clone(t)
+	squashed := "package store\n\nconst RetiredChain = 2\n\nfunc migrationList() []migration {\n\treturn []migration{\n%s\t}\n}\n"
+	cases := []struct {
+		entries, deploy string
+		want            []string
+	}{
+		{"", "Deploy: no migration.", nil},
+		{"", "Deploy: Core v2.", []string{"names Core v2, and no migration was added since v0.1.0"}},
+		{"\t\t{3, \"m\", nil, nil},\n", "Deploy: Core v3.", nil},
+		{"\t\t{3, \"m\", nil, nil},\n", "Deploy: no migration.", []string{"does not name Core v3"}},
+	}
+	for _, c := range cases {
+		write(t, work, map[string]string{
+			"shingo-core/store/migrations.go": strings.Replace(squashed, "%s", c.entries, 1),
+			ChangelogPath:                     withUnreleased(c.deploy + "\n\n- A change"),
+		})
+		r := check(t, work)
+		if len(r.Problems) != len(c.want) {
+			t.Errorf("%q with entries %q: problems %q, want %q", c.deploy, c.entries, r.Problems, c.want)
+			continue
+		}
+		for i := range c.want {
+			if !strings.Contains(r.Problems[i], c.want[i]) {
+				t.Errorf("%q: problem %q, want it to say %q", c.deploy, r.Problems[i], c.want[i])
+			}
+		}
+	}
+}
+
 func TestCheckChangelog_AMovedRegistryIsAnError(t *testing.T) {
 	t.Parallel()
 	work, _ := clone(t)
-	if err := os.Remove(filepath.Join(work, "shingo-edge", "store", "migrations.go")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.Remove(filepath.Join(work, "shingo-edge", "store", "migrations.go")), "")
 	if _, err := CheckChangelog(work); err == nil || !strings.Contains(err.Error(), "the registry moved") {
 		t.Errorf("CheckChangelog with the Edge registry gone: %v, want an error naming the move", err)
 	}
@@ -612,9 +636,7 @@ func plan(t *testing.T, work, origin string) *Plan {
 	t.Helper()
 	before := snapshot(t, work, origin)
 	p, err := PlanRelease(work)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if after := snapshot(t, work, origin); after != before {
 		t.Errorf("PlanRelease changed the repo:\nbefore %+v\nafter  %+v", before, after)
 	}
@@ -696,9 +718,7 @@ func TestRelease_CISkipsTheGateAndNothingElse(t *testing.T) {
 	r, calls, _ := newRelease(work, "")
 	r.CI = true
 	refused(t, r, calls, 0, origin, "the worktree is not clean")
-	if err := os.Remove(filepath.Join(work, "stray.txt")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.Remove(filepath.Join(work, "stray.txt")), "")
 	r, calls, _ = newRelease(work, "v0.1.0")
 	r.CI = true
 	refused(t, r, calls, 0, origin, "tag v0.1.0 already exists")
@@ -759,5 +779,42 @@ func TestPlan_AProtocolDocOrTestIsPatch(t *testing.T) {
 	})
 	if line := plan(t, work, origin).Line(); !strings.HasPrefix(line, "release=yes version=v0.1.1 bump=patch") {
 		t.Errorf("a protocol/ doc and test plan %q, want PATCH", line)
+	}
+}
+
+// TestCheckChangelog_TheEdgesRetiredChainAddsNoMigration: the Edge's registry
+// at the tag declares 2..N over an adopted v1, so a RetiredChain of N declares
+// a v1 the tag's registry does not. A retired version at or below the tag's
+// head is not added; a retired one above it is.
+func TestCheckChangelog_TheEdgesRetiredChainAddsNoMigration(t *testing.T) {
+	t.Parallel()
+	work, _ := clone(t) // the Edge at the tag declares 2..2
+	cases := []struct {
+		retired         int
+		entries, deploy string
+		want            []string
+	}{
+		{2, "", "Deploy: no migration.", nil},
+		{2, "\t\t{Version: 3, Name: \"m\"},\n", "Deploy: Edge v3.", nil},
+		{2, "\t\t{Version: 3, Name: \"m\"},\n", "Deploy: no migration.", []string{"does not name Edge v3"}},
+		{3, "", "Deploy: Edge v3.", nil},
+	}
+	for _, c := range cases {
+		squashed := "package store\n\nconst RetiredChain = " + itoa(c.retired) + "\n\n" +
+			strings.TrimPrefix(strings.Replace(edgeMigrations, "%s", c.entries, 1), "package store\n\n")
+		write(t, work, map[string]string{
+			"shingo-edge/store/migrations.go": squashed,
+			ChangelogPath:                     withUnreleased(c.deploy + "\n\n- A change"),
+		})
+		r := check(t, work)
+		if len(r.Problems) != len(c.want) {
+			t.Errorf("%q, retired v%d, entries %q: problems %q, want %q", c.deploy, c.retired, c.entries, r.Problems, c.want)
+			continue
+		}
+		for i := range c.want {
+			if !strings.Contains(r.Problems[i], c.want[i]) {
+				t.Errorf("%q: problem %q, want it to say %q", c.deploy, r.Problems[i], c.want[i])
+			}
+		}
 	}
 }

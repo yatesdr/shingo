@@ -10,10 +10,14 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// TestFixtureBalance_AnOverMadePayloadIsFlagged: a payload made twice as fast as
-// it is drawn is flagged with its carrier pool, and one drawn twice as fast as
-// it is made is flagged the other way; one made within the margin, and one with
-// no consume tick at all, are not.
+// TestFixtureBalance_AnOverMadePayloadIsFlagged: off the real ledger, a payload
+// made twice as fast as it is drawn is flagged over-made and one drawn twice as
+// fast as it is made under-made; one made within the margin, and one with no
+// consume tick at all, are not.
+//
+// Scar: on simcalc's nameplate rates the demo fixture read balanced while its
+// presses made two and 1.7 times what its welds drew: a weld there cycles only
+// while every carrier it needs is in place, about a third of its nameplate.
 func TestFixtureBalance_AnOverMadePayloadIsFlagged(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

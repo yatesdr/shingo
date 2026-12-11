@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/store/orders"
 )
@@ -49,21 +51,29 @@ func TestRobotWatches_LeaseRunsFifteenSecondsFromTheLastWatch(t *testing.T) {
 }
 
 // TestHandleRobotWatch_KeysOnTheEnvelopesStation pins the watch door: the
-// lease is the envelope's source station, its uuids sorted and each once; a
-// body naming another station is dropped.
+// lease is the envelope's source station, its uuids sorted and each once; the
+// body's station_id (a v0.19.0 Edge's) is not read, so a body naming another station renews the
+// sender's lease; a watch with no envelope station is dropped.
 func TestHandleRobotWatch_KeysOnTheEnvelopesStation(t *testing.T) {
 	t.Parallel()
 	e := &Engine{}
 	from := func(station string) *protocol.Envelope {
 		return &protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: station}}
 	}
-	e.HandleRobotWatch(from("edge.a"), &protocol.RobotWatch{StationID: "edge.a", OrderUUIDs: []string{"u-2", "u-1", "u-2"}})
-	e.HandleRobotWatch(from("edge.a"), &protocol.RobotWatch{StationID: "edge.b", OrderUUIDs: []string{"u-9"}})
+	e.HandleRobotWatch(from("edge.a"), &protocol.RobotWatch{OrderUUIDs: []string{"u-2", "u-1", "u-2"}})
 	e.HandleRobotWatch(from(""), &protocol.RobotWatch{OrderUUIDs: []string{"u-8"}})
 
 	got := e.robotWatches.live(time.Now())
 	if len(got) != 1 || got[0].station != "edge.a" || !slices.Equal(got[0].uuids, []string{"u-1", "u-2"}) {
 		t.Fatalf("live = %+v, want edge.a alone watching [u-1 u-2]", got)
+	}
+
+	var named protocol.RobotWatch
+	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"station_id":"edge.b","order_uuids":["u-9"]}`), &named), "")
+	e.HandleRobotWatch(from("edge.a"), &named)
+	got = e.robotWatches.live(time.Now())
+	if len(got) != 1 || got[0].station != "edge.a" || !slices.Equal(got[0].uuids, []string{"u-9"}) {
+		t.Fatalf("after a watch from edge.a whose body names edge.b: live = %+v, want edge.a alone watching [u-9]", got)
 	}
 }
 
@@ -102,13 +112,13 @@ func TestRobotWatches_ANewOrChangedWatchAsksForAnAnswer(t *testing.T) {
 
 	e := &Engine{robotWatchAsked: make(chan struct{}, 1)}
 	from := &protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: "edge.a"}}
-	e.HandleRobotWatch(from, &protocol.RobotWatch{StationID: "edge.a", OrderUUIDs: []string{"u-1"}})
+	e.HandleRobotWatch(from, &protocol.RobotWatch{OrderUUIDs: []string{"u-1"}})
 	select {
 	case <-e.robotWatchAsked:
 	default:
 		t.Fatal("a first watch did not wake the poll")
 	}
-	e.HandleRobotWatch(from, &protocol.RobotWatch{StationID: "edge.a", OrderUUIDs: []string{"u-1"}})
+	e.HandleRobotWatch(from, &protocol.RobotWatch{OrderUUIDs: []string{"u-1"}})
 	select {
 	case <-e.robotWatchAsked:
 		t.Error("a resend woke the poll")
@@ -130,10 +140,10 @@ func TestBuildRobotPositions_OwnedOrdersOnAPolledRobot(t *testing.T) {
 		{station: "edge.b", uuids: []string{"u-mine"}},
 	}
 	rows := []orders.OrderRobot{
-		{UUID: "u-mine", StationID: "edge.a", RobotID: "AMR-01"},
-		{UUID: "u-theirs", StationID: "edge.c", RobotID: "AMR-02"},
-		{UUID: "u-absent", StationID: "edge.a", RobotID: "AMR-09"},
-		{UUID: "u-down", StationID: "edge.a", RobotID: "AMR-03"},
+		{UUID: "u-mine", StationUID: "edge.a", RobotID: "AMR-01"},
+		{UUID: "u-theirs", StationUID: "edge.c", RobotID: "AMR-02"},
+		{UUID: "u-absent", StationUID: "edge.a", RobotID: "AMR-09"},
+		{UUID: "u-down", StationUID: "edge.a", RobotID: "AMR-03"},
 	}
 	robots := []fleet.RobotStatus{
 		{VehicleID: "AMR-01", Connected: true, X: 12.5, Y: -3.25, Angle: 1.5708, Moving: true, Path: []string{"LM7", "LM31", "AP32"}},

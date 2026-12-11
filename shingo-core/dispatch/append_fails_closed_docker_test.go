@@ -6,24 +6,18 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 )
 
-// append_fails_closed_docker_test.go — §R.98 stage A3.
-//
-// appendSegmentAndAdvance is the one fleet-append door, and the append is the
-// one irreversible step behind it. Everything after it — the durable wait_index
-// witness, the staged→in_transit transition — used to be logged on failure and
-// then reported as a successful release. That is how a mission the fleet had
-// forgotten got recorded as a good final append: the last observable signal was
-// an illegal in_transit→in_transit transition, and it went to a log line.
-//
-// Two properties are pinned here. The failure is an ERROR (a release that could
-// not move the order out of staging did not complete), and it is an error that
-// says THE FLEET ALREADY HAS THE BLOCKS — because the rollback arms above it
-// drop occupancy rows on the strength of "the robot never got the tail", and
-// that sentence is false past the append.
+// append_fails_closed_docker_test.go — appendSegmentAndAdvance is the one
+// fleet-append door, and the append the one irreversible step behind it. A failure
+// after it (the durable wait_index witness, the staged→in_transit transition) is
+// an error, since a release that could not move the order out of staging did not
+// complete, and the error says the fleet already has the blocks: the rollback arms
+// above it drop occupancy rows on the strength of "the robot never got the tail",
+// which is false past the append.
 
 func aDropoffSegment() []resolvedStep {
 	return []resolvedStep{{Action: protocol.ActionDropoff, Node: "APPCLOSED-DEST"}}
@@ -59,9 +53,7 @@ func TestAppendSegment_UnreleasableOrderIsNotSuccess(t *testing.T) {
 	// advanced — the fleet genuinely has the tail and a second append would be a
 	// duplicate. The in-memory struct has to agree with the row.
 	fresh, gerr := db.GetOrder(ord.ID)
-	if gerr != nil {
-		t.Fatalf("reload order: %v", gerr)
-	}
+	testutil.MustNoErr(t, gerr, "reload order")
 	if fresh.WaitIndex != 1 {
 		t.Fatalf("wait_index in the row = %d, want 1", fresh.WaitIndex)
 	}
@@ -87,9 +79,7 @@ func TestAppendSegment_AlreadyInTransitIsIdempotentSuccess(t *testing.T) {
 		o.VendorOrderID = "sg-appendclosed-second"
 	})
 
-	if err := d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "fails-closed probe"); err != nil {
-		t.Fatalf("a second append on an already-in-transit order is idempotent, not refused: %v", err)
-	}
+	testutil.MustNoErr(t, d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "fails-closed probe"), "a second append on an already-in-transit order is idempotent, not refused")
 	if ord.WaitIndex != 1 {
 		t.Fatalf("the witness must advance on a completed release; wait_index = %d", ord.WaitIndex)
 	}
@@ -159,9 +149,7 @@ func TestAppendSegment_RefusedAppendIsNotAppendLanded(t *testing.T) {
 	}
 
 	fresh, gerr := db.GetOrder(ord.ID)
-	if gerr != nil {
-		t.Fatalf("reload order: %v", gerr)
-	}
+	testutil.MustNoErr(t, gerr, "reload order")
 	if fresh.WaitIndex != 0 {
 		t.Fatalf("wait_index advanced on an unproven append: %d", fresh.WaitIndex)
 	}

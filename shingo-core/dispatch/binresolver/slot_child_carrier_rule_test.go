@@ -5,16 +5,17 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/reservations"
 )
 
-// slot_child_carrier_rule_test.go — a group's flat slot children ask the part's
-// carrier rule, as the lane mouth asks it in SQL (ground rule 6). The scan reads
-// the rule once, at its first flat child holding bins (Store.LoadBinTypeRule);
-// a read failure skips the flat children.
+// slot_child_carrier_rule_test.go: a group's flat slot children ask the part's
+// carrier rule, as the lane mouth asks it in SQL (docs/ground-rules.md, rule 6).
+// The scan reads the rule once, at its first flat child holding bins
+// (Store.LoadBinTypeRule); a read failure skips the flat children.
 
 // slotChildGroup is a group of two flat slot children: the older carrier, of a
 // type the part may not ride (8), at the first; the part's own type (7) at the
@@ -39,9 +40,7 @@ func TestGroupScan_ASlotChildAsksThePartsCarrierRule(t *testing.T) {
 	t.Parallel()
 	f, group, own := slotChildGroup()
 	got, err := (&GroupResolver{DB: f}).ResolveRetrieve(group, "P1", reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve")
 	if got.Bin != own {
 		t.Errorf("group scan took bin %d, want %d: the older carrier is a type P1 may not ride", got.Bin.ID, own.ID)
 	}

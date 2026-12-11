@@ -13,11 +13,9 @@ import (
 	"shingocore/store"
 )
 
-// Issue 2 (lineside-buckets-investigation-2026-05-18.md): Core's
-// lineside_buckets table is populated end-to-end by the existing
-// Edge's pile levels, but no operator-facing UI surfaced it.
-// These tests pin the read-only listing endpoint that the Bins page's
-// lineside section (bins-lineside.js) consumes.
+// These tests pin the read-only listing endpoint the Bins page's lineside
+// section (bins-lineside.js) reads: Core's lineside_buckets, populated from the
+// Edges' pile levels.
 
 // TestApiBuckets_EmptyDB pins the empty-DB response: 200 + a JSON
 // array decode (possibly empty).
@@ -112,7 +110,7 @@ func TestApiBuckets_OrderedByCellStationNode(t *testing.T) {
 
 // TestHandleBins_ListsBucketsSection pins the page-render path: the Bins page
 // carries the "Lineside Buckets" section, the bin-level detail beside the bins
-// (owner, 2026-10-29; it sat on /inventory/count-history before), and count
+// (it sat on /inventory/count-history before), and count
 // history no longer does.
 func TestHandleBins_ListsBucketsSection(t *testing.T) {
 	t.Parallel()
@@ -143,7 +141,7 @@ func seedBucket(t *testing.T, db *store.DB, station string, nodeID int64, state,
 	if err := db.QueryRow(`SELECT name FROM nodes WHERE id=$1`, nodeID).Scan(&coreNodeName); err != nil {
 		t.Fatalf("seedBucket lookup node name for id=%d: %v", nodeID, err)
 	}
-	if _, err := db.Exec(`INSERT INTO lineside_buckets (station, core_node_name, state, payload_code, qty)
+	if _, err := db.Exec(`INSERT INTO lineside_buckets (station_uid, core_node_name, state, payload_code, qty)
 		VALUES ($1, $2, $3, $4, $5)`, station, coreNodeName, state, payloadCode, qty); err != nil {
 		t.Fatalf("seed bucket (%s/%s): %v", station, payloadCode, err)
 	}

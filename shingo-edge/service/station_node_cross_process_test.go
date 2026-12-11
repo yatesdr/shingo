@@ -30,13 +30,9 @@ func crossProcessFixture(t *testing.T) (*StationService, int64, int64) {
 	db := testdb.Open(t)
 	svc := NewStationService(db)
 	pidA, err := db.CreateProcess("Press A", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess A")
 	pidB, err := db.CreateProcess("Press B", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess B")
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: pidB, CoreNodeName: "FGN_001", Code: "B-POS", Name: "FGN_001",
 		Sequence: 1, Enabled: true,
@@ -44,9 +40,7 @@ func crossProcessFixture(t *testing.T) (*StationService, int64, int64) {
 		t.Fatalf("CreateProcessNode on B: %v", err)
 	}
 	id, err := db.CreateOperatorStation(stations.Input{ProcessID: pidA, Name: "Loader 1"})
-	if err != nil {
-		t.Fatalf("CreateOperatorStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOperatorStation")
 	return svc, id, pidB
 }
 
@@ -76,9 +70,7 @@ func TestSetNodes_SameProcessResaveStillAccepted(t *testing.T) {
 	// The node belongs to the STATION's own process — the ordinary shape, a
 	// position created for this process and re-saved with its station.
 	pid, err := svc.db.GetOperatorStation(id)
-	if err != nil {
-		t.Fatalf("GetOperatorStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOperatorStation")
 	if _, err := svc.db.CreateProcessNode(processes.NodeInput{
 		ProcessID: pid.ProcessID, CoreNodeName: "OWN_001", Code: "OWN", Name: "OWN_001",
 		Sequence: 1, Enabled: true,
@@ -123,9 +115,7 @@ func TestSetNodes_AcceptsANameInsideALoaderWindow(t *testing.T) {
 		[]domain.Window{{Node: "FGN_001"}, {Node: "FGN_002"}},
 		nil, // a consume loader may declare no payloads
 	)
-	if err != nil {
-		t.Fatalf("NewSharedWindowLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewSharedWindowLoader")
 	svc.SetLoaderResolver(stubLoaderResolver{loader: loader})
 
 	testutil.MustNoErr(t, setNodesErr(svc, id, []string{"FGN_001"}), "loader-window save")
@@ -147,9 +137,7 @@ func TestSetNodes_LoaderWiredStillRefusesABarePosition(t *testing.T) {
 		[]domain.Window{{Node: "FGN_002"}},
 		nil,
 	)
-	if err != nil {
-		t.Fatalf("NewSharedWindowLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewSharedWindowLoader")
 	svc.SetLoaderResolver(stubLoaderResolver{loader: loader})
 
 	err = setNodesErr(svc, id, []string{"FGN_001"})

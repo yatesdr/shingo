@@ -36,9 +36,7 @@ func TestBindContainerGoods(t *testing.T) {
 		ContainerName: "C1",
 		GoodsID:       "G-99",
 	})
-	if err != nil {
-		t.Fatalf("BindContainerGoods: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BindContainerGoods")
 }
 
 func TestBindContainerGoods_Error(t *testing.T) {
@@ -85,9 +83,7 @@ func TestUnbindGoods_ServerError(t *testing.T) {
 	})
 	defer srv.Close()
 
-	if err := client.UnbindGoods("AMB-02", "G-1"); err == nil {
-		t.Fatal("expected error for HTTP 500")
-	}
+	requireHTTPError(t, client.UnbindGoods("AMB-02", "G-1"), http.StatusInternalServerError)
 }
 
 func TestUnbindContainerGoods(t *testing.T) {

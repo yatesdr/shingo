@@ -2,16 +2,19 @@ package plc
 
 import (
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// A reporting point that has never been read SEEDS from its first read. The
-// PLC's counter is a running total the reporting point has never seen, so the
-// first read is the point it starts counting from, not parts made since the
-// last read: Springfield Press 6, 2026-10-21, charged its whole total (8938)
-// onto two bound bins at first wiring. Read off the real poll pass.
+// A reporting point that has never been read seeds from its first read: the
+// PLC's counter is a running total the point has never seen, so the first
+// read is where it starts counting. Read off the real poll pass.
 
 // TestCounterSeed_FirstReadChargesNothing: the first read of a new reporting
 // point emits no delta, ships no tick, and stores the count and the poll time.
+//
+// Scar: at first wiring a Springfield press point charged its counter's whole
+// running total (8938) onto its two bound bins.
 func TestCounterSeed_FirstReadChargesNothing(t *testing.T) {
 	t.Parallel()
 	em := &deltaRecorder{}
@@ -102,16 +105,12 @@ func TestPoll_RepointMidPassKeepsTheSeed(t *testing.T) {
 	r := newTickRigEmitting(t, em)
 	r.pass(10)
 	listed := r.rp()
-	if err := r.db.UpdateReportingPoint(r.rpID, rigPLC, "Other_Count", r.sty, true); err != nil {
-		t.Fatalf("re-point: %v", err)
-	}
+	testutil.MustNoErr(t, r.db.UpdateReportingPoint(r.rpID, rigPLC, "Other_Count", r.sty, true), "re-point")
 	r.setCount(15)
 	r.mgr.pollReportingPoint(listed)
 
 	got, err := r.db.GetReportingPoint(r.rpID)
-	if err != nil {
-		t.Fatalf("read point: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read point")
 	if got.LastPollAt != nil || got.TagName != "Other_Count" {
 		t.Errorf("point after the pass = tag %q read at %v (count %d), want Other_Count unread: its first read must seed",
 			got.TagName, got.LastPollAt, got.LastCount)

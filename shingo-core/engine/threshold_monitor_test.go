@@ -153,20 +153,14 @@ func TestThresholdMonitor_NegativeLogThrottle(t *testing.T) {
 	}
 }
 
-// THE SIM DEFECT. Every interval this monitor measures used to call bare
-// time.Now() while everything it gates moves in SIM time: sim startup installs
-// a fast-forward clock globally (clock.BuildSimClock → clock.SetDefault,
-// cmd/shingocore/sim_enabled.go:47,61) and the rest of the engine reads
-// clock.Now().
-//
-// So at 15× the 15-second debounce covered fifteen times more SIMULATED
-// activity than the same debounce covers at a plant — and the hysteresis
-// margins for the demand-episode work get tuned on that sim. Same for the
-// 60-second negative-log window and the 15-minute contradiction window.
-//
-// This drives a clock forward the way the sim does and asserts each window
-// closes on ITS clock. Against the pre-fix code every case fails, because
-// nothing the test does to the clock is visible to the monitor.
+// TestThresholdMonitor_WindowsRunOnTheInjectedClock: every interval the monitor
+// measures (the 15-second debounce, the 60-second negative-log window, the
+// 15-minute contradiction window) runs on the clock everything it gates moves
+// in, which sim startup fast-forwards globally (clock.SetDefault, newSimBackend
+// in cmd/shingocore/sim_enabled.go). On bare time.Now(), a debounce at 15×
+// covers fifteen times the simulated activity a plant's does, and margins tuned
+// on the sim are wrong. The test drives a clock forward as the sim does and
+// asserts each window closes on it.
 func TestThresholdMonitor_WindowsRunOnTheInjectedClock(t *testing.T) {
 	t.Parallel()
 
@@ -231,5 +225,25 @@ func TestThresholdMonitor_ZeroValueClockFallsBack(t *testing.T) {
 	}
 	if tm.allow(key) {
 		t.Error("and must still debounce")
+	}
+}
+
+// TestDescribeExpected_TheNumberOrWhyNot pins the log line's expected-orders
+// word: a known count is its decimal, sign included; an unknown one says
+// unknown with its reason.
+func TestDescribeExpected_TheNumberOrWhyNot(t *testing.T) {
+	t.Parallel()
+	n := func(v int) *int { return &v }
+	for _, c := range []struct {
+		expected *int
+		reason   string
+		want     string
+	}{
+		{n(0), "", "0"}, {n(7), "", "7"}, {n(-3), "", "-3"}, {n(1 << 40), "", "1099511627776"},
+		{nil, "", "unknown (unknown)"}, {nil, "no capacity", "unknown (no capacity)"},
+	} {
+		if got := describeExpected(c.expected, c.reason); got != c.want {
+			t.Errorf("describeExpected(.., %q) = %q, want %q", c.reason, got, c.want)
+		}
 	}
 }

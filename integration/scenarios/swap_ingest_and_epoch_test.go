@@ -23,10 +23,9 @@ import (
 
 	"shingo/integration/harness"
 	"shingo/protocol"
-	"shingo/protocol/router"
+	"shingo/protocol/testutil"
 
 	"shingocore/dispatch"
-	coremessaging "shingocore/messaging"
 	"shingocore/service"
 	corebins "shingocore/store/bins"
 	corenodes "shingocore/store/nodes"
@@ -57,9 +56,7 @@ func TestScenario_SwapFinalizeStampsCoreBinWithoutOrderRow(t *testing.T) {
 	sd := coreharness.SetupStandardData(t, coreDB) // provides payload PART-A + a BinType
 
 	produceNode := &corenodes.Node{Name: produceNodeName, Enabled: true}
-	if err := coreDB.CreateNode(produceNode); err != nil {
-		t.Fatalf("create core produce node: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.CreateNode(produceNode), "create core produce node")
 	// A bare bin sits at the produce node — the freshly-filled cart whose
 	// manifest the ingest will stamp. No payload yet (Core learns it here).
 	coreBin := &corebins.Bin{
@@ -68,26 +65,19 @@ func TestScenario_SwapFinalizeStampsCoreBinWithoutOrderRow(t *testing.T) {
 		NodeID:    &produceNode.ID,
 		Status:    "available",
 	}
-	if err := coreDB.CreateBin(coreBin); err != nil {
-		t.Fatalf("create core bin: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.CreateBin(coreBin), "create core bin")
 
+	// Main's tables over the bare dispatcher (no engine), routing the ingest
+	// alone, with no inbox dedup.
 	backend := coreharness.NewTrackingBackend()
 	dispatcher := dispatch.NewDispatcher(coreDB, backend, &noopEmitter{}, "core", "shingo.dispatch", nil)
-	coreHandler := coremessaging.NewCoreHandler(coreDB, nil, "core", "shingo.dispatch", dispatcher)
-	coreIngestor := protocol.NewIngestor(nil)
-	coreRouter := router.New[string]()
-	router.Register(coreRouter, protocol.TypeOrderIngest, coreHandler.HandleOrderIngest)
-	coreIngestor.Dispatch = func(env *protocol.Envelope) {
-		coreRouter.Dispatch(env, env.Type)
-	}
+	core := coreharness.NewTables(t, coreDB, dispatcher,
+		coreharness.RoutesOnly(protocol.TypeOrderIngest), coreharness.NoInboxDedup())
 
 	// ── Edge: full engine + a swap-mode produce node matching Core's node ──
 	edge := edgeharness.NewEdge(t, stationID)
 	processID, err := edge.DB.CreateProcess("SCN-PROC", "swap ingest scenario", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: produceNodeName,
@@ -96,16 +86,10 @@ func TestScenario_SwapFinalizeStampsCoreBinWithoutOrderRow(t *testing.T) {
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 	styleID, err := edge.DB.CreateStyle("SCN-STYLE", "scenario style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
-	if err := edge.DB.SetActiveStyle(processID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
+	testutil.MustNoErr(t, edge.DB.SetActiveStyle(processID, &styleID), "set active style")
 	claimID, err := upsertClaimLegacySimple(edge.DB, processes.NodeClaimInput{
 		StyleID:             styleID,
 		CoreNodeName:        produceNodeName,
@@ -118,49 +102,37 @@ func TestScenario_SwapFinalizeStampsCoreBinWithoutOrderRow(t *testing.T) {
 		OutboundStaging:     "PRODUCE-OUT-STAGING",
 		OutboundDestination: "FILLED-STORAGE",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	if _, err := edge.DB.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
-	if err := edge.DB.SetProcessNodeRuntime(nodeID, &claimID, producedCount); err != nil {
-		t.Fatalf("set runtime: %v", err)
-	}
+	testutil.MustNoErr(t, edge.DB.SetProcessNodeRuntime(nodeID, &claimID, producedCount), "set runtime")
 
 	bus := harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edge.Ingestor},
-		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreIngestor},
+		harness.CoreSide{CoreStore: coreDB, CoreIngestor: core.Ingestor},
 	)
 
 	// Drain any startup envelopes so we pump only what finalize emits.
 	drainOutbox(t, edge)
 
 	// ── The call for parts ships nothing: the produce count splits at the
-	// operator's RELEASE (owner, 2026-09-30), in every mode. ──
+	// operator's RELEASE, in every mode. ──
 	res, err := edge.Engine.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	if n := countEdgeIngests(t, edge); n != 0 {
 		t.Fatalf("the call for parts queued %d ingest(s), want 0", n)
 	}
 	// ── RELEASE of the leg that takes the bin away finalizes it. ──
-	if err := edge.DB.UpdateOrderStatus(res.Order.ID, "staged"); err != nil {
-		t.Fatalf("stage the removal: %v", err)
-	}
-	if err := edge.Engine.ReleaseOrderWithLineside(res.Order.ID, edgeengine.ReleaseDisposition{CalledBy: "scenario-operator"}); err != nil {
-		t.Fatalf("RELEASE: %v", err)
-	}
+	testutil.MustNoErr(t, edge.DB.UpdateOrderStatus(res.Order.ID, "staged"), "stage the removal")
+	testutil.MustNoErr(t, edge.Engine.ReleaseOrderWithLineside(res.Order.ID, edgeengine.ReleaseDisposition{CalledBy: "scenario-operator"}), "RELEASE")
 	if n := countEdgeIngests(t, edge); n != 1 {
 		t.Fatalf("RELEASE queued %d ingest(s), want 1", n)
 	}
 
-	// Edge minted no local ingest order (the phantom is gone).
+	// Edge minted no local ingest order.
 	edgeOrders, err := edge.DB.ListOrders()
-	if err != nil {
-		t.Fatalf("list edge orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list edge orders")
 	for _, o := range edgeOrders {
 		if o.OrderType == "ingest" {
 			t.Errorf("edge created a local ingest order #%d (phantom should be gone)", o.ID)
@@ -173,9 +145,7 @@ func TestScenario_SwapFinalizeStampsCoreBinWithoutOrderRow(t *testing.T) {
 
 	// Core stamped the bin from the queued manifest.
 	got, err := coreDB.GetBin(coreBin.ID)
-	if err != nil {
-		t.Fatalf("get core bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get core bin")
 	if got.PayloadCode != sd.Payload.Code {
 		t.Errorf("core bin PayloadCode = %q, want %q (ingest should stamp it)", got.PayloadCode, sd.Payload.Code)
 	}
@@ -187,12 +157,9 @@ func TestScenario_SwapFinalizeStampsCoreBinWithoutOrderRow(t *testing.T) {
 	}
 
 	// Core created NO order row — the manifest-only ingest is a pure stamp,
-	// so a later abort has nothing to cancel (the source of the old
-	// "order not found").
+	// so a later abort has nothing to cancel.
 	var orderCount int
-	if err := coreDB.QueryRow(`SELECT COUNT(*) FROM orders`).Scan(&orderCount); err != nil {
-		t.Fatalf("count core orders: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.QueryRow(`SELECT COUNT(*) FROM orders`).Scan(&orderCount), "count core orders")
 	if orderCount != 0 {
 		t.Errorf("core order rows = %d, want 0 (manifest-only ingest must not create an order)", orderCount)
 	}
@@ -235,13 +202,9 @@ func TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease(t *testing.T) {
 		NodeID:    &sd.LineNode.ID,
 		Status:    "available",
 	}
-	if err := coreDB.CreateBin(bin); err != nil {
-		t.Fatalf("create bin: %v", err)
-	}
-	// CONVERTED (Lane 0 item 5): a bump's announcement is addressed like the
-	// landing, to the station that claims the seat; LINE-1 was claimed by nobody
-	// on a plant with no registered Edge, so it went to nobody. The station the
-	// release order names claims it.
+	testutil.MustNoErr(t, coreDB.CreateBin(bin), "create bin")
+	// A bump's announcement is addressed like the landing, to the station that
+	// claims the seat: the station the release order names claims it here.
 	if _, err := coreDB.ReplacePlantClaimsFromStation("SCN-EPOCH-PROC", "edge.test",
 		[]coreplantclaims.StyleRow{{ProcessID: "SCN-EPOCH-PROC", StyleID: "S1", IsActive: true}},
 		[]coreplantclaims.ClaimRow{{ProcessID: "SCN-EPOCH-PROC", StyleID: "S1",
@@ -252,7 +215,7 @@ func TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease(t *testing.T) {
 
 	consume := func(epoch int64, delta int, seq int64) error {
 		now := time.Now().UTC()
-		// "ALN_001" is the envelope source now, not a payload field.
+		// The station is the envelope source, not a payload field.
 		return inv.ApplyBinUOPDelta("ALN_001", &protocol.BinUOPDelta{
 			BinID:       bin.ID,
 			PayloadCode: sd.Payload.Code,
@@ -267,22 +230,16 @@ func TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease(t *testing.T) {
 	uopOf := func() int {
 		t.Helper()
 		var v int
-		if err := coreDB.QueryRow(`SELECT uop_remaining FROM bins WHERE id=$1`, bin.ID).Scan(&v); err != nil {
-			t.Fatalf("read uop: %v", err)
-		}
+		testutil.MustNoErr(t, coreDB.QueryRow(`SELECT uop_remaining FROM bins WHERE id=$1`, bin.ID).Scan(&v), "read uop")
 		return v
 	}
 
 	// ── Load: stamp the manifest. delta_epoch advances to the load epoch. ──
 	loadEpoch, err := manifest.SetForProduction(bin.ID, `{"items":[{"catid":"`+sd.Payload.Code+`","qty":100}]}`, sd.Payload.Code, 100, protocol.DeclaredByLifecycle)
-	if err != nil {
-		t.Fatalf("load (SetForProduction): %v", err)
-	}
+	testutil.MustNoErr(t, err, "load (SetForProduction)")
 
 	// ── Consume on the load epoch: applies. ──
-	if err := consume(loadEpoch, -10, 1); err != nil {
-		t.Fatalf("current-epoch consume should apply: %v", err)
-	}
+	testutil.MustNoErr(t, consume(loadEpoch, -10, 1), "current-epoch consume should apply")
 	if got := uopOf(); got != 90 {
 		t.Fatalf("after consume uop = %d, want 90", got)
 	}
@@ -293,21 +250,17 @@ func TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease(t *testing.T) {
 	// reservations.order_id FKs to orders(id), so the claimer must be a real row.
 	releaseOrder := &coreorders.Order{
 		EdgeUUID:    "scenario-swap-release-1",
-		StationID:   "edge.test",
+		StationUID:  "edge.test",
 		OrderType:   dispatch.OrderTypeRetrieveEmpty,
 		Status:      dispatch.StatusStaged,
 		PayloadCode: sd.Payload.Code,
 		Quantity:    1,
 	}
-	if err := coreDB.CreateOrder(releaseOrder); err != nil {
-		t.Fatalf("create release order: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.CreateOrder(releaseOrder), "create release order")
 	coreharness.ClaimBinForTest(t, coreDB, bin.ID, releaseOrder.ID)
 	zero := 0
 	adjustmentsBeforeRelease := announced(protocol.SubjectUOPAdjustment)
-	if err := manifest.SyncOrClearForReleased(bin.ID, releaseOrder.ID, &zero, protocol.DispositionReleaseEmpty, "operator"); err != nil {
-		t.Fatalf("release empty: %v", err)
-	}
+	testutil.MustNoErr(t, manifest.SyncOrClearForReleased(bin.ID, releaseOrder.ID, &zero, protocol.DispositionReleaseEmpty, "operator"), "release empty")
 	if got := uopOf(); got != 0 {
 		t.Fatalf("after release uop = %d, want 0", got)
 	}
@@ -329,9 +282,7 @@ func TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease(t *testing.T) {
 		t.Errorf("after stale delta uop = %d, want 0 unchanged", got)
 	}
 	var dropped int
-	if err := coreDB.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger WHERE bin_id=$1 AND op='stale_epoch_dropped'`, bin.ID).Scan(&dropped); err != nil {
-		t.Fatalf("count discrepancy rows: %v", err)
-	}
+	testutil.MustNoErr(t, coreDB.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger WHERE bin_id=$1 AND op='stale_epoch_dropped'`, bin.ID).Scan(&dropped), "count discrepancy rows")
 	if dropped != 1 {
 		t.Errorf("stale_epoch_dropped rows = %d, want exactly 1", dropped)
 	}
@@ -360,15 +311,11 @@ func TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease(t *testing.T) {
 
 	// ── Reload and consume on the new epoch: applies again. ──
 	reloadEpoch, err := manifest.SetForProduction(bin.ID, `{"items":[{"catid":"`+sd.Payload.Code+`","qty":100}]}`, sd.Payload.Code, 100, protocol.DeclaredByLifecycle)
-	if err != nil {
-		t.Fatalf("reload (SetForProduction): %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload (SetForProduction)")
 	if reloadEpoch <= loadEpoch {
 		t.Fatalf("reload epoch = %d, want greater than load epoch %d", reloadEpoch, loadEpoch)
 	}
-	if err := consume(reloadEpoch, -3, 3); err != nil {
-		t.Fatalf("post-reset current-epoch consume should apply: %v", err)
-	}
+	testutil.MustNoErr(t, consume(reloadEpoch, -3, 3), "post-reset current-epoch consume should apply")
 	if got := uopOf(); got != 97 {
 		t.Errorf("after reload+consume uop = %d, want 97", got)
 	}
@@ -378,9 +325,7 @@ func TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease(t *testing.T) {
 func countEdgeIngests(t *testing.T, edge *edgeharness.Edge) int {
 	t.Helper()
 	msgs, err := edge.DB.ListPendingOutbox(1000)
-	if err != nil {
-		t.Fatalf("list edge outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list edge outbox")
 	n := 0
 	for _, m := range msgs {
 		if m.MsgType == protocol.TypeOrderIngest {

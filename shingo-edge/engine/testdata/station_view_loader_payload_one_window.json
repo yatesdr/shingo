@@ -57,6 +57,7 @@
         "updated_at": "<ts>"
       },
       "loader": {
+        "name": "Loader one",
         "role": "produce",
         "layout": "shared_window",
         "replenishment": "threshold",
@@ -72,6 +73,7 @@
         "leaves_bare": false,
         "takes_bare": false,
         "pulled_directly": false,
+        "dwell_minutes": 5,
         "board_shows_all_parts": false
       },
       "can_skip": false,

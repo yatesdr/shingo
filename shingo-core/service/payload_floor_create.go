@@ -63,13 +63,11 @@ func (e *CATIDTakenError) Error() string {
 // type by Core's code). It is the audit row's new_value, and a repeat is a
 // submit whose record equals the stored one.
 type floorSubmit struct {
-	Station string `json:"station"`
+	StationUID string `json:"station_uid"`
 	protocol.PartCreateRequest
 }
 
-// CreateFromFloor creates the part a station submitted at its changeover
-// picker, or answers a repeat of that submit. The steps, in order:
-//
+// CreateFromFloor creates the part a station submitted, or answers a repeat:
 //  1. the checks every create runs (checkPayload: the number trimmed and not
 //     blank, the pack and the tote numbers 1 or more), the carrier type
 //     resolved by its code (unknown refused, bare refused by checkSets), the
@@ -86,11 +84,11 @@ type floorSubmit struct {
 //     submit goes back to step 2;
 //  6. the payloads hook (payloadsWritten).
 //
-// The returned payload is the row as written, its id set (its timestamps are
-// not read back), or on a repeat the stored row; repeat is true when nothing
-// was written. Pinned by TestPayloadService_FloorCreate_OneCommit,
-// TestPayloadService_FloorCreate_Refusals and
-// TestPayloadService_FloorCreate_ConcurrentSubmitIsARepeat.
+// The returned payload is the row as written, its id set, or on a repeat the
+// stored row; repeat is true when nothing was written.
+// PIN: TestPayloadService_FloorCreate_OneCommit
+// PIN: TestPayloadService_FloorCreate_Refusals
+// PIN: TestPayloadService_FloorCreate_ConcurrentSubmitIsARepeat
 func (s *PayloadService) CreateFromFloor(station string, req protocol.PartCreateRequest) (*payloads.Payload, bool, error) {
 	p := &payloads.Payload{Code: req.PartNumber, UOPCapacity: req.StandardPack,
 		ToteLayers: req.ToteLayers, UOPPerTote: req.UOPPerTote}
@@ -113,7 +111,7 @@ func (s *PayloadService) CreateFromFloor(station string, req protocol.PartCreate
 	if err := s.checkSets(sets); err != nil {
 		return nil, false, err
 	}
-	submit := floorSubmit{Station: station, PartCreateRequest: protocol.PartCreateRequest{
+	submit := floorSubmit{StationUID: station, PartCreateRequest: protocol.PartCreateRequest{
 		ProcessID: req.ProcessID, PartNumber: p.Code, StandardPack: p.UOPCapacity, BinTypeCode: bt.Code,
 		CATID: catid, ToteLayers: p.ToteLayers, UOPPerTote: p.UOPPerTote,
 	}}
@@ -217,7 +215,7 @@ func (s *PayloadService) FloorMade() (map[int64]*FloorMade, error) {
 			continue
 		}
 		if _, seen := out[e.EntityID]; !seen {
-			out[e.EntityID] = &FloorMade{Station: made.Station, ProcessID: made.ProcessID, At: e.CreatedAt}
+			out[e.EntityID] = &FloorMade{Station: made.StationUID, ProcessID: made.ProcessID, At: e.CreatedAt}
 		}
 	}
 	return out, nil

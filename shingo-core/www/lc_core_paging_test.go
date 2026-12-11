@@ -8,9 +8,9 @@ import (
 	"shingo/protocol/debuglog"
 )
 
-// TestPageLogEntries pins the Core Logs paging (R25, LC11): the newest 100,
-// Older / Newer, and which rows of how many. Before, the page rendered every
-// entry in the ring (1,000 on a busy Core).
+// TestPageLogEntries pins the Core Logs paging: the newest 100, Older /
+// Newer, and which rows of how many, not every entry in the ring (1,000 on a
+// busy Core).
 func TestPageLogEntries(t *testing.T) {
 	mk := func(n int) []debuglog.Entry {
 		out := make([]debuglog.Entry, n)
@@ -54,9 +54,8 @@ func TestPageLogEntries(t *testing.T) {
 	}
 }
 
-// TestPingWithin: a fleet check that does not answer is answered for it
-// (LC10). Before, the Dashboard waited out the fleet client's own timeout,
-// twice per render.
+// TestPingWithin: a fleet check that does not answer is answered for it, so
+// the Dashboard does not wait out the fleet client's own timeout.
 func TestPingWithin(t *testing.T) {
 	block := make(chan struct{})
 	defer close(block)

@@ -7,21 +7,17 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // ---------------------------------------------------------------------------
-// Every fleet-request builder must decide the vehicle pin.
-//
-// A recovery order is pinned to ONE robot — the one with the bin on its deck —
-// and pinnedVehicleFor is what turns order.RobotID plus the on-deck intent into
-// a Vehicle on the request. A builder that omits it does not fail: it sends an
-// UNPINNED request, the fleet gives the job to whichever robot is nearest, and
-// that robot drives to a destination to unload a bin it is not carrying. There
-// is nothing to see in the order row, and no test would fail.
-//
-// So the guard is a census of the construction sites, not a test of one path.
-// Three builders carry the pin today. A fourth fails this test until somebody
-// has decided which it is.
+// Every fleet-request builder must decide the vehicle pin. A recovery order is
+// pinned to the one robot with the bin on its deck (pinnedVehicleFor, from
+// order.RobotID and the on-deck intent); a builder that omits it sends an unpinned
+// request, and the nearest robot drives off to unload a bin it is not carrying,
+// with nothing in the order row. So the guard is a census of the construction
+// sites: a new builder fails until somebody decides which it is.
 // ---------------------------------------------------------------------------
 
 // fleetRequestBuilders are the files that construct a fleet.CreateOrderRequest,
@@ -41,9 +37,7 @@ func TestFleetRequestBuildersCarryTheVehiclePin(t *testing.T) {
 	t.Parallel()
 
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read package dir")
 
 	var missing, uncensused []string
 	found := map[string]bool{}

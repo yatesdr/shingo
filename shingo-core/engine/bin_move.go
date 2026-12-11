@@ -9,6 +9,7 @@ import (
 	"shingo/protocol"
 	"shingocore/dispatch"
 	"shingocore/dispatch/plan"
+	"shingocore/domain"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -50,7 +51,12 @@ type BinMoveRequest struct {
 	DestNodeID   int64
 	DestNodeName string
 
-	StationID string
+	// StationID is the station that asked, and RequestedBy the Core actor that
+	// asked when no station did (the Orders and Bins pages: core-operator; the
+	// test page's direct tab: core-direct). A Core page names its actor, never a
+	// station.
+	StationID   string
+	RequestedBy string
 	// Projects is the station whose Edge models the destination and binds the
 	// bin when it arrives, so it is sent the move's order.delivered and
 	// bin_picked_up and nothing else (dispatch.Need.Projects). The stage-2 pull
@@ -99,18 +105,9 @@ const (
 	BinMoveFault
 )
 
-// BinMoveError is a refusal a person can read.
-//
-// The sentence and the classification travel together because they used to
-// travel apart. Each door wrote its own wording for the same refusals, and they
-// drifted: losing the bin race told the operator which bin they had lost and
-// told the engineer only that "that bin" was taken, on a page where several
-// could be in play. Worse, the sentinel-wrapping idiom leaked its own name into
-// the message, so a full destination read as "destination occupied: Waiting for
-// a slot at LINE_01 — 1 bin there now".
-//
-// Building both here means one vocabulary for both surfaces, and the HTTP layer
-// is left with the only job it should have: turning a kind into a number.
+// BinMoveError is a refusal a person can read: the sentence and the
+// classification travel together, so the operator's and the engineer's doors
+// share one vocabulary and the HTTP layer only turns a kind into a number.
 type BinMoveError struct {
 	Kind     BinMoveErrKind
 	Sentence string
@@ -127,25 +124,21 @@ func refuse(kind BinMoveErrKind, cause error, format string, a ...any) *BinMoveE
 	return &BinMoveError{Kind: kind, Sentence: fmt.Sprintf(format, a...), cause: cause}
 }
 
-// CreateBinMove moves one bin from where it is to somewhere else, and is the
-// only way to do that on Core.
-//
-// There were two of these, one per screen, and they had drifted twelve ways.
-// Most of those were not decisions — they were two people solving the same
-// problem a year apart, and the gap is where the bugs lived: one door stored a
-// quantity of zero, one let a bin be sent to where it already was, one reported
-// a lost race as a server fault, one never wrote the order's creation history.
-// Each was fixed on its own door as it was found, which is exactly the work
-// that having two of these makes necessary forever.
-//
-// ONE PIPELINE SINCE B2 (v4 §2.1, §2.5). The door resolves what the person
-// named, the planner validates or chooses the plan, the builder writes it
-// `pending` with the take and the move's own soft hold in one transaction, and
-// acquiring tries that one order once: dispatchHeldBin dispatches it straight
-// from `pending` (no station knows it, so it takes SYNTH F8's edge), or parks
-// it `queued` with its cause. The door no longer dispatches (ruling F2), so what
-// it answers is the row as acquiring left it.
+// CreateBinMove moves one bin from where it is to somewhere else, and should be
+// the only way to do that on Core. One pipeline: the door resolves what the
+// person named, the planner validates or chooses the plan, the builder writes
+// it `pending` with the take and the move's own soft hold in one transaction,
+// and acquiring tries that one order once: dispatchHeldBin dispatches it from
+// `pending` (no station knows it), or parks it `queued` with its cause. The
+// door does not dispatch, so it answers the row as acquiring left it.
+// PIN: TestBinMove_IssuesTheRowAndTheHoldTogether
 func (e *Engine) CreateBinMove(req BinMoveRequest) (*BinMoveResult, error) {
+	// A caller that names a Core actor as the station (as every door did before
+	// v185 split the actors out) means the actor: it is the RequestedBy, and the
+	// station stays blank. The doors name RequestedBy themselves.
+	if req.RequestedBy == "" {
+		req.StationID, req.RequestedBy = domain.SplitRequester(req.StationID)
+	}
 	// Destination first, then source, then a bin — and the order is not
 	// arbitrary. A request that names a node which does not exist, or names the
 	// same node twice, is wrong however busy the plant is; answering it with
@@ -161,18 +154,11 @@ func (e *Engine) CreateBinMove(req BinMoveRequest) (*BinMoveResult, error) {
 		return nil, rerr
 	}
 
-	// Asking to move a bin to where it already is.
-	//
-	// The specific answer has to win over the generic one: the capacity verdict
-	// catches most of these incidentally — the bin is at the destination, so the
-	// destination reads as occupied — and then tells the operator to go clear a
-	// node whose only occupant is the bin they are moving. It also does not catch
-	// all of them, because it defers on lane nodes.
-	//
-	// Scoped to this door. It must never move into the shared writer or the
-	// dispatch tail: a complex order's first and last step are legitimately the
-	// same node — a robot lifts a bin off a position, takes it away and brings a
-	// different one back — so a check placed there would break changeovers.
+	// A move to where the bin already is: the specific answer wins over the
+	// capacity verdict, which would tell the operator to clear a node whose
+	// only occupant is this bin, and which defers on lane nodes. Scoped to this
+	// door: a complex order's first and last step are legitimately one node,
+	// so in the shared writer this check would break changeovers.
 	if sourceNode.ID == destNode.ID {
 		if bin != nil {
 			return nil, refuse(BinMoveBadRequest, nil,
@@ -189,10 +175,10 @@ func (e *Engine) CreateBinMove(req BinMoveRequest) (*BinMoveResult, error) {
 	if p.Refused != nil {
 		return nil, moveRefusal(p.Refused, bin, sourceNode, destNode)
 	}
-	// A BURIED BIN WHOSE GROUP HAS NOWHERE TO PARK ITS BLOCKERS IS REFUSED NOW
-	// (owner, 2026-09-26): a person is waiting at this door. Born, the move would
-	// be sent to the lane's mark and wait there under no-shuffle-slot while the
-	// person is told "queued". The dig's own verdict, asked before the issue.
+	// A buried bin whose group has nowhere to park its blockers is refused: a
+	// person is waiting at this door, and born, the move would wait at the
+	// lane's mark under no-shuffle-slot while the person is told "queued". The
+	// dig's own verdict, asked before the issue.
 	var short *plan.DigShortError
 	if err := e.dispatcher.MoveDigFits(p.Bin, p.Node, p.Dest); errors.As(err, &short) {
 		return nil, refuse(BinMoveConflict, err,
@@ -209,22 +195,21 @@ func (e *Engine) CreateBinMove(req BinMoveRequest) (*BinMoveResult, error) {
 		edgeUUID = uuid.New().String()
 	}
 	need := dispatch.Need{
-		Type:    protocol.OrderTypeMove,
-		Station: req.StationID,
-		Ref:     edgeUUID,
+		Type:        protocol.OrderTypeMove,
+		Station:     req.StationID,
+		RequestedBy: req.RequestedBy,
+		Ref:         edgeUUID,
 		// One robot, one bin.
 		Quantity: 1,
 		Priority: req.Priority,
 		Desc:     req.Desc,
-		// NO_DEMAND, stamped where it is known. Somebody moving a bin from A to
-		// B is not a place asking for material, so there is no episode and its
-		// absence is not a finding. Left blank it would land orphan and put a
-		// deliberate human action in the one bucket that is supposed to mean
-		// "we lost a demand link". The issue stamps SourceIntent LOCAL from the type,
-		// through the same map as every other door.
+		// NO_DEMAND, stamped where it is known: a person moving a bin is not a
+		// place asking for material, and blank would land it in orphan, the
+		// bucket that means "we lost a demand link". The issue stamps
+		// SourceIntent LOCAL from the type, through every door's map.
 		OriginClass: protocol.OriginClassNoDemand,
 		// A bin move is Core-born, so its station has no row for it and is sent
-		// no ack, waybill or status (v4 §2.5). It projects its delivery to the
+		// no ack, waybill or status. It projects its delivery to the
 		// Edge the door names, or to nobody.
 		Projects: req.Projects,
 		// The move is for the bin: its issue holds it softly and stamps it on the
@@ -253,16 +238,17 @@ func (e *Engine) CreateBinMove(req BinMoveRequest) (*BinMoveResult, error) {
 			"bin %s was taken by order #%d (a person's move)", p.Bin.Label, order.ID))
 	}
 
-	// ACQUIRING, this one order, once (the orc's Stop 2 ruling): when this
+	// Acquiring this one order, once: when this
 	// returns the move is dispatched, or queued with its cause on the row for
 	// the periodic pass to ask again.
 	e.acquireOne(order)
 	// A move that took a promised bin un-pointed its holder (TakeSoftHolds),
-	// which waits with the bin-taken cause. One pass now re-finds it, as main's
-	// queue event did, instead of the 60 s floor. A move that took nothing
-	// asks nothing else.
+	// which waits with the bin-taken cause; the pass this triggers re-finds it
+	// at once. The answer reads only this move's order, and a move that took
+	// nothing asks nothing else.
+	// PIN: TestBinMove_ATakenHolderIsReFoundAtOnce
 	if taken.Unpointed > 0 && e.fulfillment != nil {
-		e.fulfillment.RunOnce()
+		e.fulfillment.Trigger()
 	}
 	return e.binMoveAsItStands(order, p)
 }
@@ -291,7 +277,10 @@ func (e *Engine) acquireOne(order *orders.Order) {
 //
 // A move that waits is real and is not refused: it holds its bin, and the
 // scanner drives it in when its wait clears. The sentence on the row says what
-// it waits for. Only a move acquiring ended (a structural fault) is refused.
+// it waits for. A move already confirmed by the re-read (a fast robot, a slow
+// reply under load) was carried out and is answered as dispatched. Only a move
+// that ended any other way (failed, cancelled, skipped) is refused, as a fault.
+// PIN: TestBinMoveAsItStands_ConfirmedIsCarriedOut
 func (e *Engine) binMoveAsItStands(order *orders.Order, p plan.Plan) (*BinMoveResult, error) {
 	res := &BinMoveResult{
 		OrderID:  order.ID,
@@ -305,6 +294,8 @@ func (e *Engine) binMoveAsItStands(order *orders.Order, p plan.Plan) (*BinMoveRe
 		return res, nil
 	}
 	switch {
+	case fresh.Status == protocol.StatusConfirmed:
+		res.VendorOrderID = fresh.VendorOrderID
 	case protocol.IsTerminal(fresh.Status):
 		return nil, refuse(BinMoveFault, nil, "the move could not be carried out: %s", fresh.ErrorDetail)
 	case fresh.VendorOrderID != "":
@@ -350,10 +341,13 @@ func moveRefusal(r *plan.Refusal, bin *bins.Bin, source, dest *nodes.Node) *BinM
 }
 
 // moveActor is who the history records as taking a promised bin: the station
-// that asked, or the door when none did.
+// or Core actor that asked, or the door when neither did.
 func moveActor(req BinMoveRequest) string {
 	if req.StationID != "" {
 		return req.StationID
+	}
+	if req.RequestedBy != "" {
+		return req.RequestedBy
 	}
 	return "bin-move"
 }

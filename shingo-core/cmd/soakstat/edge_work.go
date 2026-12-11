@@ -14,45 +14,27 @@ import (
 	"strings"
 )
 
-// [S.6] EDGE WORK: what each Edge did per PLC tick, as the run's total, and per
-// completed order, on every run.
-//
-// PER TICK FIRST. The Pi's work is read per PLC tick and as the run's total; a
-// count per completed order moves with throughput (more orders make the same
-// work read smaller, and a fall in work can read as a rise), so it is the third
-// column, kept so runs compare with the ones before.
-//
-// STATEMENTS come from edge-statements.tsv beside the Edge's database: a sim
-// build of the Edge opens its store through the statement counter and rewrites
-// that file every 30 s with its running totals
-// (shingo-edge/cmd/shingoedge/sim_statements.go). Two formats:
-//   - tagged (a header line "tag<TAB>verb<TAB>table<TAB>statements<TAB>path"):
-//     one row per caller tag, verb, principal table and code path. The tag says
-//     which part of the Edge sent it (tick, order, loop, poll, sim, other); the
-//     path is "entry > reader", the frame that classified it and the code that
-//     issued the read.
-//   - old ("VERB table<TAB>count", before the tags): no tag, no path, and the
-//     table is the first one in the SQL text, so a sub-select's table took the
-//     whole statement (every claim read read as payload_catalog). Still read,
-//     with a note.
-//
-// A production build has no counter, so the Pi pays nothing for this number.
-// The file's last write is up to 30 s behind the collect: the figure is a floor
-// by that much.
-//
-// PLC TICKS are the Edge database's counter_snapshots rows with a positive
-// delta. The PLC manager writes one row per counter change it reads (the
-// production tick feed's queue), and a positive delta is exactly when it emits
-// the counter-delta event the engine's tick path runs on. Rows are kept 14 days
-// (counters.SnapshotRetention), longer than any run, and a run's Edge database
-// is fresh. The "[plc] counter delta" log line is not used: it is a debug line
-// the log gate can switch off.
-//
-// LOG LINES come from the Edge's own log, by the [component] tag each line
-// carries; a line without one is "other".
-//
-// THE ORDER DENOMINATOR is Core's completed orders for the whole run (ORDERS
-// completed), the same one C2c's per-order pair used.
+// measureEdgeWork is [S.6] EDGE WORK: each Edge's statements and log lines per
+// PLC tick, as the run's total, and per completed order. Per tick leads: a
+// count per order moves with throughput (more orders make the same work read
+// smaller), so it is the third column, kept so runs compare.
+//   - Statements: edge-statements.tsv beside the Edge's database, which a sim
+//     build rewrites every 30 s with its running totals (openDatabase in
+//     shingo-edge/cmd/shingoedge/sim_statements.go); a production build has no
+//     counter. The file trails the collect by up to 30 s, so the figure is a
+//     floor. Tagged: a header line (edgeStmtHeader), then one row per caller
+//     tag (edgeTags), verb, principal table and code path ("entry > reader").
+//     The old two-column "VERB table<TAB>count" still reads, with a note: no
+//     tag, no path, and each statement named by the first table in its text.
+//   - PLC ticks: the Edge's counter_snapshots rows with a positive delta, one
+//     per counter change the PLC manager read, kept longer than any run
+//     (counters.SnapshotRetention). The engine's tick path runs on the event
+//     the manager emits for such a row, which a point with no style linked
+//     does not get. The "counter delta" log line is a debug line the log gate
+//     can switch off, so it is not read.
+//   - Log lines: the Edge's log, by each line's [component] tag; none is
+//     "other".
+//   - Orders: Core's completed orders for the whole run (ORDERS completed).
 const (
 	measureEdgeWork = "[S.6] EDGE WORK"
 	edgeWorkTop     = 8
@@ -153,7 +135,7 @@ func (w *edgeWork) parseStatements(p, text string) error {
 	return nil
 }
 
-// readPLCTicks counts the Edge's PLC ticks (see the section comment).
+// readPLCTicks counts the Edge's PLC ticks (measureEdgeWork says which rows).
 func readPLCTicks(db *sql.DB) (int64, error) {
 	var n int64
 	err := db.QueryRow(`SELECT COUNT(*) FROM counter_snapshots WHERE delta > 0`).Scan(&n)

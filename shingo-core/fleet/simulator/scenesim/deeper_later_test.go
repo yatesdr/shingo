@@ -5,23 +5,15 @@ import (
 	"testing"
 )
 
-// F2 — the deeper-later residual. classifyLaneEntry is one-sided: it parks a store
-// only for DEEPER active cross-origin sharers, never for a SHALLOWER one. So a
-// deeper store that spawns AFTER a shallow store is already in flight (a retrieve
-// freed the deep slot — the "non-store interference" the late-binding doc listed)
-// admits immediately and races; if the shallow bin lands first it walls the deeper.
-//
-// This measures the residual rate and tests whether the owner's option (b) —
-// symmetric Tier-2b, park the deeper while a shallower cross-origin store is active
-// — rescues it. It does NOT: once the shallow bin is placed at the shallower slot,
-// the deep slot BEHIND it is physically unreachable, so serializing the deeper
-// after the shallower only guarantees the wall. This confirms the deeper-later case
-// is fundamentally the banked LATE-BINDING residue (re-resolve the deep slot), not a
-// dispatch-timing fix. Numbers are for the owner's decision.
-
-// deeperLaterWalls runs one seed: a shallow store in flight, then a deeper store
-// spawns. gated=true models Tier-2b (hold the deeper until the shallower completes);
-// gated=false is the one-sided gate as built. Returns whether the deeper walled.
+// deeperLaterWalls runs one seed of the deeper-later residual: a shallow store
+// in flight, then a deeper store spawns (a retrieve freed the deep slot).
+// classifyLaneEntry parks a store only for a deeper cross-origin store, so the
+// deeper is admitted and races, and if the shallow bin lands first it walls the
+// deeper. gated=true holds the deeper until the shallower completes (a
+// symmetric Tier 2), gated=false is the classifier as built. It returns whether
+// the deeper walled. The symmetric hold is measured, not asserted: once the
+// shallow bin is down the deep slot behind it is unreachable, so the cure is
+// re-resolving the deep slot, not timing.
 func deeperLaterWalls(t *testing.T, seed int, gated bool) bool {
 	t.Helper()
 	rng := rand.New(rand.NewSource(int64(seed)))
@@ -38,7 +30,7 @@ func deeperLaterWalls(t *testing.T, seed int, gated bool) bool {
 	_ = sim.Submit("shallow", storeReq("shallow", "LINE", "S0"), false)
 
 	if gated {
-		// Tier-2b: hold the deeper until the shallower completes.
+		// Symmetric Tier 2: hold the deeper until the shallower completes.
 		for range 400 {
 			sim.Tick()
 			if sim.AllIdle() {

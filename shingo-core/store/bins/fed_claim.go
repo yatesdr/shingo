@@ -16,9 +16,8 @@ import (
 // A SEQUENTIAL PAIR IS NOT ONE. Two press positions that alternate name each
 // other as paired, and each is a core node of the same process and style, so
 // neither reads as the other's outside position. The shape decides this, never
-// a swap-mode string (Core reads none). A second paired position
-// (second_paired_core_node) is never the outside position here.
-// Pins: TestToteWant_TheShape, TestToteLift_ASequentialPartnerIsNoOutside.
+// a swap-mode string (Core reads none).
+// PIN: TestToteWant_TheShape, TestToteLift_ASequentialPartnerIsNoOutside
 func FedClaimSQL(alias string) string {
 	return alias + `.paired_core_node <> ''
 	  AND NOT EXISTS (SELECT 1 FROM style_claims pc
@@ -30,10 +29,9 @@ func FedClaimSQL(alias string) string {
 // FedOutsideSQL selects, as core, the press of the fed cell (FedClaimSQL) whose
 // outside position (paired_core_node) is the node named by nodeExpr: the active
 // style's claim first, then by core node name; no row when the node is no fed
-// cell's outside (a sequential partner, a second paired position and every
-// other node). One spelling for the lift's derivation (toteLiftSQL's cell) and
-// the by-contents choice's rule that a tote cart off a fed outside keeps its
-// planned drop (IsFedOutside).
+// cell's outside (a sequential partner and every other node). One spelling for
+// the lift's derivation (toteLiftSQL's cell) and the by-contents choice's rule
+// that a tote cart off a fed outside keeps its planned drop (IsFedOutside).
 func FedOutsideSQL(nodeExpr string) string {
 	return fedOutsideSQL(nodeExpr, "")
 }
@@ -88,24 +86,21 @@ func IsFedOutside(db *sql.DB, node string) (bool, error) {
 
 // FedInboundSource is where the active fed claim at a station's core node draws
 // from (style_claims.inbound_source), asked about one of its positions: the
-// claim whose outside position (paired_core_node) or second paired position is
-// position, and whose shape is a fed press (FedClaimSQL), so a sequential
-// partner never qualifies. Blank when no such claim is active at the node, or
-// it names no source. kind is the episode kind of originID, the asking order's
-// origin (demand_origins.kind: a steady swap's cell, a changeover's), blank
-// when the order has none or Core holds no such episode. One statement: the
-// shape, the source and the kind are one read.
-//
-// Its reader is Core's vacant-pickup fallback (dispatch reanchorVacantPickup):
-// a pickup at a vacant dependent position of a fed press is fetched from here,
-// for a steady leg alone (the kind).
+// claim whose outside position (paired_core_node) is position and whose shape is
+// a fed press (FedClaimSQL), so a sequential partner does not qualify. Blank when
+// no such claim is active at the node, or it names no source. kind is the
+// episode kind of originID, the asking order's origin (demand_origins.kind),
+// blank when the order has none or Core holds no such episode; one statement
+// reads all three. Its reader is Core's vacant-pickup fallback
+// (dispatch.Allocator.dependentSource): a vacant dependent pickup of a fed
+// press is fetched from here, for a steady leg alone.
 func FedInboundSource(db *sql.DB, stationID, coreNodeName, position, originID string) (src, kind string, err error) {
 	err = db.QueryRow(`SELECT sc.inbound_source,
 		       COALESCE((SELECT d.kind FROM demand_origins d WHERE d.origin_id = NULLIF($4, '')::uuid), '')
 		FROM style_claims sc
 		JOIN process_styles ps ON ps.process_id = sc.process_id AND ps.style_id = sc.style_id
-		WHERE ps.is_active AND ps.station_id = $1 AND sc.core_node_name = $2 AND sc.inbound_source <> ''
-		  AND $3 <> '' AND $3 IN (sc.paired_core_node, sc.second_paired_core_node)
+		WHERE ps.is_active AND ps.station_uid = $1 AND sc.core_node_name = $2 AND sc.inbound_source <> ''
+		  AND $3 <> '' AND $3 = sc.paired_core_node
 		  AND `+FedClaimSQL("sc")+`
 		ORDER BY sc.process_id, sc.seq
 		LIMIT 1`, stationID, coreNodeName, position, originID).Scan(&src, &kind)

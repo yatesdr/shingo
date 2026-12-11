@@ -3,27 +3,21 @@
 package messaging
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store"
 )
 
-// lineside_report_handler_test.go — what the handler stores, and what one
-// report costs.
-//
-// The report is a checksum: the handler upserts each row (latest-wins on
-// reported_at) and, when a row moved, compares the report against Core's
-// replica (lineside_divergence_test.go pins the comparison). It triggers no
-// evaluation: the fire paths read Core's count and nothing else.
-//
-// These tests used to pin which payloads the handler passed to the monitor's
-// OnLinesideReports (round 4 lane D). That trigger is deleted with the ruling
-// that decisions read Core's count; the row-level halves of those tests, which
-// the comparison's gate still stands on, are kept here.
+// What the lineside report handler stores, and what one report costs. The
+// handler upserts each row (latest-wins on reported_at) and, when a row moved,
+// compares the report against Core's replica (lineside_divergence_test.go pins
+// the comparison). It triggers no evaluation: the fire paths read Core's count.
 
 func newLinesideService(t *testing.T, db *store.DB) *CoreDataService {
 	t.Helper()
@@ -49,17 +43,17 @@ func storedReportedAt(t *testing.T, db *store.DB, station, node, payload string)
 	t.Helper()
 	var at time.Time
 	err := db.QueryRow(`SELECT reported_at FROM edge_lineside_reports
-		WHERE station = $1 AND core_node_name = $2 AND payload_code = $3`, station, node, payload).Scan(&at)
+		WHERE station_uid = $1 AND core_node_name = $2 AND payload_code = $3`, station, node, payload).Scan(&at)
 	if err != nil {
 		return time.Time{}, false
 	}
 	return at, true
 }
 
-// A NEWER report carrying exactly the values already stored still moves the row
+// TestLinesideReport_NewerIdenticalValuesStillMovesTheRow pins that a newer
+// report carrying exactly the values already stored still moves the row
 // (reported_at advances). The comparison runs only for a report that moved a
-// row, so this is what keeps a quiet line's seats checked: a line that has not
-// moved for an hour is still reporting, and still compared.
+// row, so this keeps a quiet line's seats compared.
 func TestLinesideReport_NewerIdenticalValuesStillMovesTheRow(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -73,20 +67,49 @@ func TestLinesideReport_NewerIdenticalValuesStillMovesTheRow(t *testing.T) {
 	t0 := time.Now().UTC().Truncate(time.Millisecond)
 	entries := []protocol.LinesideLevelEntry{linesideEntry(node, payload, 25)}
 
-	svc.HandleLinesideLevelReport(linesideEnvelope(station), &protocol.LinesideLevelReport{Station: station, ReportedAt: t0, Entries: entries})
+	svc.HandleLinesideLevelReport(linesideEnvelope(station), &protocol.LinesideLevelReport{ReportedAt: t0, Entries: entries})
 	t1 := t0.Add(time.Minute)
-	svc.HandleLinesideLevelReport(linesideEnvelope(station), &protocol.LinesideLevelReport{Station: station, ReportedAt: t1, Entries: entries})
+	svc.HandleLinesideLevelReport(linesideEnvelope(station), &protocol.LinesideLevelReport{ReportedAt: t1, Entries: entries})
 
 	if at, ok := storedReportedAt(t, db, station, node, payload); !ok || !at.UTC().Equal(t1) {
 		t.Errorf("reported_at = %v (row present %v), want %v — the refresh must move the row", at, ok, t1)
 	}
 }
 
-// An upsert that fails skips that entry and only that entry: the others are
-// still written. The failure is forced with a NUL byte in the part code, which a
-// Postgres text column refuses (it used to be a count the INTEGER column could
-// not hold; v149 dropped that column). The failed entry is also left out of the
-// comparison.
+// TestLinesideReport_TheStationIsTheEnvelopes pins that the station is the
+// envelope's: a body naming another station stores nothing under that one, as
+// for the register and the heartbeat (TestHandlers_TheStationIsTheEnvelopes).
+// A v0.19.0 Edge fills both from one variable; the body here is its JSON.
+func TestLinesideReport_TheStationIsTheEnvelopes(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	svc := newLinesideService(t, db)
+
+	const (
+		sender  = "stn-lineside-sender"
+		body    = "stn-lineside-not-the-sender"
+		node    = "ALN_005"
+		payload = "P-ENVELOPE"
+	)
+	report := protocol.LinesideLevelReport{
+		ReportedAt: time.Now().UTC().Truncate(time.Millisecond),
+		Entries:    []protocol.LinesideLevelEntry{linesideEntry(node, payload, 20)},
+	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"station":"`+body+`"}`), &report), "decode the body's station")
+	svc.HandleLinesideLevelReport(linesideEnvelope(sender), &report)
+
+	if _, ok := storedReportedAt(t, db, sender, node, payload); !ok {
+		t.Errorf("no row under the envelope's station %s", sender)
+	}
+	if _, ok := storedReportedAt(t, db, body, node, payload); ok {
+		t.Errorf("a row under the body's station %s: the body's station was read", body)
+	}
+}
+
+// TestLinesideReport_UpsertErrorSkipsOnlyThatEntry pins that an upsert that
+// fails skips that entry and only that entry: the others are still written,
+// and the failed one is left out of the comparison. The failure is forced with
+// a NUL byte in the part code, which a Postgres text column refuses.
 func TestLinesideReport_UpsertErrorSkipsOnlyThatEntry(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -95,7 +118,6 @@ func TestLinesideReport_UpsertErrorSkipsOnlyThatEntry(t *testing.T) {
 	const station = "stn-lineside-err"
 	const badPart = "P-ERR-BAD\x00"
 	svc.HandleLinesideLevelReport(linesideEnvelope(station), &protocol.LinesideLevelReport{
-		Station:    station,
 		ReportedAt: time.Now().UTC().Truncate(time.Millisecond),
 		Entries: []protocol.LinesideLevelEntry{
 			linesideEntry("ALN_003", badPart, 30),
@@ -112,31 +134,28 @@ func TestLinesideReport_UpsertErrorSkipsOnlyThatEntry(t *testing.T) {
 	}
 }
 
-// WHAT ONE REPORT COSTS CORE. One upsert per well-formed entry, whatever the
-// delivery turns out to be; a blank entry costs nothing. A report that moved a
-// row then costs the comparison's two reads — Core's side of the report (the
-// named carriers with their dedup rows, the counted carriers at the station's
-// seats, and the bucket mirror, as one statement) and the station's open
-// episodes — whatever its row count, plus, only when an episode opens or
-// closes, one transaction: an INSERT per opened episode and one UPDATE for all
-// the closed ones. A redelivery moves no row and costs the upserts only.
+// TestLinesideReport_StatementsPerEnvelope pins what one report costs Core: one
+// upsert per well-formed entry, a blank entry nothing. A report that moved a
+// row then costs the comparison's two reads (Core's side of the report as one
+// statement, and the station's open episodes) whatever its row count, plus,
+// only when an episode opens or closes, one transaction: an INSERT per opened
+// episode and one UPDATE for all the closed ones. A redelivery moves no row and
+// costs the upserts only.
 //
-// Before lane A of the memory build this was 3 on both deliveries (the upserts;
-// the evaluation it triggered was the monitor's cost, 5-7 statements per
-// payload, and is gone).
+// Scar: at Springfield envelope ids were redelivered two to four times each,
+// and a requeued dead letter can land an hour-old report after a current one;
+// TypeData passes no inbox dedup, so the moved-row gate is what keeps either
+// from opening or closing an episode on stale values.
 func TestLinesideReport_StatementsPerEnvelope(t *testing.T) {
 	t.Parallel()
 	_, cfg := testdb.OpenWithConfig(t)
 	cdb, counter, err := store.OpenCounting(cfg)
-	if err != nil {
-		t.Fatalf("open counting db: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting db")
 	t.Cleanup(func() { cdb.Close() })
 	svc := newLinesideService(t, cdb)
 
 	const station = "stn-lineside-count"
 	r := &protocol.LinesideLevelReport{
-		Station:    station,
 		ReportedAt: time.Now().UTC().Truncate(time.Millisecond),
 		Entries: []protocol.LinesideLevelEntry{
 			linesideEntry("ALN_005", "P-COUNT-A", 10),
@@ -172,7 +191,7 @@ func TestLinesideReport_StatementsPerEnvelope(t *testing.T) {
 	// one read of the station's latest row instead of the upserts, then the
 	// comparison's two reads, and closes the episode: BEGIN, one UPDATE,
 	// COMMIT. The next one finds nothing to close and costs the three reads.
-	empty := &protocol.LinesideLevelReport{Station: station, ReportedAt: r.ReportedAt.Add(time.Minute)}
+	empty := &protocol.LinesideLevelReport{ReportedAt: r.ReportedAt.Add(time.Minute)}
 	for _, c := range []struct {
 		report string
 		want   int64

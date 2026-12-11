@@ -246,11 +246,6 @@ func templateSets(binTypeIDs *[]int64, manifest *[]templateManifestLine) service
 	return sets
 }
 
-// payloadSaveError answers a template API save that wrote nothing: the row,
-// the carrier types and the manifest commit together, so whichever part
-// refused, none of it was saved. A refused carrier type keeps its "bin types:"
-// prefix; a cat-id conflict is a question (409); a refused field (code,
-// capacity, tote number) or a manifest line is the caller's error.
 // countGuardError answers the payload guards' two answers, true when err was
 // one: a ratio change not yet seen is 409 with the warning and what it is
 // about (ratio_change), for the caller to show before it saves again with
@@ -274,6 +269,11 @@ func (h *Handlers) countGuardError(w http.ResponseWriter, err error) bool {
 	return false
 }
 
+// payloadSaveError answers a template API save that wrote nothing: the row,
+// the carrier types and the manifest commit together, so whichever part
+// refused, none of it was saved. A refused carrier type keeps its "bin types:"
+// prefix; a cat-id conflict is a question (409); a refused field (code,
+// capacity, tote number) or a manifest line is the caller's error.
 func (h *Handlers) payloadSaveError(w http.ResponseWriter, err error) {
 	if h.countGuardError(w, err) {
 		return

@@ -55,9 +55,7 @@ func TestGet_RoundTrip(t *testing.T) {
 	testutil.MustNoErr(t, payloads.Create(db, p), "payloads.Create")
 
 	got, err := payloads.Get(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.Get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.Get")
 	if got.ID != p.ID {
 		t.Errorf("ID = %d, want %d", got.ID, p.ID)
 	}
@@ -99,9 +97,7 @@ func TestGetByCode_RoundTrip(t *testing.T) {
 	testutil.MustNoErr(t, payloads.Create(db, p), "payloads.Create")
 
 	got, err := payloads.GetByCode(db, "BC-1")
-	if err != nil {
-		t.Fatalf("payloads.GetByCode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.GetByCode")
 	if got.ID != p.ID {
 		t.Errorf("ID = %d, want %d", got.ID, p.ID)
 	}
@@ -137,9 +133,7 @@ func TestList_OrderedByCode(t *testing.T) {
 	}
 
 	list, err := payloads.List(db)
-	if err != nil {
-		t.Fatalf("payloads.List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.List")
 	if len(list) != 3 {
 		t.Fatalf("len = %d, want 3", len(list))
 	}
@@ -158,9 +152,7 @@ func TestList_Empty(t *testing.T) {
 	db := sdb.DB
 
 	list, err := payloads.List(db)
-	if err != nil {
-		t.Fatalf("payloads.List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.List")
 	if len(list) != 0 {
 		t.Errorf("expected empty list, got %d rows", len(list))
 	}
@@ -181,9 +173,7 @@ func TestUpdate_PersistsFields(t *testing.T) {
 	testutil.MustNoErr(t, payloads.Update(db, p), "payloads.Update")
 
 	got, err := payloads.Get(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.Get after update: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.Get after update")
 	if got.Code != "UP-1-v2" {
 		t.Errorf("Code = %q, want %q", got.Code, "UP-1-v2")
 	}
@@ -246,9 +236,7 @@ func TestSetBinTypes_ReplacesAssociations(t *testing.T) {
 	// Replace with a different single type.
 	testutil.MustNoErr(t, payloads.SetBinTypes(db, p.ID, []int64{bt3.ID}), "payloads.SetBinTypes replace")
 	rows, err := db.Query(`SELECT bin_type_id FROM payload_bin_types WHERE payload_id=$1`, p.ID)
-	if err != nil {
-		t.Fatalf("query after replace: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query after replace")
 	defer rows.Close()
 	var got []int64
 	for rows.Next() {
@@ -269,7 +257,7 @@ func TestSetBinTypes_ReplacesAssociations(t *testing.T) {
 }
 
 // TestSetBinTypes_RollbackOnBadFK verifies the transaction reverts on an
-// invalid bin_type_id so the prior associations survive.
+// invalid bin_type_id, so the prior associations survive.
 func TestSetBinTypes_RollbackOnBadFK(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -290,9 +278,7 @@ func TestSetBinTypes_RollbackOnBadFK(t *testing.T) {
 
 	var count int
 	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM payload_bin_types WHERE payload_id=$1`, p.ID).Scan(&count), "count")
-	// Either the transaction rolled back (count=1, desired) OR the DELETE
-	// committed before the failure (count=0). payloads.SetBinTypes uses tx.Rollback
-	// via defer after an errored INSERT, so count should remain 1.
+	// A rollback keeps the seed (count 1); a committed DELETE would leave 0.
 	if count != 1 {
 		t.Errorf("count after failed payloads.SetBinTypes = %d, want 1 (rollback expected)", count)
 	}
@@ -305,9 +291,7 @@ func TestScanPayloads_EmptyRows(t *testing.T) {
 	db := sdb.DB
 
 	list, err := payloads.List(db)
-	if err != nil {
-		t.Fatalf("payloads.List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.List")
 	if len(list) != 0 {
 		t.Errorf("expected nil/empty slice, got %v", list)
 	}
@@ -337,6 +321,31 @@ func TestCreateItem_AssignsID(t *testing.T) {
 	}
 }
 
+// TestManifestLine_NoStatedRatioIsOnePerCycle: a template line inserted
+// without naming parts_per_cycle reads one part per cycle, the column's
+// DEFAULT (a 0 would count nothing while looking configured). The writer
+// (insertManifestLine) names the column, so this holds the default for any
+// INSERT that does not, read back through ListManifest.
+func TestManifestLine_NoStatedRatioIsOnePerCycle(t *testing.T) {
+	t.Parallel()
+	sdb := testdb.Open(t)
+	db := sdb.DB
+
+	p := &payloads.Payload{Code: "V99-DEFAULT", UOPCapacity: 100}
+	testutil.MustNoErr(t, payloads.Create(db, p), "payloads.Create")
+	_, err := db.Exec(`INSERT INTO payload_manifest (payload_id, part_number) VALUES ($1, 'P')`, p.ID)
+	testutil.MustNoErr(t, err, "insert a line that states no ratio")
+
+	list, err := payloads.ListManifest(db, p.ID)
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
+	if len(list) != 1 {
+		t.Fatalf("manifest has %d lines, want 1", len(list))
+	}
+	if list[0].PartsPerCycle != 1 {
+		t.Errorf("parts_per_cycle = %d, want 1: a line with no stated ratio is one per cycle", list[0].PartsPerCycle)
+	}
+}
+
 // TestListManifest_OrderedByID verifies payloads.ListManifest returns items in insertion order.
 func TestListManifest_OrderedByID(t *testing.T) {
 	t.Parallel()
@@ -355,9 +364,7 @@ func TestListManifest_OrderedByID(t *testing.T) {
 	}
 
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != len(parts) {
 		t.Fatalf("len = %d, want %d", len(list), len(parts))
 	}
@@ -387,15 +394,13 @@ func TestListManifest_EmptyPayload(t *testing.T) {
 	testutil.MustNoErr(t, payloads.Create(db, p), "payloads.Create")
 
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != 0 {
 		t.Errorf("expected empty, got %d items", len(list))
 	}
 }
 
-// TestUpdateItem_PersistsChanges updates a manifest line and re-reads via payloads.List.
+// TestUpdateItem_PersistsChanges updates a manifest line and re-reads it via payloads.ListManifest.
 func TestUpdateItem_PersistsChanges(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -409,9 +414,7 @@ func TestUpdateItem_PersistsChanges(t *testing.T) {
 	testutil.MustNoErr(t, payloads.UpdateItem(db, item.ID, "NEW", "", 77), "payloads.UpdateItem")
 
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != 1 {
 		t.Fatalf("len = %d, want 1", len(list))
 	}
@@ -427,7 +430,7 @@ func TestUpdateItem_PersistsChanges(t *testing.T) {
 	}
 }
 
-// TestDeleteItem_RemovesRow deletes a manifest line and confirms payloads.List no longer returns it.
+// TestDeleteItem_RemovesRow deletes a manifest line and confirms payloads.ListManifest no longer returns it.
 func TestDeleteItem_RemovesRow(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -443,9 +446,7 @@ func TestDeleteItem_RemovesRow(t *testing.T) {
 	testutil.MustNoErr(t, payloads.DeleteItem(db, gone.ID), "payloads.DeleteItem")
 
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != 1 {
 		t.Fatalf("len = %d, want 1", len(list))
 	}
@@ -453,7 +454,7 @@ func TestDeleteItem_RemovesRow(t *testing.T) {
 		t.Errorf("remaining ID = %d, want %d (the KEEP row)", list[0].ID, keep.ID)
 	}
 
-	// payloads.Delete of missing id should not error (0 rows affected).
+	// payloads.DeleteItem of a missing id should not error (0 rows affected).
 	if err := payloads.DeleteItem(db, 999999); err != nil {
 		t.Errorf("payloads.DeleteItem on missing id returned error: %v", err)
 	}
@@ -482,9 +483,7 @@ func TestReplaceManifest_OverwritesAllAndSetsIDs(t *testing.T) {
 	testutil.MustNoErr(t, payloads.ReplaceManifest(db, p.ID, replacements), "payloads.ReplaceManifest")
 
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != len(replacements) {
 		t.Fatalf("len = %d, want %d", len(list), len(replacements))
 	}
@@ -498,9 +497,7 @@ func TestReplaceManifest_OverwritesAllAndSetsIDs(t *testing.T) {
 		if list[i].Description != r.Description {
 			t.Errorf("list[%d].Description = %q, want %q", i, list[i].Description, r.Description)
 		}
-		// Every line points at a parts row. That is the structural half of the
-		// identity fix: what a line NAMES is now constrained by a foreign key
-		// rather than by whichever door happened to validate it.
+		// Every line ReplaceManifest writes points at a parts row (part_id).
 		if list[i].PartID == 0 {
 			t.Errorf("list[%d] (%s) has no part_id — a manifest line that points at no part is "+
 				"the state the parts table exists to make unwritable", i, list[i].PartNumber)
@@ -521,9 +518,7 @@ func TestReplaceManifest_EmptyClears(t *testing.T) {
 
 	testutil.MustNoErr(t, payloads.ReplaceManifest(db, p.ID, nil), "payloads.ReplaceManifest nil")
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != 0 {
 		t.Errorf("expected empty manifest, got %d rows", len(list))
 	}
@@ -555,9 +550,7 @@ func TestReplaceManifest_ScopedByPayload(t *testing.T) {
 	testutil.MustNoErr(t, payloads.ReplaceManifest(db, p1.ID, []payloads.Line{{PartNumber: "P1-ONLY", PartsPerCycle: 1}}), "payloads.ReplaceManifest")
 
 	list2, err := payloads.ListManifest(db, p2.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest p2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest p2")
 	if len(list2) != 1 || list2[0].PartNumber != "UNTOUCHED" {
 		t.Errorf("p2 manifest disturbed: %+v", list2)
 	}
@@ -568,9 +561,10 @@ func TestReplaceManifest_ScopedByPayload(t *testing.T) {
 	}
 }
 
-// TestReplaceManifest_RollbackOnError confirms a failed INSERT reverts the DELETE.
-// NOTE: payloads.ReplaceManifest uses `defer tx.Rollback()` and returns on INSERT error without Commit.
-// If the schema enforces a NOT NULL constraint on part_number or quantity, we can exercise the path.
+// TestReplaceManifest_RollbackOnError calls ReplaceManifest for a payload that
+// does not exist, so the line's INSERT fails on payload_manifest's foreign key,
+// and checks another payload's manifest is untouched. It cannot see a rollback:
+// the DELETE a rollback would revert matched no rows.
 func TestReplaceManifest_RollbackOnError(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -581,29 +575,20 @@ func TestReplaceManifest_RollbackOnError(t *testing.T) {
 	seed := &payloads.ManifestItem{PayloadID: p.ID, PartNumber: "SEED", PartsPerCycle: 1}
 	testutil.MustNoErr(t, payloads.CreateItem(db, seed, ""), "payloads.CreateItem seed")
 
-	// Force an error by using a bogus payload_id inside the items slice
-	// (payloads.ReplaceManifest overrides PayloadID from the argument, so we need
-	// a different failure mode). Use a huge negative quantity that may or
-	// may not violate a CHECK constraint; more reliably, pass a nonexistent
-	// payload_id as the parameter so the DELETE succeeds on nothing and
-	// the INSERT's FK fails.
+	// A payload id nothing holds: the DELETE matches nothing and the INSERT's
+	// foreign key fails.
 	badPayloadID := int64(999999)
 	err := payloads.ReplaceManifest(db, badPayloadID, []payloads.Line{
 		{PartNumber: "X", PartsPerCycle: 1},
 	})
 	if err == nil {
-		// TODO(coverage): If FK isn't enforced on payload_manifest.payload_id,
-		// this branch won't fail. Leaving as non-fatal so the suite doesn't
-		// flake on schema variance.
+		// payload_manifest_payload_id_fkey should refuse it; logged, not failed.
 		t.Logf("payloads.ReplaceManifest with bogus payload_id did not error — FK may not be enforced")
 	}
 
-	// Regardless of above, the original payload's seed must be intact
-	// since payloads.ReplaceManifest was called against a different payload_id.
+	// The original payload's seed is intact: the call named a different payload.
 	list, err := payloads.ListManifest(db, p.ID)
-	if err != nil {
-		t.Fatalf("payloads.ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ListManifest")
 	if len(list) != 1 || list[0].PartNumber != "SEED" {
 		t.Errorf("original payload manifest disturbed: %+v", list)
 	}
@@ -621,9 +606,7 @@ func TestScanPayload_DirectRow(t *testing.T) {
 
 	row := db.QueryRow(`SELECT `+payloads.SelectCols+` FROM payloads WHERE id=$1`, p.ID)
 	got, err := payloads.ScanPayload(row)
-	if err != nil {
-		t.Fatalf("payloads.ScanPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "payloads.ScanPayload")
 	if got.ID != p.ID || got.Code != "SP-1" || got.Description != "scan" || got.UOPCapacity != 3 {
 		t.Errorf("payloads.ScanPayload mismatch: %+v", got)
 	}

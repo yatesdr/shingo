@@ -4,20 +4,19 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
-// The operator's arrangement had to survive four hops to matter: an admin
-// screen that persists it, a wire that carries it, a cache column that stores
-// it, and a read that honours it. Three of the four existed. The wire had no
-// ordinal field and the cache had no ordinal column, so the read sorted by name
-// and the arrangement was accepted, stored, transmitted and thrown away.
+// TestCachedWindowsComeBackInTheOperatorArrangement pins the last two hops of
+// the operator's window arrangement (admin screen, wire, cache column, read):
+// the cache stores each window's ordinal and the read returns that order.
 //
-// These tests are the last two hops.
-
+// Scar: the wire once had no ordinal field and the cache no column, so the read
+// sorted by name and an arrangement was accepted, stored, sent and thrown away.
 func TestCachedWindowsComeBackInTheOperatorArrangement(t *testing.T) {
 	db := testDB(t)
 
-	if err := db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
 		LoaderKey: "loader:1", Role: "produce", Name: "L1",
 		Layout: "shared_window", Replenishment: "threshold",
 		Positions: []protocol.LoaderPosition{
@@ -25,9 +24,7 @@ func TestCachedWindowsComeBackInTheOperatorArrangement(t *testing.T) {
 			{CoreNodeName: "W-Z", Ordinal: 1},
 			{CoreNodeName: "W-M", Ordinal: 2},
 		},
-	}}); err != nil {
-		t.Fatalf("write the cache: %v", err)
-	}
+	}}), "write the cache")
 
 	l, err := db.GetCoreLoader("loader:1")
 	if err != nil || l == nil {
@@ -38,13 +35,15 @@ func TestCachedWindowsComeBackInTheOperatorArrangement(t *testing.T) {
 			"treats the first one as the funnel target and fills the rest in sequence")
 }
 
+// TestCachedWindowsFallBackToNaturalNameOrder pins the number-aware name order
+// (W2 before W10) when no window carries an ordinal.
 func TestCachedWindowsFallBackToNaturalNameOrder(t *testing.T) {
 	db := testDB(t)
 
 	// No ordinals: nothing was ever dragged, and it is also exactly what a Core
 	// that predates the field sends. The two cases are indistinguishable here and
 	// must behave identically — this is the mixed-version story.
-	if err := db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
 		LoaderKey: "loader:2", Role: "produce", Name: "L2",
 		Layout: "shared_window", Replenishment: "threshold",
 		Positions: []protocol.LoaderPosition{
@@ -52,9 +51,7 @@ func TestCachedWindowsFallBackToNaturalNameOrder(t *testing.T) {
 			{CoreNodeName: "W2"},
 			{CoreNodeName: "W1"},
 		},
-	}}); err != nil {
-		t.Fatalf("write the cache: %v", err)
-	}
+	}}), "write the cache")
 
 	l, err := db.GetCoreLoader("loader:2")
 	if err != nil || l == nil {
@@ -83,15 +80,14 @@ func assertWindows(t *testing.T, got []CoreLoaderPosition, want []string, why st
 	}
 }
 
-// TestTheSyncCachesNoFactTheEdgeDoesNotRead pins what the loader sync leaves out
-// of the cache: the loader's config generation. Nothing on the Edge reads it,
-// so the sync leaves core_loaders.config_gen at its default. (Each position's
-// kind and the carrier mix have no place in the schema since Edge v27:
-// loader_wire_drop_migration_test.go.)
+// TestTheSyncCachesNoFactTheEdgeDoesNotRead writes a loader through the sync and
+// reads back its two windows and one payload. The loader wire (protocol.LoaderInfo)
+// carries no config generation, position kind or carrier mix, and the cache has
+// no column for them (TestBaselineIsCurrent holds the schema).
 func TestTheSyncCachesNoFactTheEdgeDoesNotRead(t *testing.T) {
 	db := testDB(t)
 
-	if err := db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders([]protocol.LoaderInfo{{
 		LoaderKey: "loader:9", Role: "produce", Name: "MIX",
 		Layout: "shared_window", Replenishment: "operator",
 		Positions: []protocol.LoaderPosition{
@@ -99,17 +95,8 @@ func TestTheSyncCachesNoFactTheEdgeDoesNotRead(t *testing.T) {
 			{CoreNodeName: "W2", Ordinal: 1},
 		},
 		Payloads: []protocol.LoaderPayloadInfo{{PayloadCode: "PART-A"}},
-	}}); err != nil {
-		t.Fatalf("write the cache: %v", err)
-	}
+	}}), "write the cache")
 
-	var configGen int
-	if err := db.QueryRow(`SELECT config_gen FROM core_loaders WHERE loader_key = 'loader:9'`).Scan(&configGen); err != nil {
-		t.Fatalf("read config_gen: %v", err)
-	}
-	if configGen != 0 {
-		t.Errorf("cached config_gen = %d, want 0: the Edge reads none of it", configGen)
-	}
 	l, err := db.GetCoreLoader("loader:9")
 	if err != nil || l == nil || len(l.Positions) != 2 || len(l.Payloads) != 1 {
 		t.Fatalf("read the cache = %+v, %v; want the loader with its two windows and one payload", l, err)

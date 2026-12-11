@@ -19,38 +19,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// bins_feed.go — the node-bins feed (protocol.FeedBins): the bins at the nodes
-// each Edge's operator stations draw.
-//
-// THE ONE FEED WITH A SCOPE THE EDGE OWNS. Every other feed is the same value
-// for every Edge (or one Core works out for itself, like a station's node
-// list). This one is the rows for the names the Edge sent on bins.watch, so
-// Core keeps, per Edge, in memory: the list as it arrived, its digest (quoted
-// back on every heartbeat ack as EdgeHeartbeatAck.BinWatch, as Claims are),
-// and what the list was last found to point at — the node ids and bin ids of
-// its last snapshot (a watched group's members included) and the outbound
-// groups of the consume loaders with a window on it, with their windows
-// (bins_feed_groups.go). Nothing is written: after a Core restart the ack
-// quotes "" and the Edge publishes again.
-//
-// An Edge that never published a list is never sent a snapshot: buildFeed
-// answers the key unknown for it, so nothing is logged, answered or sent.
-//
-// AFTER A KNOWN CHANGE, ONE TIMER PER DIRTY EDGE. A bin event at a watched
-// node or group window, a station door (LOAD, count, CLEAR) on a watched bin,
-// an order to or from a watched node or group, a save that moves a group's line
-// (BinsLevelChanged) and what moves the process a kanban supports, its plant claims
-// or a changeover opening or closing (ringProcessKanbans), mark the Edges watching
-// it dirty; each dirty
-// Edge gets one time.AfterFunc, binsPushDelay later, so a burst of changes is
-// one rebuild. The push sends only a digest that differs from the last one
-// sent to that Edge, so a count that stays above zero sends nothing. A row
-// carries its inbound orders, so an order starting or ending at a watched
-// place now moves the digest and its push goes out where it used to be
-// suppressed: those sends are bounded by order events, coalesced by the
-// delay. Every other writer is healed by the next heartbeat's compare (the
-// generation bumps that reach no push are named in
-// TestBumpEpoch_EverySiteReachesABinsPushOrIsNamed).
+// The node-bins feed (protocol.FeedBins): the bins at the nodes each Edge's
+// operator stations draw, scoped by the names the Edge sent on bins.watch.
+// Core keeps each Edge's list in memory with its digest (the owned map quotes
+// it, owned.go) and what it last pointed at, groups included
+// (bins_feed_groups.go); after a restart it holds none, the ack says so, and
+// the Edge publishes again. A known change (BinsChanged, BinsOrderStarted,
+// BinsOrderEnded, BinsLevelChanged, ringProcessKanbans) pushes the Edges
+// watching it binsPushDelay later, when the digest differs; any other writer
+// is healed by the next heartbeat's compare.
+// PIN: TestBumpEpoch_EverySiteReachesABinsPushOrIsNamed
 
 // binsPushDelay coalesces the changes one Edge sees in a burst (a delivery
 // emits several bin events) into one rebuild and at most one send.
@@ -90,6 +68,13 @@ type binsFeed struct {
 	// pending as its push begins, so "nothing pending" alone does not say its
 	// snapshot has been built and sent.
 	running int
+	// pushing is the Edges with a bins send between its start and its end, one
+	// at a time per Edge (sendBins); again is those of them a change or a send
+	// asked for meanwhile, armed as it ends (pushDone); forced is the Edges whose
+	// next push sends whatever was last sent (sendBinsNow).
+	pushing map[string]bool
+	again   map[string]bool
+	forced  map[string]bool
 }
 
 func newBinsFeed() *binsFeed {
@@ -98,6 +83,9 @@ func newBinsFeed() *binsFeed {
 		pending: map[string]*time.Timer{},
 		orders:  map[int64][]string{},
 		delay:   binsPushDelay,
+		pushing: map[string]bool{},
+		again:   map[string]bool{},
+		forced:  map[string]bool{},
 	}
 }
 
@@ -118,14 +106,6 @@ func (b *binsFeed) replace(station string, list *protocol.BinWatchList) {
 	}
 	b.mu.Lock()
 	b.lists[station] = w
-	b.mu.Unlock()
-}
-
-// forget drops an Edge's list: an Edge that no longer quotes the bins feed
-// (rolled back, or older) is sent nothing more.
-func (b *binsFeed) forget(station string) {
-	b.mu.Lock()
-	delete(b.lists, station)
 	b.mu.Unlock()
 }
 
@@ -200,28 +180,96 @@ func (b *binsFeed) markDirty(stations []string, push func(station string)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, st := range stations {
-		if b.pending[st] != nil {
-			continue
-		}
-		station := st
-		b.pending[station] = time.AfterFunc(b.delay, func() { push(station) })
+		b.armLocked(st, push)
 	}
 }
 
-// pushStarted takes an Edge out of the pending set as its push begins, so a
-// change from here on arms another, and counts the push as running.
-func (b *binsFeed) pushStarted(station string) {
-	b.mu.Lock()
-	delete(b.pending, station)
-	b.running++
-	b.mu.Unlock()
+// armLocked arms a push for station unless one is armed. While the Edge's send
+// runs it arms nothing and asks for one after it (again, pushDone): ONE SEND
+// PER EDGE AT A TIME (sendBins).
+func (b *binsFeed) armLocked(station string, push func(station string)) {
+	if b.pending[station] != nil {
+		return
+	}
+	if b.pushing[station] {
+		b.again[station] = true
+		return
+	}
+	b.pending[station] = time.AfterFunc(b.delay, func() { push(station) })
 }
 
-// pushDone ends a push pushStarted began, whether or not it sent.
-func (b *binsFeed) pushDone() {
+// pushStarted takes an Edge out of the pending set as its push begins, so a
+// change from here on asks for another after it, counts the push as running,
+// and says whether it is forced (sendBinsNow).
+func (b *binsFeed) pushStarted(station string) (force bool) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.pending, station)
+	b.pushing[station] = true
+	b.running++
+	force = b.forced[station]
+	delete(b.forced, station)
+	return force
+}
+
+// startNow starts a forced send to station on the caller's goroutine, and
+// reports false when the Edge's send is running or its timer has fired: that
+// push, or the one after it, sends instead, forced. An armed push it starts in
+// place of, its timer stopped.
+func (b *binsFeed) startNow(station string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if t := b.pending[station]; b.pushing[station] || (t != nil && !t.Stop()) {
+		b.forced[station] = true
+		if b.pushing[station] {
+			b.again[station] = true
+		}
+		return false
+	}
+	delete(b.pending, station)
+	delete(b.forced, station)
+	b.pushing[station] = true
+	b.running++
+	return true
+}
+
+// pushDone ends a send pushStarted or startNow began, whether or not it sent,
+// and arms the push a change or a send asked for while it ran. The end and the
+// arm are one step, so settled never reads between them.
+func (b *binsFeed) pushDone(station string, push func(station string)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.pushing, station)
 	b.running--
-	b.mu.Unlock()
+	if b.again[station] {
+		delete(b.again, station)
+		b.armLocked(station, push)
+	}
+}
+
+// takeArmed stops the timer of every armed push whose timer has not fired and
+// returns those Edges, sorted, for the caller to push now (FlushPushes). Each
+// stays pending until its push starts, so a change meanwhile joins it, as it
+// joins a push its timer is about to start. A push whose timer has fired is
+// left to the timer.
+func (b *binsFeed) takeArmed() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []string
+	for station, timer := range b.pending {
+		if timer.Stop() {
+			out = append(out, station)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// settled reports whether no push is armed or running.
+func (b *binsFeed) settled() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.pending) == 0 && b.running == 0
 }
 
 // list is the names an Edge watches and their digest; ok is false when Core
@@ -234,12 +282,6 @@ func (b *binsFeed) list(station string) (names []string, digest string, ok bool)
 		return nil, "", false
 	}
 	return w.names, w.digest, true
-}
-
-// digestFor is the digest of the list Core holds for an Edge, "" for none.
-func (b *binsFeed) digestFor(station string) string {
-	_, d, _ := b.list(station)
-	return d
 }
 
 // indexBuild records what a snapshot built for the list with this digest found:
@@ -270,30 +312,12 @@ func (b *binsFeed) indexBuild(station, digest string, places map[string]*nodes.N
 	}
 }
 
-// binWatchFor is the heartbeat ack's BinWatch: the digest of the list Core
-// holds for this Edge, "" when none. nil for an Edge that sends no Feeds, which
-// would not read it.
-//
-// An Edge whose heartbeat names Feeds but not FeedBins does not speak this
-// feed (a binary from before it, or one rolled back to one): its list is
-// dropped, so no snapshot is pushed to an Edge with no handler for it.
-func (s *CoreDataService) binWatchFor(p *protocol.EdgeHeartbeat) *string {
-	if p.Feeds == nil {
-		s.bins.forget(p.StationID)
-		return nil
-	}
-	if _, quoted := p.Feeds[protocol.FeedBins]; !quoted {
-		s.bins.forget(p.StationID)
-	}
-	d := s.bins.digestFor(p.StationID)
-	return &d
-}
-
 // HandleBinWatch takes an Edge's watch list (bins.watch). It replaces the list
 // Core holds, finds the outbound groups of the consume loaders with a watched
-// window (indexBinWatchGroups), drops that Edge's memo and sends its snapshot
-// whatever was last sent, so a booted Edge has bins one round trip after its
-// first ack.
+// window (indexBinWatchGroups), and sends its snapshot from a fresh read
+// whatever was last sent (sendBinsNow), so a booted Edge has bins one round
+// trip after its first ack; when a send to that Edge is running, the push after
+// it sends instead.
 //
 // A failed build sends nothing: the ack already quotes the new list's digest,
 // and the Edge's next heartbeat, quoting the snapshot digest it holds, retries
@@ -305,26 +329,19 @@ func (s *CoreDataService) HandleBinWatch(env *protocol.Envelope, list *protocol.
 	}
 	s.bins.replace(station, list)
 	s.indexBinWatchGroups(station, list)
-	s.feeds.dropStation(station, protocol.FeedBins)
-	now := clock.Now()
-	e, ok := s.feedCurrent(station, protocol.FeedBins, now)
-	if ok {
-		s.resp.sendData(protocol.SubjectBinsSnapshot, station, e.value)
-		s.feeds.recordPush(station, protocol.FeedBins, e.digest, now)
-	}
+	s.sendBinsNow(station)
 }
 
 // buildNodeBins is the FeedBins build for one Edge: known is false when Core
 // holds no list for it. The reads are one read snapshot (store.ReadSnapshot),
 // so the orders and the bins agree: a torn read can show a carrier inbound and
 // already occupied, never neither. Five statements whatever the list's length
-// — BEGIN, the names and the levelled groups' names, the orders inbound to
-// every place, the bins at every place and levelled group window, COMMIT —
-// and a sixth, the members of every watched group in one, when a group is
-// watched. Then, outside it, per held partial its line (markHeldLines) and, once
-// for all the levelled groups, their picture and their lines (groupLines). Pinned by
-// TestBuildNodeBins_FiveStatementsWhateverTheListLength,
-// TestBuildNodeBins_AWatchedGroupsMembers and TestBuildNodeBins_ALevelledGroupsLine.
+// (BEGIN, the names and the levelled groups' names, the orders inbound, the
+// bins at every place and window, COMMIT), a sixth when a group is watched (its
+// members); then, outside it, one per held partial (markHeldLines) and the
+// levelled groups' lines (groupLines).
+// PIN: TestBuildNodeBins_FiveStatementsWhateverTheListLength, TestBuildNodeBins_AWatchedGroupsMembers,
+// TestBuildNodeBins_ALevelledGroupsLine
 func (s *CoreDataService) buildNodeBins(station string) (snap *protocol.NodeBinsSnapshot, known bool, err error) {
 	names, listDigest, ok := s.bins.list(station)
 	if !ok {
@@ -369,8 +386,8 @@ func (s *CoreDataService) rowsFor(names []string, groups []watchGroup) (watchRea
 // write door to answer its refusal with: the Edge writes them into its copy
 // before it shows the sentence. Five statements for names with no group among
 // them (BEGIN, the names, the orders inbound, the bins, COMMIT), a sixth when
-// one is a group, and one per held partial. Pinned by
-// TestNodeBinsRows_TheSnapshotRowsInFiveStatements.
+// one is a group, and one per held partial.
+// PIN: TestNodeBinsRows_TheSnapshotRowsInFiveStatements
 func (s *CoreDataService) NodeBinsRows(names []string) ([]protocol.NodeBinsRow, error) {
 	_, rows, err := s.rowsFor(names, nil)
 	return rows, err
@@ -411,8 +428,7 @@ func readWatch(q interface {
 	}
 	for _, in := range inbound {
 		id := byName[in.DeliveryNode]
-		r.inbound[id] = append(r.inbound[id], protocol.NodeBinsInbound{
-			OrderUUID: in.EdgeUUID, BinType: in.BinTypeCode, Payload: in.PayloadCode, From: in.SourceNode})
+		r.inbound[id] = append(r.inbound[id], protocol.NodeBinsInbound{OrderUUID: in.EdgeUUID})
 	}
 	atNodes, err := bins.ListByNodes(q, binsReadIDs(places, groups))
 	if err != nil {
@@ -598,6 +614,12 @@ func binRow(name string, b *bins.Bin) protocol.NodeBinsRow {
 		row.HeldSince = b.HeldSince.UTC().Format(time.RFC3339)
 		row.HeldUOP = b.UOPRemaining
 	}
+	// The bin hold's marker reaches the tile as the lock's timestamp: the
+	// tile's countdown is locked_at + the loader's dwell. A person's lock
+	// (locked_by anything else) is not a hold and travels as nothing.
+	if b.LockedBy == "hold" && b.LockedAt != nil {
+		row.LockedAt = b.LockedAt.UTC().Format(time.RFC3339)
+	}
 	return row
 }
 
@@ -644,19 +666,73 @@ func (s *CoreDataService) BinsOrderEnded(orderID int64) {
 }
 
 // pushBins rebuilds one Edge's snapshot and sends it when its digest differs
-// from the last one sent to that Edge. It records the send as a push: the
-// compare's resend guard is left alone, so a lost push is sent again by the
-// next heartbeat. A failed build, or an Edge whose list has since gone, sends
-// nothing; the heartbeat retries.
+// from the last one sent to that Edge, or, when a send asked for while the
+// Edge's last one ran is forced (sendBinsNow), whatever was last sent. It
+// records the send as a push: the compare's resend guard is left alone, so a
+// lost push is sent again by the next heartbeat. A failed build, or an Edge
+// whose list has since gone, sends nothing; the heartbeat retries.
 func (s *CoreDataService) pushBins(station string) {
-	s.bins.pushStarted(station)
-	defer s.bins.pushDone()
+	force := s.bins.pushStarted(station)
+	defer s.bins.pushDone(station, s.pushBins)
+	s.sendBins(station, force)
+}
+
+// sendBinsNow sends one Edge its snapshot whatever was last sent: on its watch
+// list (HandleBinWatch) and when its heartbeat quotes another digest
+// (sendBinsFeed). On the caller's goroutine, unless the Edge's send is running:
+// then the push after it sends, forced, from its own read.
+func (s *CoreDataService) sendBinsNow(station string) {
+	if !s.bins.startNow(station) {
+		return
+	}
+	defer s.bins.pushDone(station, s.pushBins)
+	s.sendBins(station, true)
+}
+
+// sendBins is every bins snapshot's build and send: a fresh read (the memo
+// dropped first), sent when it differs from the last one sent, or when force.
+// One send per Edge runs at a time (pushBins and sendBinsNow, through the
+// feed's pushing set): a build reads and then enqueues, so two at once could
+// enqueue the older read last and leave the Edge a copy older than one it was
+// sent. Build or send no bins snapshot outside this body.
+// PIN: TestBinsPush_AnEdgeIsSentItsSnapshotsInTheOrderTheyWereRead
+func (s *CoreDataService) sendBins(station string, force bool) {
 	s.feeds.dropStation(station, protocol.FeedBins)
 	now := clock.Now()
 	e, ok := s.feedCurrent(station, protocol.FeedBins, now)
-	if !ok || e.digest == s.feeds.lastSent(station, protocol.FeedBins) {
+	if !ok || (!force && e.digest == s.feeds.lastSent(station, protocol.FeedBins)) {
 		return
 	}
 	s.resp.sendData(protocol.SubjectBinsSnapshot, station, e.value)
 	s.feeds.recordPush(station, protocol.FeedBins, e.digest, now)
+}
+
+// FlushPushes runs every armed push now, on the caller's goroutine, and stops
+// its timer: each dirty Edge's bins push (pushBins) and each station's
+// change-door push (pushFeeds), as their timers would run them. Nothing in a
+// push changes: every mark since an Edge's last push is one build, an
+// unchanged digest sends nothing, and each send is stamped by clock.Now. A push
+// its own timer started is not run again; FlushPushes waits for it. It returns
+// the number of pushes it ran, once none is armed or running. The scenario rig
+// calls it in place of a wait (integration/harness); no product path does.
+// PIN: TestFlushPushes_RunsWhatIsArmedNow
+func (s *CoreDataService) FlushPushes() int {
+	ran := 0
+	for {
+		bins, doors := s.bins.takeArmed(), s.feeds.takeArmed()
+		for _, station := range bins {
+			s.pushBins(station)
+		}
+		for _, station := range doors {
+			s.pushFeeds(station, s.feeds.pushStarted(station))
+		}
+		ran += len(bins) + len(doors)
+		if len(bins) > 0 || len(doors) > 0 {
+			continue
+		}
+		if s.bins.settled() && s.feeds.pushesSettled() {
+			return ran
+		}
+		time.Sleep(time.Millisecond) // a push its timer started is still running
+	}
 }

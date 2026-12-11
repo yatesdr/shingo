@@ -5,6 +5,7 @@ package loaders_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/loaders"
@@ -15,11 +16,9 @@ import (
 func seedNode(t *testing.T, db *store.DB, name string) int64 {
 	t.Helper()
 	var ntID int64
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`INSERT INTO node_types (code, name) VALUES ($1,$1) ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name RETURNING id`,
-		"NT-"+name).Scan(&ntID); err != nil {
-		t.Fatalf("seed node_type: %v", err)
-	}
+		"NT-"+name).Scan(&ntID), "seed node_type")
 	var nodeID int64
 	if err := db.DB.QueryRow(
 		`INSERT INTO nodes (name, is_synthetic, node_type_id, enabled) VALUES ($1, false, $2, true) RETURNING id`,
@@ -29,9 +28,8 @@ func seedNode(t *testing.T, db *store.DB, name string) int64 {
 	return nodeID
 }
 
-// configGen reads bin_loaders.config_gen. The column is still bumped on every
-// loader config write; no Go field carries it since the downward sync stopped
-// sending it, so the pins read the column.
+// configGen reads bin_loaders.config_gen, which every loader config write bumps
+// and no Go field carries, so the tests read the column.
 func configGen(t *testing.T, db *store.DB, id int64) int64 {
 	t.Helper()
 	var gen int64
@@ -78,9 +76,7 @@ func TestLoaderCRUD(t *testing.T) {
 	upd := *got
 	upd.Layout = loaders.LayoutSharedWindow
 	upd.OutboundDest = "OVERFLOW-MARKET"
-	if err := db.UpdateLoader(upd); err != nil {
-		t.Fatalf("UpdateLoader: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateLoader(upd), "UpdateLoader")
 	got2, _ := db.GetLoader(id)
 	if got2.Layout != loaders.LayoutSharedWindow || got2.OutboundDest != "OVERFLOW-MARKET" {
 		t.Errorf("after update = %+v, want shared_window / OVERFLOW-MARKET", got2)
@@ -94,12 +90,9 @@ func TestLoaderCRUD(t *testing.T) {
 		t.Fatalf("ListLoaders = %d err=%v, want 1", len(all), err)
 	}
 
-	if err := db.DeleteLoader(id); err != nil {
-		t.Fatalf("DeleteLoader: %v", err)
-	}
-	// Soft-delete (step 7): the row survives (its non-cascading bin_uop_ledger loader_id
-	// history must outlive the loader), but it is archived and excluded from the active
-	// enumeration. Get* are raw lookups and still return it (with archived_at set).
+	testutil.MustNoErr(t, db.DeleteLoader(id), "DeleteLoader")
+	// Soft delete: the row survives (the bin_uop_ledger history names it), archived
+	// and out of ListLoaders. Get* are raw lookups and still return it.
 	archived, err := db.GetLoader(id)
 	if err != nil || archived == nil {
 		t.Fatalf("GetLoader after soft-delete = %+v err=%v, want the archived row to survive", archived, err)
@@ -112,11 +105,15 @@ func TestLoaderCRUD(t *testing.T) {
 	}
 }
 
-// TestHomeOnePayloadPerPosition pins the load-bearing invariant: a position node
-// belongs to exactly one loader and carries exactly one payload
-// (UNIQUE(position_node_id)). Re-assigning a position replaces it; moving it to
-// another loader relocates the single row. Same payload on two DIFFERENT
-// positions is allowed (D1).
+// TestHomeOnePayloadPerPosition pins that a position node belongs to one loader
+// and carries one payload (UNIQUE(position_node_id)): re-assigning a position
+// replaces its payload, and moving it to another loader relocates the one row.
+// One payload on two different positions is allowed.
+//
+// Scar: at Springfield a home loader was set up as one node carrying about
+// twenty payloads, and one kanban signal swept every payload into a
+// retrieve_empty: 39 orders at a one-bin node, each parked on "destination
+// occupied" and cancelled. The constraint makes that setup unstorable.
 func TestHomeOnePayloadPerPosition(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -127,30 +124,22 @@ func TestHomeOnePayloadPerPosition(t *testing.T) {
 	pos2 := seedNode(t, db, "POS-2")
 
 	// Assign pos1=PART-A to loaderA.
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: loaderA, PositionNodeID: pos1, PayloadCode: "PART-A"}); err != nil {
-		t.Fatalf("upsert pos1=PART-A: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: loaderA, PositionNodeID: pos1, PayloadCode: "PART-A"}), "upsert pos1=PART-A")
 	// Re-assign pos1=PART-B (same loader) → replaces, still one row.
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: loaderA, PositionNodeID: pos1, PayloadCode: "PART-B"}); err != nil {
-		t.Fatalf("upsert pos1=PART-B: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: loaderA, PositionNodeID: pos1, PayloadCode: "PART-B"}), "upsert pos1=PART-B")
 	homesA, _ := db.ListLoaderHomes(loaderA)
 	if len(homesA) != 1 || homesA[0].PayloadCode != "PART-B" {
 		t.Fatalf("loaderA homes = %+v, want one row PART-B", homesA)
 	}
 
-	// Same payload on a SECOND position of loaderA is allowed (D1).
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: loaderA, PositionNodeID: pos2, PayloadCode: "PART-B"}); err != nil {
-		t.Fatalf("upsert pos2=PART-B (D1): %v", err)
-	}
+	// Same payload on a second position of loaderA is allowed.
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: loaderA, PositionNodeID: pos2, PayloadCode: "PART-B"}), "upsert pos2=PART-B (D1)")
 	if homesA, _ = db.ListLoaderHomes(loaderA); len(homesA) != 2 {
 		t.Errorf("loaderA homes = %d, want 2 (same payload, two positions allowed)", len(homesA))
 	}
 
 	// Moving pos1 to loaderB relocates the single position row globally.
-	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: loaderB, PositionNodeID: pos1, PayloadCode: "PART-C"}); err != nil {
-		t.Fatalf("move pos1 to loaderB: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: loaderB, PositionNodeID: pos1, PayloadCode: "PART-C"}), "move pos1 to loaderB")
 	homesA, _ = db.ListLoaderHomes(loaderA)
 	homesB, _ := db.ListLoaderHomes(loaderB)
 	if len(homesA) != 1 || homesA[0].PositionNodeID != pos2 {
@@ -169,19 +158,13 @@ func TestPayloadSetAndConfigGen(t *testing.T) {
 	gen := func() int64 { return configGen(t, db, id) }
 	g0 := gen()
 
-	if err := db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-X", UOPThreshold: 100}); err != nil {
-		t.Fatalf("upsert PART-X: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-X", UOPThreshold: 100}), "upsert PART-X")
 	if gen() <= g0 {
 		t.Errorf("config_gen did not advance on payload add")
 	}
 	// Update the same payload (threshold change).
-	if err := db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-X", UOPThreshold: 250}); err != nil {
-		t.Fatalf("update PART-X: %v", err)
-	}
-	if err := db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-Y"}); err != nil {
-		t.Fatalf("upsert PART-Y: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-X", UOPThreshold: 250}), "update PART-X")
+	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "PART-Y"}), "upsert PART-Y")
 	ps, _ := db.ListLoaderPayloads(id)
 	if len(ps) != 2 {
 		t.Fatalf("payloads = %d, want 2", len(ps))
@@ -189,16 +172,17 @@ func TestPayloadSetAndConfigGen(t *testing.T) {
 	if ps[0].PayloadCode != "PART-X" || ps[0].UOPThreshold != 250 {
 		t.Errorf("PART-X = %+v, want threshold 250 (upsert updated)", ps[0])
 	}
-	if err := db.RemoveLoaderPayload(id, "PART-Y"); err != nil {
-		t.Fatalf("remove PART-Y: %v", err)
-	}
+	testutil.MustNoErr(t, db.RemoveLoaderPayload(id, "PART-Y"), "remove PART-Y")
 	if ps, _ = db.ListLoaderPayloads(id); len(ps) != 1 {
 		t.Errorf("payloads after remove = %d, want 1", len(ps))
 	}
 }
 
-// TestCascadeDelete verifies ON DELETE CASCADE drops homes + payloads with the
-// loader (and frees the position for reassignment).
+// TestCascadeDelete archives a loader with a home and a payload and gives the
+// position to a new loader. It cannot fail on the release: DeleteLoader archives
+// rather than deletes, and UpsertHome's ON CONFLICT would move a kept row to the
+// new loader without error. TestApiDeleteLoader_ReleasesTheLoadersPositions (www)
+// is the release's pin.
 func TestCascadeDelete(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -212,10 +196,8 @@ func TestCascadeDelete(t *testing.T) {
 		t.Fatalf("GetLoaderConfig = %+v err=%v, want 1 home + 1 payload", cfg, err)
 	}
 
-	if err := db.DeleteLoader(id); err != nil {
-		t.Fatalf("DeleteLoader: %v", err)
-	}
-	// Position is free again — a new loader can claim it.
+	testutil.MustNoErr(t, db.DeleteLoader(id), "DeleteLoader")
+	// A new loader takes the position.
 	id2, _ := db.CreateLoader(produceLoader("C2"))
 	if err := db.UpsertLoaderHome(loaders.Home{LoaderID: id2, PositionNodeID: pos, PayloadCode: "PART-Z"}); err != nil {
 		t.Errorf("position not freed by cascade delete: %v", err)

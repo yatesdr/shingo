@@ -1,18 +1,15 @@
 package engine
 
-// release_census_test.go — who sends, who calls, who creates, who waits.
-//
-// The release layer's failures have one mechanism in common: a door nobody
-// listed. The curtain landed on the doors its author had in mind and missed
-// the automatic re-fires; the line-pull guard landed on one door and the sim
-// walked in through a third. A census cannot say whether a door is right, but
-// it can make a NEW door impossible to add without somebody deciding what it
-// is. Each table below is the complete set at the base; a call site that is
-// not in its table fails, and so does a table row with no call site left.
-//
-// It reads the package's own source with go/ast — call sites by the name of
-// the function called, attributed to the function they sit in — so a renamed
-// helper or a moved call is caught the same way a new one is.
+// release_census_test.go: who sends, who calls, who creates, who waits. The
+// release layer's failures share one mechanism, a door nobody listed (a
+// curtain on the doors its author had in mind, missing the automatic re-fires;
+// a line-pull guard on one door, the sim walking in through a third). A census
+// cannot say whether a door is right, but it makes a new door impossible to add
+// without deciding what it is: each table is the complete set, a call site not
+// in its table fails, and so does a row with no call site left. It reads the
+// package's own source with go/ast (call sites by the called function's name,
+// attributed to their enclosing function), so a renamed helper or a moved call
+// is caught as a new one is.
 
 import (
 	"go/ast"
@@ -24,6 +21,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // callSites returns, for every non-test file in dir, the functions that call
@@ -124,7 +123,7 @@ var releasePlanCallers = map[string]string{
 	"release_doors.go:runAct":                      "every act's legs (PlanAct: scope, the trunk, G1, G3, G6, G7)",
 	"release_doors.go:ReleaseStagedOrders":         "door 1's own gates (PlanPair)",
 	"release_doors.go:releaseChangeoverWaitScoped": "doors 5 and 6's tasks (PlanChangeover)",
-	"release_doors.go:releaseNodeWithClaim":        "doors 3 and 4 (PlanMaterial)",
+	"release_doors.go:releaseNodeWithClaim":        "door 3, and door 4's fallback, which no door sends since the hand-walked Evacuate went (PlanMaterial)",
 }
 
 // orderCreationSites are the functions that create an order at the Edge. A
@@ -132,52 +131,40 @@ var releasePlanCallers = map[string]string{
 // a release nobody can gate (the no-wait population); this is where the next
 // one shows up.
 var orderCreationSites = map[string]string{
-	"api_retrieve.go:createRetrieveDirect":                        "API retrieve, direct arm",
-	"changeover_applier.go:createComplexFromSpec":                 "changeover plan: complex legs (the planner's waits; S7 adds one before the per-position swap's pickup)",
-	"changeover_applier.go:createRetrieveFromSpec":                "changeover plan: simple retrieves (no steps)",
-	"loader_outbound_guard.go:fileLoadedOutbound":                 "loader outbound move, filed at the LOAD (no wait)",
-	"operator_bin_ops.go:createUnloaderEmptyOut":                  "unloader empty-out (no wait)",
-	"operator_node_changeover.go:DeliverNewMaterialForChangeover": "changeover node: deliver new material (no wait: a drop finishes, S7)",
-	"operator_node_changeover.go:EvacuateNode":                    "changeover node: evacuate (a wait in front of a curtained pickup, S7) — door 4 on its fallback arm",
-	"operator_node_changeover.go:StageNodeChangeoverMaterial":     "changeover node: stage new material",
-	"operator_produce.go:applyProduceEmptyLine":                   "produce REQUEST and REQUEST EMPTY BIN: an empty to a line Core reports bare (no wait: a drop finishes)",
-	"operator_produce.go:createClearsThenPrimes":                  "every request button: a press's chain ahead of its swap, a named-bin move of a wrong carrier to the outbound (no wait: it lifts at a dependent position, never while a leg places there)",
-	"operator_produce.go:carrierToPosition":                       "a carrier to a position other than the line, a prime to a bare dependent position or a keep-staged refill: a plain retrieve from the inbound source (no wait: a drop finishes, at a position no operator stands at)",
-	"operator_produce.go:dispatchPairedLeg":                       "produce REQUEST: a paired leg",
-	"operator_send_back.go:SendBack":                              "SEND BACK: the outside cart by name to the outbound, and tops & bottoms to the outside (no wait: the operator's tap is the release, and a drop finishes)",
-	"keep_staged_spot.go:returnSpare":                             "keep-staged spot: a wrong or unwanted spare back to its inbound source (no wait)",
-	"changeover_cancel_park.go:clearStrandedPark":                 "single-robot REQUEST: a bin left on outbound staging after a cancel, on to the outbound destination (no wait)",
-	"changeover_cancel_park.go:finishParkedTrips":                 "changeover cancel: the line's bin an aborted leg parked on staging, on to that leg's destination, and the incoming bin its stage left, back to its source (no wait)",
-	"operator_quality_hold.go:RecallContainedPayload":             "quality: recall a contained payload",
-	"operator_quality_hold.go:ReleaseFromContainment":             "quality: release from containment (a creation, not a release door)",
-	"operator_quality_hold.go:SendBinToQualityHold":               "quality: send a bin to hold (a wait in front of a curtained pickup, S7)",
-	"operator_stations.go:applyConsumePlan":                       "consume REQUEST: the swap legs (the builders' waits)",
-	"release_commit.go:commitMaterial":                            "Material page RELEASE (door 3) and the position evac (door 4): a move created at the release",
-	"operator_window_pullback.go:PullFromMarket":                  "loader window: pull from market",
-	"sequential_backfill.go:ensureSequentialBackfill":             "sequential backfill B, made at Order A's release at the line (no wait: a drop finishes, S7)",
+	"api_retrieve.go:createRetrieveDirect":            "API retrieve, direct arm",
+	"changeover_applier.go:createComplexFromSpec":     "changeover plan: complex legs (the planner's waits; S7 adds one before the per-position swap's pickup)",
+	"changeover_applier.go:createRetrieveFromSpec":    "changeover plan: simple retrieves (no steps)",
+	"loader_outbound_guard.go:fileLoadedOutbound":     "loader outbound move, filed at the LOAD (no wait)",
+	"operator_bin_ops.go:createUnloaderEmptyOut":      "unloader empty-out (no wait)",
+	"operator_produce.go:applyProduceEmptyLine":       "produce REQUEST and REQUEST EMPTY BIN: an empty to a line Core reports bare (no wait: a drop finishes)",
+	"operator_produce.go:createClearsThenPrimes":      "every request button: a press's chain ahead of its swap, a named-bin move of a wrong carrier to the outbound (no wait: it lifts at a dependent position, never while a leg places there)",
+	"operator_produce.go:carrierToPosition":           "a carrier to a position other than the line, a prime to a bare dependent position or a keep-staged refill: a plain retrieve from the inbound source (no wait: a drop finishes, at a position no operator stands at)",
+	"operator_produce.go:dispatchPairedLeg":           "produce REQUEST: a paired leg",
+	"operator_send_back.go:SendBack":                  "SEND BACK: the outside cart by name to the outbound, and tops & bottoms to the outside (no wait: the operator's tap is the release, and a drop finishes)",
+	"keep_staged_spot.go:returnSpare":                 "keep-staged spot: a wrong or unwanted spare back to its inbound source (no wait)",
+	"changeover_cancel_park.go:clearStrandedPark":     "single-robot REQUEST: a bin left on outbound staging after a cancel, on to the outbound destination (no wait)",
+	"changeover_cancel_park.go:finishParkedTrips":     "changeover cancel: the line's bin an aborted leg parked on staging, on to that leg's destination, and the incoming bin its stage left, back to its source (no wait)",
+	"operator_quality_hold.go:RecallContainedPayload": "quality: recall a contained payload",
+	"operator_quality_hold.go:ReleaseFromContainment": "quality: release from containment (a creation, not a release door)",
+	"operator_quality_hold.go:SendBinToQualityHold":   "quality: send a bin to hold (a wait in front of a curtained pickup, S7)",
+	"operator_stations.go:applyConsumePlan":           "consume REQUEST: the swap legs (the builders' waits)",
+	"release_commit.go:commitMaterial":                "Material page RELEASE (door 3) and the position evac (door 4, no sender): a move created at the release",
+	"operator_window_pullback.go:PullFromMarket":      "loader window: pull from market",
+	"sequential_backfill.go:ensureSequentialBackfill": "sequential backfill B, made at Order A's release at the line (no wait: a drop finishes, S7)",
 }
 
 // stationWaitSites are the step builders that place a station-owned wait.
 var stationWaitSites = map[string]string{
-	"changeover_applier.go:createComplexFromSpec":         "S7: the per-position swap's pickup at a curtained position (system-created)",
-	"operator_node_changeover.go:EvacuateNode":            "S7: the evac's pickup on a curtained node (the operator's press)",
-	"operator_quality_hold.go:SendBinToQualityHold":       "S7: the hold's pickup on a curtained node (the operator's press)",
-	"changeover_tooling.go:holdComplexInbound":            "tooling: the staging hold before a leg sets its bin on a press position",
-	"changeover_tooling.go:holdInbound":                   "tooling: the staging hold on an Add's retrieve",
-	"changeover_tooling.go:setCarryoverRoundTrip":         "tooling: the carried-over bin's return hold",
-	"material_orders.go:BuildSequentialRemovalSteps":      "sequential Order A: hold at the position",
-	"material_orders.go:BuildStagedReleaseSteps":          "drop: hold at the node for the count",
-	"material_orders.go:BuildTwoRobotPressIndexSwapSteps": "press-index R1 and R2: hold at the front / paired position",
-	"material_orders.go:BuildTwoRobotSwapSteps":           "two_robot: the supply holds at staging (on a keep-staged spot, before the lift)",
-	"material_orders.go:twoRobotEvac":                     "two_robot: the evac holds at the node",
-	"material_orders.go:singleRobotTail":                  "single_robot swap: hold at the node",
-	"material_orders.go:buildPressIndexChangeoverSwap":    "press-index changeover: ready on R1 and R2",
-	"material_orders.go:buildPressIndexPerPositionSwap":   "press-index per-position changeover: ready at the position, before its lift",
-	"material_orders.go:buildSequentialPerPositionSwap":   "sequential changeover: hold at the position",
-	"material_orders.go:singleRobotChangeoverTail":        "single_robot changeover: ready at the node",
-	"material_orders.go:buildToolingEvacSteps":            "the tool change's leg: the Tooling done hold at staging",
-	"material_orders.go:buildTwoRobotChangeoverSwap":      "two_robot changeover: the shared ready, supply at staging",
-	"material_orders.go:twoRobotChangeoverLegs":           "two_robot changeover: the shared ready, evac at the node",
+	"changeover_applier.go:createComplexFromSpec":   "S7: the per-position swap's pickup at a curtained position (system-created)",
+	"operator_quality_hold.go:SendBinToQualityHold": "S7: the hold's pickup on a curtained node (the operator's press)",
+	"changeover_tooling.go:holdComplexAtSource":     "tooling: the hold at a position's source, in front of its pickup, where it has no spot",
+	"changeover_tooling.go:holdComplexInbound":      "tooling: the staging hold before a leg sets its bin on a press position",
+	"changeover_tooling.go:holdInbound":             "tooling: the hold on an Add's retrieve, at its staging or its source",
+	"changeover_tooling.go:holdSpareInbound":        "tooling: an Add's hold on its own kept spot, holding the spare it lifted there",
+	"changeover_tooling.go:setCarryoverRoundTrip":   "tooling: the carried-over bin's return hold",
+	"material_orders.go:swapWait":                   "the normal swap's every wait, through swap.wait: at the line, where the new bin waits, the press's front and back (the Swap release)",
+	"material_orders.go:readyWait":                  "a changeover's every wait and the drop's, through swap.wait: the same places (Ready)",
+	"material_orders.go:buildToolingEvacSteps":      "the tool change's leg: the Tooling done hold at staging, or at its source",
 }
 
 func TestReleaseEnvelopeSendersAreCensused(t *testing.T) {
@@ -204,9 +191,7 @@ func TestReleasePlanCallersAreCensused(t *testing.T) {
 func TestReleaseDoorsDecideNothing(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("release_doors.go")
-	if err != nil {
-		t.Fatalf("read release_doors.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read release_doors.go")
 	for _, banned := range []string{"fmt.Errorf(", "errors.New(", "Error{", "e.db.", "e.orderMgr.", "e.coreClient.", "e.plcMgr."} {
 		if strings.Contains(string(src), banned) {
 			t.Errorf("release_doors.go contains %q: a door builds its act, loads, plans and commits — "+
@@ -235,9 +220,7 @@ func TestStationWaitsNameAPurpose(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read dir")
 	consts := map[string]bool{"PurposeSwap": true, "PurposeReady": true, "PurposeToolingDone": true}
 	calls := 0
 	for _, e := range entries {

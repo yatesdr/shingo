@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
@@ -12,12 +13,9 @@ import (
 	"shingoedge/store/stations"
 )
 
-// station_child_tile_test.go — Fix A part 2: the affordance widening.
-//
-// Three narrowings hid a changeover node from its own station. A press-index
-// extension position is auto-created with no operator_station_id, so it fell
-// through every one and appeared on no board at all — which is why the
-// operators fork-trucked those positions.
+// The tests in this file hold a press-index extension position (made with no
+// operator_station_id) on the board of the changeover that works it
+// (adoptChangeoverParticipants).
 
 // positionScenario builds a process with one stationed press node and one
 // STATIONLESS position node, an active changeover with a task on the press, and an
@@ -28,45 +26,33 @@ func positionScenario(t *testing.T) (db *store.DB, stationID, pressNodeID, posit
 	db = testdb.Open(t)
 
 	processID, err := db.CreateProcess("POSITION-PROC", "child tile", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	stationID, err = db.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "POSITION-ST", Name: "Position Station", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	pressNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &stationID,
 		CoreNodeName: "PLN_A1", Code: "PLNA1", Name: "Press A1", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create press node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create press node")
 	// The position: NO operator_station_id — exactly how changeover_service.go
 	// auto-creates an extension position.
 	positionNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "PLN_A2", Code: "PLNA2", Name: "Press A2 Position", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create position node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create position node")
 
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state, called_by)
 		VALUES (?, 1, 'active', 'test')`, processID)
-	if err != nil {
-		t.Fatalf("insert changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert changeover")
 	changeoverID, _ = res.LastInsertId()
 
 	tres, err := db.Exec(`INSERT INTO changeover_node_tasks
 		(process_changeover_id, process_node_id, situation, state)
 		VALUES (?, ?, 'swap', 'swap_required')`, changeoverID, pressNodeID)
-	if err != nil {
-		t.Fatalf("insert task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert task")
 	taskID, _ := tres.LastInsertId()
 
 	for _, p := range []struct {
@@ -84,8 +70,8 @@ func positionScenario(t *testing.T) (db *store.DB, stationID, pressNodeID, posit
 			t.Fatalf("insert participant %s: %v", p.name, err)
 		}
 	}
-	// NOTE: deliberately NO changeover_station_tasks row. That absence was the
-	// third narrowing — it used to blank the task map for the whole station.
+	// Deliberately no changeover_station_tasks row: its absence must not
+	// blank the station's task map.
 	return db, stationID, pressNodeID, positionNodeID, changeoverID
 }
 
@@ -96,9 +82,7 @@ func TestListParticipantsWithStation_ResolvesPositionViaOwner(t *testing.T) {
 	db, stationID, _, positionNodeID, changeoverID := positionScenario(t)
 
 	parts, err := db.ListParticipantsWithStation(changeoverID)
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve")
 	byName := map[string]processes.ParticipantWithStation{}
 	for _, p := range parts {
 		byName[p.CoreNodeName] = p
@@ -132,9 +116,7 @@ func TestBuildView_StationlessPositionRendersAsChildTile(t *testing.T) {
 	svc := NewStationService(db)
 
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 
 	var position *domain.StationNodeView
 	for i := range view.Nodes {
@@ -160,17 +142,14 @@ func TestBuildView_StationlessPositionRendersAsChildTile(t *testing.T) {
 	}
 }
 
-// TestBuildView_TaskAttachesWithoutAStationTaskRow covers the third narrowing:
-// the station has NO changeover_station_tasks row, which used to blank the task
-// map entirely and leave every node on the station taskless.
+// TestBuildView_TaskAttachesWithoutAStationTaskRow: a station with no
+// changeover_station_tasks row still gets its nodes' tasks.
 func TestBuildView_TaskAttachesWithoutAStationTaskRow(t *testing.T) {
 	db, stationID, pressNodeID, _, _ := positionScenario(t)
 	svc := NewStationService(db)
 
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	if view.StationTask != nil {
 		t.Fatal("scenario invariant broken: this station should have no station-task row")
 	}
@@ -188,71 +167,50 @@ func TestBuildView_TaskAttachesWithoutAStationTaskRow(t *testing.T) {
 	t.Fatal("press node missing from its own station view")
 }
 
-// fanOutScenario is the position scenario's sibling, and the shape that broke at
-// Hopkinsville on 2026-07-28. Instead of riding along as an `indexed_over`
-// child of the press's task, the stationless position gets its OWN task — which is
-// what a changeover does when it fans out and drops every press position
-// independently (a tote->bin style change, where all four positions leave).
-//
-// Station resolution walks own -> owning-task's-node. For a SELF-owning task
-// both hops land on the same stationless row, so the position resolves to NO
-// station and renders on no board at all. Two robots parked at those positions
-// could not be released because there was no tile to press.
+// fanOutScenario is the position scenario's sibling: the stationless position
+// gets its own task, as a changeover that fans out does (a tote-to-bin change
+// drops every press position independently). Station resolution walks own,
+// then the owning task's node; for a self-owning task both are the same
+// stationless row, so the position resolves to no station.
 func fanOutScenario(t *testing.T) (db *store.DB, stationID, pressNodeID, positionNodeID int64) {
 	t.Helper()
 	db = testdb.Open(t)
 
 	processID, err := db.CreateProcess("FANOUT-PROC", "fan out", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	stationID, err = db.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "FAN-ST", Name: "Fan Station", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	pressNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &stationID,
 		CoreNodeName: "PLN_B1", Code: "PLNB1", Name: "Press B1", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create press node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create press node")
 	positionNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "PLN_B2", Code: "PLNB2", Name: "Press B2 Position", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create position node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create position node")
 
 	// The press-index claim the fan-out derives FROM. Only the FRONT position
 	// carries a style_node_claims row; the position exists solely as this claim's
 	// paired_core_node. That asymmetry is the whole reason a fanned-out position has
 	// no claim of its own to render from.
 	styleID, err := db.CreateStyle("FANOUT-STYLE", "", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
-	if err := db.SetActiveStyle(processID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
+	testutil.MustNoErr(t, db.SetActiveStyle(processID, &styleID), "set active style")
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: "PLN_B1", Role: protocol.ClaimRoleProduce,
 		SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "TOTE-A",
 		UOPCapacity: 120, PairedCoreNode: "PLN_B2",
 		InboundSource: "SMN_IN", OutboundDestination: "SMN_OUT",
 	})
-	if err != nil {
-		t.Fatalf("upsert press-index claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert press-index claim")
 
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state, called_by)
 		VALUES (?, 1, 'active', 'test')`, processID)
-	if err != nil {
-		t.Fatalf("insert changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert changeover")
 	changeoverID, _ := res.LastInsertId()
 
 	// The fan-out: BOTH positions get their own drop task. Each records the
@@ -290,18 +248,19 @@ func fanOutScenario(t *testing.T) (db *store.DB, stationID, pressNodeID, positio
 	return db, stationID, pressNodeID, positionNodeID
 }
 
-// TestBuildView_FannedOutPositionStillRenders is the regression pin for HK
-// 2026-07-28: a stationless position that owns its OWN task must still appear on
-// the board running the changeover, or the robot parked there can never be
-// released.
+// TestBuildView_FannedOutPositionStillRenders: a stationless position that
+// owns its own task appears on the board running the changeover, or the robot
+// parked there can never be released.
+//
+// Scar: at Hopkinsville a tote-to-bin changeover fanned out, two press
+// positions vanished from the board, and the two robots parked at them could
+// not be released: there was no tile to press.
 func TestBuildView_FannedOutPositionStillRenders(t *testing.T) {
 	db, stationID, _, positionNodeID := fanOutScenario(t)
 	svc := NewStationService(db)
 
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 
 	var position *domain.StationNodeView
 	for i := range view.Nodes {
@@ -337,15 +296,11 @@ func TestBuildView_StationlessPositionStaysOffUnrelatedBoards(t *testing.T) {
 
 	// A second station on the same process that owns NO changeover task.
 	var processID int64
-	if err := db.QueryRow(`SELECT process_id FROM process_nodes WHERE id=?`, positionNodeID).Scan(&processID); err != nil {
-		t.Fatalf("read process id: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT process_id FROM process_nodes WHERE id=?`, positionNodeID).Scan(&processID), "read process id")
 	otherID, err := db.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "OTHER-ST", Name: "Other Station", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create other station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create other station")
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &otherID,
 		CoreNodeName: "PLN_Z9", Code: "PLNZ9", Name: "Unrelated", Sequence: 1, Enabled: true,
@@ -354,9 +309,7 @@ func TestBuildView_StationlessPositionStaysOffUnrelatedBoards(t *testing.T) {
 	}
 
 	view, err := NewStationService(db).BuildView(context.Background(), otherID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	for i := range view.Nodes {
 		if view.Nodes[i].Node.ID == positionNodeID {
 			t.Fatal("stationless position leaked onto a board that owns none of the changeover's work")
@@ -369,9 +322,7 @@ func TestBuildView_StationlessPositionStaysOffUnrelatedBoards(t *testing.T) {
 func positionView(t *testing.T, db *store.DB, stationID, nodeID int64) *domain.StationNodeView {
 	t.Helper()
 	view, err := NewStationService(db).BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	for i := range view.Nodes {
 		if view.Nodes[i].Node.ID == nodeID {
 			return &view.Nodes[i]
@@ -381,14 +332,14 @@ func positionView(t *testing.T, db *store.DB, stationID, nodeID int64) *domain.S
 	return nil
 }
 
-// TestBuildView_FannedOutPositionGetsSynthesizedClaim is the regression pin for HK
-// 2026-08-05 (P400 changeover 51, tote -> bin). The position renders — that was
-// fixed on 2026-07-28 — but it rendered CLAIMLESS, and the operator modal keys
-// its whole action region off the claim. The tile glowed release-ready off the
-// TASK while the modal behind it offered no buttons at all, so two robots sat
-// at a staged wait until the operator cancelled their orders.
+// TestBuildView_FannedOutPositionGetsSynthesizedClaim: a fanned-out position's
+// tile carries the per-position claim the planner built, since the operator
+// modal keys its whole action region off the claim.
 //
-// The view must derive the same per-position claim the planner built.
+// Scar: at Hopkinsville such a position rendered claimless: the tile glowed
+// release-ready off its task while the modal offered no buttons, and two
+// robots sat at a staged wait until the operator cancelled their orders and
+// drove the bins out by hand.
 func TestBuildView_FannedOutPositionGetsSynthesizedClaim(t *testing.T) {
 	db, stationID, pressNodeID, positionNodeID := fanOutScenario(t)
 
@@ -413,9 +364,9 @@ func TestBuildView_FannedOutPositionGetsSynthesizedClaim(t *testing.T) {
 	}
 	// Geometry fields must be cleared, or the position reads as its own parent and
 	// the planner/view could fan it out again.
-	if position.ActiveClaim.PairedCoreNode != "" || position.ActiveClaim.SecondPairedCoreNode != "" {
-		t.Errorf("synthesized claim kept press-index geometry (paired=%q second=%q), want both cleared",
-			position.ActiveClaim.PairedCoreNode, position.ActiveClaim.SecondPairedCoreNode)
+	if position.ActiveClaim.PairedCoreNode != "" {
+		t.Errorf("synthesized claim kept press-index geometry (paired=%q), want it cleared",
+			position.ActiveClaim.PairedCoreNode)
 	}
 
 	// The front position must keep its REAL persisted claim, untouched.
@@ -437,11 +388,9 @@ func TestBuildView_FannedOutPositionGetsSynthesizedClaim(t *testing.T) {
 // release), then the pair "WAITING FOR OTHER ROBOT" hold (releases_as_pair and
 // two linked legs), then the plain `staged` single-order RELEASE.
 //
-// A fanned-out position is a standalone evac with no sibling leg, so it must fall
-// all the way through to the LAST branch — the same one the front position used
-// successfully at Hopkinsville. Landing on either two-robot branch would give
-// the operator a disabled WAITING button and reproduce the outage in a new
-// costume, which is why this asserts the misses and not just the hit.
+// A fanned-out position is a standalone evac with no sibling leg, so it falls
+// through to the last branch, as the front position does; either two-robot
+// branch would give a disabled WAITING button, so the misses are asserted too.
 func TestBuildView_FannedOutPositionRoutesToPlainRelease(t *testing.T) {
 	db, stationID, _, positionNodeID := fanOutScenario(t)
 

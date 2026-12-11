@@ -3,6 +3,8 @@ package lineside
 import (
 	"reflect"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The batched list must return exactly what the per-node calls return, node by
@@ -30,13 +32,9 @@ func TestListForNodes_MatchesPerNodeCalls(t *testing.T) {
 	nodeIDs := []int64{100, 101, 999}
 
 	active, err := ListActiveForNodes(db, nodeIDs)
-	if err != nil {
-		t.Fatalf("ListActiveForNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveForNodes")
 	stranded, err := ListStrandedForNodes(db, nodeIDs)
-	if err != nil {
-		t.Fatalf("ListStrandedForNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStrandedForNodes")
 
 	for _, id := range nodeIDs {
 		all, err := ListForNode(db, id)
@@ -96,13 +94,9 @@ func TestListForNodes_DeduplicatesNodeIDs(t *testing.T) {
 	}
 
 	once, err := ListActiveForNodes(db, []int64{100})
-	if err != nil {
-		t.Fatalf("ListActiveForNodes once: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveForNodes once")
 	twice, err := ListActiveForNodes(db, []int64{100, 100, 100})
-	if err != nil {
-		t.Fatalf("ListActiveForNodes repeated: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveForNodes repeated")
 	if !equalBuckets(once[100], twice[100]) {
 		t.Errorf("repeated node id changed the result:\n once = %+v\n twice = %+v", once[100], twice[100])
 	}
@@ -113,9 +107,7 @@ func TestListForNodes_EmptyInputRunsNoQuery(t *testing.T) {
 	db := openTestDB(t)
 
 	got, err := ListActiveForNodes(db, nil)
-	if err != nil {
-		t.Fatalf("ListActiveForNodes(nil): %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveForNodes(nil)")
 	if len(got) != 0 {
 		t.Errorf("ListActiveForNodes(nil) = %+v, want empty", got)
 	}

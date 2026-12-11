@@ -1,19 +1,8 @@
-// Command release cuts a shingo release, and holds CHANGELOG.md to the shape
-// a release needs.
-//
-// WHY. Core and the Edge ship as one version, v0.MINOR.PATCH, and what a
-// person deploying one must do (the migrations it applies, which binary goes
-// first) used to sit in a dated merge log nobody could map to a build. Here
-// the version and that sentence are one artifact: a release renames the
-// changelog's `## Unreleased` to the version's heading and tags that commit,
-// and the GitHub release's notes are that section (-notes).
-//
-// WHO CUTS IT. The auto-release workflow (.github/workflows/auto-release.yml),
-// on every push to main: -plan decides, the gate jobs run, -ci cuts, and the
-// same run builds and publishes. `make release` cuts one by hand, with the
-// cert gate run here.
-//
-// MODES.
+// Command release cuts a shingo release and holds CHANGELOG.md to the shape a
+// release needs: Core and the Edge ship as one version, v0.MINOR.PATCH, and a
+// cut renames `## Unreleased` to the version's heading and tags that commit.
+// The auto-release workflow (.github/workflows/auto-release.yml) cuts one on
+// every push to main (-plan, the gate jobs, -ci); `make release`, by hand.
 //
 //	[-version vX.Y.Z] [-title T] [-ci]  cut the release (Release.Run); without
 //	                                    -version, the least version the changes
@@ -22,27 +11,14 @@
 //	-check-changelog                    the guard scripts/check-changelog.sh runs (CheckChangelog)
 //	-notes vX.Y.Z                       print that version's CHANGELOG.md section body (Notes)
 //
-// THE RELEASE REFUSES, cheapest first, and writes nothing when it does: a
-// malformed VERSION; HEAD not on main; any change in the worktree, untracked
-// included; HEAD not origin/main after a fetch; a tag that exists; a red
-// changelog check, or an empty `## Unreleased`; a VERSION below the least the
-// changes since the last tag allow (Required: MINOR for a migration, a
-// change to protocol/'s source or a config key added or removed, PATCH
-// otherwise); then, without -ci, a red `bash scripts/gate.sh full --unscoped`, which it runs,
-// and a worktree, HEAD or origin/main that moved while the gate ran. Only then
-// does it commit, tag and push, atomically and never forced: a push that is
-// not a fast-forward is refused by origin and is reported as a refusal.
-//
-// Usage, from shared/ (the root Makefile's `make release` runs the first):
+// A cut's refusals are Release.Run's. Exit 0 = done, 1 = a refusal or a
+// finding, 2 = usage or an unreadable tree. From shared/:
 //
 //	go run ./scripts/release -root .. [-version v0.1.1] [-title "..."]
 //	go run ./scripts/release -root .. -ci
 //	go run ./scripts/release -root .. -plan
 //	go run ./scripts/release -root .. -check-changelog
 //	go run ./scripts/release -root .. -notes v0.1.1
-//
-// Exit 0 = done (or clean; -plan always, when the tree can be read), 1 = a
-// refusal or a finding, 2 = usage, or a tree that cannot be read.
 package main
 
 import (

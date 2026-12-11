@@ -7,26 +7,18 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 )
 
-// Station display names — the rendering half of the identity/label split.
-//
-// THE INVARIANT UNDER TEST: a station's rendered name can change while the
-// stored row does not. Before v66 the label and the identity were one column,
-// so renaming a station rewrote the key under orders, mission_telemetry,
-// outbox, node_stations, cell_targets and the Edge's backup manifest — "a plant
-// stop caused by typing in a text box" (store/registry/registry.go:345-350).
-// The split only pays for itself if nothing ever copies the label onto a data
-// row, and the way that regression would arrive is somebody "helpfully"
-// denormalising display_name to save a lookup.
-//
-// This test is deliberately database-free so it runs in the default gate rather
-// than behind //go:build docker. It renders the REAL orders.html against a
-// hand-built historical order and swaps the resolver's answer underneath it,
-// which is exactly what a rename does. The database-backed half — that the
-// rename writes one column of one table and nothing else — is in
-// service/station_names_test.go.
+// Station display names, the rendering half of the identity/label split: a
+// station's rendered name can change while the stored row does not. The label
+// is a column apart from the identity (store/registry/registry.go,
+// SetDisplayName), and the split holds only while nothing copies the label
+// onto a data row. These tests render the REAL orders.html against a
+// hand-built historical order and swap the resolver's answer underneath it, as
+// a rename does, with no database; that the rename writes one column of one
+// table and nothing else is service/station_names_test.go's.
 
 // fakeNamer is a stationNamer whose answers a test can change mid-flight, which
 // is the point: a rename is a change of answer, not a change of row.
@@ -49,9 +41,7 @@ func renderPageWithNamer(t *testing.T, page string, namer stationNamer, data map
 	t.Helper()
 
 	pages, err := fs.Glob(templateFS, "templates/*.html")
-	if err != nil {
-		t.Fatalf("glob templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob templates")
 	var found bool
 	for _, p := range pages {
 		if p == "templates/"+page {
@@ -95,7 +85,7 @@ func TestStationRename_HistoricalOrderRendersNewName_StoredRowUntouched(t *testi
 
 	// A finished order from months ago. It stores the KEY, which is the whole
 	// premise: the label was never written here to begin with.
-	historical := &domain.Order{ID: 4711, EdgeUUID: "e-4711", StationID: uid}
+	historical := &domain.Order{ID: 4711, EdgeUUID: "e-4711", StationUID: uid}
 	data := map[string]any{"Page": "orders", "Orders": []*domain.Order{historical}}
 
 	namer := &fakeNamer{byUID: map[string]string{uid: before}}
@@ -121,13 +111,13 @@ func TestStationRename_HistoricalOrderRendersNewName_StoredRowUntouched(t *testi
 	// changed; the record did not. A denormalising implementation — one that
 	// wrote display_name onto the order to avoid a lookup — would have had to
 	// mutate this field to change the render.
-	if historical.StationID != uid {
+	if historical.StationUID != uid {
 		t.Fatalf("the order row's StationID changed to %q — renaming must NEVER "+
 			"touch a stored station value; that is the v66 regression this split exists to prevent",
-			historical.StationID)
+			historical.StationUID)
 	}
-	if strings.Contains(historical.StationID, after) || strings.Contains(historical.StationID, before) {
-		t.Fatalf("a display name leaked into the stored StationID: %q", historical.StationID)
+	if strings.Contains(historical.StationUID, after) || strings.Contains(historical.StationUID, before) {
+		t.Fatalf("a display name leaked into the stored StationID: %q", historical.StationUID)
 	}
 }
 
@@ -146,7 +136,7 @@ func TestStationName_FallsBackToTheRawIdentity(t *testing.T) {
 
 	for _, station := range []string{"core-operator", "core-direct", "core-test", "*", "stn-never-enrolled"} {
 		t.Run(station, func(t *testing.T) {
-			order := &domain.Order{ID: 1, EdgeUUID: "e-1", StationID: station}
+			order := &domain.Order{ID: 1, EdgeUUID: "e-1", StationUID: station}
 			out := renderPageWithNamer(t, "orders.html", namer,
 				map[string]any{"Page": "orders", "Orders": []*domain.Order{order}})
 			if !strings.Contains(out, station) {
@@ -195,7 +185,7 @@ func TestStationName_IsUidFormatAgnostic(t *testing.T) {
 	namer := &fakeNamer{byUID: cases}
 
 	for uid, want := range cases {
-		order := &domain.Order{ID: 1, EdgeUUID: "e-1", StationID: uid}
+		order := &domain.Order{ID: 1, EdgeUUID: "e-1", StationUID: uid}
 		out := renderPageWithNamer(t, "orders.html", namer,
 			map[string]any{"Page": "orders", "Orders": []*domain.Order{order}})
 		if !strings.Contains(out, want) {

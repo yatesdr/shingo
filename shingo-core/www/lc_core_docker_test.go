@@ -78,10 +78,9 @@ func testHandlersWithCountingFleet(t *testing.T) (*Handlers, *countingFleet) {
 	return h, fl
 }
 
-// TestPinDashboard_HealthChecksPerView (LC10): one Dashboard render pings the
-// fleet once (before: twice, handlers_dashboard.go Ping + dependencyState),
-// and carries that reading as JSON so the page does not ask
-// /api/core/health again at load (before: once more).
+// TestPinDashboard_HealthChecksPerView: one Dashboard render pings the fleet
+// once and carries that reading as JSON, so the page does not ask
+// /api/core/health again at load.
 func TestPinDashboard_HealthChecksPerView(t *testing.T) {
 	h, fl := testHandlersWithCountingFleet(t)
 	fl.arm(0)
@@ -108,10 +107,9 @@ func TestPinDashboard_HealthChecksPerView(t *testing.T) {
 	}
 }
 
-// TestPinDashboard_UnreachableFleetAnswers (LC10): a fleet that does not
-// answer costs the render at most fleetPingTimeout, and the strip says the
-// fleet is down. Before, two serial pings each waited the fleet client's
-// timeout (10 s by default): about 20 s.
+// TestPinDashboard_UnreachableFleetAnswers: a fleet that does not answer
+// costs the render at most fleetPingTimeout, not the fleet client's own
+// timeout (10 s by default), and the strip says the fleet is down.
 func TestPinDashboard_UnreachableFleetAnswers(t *testing.T) {
 	h, fl := testHandlersWithCountingFleet(t)
 	fl.arm(4 * fleetPingTimeout)
@@ -132,7 +130,7 @@ func TestPinDashboard_UnreachableFleetAnswers(t *testing.T) {
 	}
 }
 
-// TestPinLogs_Paged (R25, LC11): the Logs page renders the newest 100 and says
+// TestPinLogs_Paged: the Logs page renders the newest 100 and says
 // which rows of how many; Older reaches the rest.
 func TestPinLogs_Paged(t *testing.T) {
 	t.Parallel()

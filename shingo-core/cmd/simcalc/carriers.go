@@ -1,43 +1,15 @@
 package main
 
-// ───────────────────────────── CARRIERS ──────────────────────────────────────
-//
-// THE CHECK THAT WOULD HAVE SAVED THE TWEAKING.
-//
-// simcalc already balances every PAYLOAD: made vs drained, starve vs overfill.
-// What it never modelled is the EMPTY BIN — and an empty bin is a resource with
-// its own producers and its own consumers, so it has its own balance and its own
-// way of running out.
-//
-//	a PRODUCE claim (press, loader) takes an empty IN and sends a full OUT
-//	                                → it CONSUMES one empty per swap
-//	a CONSUME claim (weld cell, unloader) takes a full IN and sends an empty OUT
-//	                                → it PRODUCES one empty per swap
-//
-// Every payload can balance perfectly while the carrier pool drains to zero, and
-// when it does the failure is a DEADLOCK rather than a starve: a cell that has
-// spent its bin needs a swap, the swap needs an empty to bring in, and empties
-// only reappear when a swap completes. Nothing is broken and nothing moves.
-//
-// Worse, it does not announce itself. The lane-stress rig ran 126 orders and
-// then stopped, and every cause on the remaining orders named the wrong thing —
-// finder-node-empty pointed at a loader that was empty because no empty had
-// arrived to be filled; ngrp-resolve read as a resolver fault while twelve of
-// the payload's bins sat available and unlooked-for.
-//
-// TWO NUMBERS DECIDE IT, and both fall out of the plant file:
-//
-//  1. RATE. Empties generated per minute must at least match empties consumed.
-//     A deficit drains the pool no matter how large it starts.
-//  2. STOCK. Even in balance, a swap cannot start until an empty ARRIVES, so the
-//     pool must cover everything in flight: demand × transit, plus one per
-//     produce station so each always has one it can be waiting on.
-//
-// The same walk answers the other question this rig kept getting wrong: whether
-// enough slots stay FREE for a dig to put its blockers somewhere. A dig on a
-// depth-N lane relocates N-1 blockers, and it cannot relocate them into a gated
-// lane it is not allowed to enter — so the pool that matters is the UNGATED free
-// slots in the same group.
+// Carriers: the empty bin is a resource with its own producers and consumers,
+// so it has its own balance and its own way of running out. A produce claim
+// (press, loader) consumes one empty per swap; a consume claim (weld cell,
+// unloader) frees one. Every payload can balance while the carrier pool drains
+// to zero, and then the plant deadlocks rather than starves: a swap needs an
+// empty, and empties reappear only when a swap completes. Two numbers decide
+// it, both from the plant file: the rate (empties freed per minute at least
+// those spent) and the stock (the pool covers everything in flight, demand ×
+// transit, plus one per produce station to wait on). The same walk asks
+// whether each zone keeps free slots for its deepest dig's blockers.
 
 import (
 	"fmt"
@@ -51,24 +23,12 @@ import (
 	"shingocore/plantspec"
 )
 
-// ── AND IT IS PER POOL, BECAUSE A CARRIER IS NOT FUNGIBLE ACROSS THE PLANT ──
-//
-// This check was written plant-wide and passed a plant that then deadlocked on
-// carriers in fifteen minutes. lane-stress, 2026-08-10: REQUIRED 22, seeded 24,
-// "ok" — and the run wedged with 15 empty carriers parked in SYN_COMP and ZERO
-// in SYN_STAMP, while three press stations sat queued on "waiting for an empty
-// bin".
-//
-// The empties were real and available and in the wrong place. A produce station
-// draws its empty from ONE named pool — its `inbound_source` — and a consume
-// station returns its empty to ONE named pool, its `outbound_destination`. Two
-// zones whose claims never name each other are two separate carrier economies
-// that happen to share a plant file, and summing them answers a question nobody
-// asked. The global total was right and the plant still stopped.
-//
-// So the balance and the stock floor are computed per pool, and the plant fails
-// if ANY pool is short. The plant-wide line stays as context, clearly marked as
-// context — it is the number that lied.
+// poolPlan is one carrier pool's balance and stock. Pools, not the plant: a
+// produce station draws its empty from one named pool (inbound_source) and a
+// consume station returns it to one (outbound_destination), so two zones whose
+// claims never name each other are separate economies, and the plant fails if
+// any pool is short. The plant-wide line is printed as context only.
+// PIN: TestCarriers_APoolCanStarveWhileThePlantTotalLooksFine
 type poolPlan struct {
 	name         string
 	seededEmpty  int
@@ -77,21 +37,30 @@ type poolPlan struct {
 	producePoint int     // stations drawing from this pool that need one to wait on
 	isZone       bool    // false = the pool names something that is not a seeded zone
 
-	// ── WHAT MOVES BETWEEN POOLS, WHICH THE FIRST VERSION HAD NO TERM FOR ────
-	//
-	// The split above assumed every pool is closed: empties are freed into it by
-	// consume swaps and spent out of it by produce swaps, and nothing else. Two
-	// shapes in the demo plant break that, and between them they invented the
-	// whole 0.45 bins/min deficit this check reported on SYN_MARKET while the
-	// plant-wide balance sat at exactly 0.00. Material was conserved; the model
-	// had lost track of which pool was holding it.
-	keeperIn  float64 // empties arriving from a level keeper or a group overflow
-	keeperOut float64 // empties leaving to one
-	// isKanban marks a pool Core holds at a declared level. Its stock is not
-	// a function of transit — the keeper sets it — so it is judged against
-	// levelWant instead of the in-flight floor.
+	// What moves between pools beside the swaps: a kanban's keeper flows.
+	// Without them a pool reads a deficit while the plant-wide balance is zero.
+	keeperIn  float64 // a kanban's shortfall, arriving from its first named source
+	keeperOut float64 // the same leaving that source: in its rate and in its floor
+	// pullIn and pullOut are the plant-wide search of a keeper that names no
+	// source. They are charged to both pools' RATES and to no floor of the pool
+	// they leave: the kanban holds that transit itself (kanbanVerdict;
+	// TestKeeperPull_OneTransitWindowIsChargedOnce).
+	pullIn  float64
+	pullOut float64
+	pulls   []keeperPull
+	// isKanban marks a pool Core holds at a declared level, and sourced one that
+	// names a source. A sourced kanban's stock is judged on levelWant alone: the
+	// source carries the transit. One with no source also stands demand × transit
+	// of each type it spends, and neither may take in more than it spends.
 	isKanban  bool
+	sourced   bool
 	levelWant int
+	// byType is this pool's flows by the part's carrier type, standing its
+	// seeded empties by type, and short a kanban's spends less its returns and
+	// pull per family: below zero is surplus inflow.
+	byType   map[string]*typeFlow
+	standing map[string]int
+	short    map[string]float64
 	// isClosedLoop marks a pool that is a dedicated-loader circuit rather than a
 	// stocked zone: the same carriers go round it and none enter or leave.
 	isClosedLoop bool
@@ -112,46 +81,14 @@ type carrierPlan struct {
 	unpooled     []string // payloads whose claims name no pool — cannot be attributed
 }
 
-// inputCoupling is the derate exposure for one payload: what happens to its
-// carriers when its consumer has more ways to stop than its producer does.
-//
-// ── THE ASYMMETRY THE RATE CHECK CANNOT SEE ──────────────────────────────────
-//
-// The balance above matches bins filled against bins emptied at their CONFIGURED
-// rates, and a plant in balance there can still accumulate, because the two
-// sides are not equally able to hit those rates.
-//
-//	a single-input producer stops when ITS input starves           — one way
-//	an N-input consumer stops when ANY of its N inputs starves      — N ways
-//
-// So the producer runs closer to nominal than the consumer can, the difference
-// lands as FULL carriers, and the empty pool for that carrier type drains at
-// exactly the rate of the gap. Every payload stays "balanced" the whole way
-// down, because nothing about the configured rates has changed.
-//
-// MEASURED, demo.yaml 2026-09-06: WELD-2 draws PANEL-B from PRESS-2 and BRKT
-// from LOADER-COMP, and it cannot cycle without both. PRESS-2 has no such
-// coupling. 28 produce swaps against 17 consume, and the STANDARD-SM pool ended
-// the run with 13 carriers full, ZERO empty and 368 units against the 360 its
-// carriers can hold — PRESS-2 stopped for want of an empty, and the
-// retrieve_empty orders feeding it queued for the rest of the run.
-//
-// ── AND WHY THE OBVIOUS FIX IS NOT ONE ───────────────────────────────────────
-//
-// The fixture's own answer to the last occurrence was three more carriers
-// (plants/master.yaml [demo], BIN-MT-13..15: "these three make the SM pool eleven"). More
-// carriers buy TIME proportional to the pool; they do not slow a drain. That is
-// the whole reason this section reports an hours-to-jam rather than a verdict:
-// the question a coupled loop poses is not "are there enough carriers" but "how
-// long until there are not", and the answer moves with an availability nobody
-// has measured.
-//
-// NOT A VERDICT, DELIBERATELY. The realized availability of a coupled consumer
-// is a property of a RUN — buffer depths, transit variance, how often the other
-// input is late. It is not in the plant file, and the last attempt to turn an
-// accumulation into a seed-time check produced a confident WILL JAM on a healthy
-// pool and an "ok" on the one that actually jammed. So this prints a sensitivity
-// and never fails the command.
+// inputCoupling is the derate exposure for one payload: a single-input producer
+// stops one way, an N-input consumer N ways, so at the same configured rates
+// the producer runs closer to nominal, the gap lands as full carriers, and the
+// empty pool of that type drains at the gap's rate while every payload reads
+// balanced. More carriers buy time, not a slower drain, so this reports hours
+// to jam, a sensitivity: the consumer's realized availability belongs to a run,
+// not the plant file, and it never fails the command.
+// PIN: TestCoupling_FindsTheConsumerWithMoreWaysToStop
 type inputCoupling struct {
 	payload   string
 	producer  string
@@ -225,7 +162,7 @@ func computeCarriers(plant *plantspec.Plant, rate map[string]float64, loaderCap,
 	pool := func(name string) *poolPlan {
 		q := p.pools[name]
 		if q == nil {
-			q = &poolPlan{name: name}
+			q = &poolPlan{name: name, byType: map[string]*typeFlow{}}
 			p.pools[name] = q
 		}
 		return q
@@ -244,16 +181,10 @@ func computeCarriers(plant *plantspec.Plant, rate map[string]float64, loaderCap,
 			}
 			p.totalSlots += len(l.Slots)
 		}
-		// FLAT POSITIONS COUNT TOO, and they were invisible. A zone can hold its
-		// slots directly, with no lane between — that is the shape a KANBAN
-		//  must be in, because the save-time rules refuse a group with lanes
-		// — and the demo loop's SYN_PRESS_EMPTIES is exactly that: EIGHT POSITIONS,
-		// SIX OF THEM SEEDED, two left free (plants/master.yaml [demo], BIN-PEB-01..06 on
-		// PEB_001..006; PEB_007/008 stay open as the spare positions the
-		// pre-resolve loop needs). Walking only z.Lanes counted its slot capacity
-		// as zero and attributed its seeded empties to no pool, so the tool
-		// reported a plant short of the eight slots and six carriers it actually
-		// has, and reported the lineside kanban as holding nothing.
+		// Flat positions count too: a zone can hold its slots directly, the
+		// shape a kanban must be in, and walking only its lanes would count no
+		// capacity and attribute its seeded empties to no pool.
+		// PIN: TestFlatPositionsAreCountedAsSlots
 		for _, s := range z.Positions {
 			slotZone[s.Name] = z.Name
 		}
@@ -273,14 +204,10 @@ func computeCarriers(plant *plantspec.Plant, rate map[string]float64, loaderCap,
 		}
 	}
 
-	// Which pool each payload's two sides act on. A produce claim spends an empty
-	// from its inbound_source; a consume claim frees one into its
-	// outbound_destination. Collected per payload because the rates below are per
-	// payload.
-	//
-	// THE RETURN SIDE IS WALKED FIRST because the draw side consults it: whether
-	// a loader's inbound_source is a real draw depends on whether something hands
-	// its empties straight back to it.
+	// Which pool each payload's two sides act on: a produce claim spends an
+	// empty from its inbound_source, a consume claim frees one into its
+	// outbound_destination. The return side is walked first: whether a loader's
+	// inbound_source is a real draw depends on what hands its empties back.
 	returnsTo := map[string][]string{} // payload → pools its consume side frees into
 	homeGroup := map[string]string{}   // dedicated position → the loader identity it belongs to
 	for _, ac := range activeClaims(plant) {
@@ -295,35 +222,11 @@ func computeCarriers(plant *plantspec.Plant, rate map[string]float64, loaderCap,
 		}
 	}
 
-	// ── A CLOSED LOOP IS NOT A DRAW ON THE MARKET ────────────────────────────
-	//
-	// A dedicated-position loader with NO outbound_destination does not push the
-	// carriers it fills anywhere. The carrier stands on its home until the line's
-	// supply leg comes for it, and the line hands the empty back to that same
-	// home — the demo loop's ALN_008 names PLK_H1 as BOTH its inbound_source and its
-	// outbound_destination, which is what that node block exists to exercise. The
-	// empty the loader fills next is the empty the cell just returned. Nothing
-	// enters the circuit and nothing leaves it.
-	//
-	// Reading inbound_source literally is what made this wrong. It charged the
-	// loop's entire spend to SYN_MARKET while crediting its supply to PLK_H1, so
-	// a circuit that conserves every carrier it holds read as a 0.25 bins/min
-	// drain on a pool it never touches — and PLK_H1 collected the matching
-	// surplus, which then went unjudged because it is not a seeded zone. Half a
-	// loop counted twice, in opposite directions, in two different columns.
-	//
-	// The plant file already said so in words: "inbound_source stays SYN_MARKET
-	// as a top-up path if a carrier is lost out of the loop; in steady state it
-	// should not be needed." A top-up path is not a steady-state rate.
-	//
-	// So the draw is charged where the empty actually comes from — the position
-	// the consume side returns it to. The produce-station floor moves with it: a
-	// closed loop's standing carrier is its own, and charging it to the market
-	// asks that pool to keep one spare for a station that never comes for one.
-	//
-	// GROUP-WIDE, NOT PER POSITION. A return to any position of a dedicated
-	// loader closes the circuit for the whole of it, because the buffers are
-	// spare parking inside that circuit rather than independent draws.
+	// A closed loop is not a draw on the market: a dedicated-position loader
+	// with no outbound_destination whose line hands the empty back to its home
+	// conserves its carriers, so the draw is charged where the empty comes
+	// from (the return position) for the whole loader group, and its
+	// inbound_source is a top-up path. PIN: TestCarriers_ClosedDedicatedLoopIsNotADrawOnTheMarket
 	closedLoopPool := func(c plantspec.Claim) string {
 		if c.HomeOf == "" || c.OutboundDestination != "" {
 			return ""
@@ -344,7 +247,9 @@ func computeCarriers(plant *plantspec.Plant, rate map[string]float64, loaderCap,
 
 	// Count the swap points that need a carrier to be waiting on, regardless of
 	// rate — a station with a slow cadence still occupies one. Charged to the
-	// pool it DRAWS FROM, which is the one that has to have it.
+	// pool it DRAWS FROM, which is the one that has to have it, in the carrier
+	// type it waits on: an empty of another type is no empty to it.
+	view := newKanbanView(plant)
 	drawsFrom := map[string][]string{} // payload → pools its produce side spends from
 	for _, ac := range activeClaims(plant) {
 		c := ac.claim
@@ -372,6 +277,9 @@ func computeCarriers(plant *plantspec.Plant, rate map[string]float64, loaderCap,
 			p.producePoint++
 			if src != "" {
 				pool(src).producePoint++
+				if bt, ok := view.carrierOf(c.Payload); ok {
+					pool(src).ofType(bt).points++
+				}
 			}
 		}
 		if src != "" {
@@ -379,29 +287,14 @@ func computeCarriers(plant *plantspec.Plant, rate map[string]float64, loaderCap,
 		}
 	}
 
-	// ── THE BALANCE IS PER PAYLOAD, NOT PER CLAIM ────────────────────────────
-	//
-	// An empty is SPENT the moment a bin of some payload is filled, and FREED the
-	// moment one is emptied. So the carrier flow for a payload is just its part
-	// flow divided by what a bin holds, and the whole balance is the sum over
-	// payloads of (bins filled) against (bins emptied).
-	//
-	// WHICH SIDE SETS THE RATE. A manual_swap loader/unloader has no counter, and
-	// its operator cadence (loader_auto_load: 5s → 12 bins/min) is a CAPACITY
-	// CEILING, not a demand — the sim sets it high precisely so the operator is
-	// never the bottleneck. Charging carriers at that ceiling claims a loader
-	// eats twelve bins a minute regardless of whether anything downstream wants
-	// them, which is how this check first reported a 40 bins/min deficit on a
-	// plant whose real imbalance is a fifth of a bin.
-	//
-	// In steady state the TICK-DRIVEN side sets the throughput and the manual
-	// side matches it: a loader-fed payload turns over as fast as its consumers
-	// pull, and an unloader-drained payload as fast as its producers make. So the
-	// tick rate is the answer on both sides, and the cadences are used only to
-	// flag a manual point that genuinely cannot keep up.
+	// Per payload: carrier flow is part flow over what a bin holds, bins filled
+	// against bins emptied. The tick-driven side sets the rate; a manual_swap
+	// point's operator cadence is a capacity ceiling, used only to flag one
+	// that cannot keep up. PIN: TestCarriers_ManualPointIsNotChargedAtItsCeiling
 	flows := walkClaims(plant, rate)
 	for _, name := range sortedKeys(flows) {
 		f := flows[name]
+		binType, typed := view.carrierOf(name)
 		cap := float64(f.uopCap)
 		if cap <= 0 {
 			continue
@@ -443,6 +336,9 @@ func computeCarriers(plant *plantspec.Plant, rate map[string]float64, loaderCap,
 				each := filled / float64(len(pools))
 				for _, q := range pools {
 					pool(q).emptyDemand += each
+					if typed {
+						pool(q).ofType(binType).spend += each
+					}
 				}
 			} else {
 				p.unpooled = appendUniq(p.unpooled, name+" (spends)")
@@ -451,38 +347,44 @@ func computeCarriers(plant *plantspec.Plant, rate map[string]float64, loaderCap,
 		if emptied > 0 {
 			if pools := returnsTo[name]; len(pools) > 0 {
 				each := emptied / float64(len(pools))
+				// A cart cannot keep coming back faster than the part is filled
+				// into one, whatever the consumer's nameplate: only that much is
+				// there for a keeper to pull.
+				back := min(filled, emptied) / float64(len(pools))
 				for _, q := range pools {
 					pool(q).emptySupply += each
+					if typed {
+						t := pool(q).ofType(binType)
+						t.free += each
+						t.back += back
+					}
 				}
 			} else {
 				p.unpooled = appendUniq(p.unpooled, name+" (frees)")
 			}
 		}
 	}
-	// ── A KANBAN DOES NOT ACCUMULATE; IT OVERFLOWS ─────────────────
+	// A kanban's shortfall moves, its surplus does not: Core fetches what its
+	// loop has lost and lands every cart the loop sends back whatever the level
+	// (dispatch/plan/push.go), and a kanban has no overflow (store.SaveKanban).
 	//
-	// A group named in kanbans is a LEVEL-CONTROLLED buffer, not a free
-	// pool. Core holds it at its want (level + cover, kanbans.go): a cart arriving
-	// above it goes on to the overflow zone, and a shortfall is borrowed from its
-	// sources in rank order, or from the plant at large when it names none. Either way the
-	// difference MOVES, and its counterparty is the pool the config names: the
-	// overflow for a surplus, the first source (else the overflow) for a shortfall.
-	//
-	// Modelling the group as closed strands that difference. The demo loop's
-	// SYN_PRESS_EMPTIES takes 0.60 bins/min back from the ASSY unloader and gives
-	// 0.40 to the two presses; the 0.20 surplus does not pile up forever in eight
-	// positions declared to hold six. It overflows to SYN_MARKET — the same
-	// SYN_MARKET this check was reporting a deficit on.
-	//
-	// The group's own rate is therefore not a verdict. Absorbing that difference
-	// is exactly what the keeper is for, so a group in rate deficit is a group
-	// doing its job. What CAN go wrong is the pool behind it running out, and
-	// that now lands there, where it belongs and where it can be seeded.
-	view := newKanbanView(plant)
+	//   surplus      fills it; judged on the kanban, per family (TestLevelKept_SurplusInflowFails).
+	//   shortfall, a source named
+	//                charged to the first source, in its rate and floor
+	//                (TestComputeCarriers_AShortfallSettlesAgainstTheFirstSource).
+	//   shortfall, no source named
+	//                the keeper's plant-wide search (bins.EmptyFence): a pull from the
+	//                pools where the type comes back, no more than does, in both pools'
+	//                rates (keeperPulls; TestKeeperPull_DoesNotHideADeficit), and none in
+	//                the lender's floor: the kanban stands demand × transit itself
+	//                (TestKeeperPull_OneTransitWindowIsChargedOnce).
 	active := view.activeStyles()
 	for _, g := range plant.Kanbans {
 		q := pool(g.Group)
 		q.isKanban = true
+		q.sourced = len(g.Sources) > 0
+		q.standing = view.seeded[g.Group]
+		q.short = view.familyShort(q)
 		for _, l := range view.lines(g, active) {
 			// What the kanban itself must stand: the line's cover is on the line.
 			q.levelWant += max(0, l.want-l.held)
@@ -491,16 +393,19 @@ func computeCarriers(plant *plantspec.Plant, rate map[string]float64, loaderCap,
 		// the difference runs leaves it unattributed: putting the number against a
 		// pool the config never paired it with is how this check got its last
 		// wrong answer.
-		if net := q.emptySupply - q.emptyDemand; net < 0 && len(g.Sources) > 0 {
+		if net := q.emptySupply - q.emptyDemand; net < 0 && q.sourced {
 			o := pool(g.Sources[0])
 			q.keeperIn += -net
 			o.keeperOut += -net
+			o.typedKeeperOut(q, -net)
 		}
 	}
 
 	for name := range p.pools {
 		p.pools[name].isZone = isZone[name]
+		p.pools[name].standing = view.seeded[name]
 	}
+	view.keeperPulls(p.pools)
 	return p
 }
 
@@ -523,20 +428,13 @@ func computeHeadroom(plant *plantspec.Plant) []zoneHeadroom {
 	var out []zoneHeadroom
 	for _, z := range plant.Zones {
 		zh := zoneHeadroom{name: z.Name}
-		// THE ZONE'S OWN WAIT POINTS GATE EVERY LANE IN IT. Read here rather
-		// than per lane because that is where the property lives now; a lane's
-		// own gate_point is the legacy override and still wins for that lane.
-		// Reading only the lane key — which is what this did — scores a
-		// group-gated plant as ENTIRELY UNGATED, and simcalc's blindness has
-		// already cost one round: its "verdict unchanged" on the PANEL-B
-		// unloader was read as evidence when the model had no term for it.
+		// The zone's own wait points gate every lane in it; a lane's own
+		// gate_point is the legacy override and still wins for that lane.
+		// Reading only the lane key would score a group-gated plant ungated.
 		zoneGated := len(dispatch.ParseWaitPoints(strings.Join(z.WaitPoints, ","))) > 0
-		// Flat positions first: a zone that holds its slots directly has no lane
-		// to walk, and a kanban is always that shape. They are never
-		// gated (a gate is a lane's admission, and a flat position has no lane
-		// to be admitted to) and they can never be dug (there is nothing in
-		// front of anything), so they contribute free UNGATED slots and leave
-		// deepestDig alone.
+		// Flat positions first (a kanban's shape): never gated, since a gate is
+		// a lane's admission, and never dug, since nothing stands in front of
+		// anything, so they add free ungated slots and leave deepestDig alone.
 		for _, s := range z.Positions {
 			zh.slots++
 			if seededIn[s.Name] > 0 {
@@ -640,11 +538,9 @@ func reportBalance(plan carrierPlan) bool {
 // Returns false when the section found a problem; the caller ANDs the three.
 func reportStockFloor(plan carrierPlan, mins float64) bool {
 	ok := true
-	// ── 3. the stock floor, PER POOL ─────────────────────────────────────────
-	//
-	// The plant-wide figure is printed first and labelled as what it is: context,
-	// and the number that passed lane-stress while SYN_STAMP sat at zero empties.
-	// The VERDICT is per pool.
+	// ── 3. the stock floor, per pool ──────────────────────────────────────────
+	// The plant-wide figure is printed first, as context; the verdict is per
+	// pool (poolPlan).
 	inFlight := plan.emptyDemand * mins
 	floor := int(math.Ceil(inFlight)) + plan.producePoint
 	fmt.Printf("\nEMPTY-BIN STOCK FLOOR\n")
@@ -660,49 +556,42 @@ func reportStockFloor(plan carrierPlan, mins float64) bool {
 	fmt.Println(strings.Repeat("─", 84))
 	for _, q := range sortedPools(plan.pools) {
 		// SPENDS and FREES are what the swap points do; KEEPER is what crosses the
-		// pool boundary on top of that — a kanban's overflow, or the
-		// keeper's ask coming the other way. The balance is judged on the sum,
-		// because a pool that gives away its surplus is not in surplus.
-		spends := q.emptyDemand + q.keeperOut
-		frees := q.emptySupply + q.keeperIn
-		keeper := q.keeperIn - q.keeperOut
+		// pool boundary on top of that — a kanban's shortfall, from its named
+		// source or by the pull. The balance is judged on the sum. The floor
+		// counts a named source's keeperOut and no pull (poolPlan.pullOut says why).
+		spends := q.emptyDemand + q.keeperOut + q.pullOut
+		frees := q.emptySupply + q.keeperIn + q.pullIn
+		keeper := q.keeperIn - q.keeperOut + q.pullIn - q.pullOut
 
-		pInFlight := spends * mins
+		pInFlight := (q.emptyDemand + q.keeperOut) * mins
 		pFloor := int(math.Ceil(pInFlight)) + q.producePoint
 		verdict := "ok"
 		switch {
 		case q.isClosedLoop:
-			// A closed circuit's carrier count is fixed by what was seeded into
-			// it, and its positions are nodes rather than zone slots, so there is
-			// no seeded-empty figure to judge and no floor that means anything.
-			// Printing demand x transit here put a REQUIRED 7 beside a SEEDED 0
-			// for a loop that holds three carriers and needs no more — a number
-			// with no referent, next to a number that was never counted.
+			// A closed circuit's carrier count is what was seeded into it, on
+			// nodes rather than zone slots, so there is no seeded-empty figure
+			// to judge and no floor that means anything: none is printed.
 			verdict = "closed circuit — carriers conserved, no floor applies"
 			pFloor = 0
 		case q.isKanban:
-			// A LEVEL IS NOT A FLOOR. Core holds this pool at its declared want,
-			// so what it needs seeded is that want — not demand x transit, which
-			// describes a pool nobody is topping up. Judging a kept group on the
-			// transit floor asks it to carry stock the keeper exists to deliver.
+			// A LEVEL IS NOT A FLOOR, so REQUIRED is the want. The transit floor of
+			// a kanban with no source is per type, and is in its verdict.
 			pFloor = q.levelWant
-			if q.isZone && q.seededEmpty < pFloor {
-				ok = false
-				verdict = fmt.Sprintf("BELOW LEVEL by %d — the keeper starts behind", pFloor-q.seededEmpty)
-			} else {
-				verdict = fmt.Sprintf("level-kept (want %d)", q.levelWant)
-			}
+			var holds bool
+			verdict, holds = q.kanbanVerdict(mins)
+			ok = ok && holds
 		case !q.isZone:
 			// The pool names something that is not a seeded zone (a concrete node,
 			// a dedicated home). We cannot count its stock, so we do not judge it —
 			// and we say so rather than scoring it 0 and crying wolf.
 			verdict = "not a seeded zone — stock not judged"
-		case frees-spends < -0.001:
-			ok = false
-			verdict = fmt.Sprintf("RATE DEFICIT %.2f/min — drains regardless of size", spends-frees)
-		case q.seededEmpty < pFloor:
-			ok = false
-			verdict = fmt.Sprintf("SHORT BY %d", pFloor-q.seededEmpty)
+		default:
+			// BY CARRIER TYPE, because an empty of one type is no empty of another:
+			// summed, SYN_MARKET's 5 STANDARD-SM stood in for the 4 STANDARD it was
+			// short (TestPlainPoolFloor_ByType). REQUIRED is the types' sum.
+			var holds bool
+			verdict, pFloor, holds = q.plainVerdict(mins, frees-spends)
+			ok = ok && holds
 		}
 		keeperCol := "—"
 		if math.Abs(keeper) > 0.001 {
@@ -715,16 +604,17 @@ func reportStockFloor(plan carrierPlan, mins float64) bool {
 		fmt.Printf("  %-18s %-8.2f %-8.2f %-8s %-9s %-8s %s\n",
 			q.name, spends, frees, keeperCol, floorCol, seededCol, verdict)
 	}
+	reportPulls(sortedPools(plan.pools))
 	if len(plan.unpooled) > 0 {
 		fmt.Printf("\n  NOT ATTRIBUTED: %s — these payloads' claims name no inbound_source /\n",
 			strings.Join(plan.unpooled, ", "))
 		fmt.Printf("  outbound_destination, so their carriers belong to no pool this can check.\n")
 	}
-	fmt.Printf("\n  KEEPER is carriers crossing a pool boundary outside the swap points: a\n")
-	fmt.Printf("  kanban sends its surplus to the overflow zone and asks the plant\n")
-	fmt.Printf("  for its shortfall, so the two pools settle against each other rather than\n")
-	fmt.Printf("  one draining while the other piles up. Without this term SYN_PRESS_EMPTIES\n")
-	fmt.Printf("  read +0.20/min forever and SYN_MARKET wore the matching deficit.\n")
+	fmt.Printf("\n  KEEPER is carriers crossing a pool boundary outside the swap points: the\n")
+	fmt.Printf("  shortfall of a kanban, from its first named source or, naming none, pulled\n")
+	fmt.Printf("  from where that type comes back. A kanban has no overflow: what comes back\n")
+	fmt.Printf("  past what it spends fails it. Every floor is by carrier type: REQUIRED and\n")
+	fmt.Printf("  SEEDED are the sums, and a verdict names the type that is short.\n")
 	fmt.Printf("\n  A pool short here deadlocks EVEN IF the plant total is comfortable: the\n")
 	fmt.Printf("  empties exist, in the wrong zone, and nothing routes them back. That is how\n")
 	fmt.Printf("  lane-stress passed at 24/22 and wedged with 15 empties in SYN_COMP and 0 in\n")
@@ -740,36 +630,11 @@ func reportStockFloor(plan carrierPlan, mins float64) bool {
 func reportHeadroom(zones []zoneHeadroom) bool {
 	ok := true
 	// ── 4. shuffle headroom ──────────────────────────────────────────────────
-	//
-	// A GATED LANE IS SHUFFLE SPACE. IT USED NOT TO BE, AND THIS CHECK WAS THE
-	// LAST PLACE STILL SAYING SO.
-	//
-	// This counted only slots in UNMARKED lanes, on the reasoning that "a dig
-	// cannot park a blocker in a gated lane it is not allowed to enter". That
-	// rule was real in the dispatcher and it was DELETED on 2026-08-31:
-	// shuffleSlotsFrom now opens with "A GATED DIG MAY PARK ITS BLOCKER IN
-	// ANOTHER GATED LANE. IT USED NOT TO." The refusal that forced the exclusion
-	// — spliceLaneWait allowing only one gated lane per plan — stopped existing
-	// when rule 2 became "a wait per gated lane the plan enters".
-	//
-	// The measurement that settled it is the same shape as the failure here:
-	// with every lane marked, "park in an ungated lane" names no slot in the
-	// plant, so every dig held. Six stuck from the first minute of the run.
-	//
-	// And the demo loop is that plant. SYN_MARKET carries fifteen wait_points and
-	// SYN_CLEAR one, so EVERY lane in this fixture is marked and FREE-UNG was
-	// structurally zero — the check reported SYN_MARKET "SHORT — Lane_01 needs 2,
-	// has 0" while thirteen free slots sat in it, ready, and the dispatcher was
-	// perfectly willing to use them. A static checker enforcing a constraint the
-	// runtime dropped is worse than no checker: it fails a healthy plant, and a
-	// gate that cries wolf is a gate people learn to skip.
-	//
-	// THE SPLIT STAYS IN THE TABLE, because the objection the exclusion was
-	// protecting is explicitly still unmeasured: a dig holds its lane
-	// exclusively, so a leg dwelling at a second lane's mark keeps the dug
-	// corridor shut while that lane is congested. Lawful and self-clearing, but
-	// not known to be BOUNDED. Showing which half of the headroom is gated keeps
-	// that cost visible without failing a plant for it.
+	// A gated lane is shuffle space: a gated dig may park its blocker in
+	// another gated lane (dispatch's shuffleSlotsFrom), so free slots count
+	// gated or not. The split stays in the table: a dig parking in a marked
+	// lane keeps its own corridor shut while that lane is congested, lawful
+	// but unmeasured. PIN: TestHeadroom_GatedFreeSlotsDoCount
 	fmt.Printf("\nSHUFFLE HEADROOM (a dig on a depth-N lane relocates N-1 blockers)\n")
 	fmt.Printf("%-18s %-7s %-7s %-9s %-8s %-8s %s\n",
 		"ZONE", "SLOTS", "SEEDED", "FREE-UNG", "FREE-GT", "DEEPEST", "VERDICT")

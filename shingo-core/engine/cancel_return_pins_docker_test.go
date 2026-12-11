@@ -74,7 +74,7 @@ func seedCancelledCarry(t *testing.T, db *store.DB, robotID, payload, processNod
 	bin.PayloadCode = payload
 
 	ord := &orders.Order{
-		EdgeUUID: "carry-" + robotID, StationID: "edge.test", OrderType: "retrieve",
+		EdgeUUID: "carry-" + robotID, StationUID: "edge.test", OrderType: "retrieve",
 		Status: protocol.StatusCancelled, Quantity: 1, DeliveryNode: processNode,
 		ProcessNode: processNode, PayloadCode: payload, RobotID: robotID,
 	}
@@ -161,10 +161,9 @@ func onDeckOrders(t *testing.T, db *store.DB, binID int64) []*orders.Order {
 
 // ── the pins ─────────────────────────────────────────────────────────────────
 
-// PIN, CHANGED BY THE TRIGGER (SHAPE §3.1). At the base tree the watch, on a
-// loaded deck after a cancel, with a dispatchable robot at rest and a claim
-// naming where the payload is sourced from, created no order — it marked the
-// deck and waited for a person. It now orders the bin back into the claim's
+// TestPin_Watch_LoadedDeckAfterACancelOrdersTheReturn: the watch, on a loaded
+// deck after a cancel, with a dispatchable robot at rest and a claim naming
+// where the payload is sourced from, orders the bin back into the claim's
 // source, and still marks the deck.
 func TestPin_Watch_LoadedDeckAfterACancelOrdersTheReturn(t *testing.T) {
 	t.Parallel()

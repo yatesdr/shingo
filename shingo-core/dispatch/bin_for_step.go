@@ -8,43 +8,19 @@ import (
 	"shingocore/store/orders"
 )
 
-// ErrPickupNotInLane is a DEFINITE answer: the bin this pickup is for exists and
-// is not in this lane. It is a sentinel so callers can tell it from an unreadable
-// one — the split read_vs_missing.go draws everywhere else, applied to a reader
-// that never had it.
-//
-// The distinction is the difference between a wait and a wedge. "Not here" is a
-// fact a gate can refuse on, with a cause and a releaser; "I could not tell" is
-// Core declining to answer and must fail closed. Both used to return a bare
-// error, so the gate treated a knowable no as an unknown and parked a robot
-// forever rather than waiting on something.
+// ErrPickupNotInLane is a definite answer: the bin this pickup is for exists
+// and is not in this lane. A sentinel, so callers tell it from an unreadable
+// one: "not here" is a fact a gate refuses on, with a cause and a releaser; "I
+// could not tell" fails closed.
+// PIN: TestPickupSlot_BinElsewhereIsARefusalNotAnError
 var ErrPickupNotInLane = errors.New("pickup bin is not in this lane")
 
-// binForStep answers "WHICH BIN DOES THIS STEP MOVE" — the one spelling.
-//
-// ── WHY THE QUESTION HAS TO BE PER-STEP ───────────────────────────────────
-
-// binForStep answers "WHICH CART DOES THIS STEP MOVE" — the one spelling: the
-// order's row (order_bins) whose pick step or drop step is that step.
-//
-// ── WHY THE QUESTION HAS TO BE PER-STEP ───────────────────────────────────
-//
-// A complex order touches several carts across its plan, so there is no single
-// cart it "is owed". Asking the order instead of the step wedged the
-// lane-stress rig for ten hours: a swap parked at a lane's mark to fetch a FRESH
-// cart from storage was checked against the cart at the machine, found to be
-// somewhere else — correctly, that is where it belongs — and refused entry
-// forever.
-//
-// Every lift is a row, a relay's re-lift included (domain.Lifts writes it), so
-// the rows are the whole answer: a step no row names moves no cart this order
-// holds. stepIndex is the index into the order's FULL plan as persisted, the
-// waits spliceCoreWaits inserts included; splice_reindex.go moves the rows with
-// the plan.
-//
-// It does not say where the cart IS, only which cart the step is about.
-// Locating it is pickupSlotNow's job: one is a fact about the PLAN, the other a
-// fact about the PLANT.
+// stepBin is which cart a plan step moves, per step: a complex order touches
+// several carts, so there is no single cart it is owed. Every lift is a row
+// (domain.Lifts writes a relay's re-lift too), so a step no row names moves no
+// cart this order holds. It says which cart, not where it is
+// (pickupSlotNow).
+// PIN: TestPickupSlot_AsksWhichBinTHISSTEPWants
 type stepBin struct {
 	// binID is the cart this step moves.
 	binID int64
@@ -66,14 +42,11 @@ func binForStep(order *orders.Order, stepIndex int) stepBin {
 	return stepBin{}
 }
 
-// wantedBin is the cart an order's CURRENT lane entry is for: the cart of the
-// step entryStepIndex names. Unknown when the entry step moves no cart of this
-// order's; the caller then asks the step's node.
-//
-// AN ORDER WITH NO STORED PLAN asks about step 0, the lift of the plan its
-// endpoints imply (domain.OrderPlan): a plain retrieve has one cart and no step
-// to disagree with. An unparseable plan reads the same way — a malformed row
-// will not resolve on a retry, and holding on it would park the order forever.
+// wantedBin is the cart an order's current lane entry is for: the cart of the
+// step entryStepIndex names. Unknown when that step moves no cart of this
+// order's; the caller then asks the step's node. An order with no stored plan,
+// or an unparseable one, asks about step 0, the lift of the plan its endpoints
+// imply (domain.OrderPlan).
 func wantedBin(order *orders.Order) stepBin {
 	if order == nil {
 		return stepBin{}
@@ -89,40 +62,13 @@ func wantedBin(order *orders.Order) stepBin {
 	return binForStep(order, idx)
 }
 
-// entryStepIndex is which step of an order's plan its NEXT lane entry is for.
-//
-// ── wait_index 0 MEANS TWO THINGS AND THE GATE BELIEVED THE WRONG ONE ─────
-//
-// It is the index of the wait an order is parked at, and it is also the zero
-// value of a column every order is born with. Those are not the same statement.
-// An order that has never been dispatched is not parked at wait 0 — it is not
-// parked at anything, and its next lane entry is the FIRST step of its plan.
-//
-// laneEntryAfterWait, asked with a bare 0, answers for wait 0 either way: it
-// finds the first wait in the plan and returns the work AFTER it. On a two-robot
-// swap that is the far side of the exchange, so a demand waiting pre-dispatch
-// waiting to fetch a bin OUT OF STORAGE was asked about the bin at the MACHINE.
-// That bin is at a station, no station is inside a lane, and the answer is
-// ErrPickupNotInLane — CauseGatePickupElsewhere, re-asked and re-refused on every
-// pass, with no event in the world that can change it.
-//
-// Measured on the lane-stress rig 2026-08-13: FIVE demands, every one of them
-// stuck this way from the first minute of the window to the last, each being
-// re-driven and re-refused several times a second. Order 32's plan begins
-// `pickup LSC_023` and its junction says step 0 is bin 42, which is standing at
-// LSC_023 inside the very lane it was being refused from. The right answer was
-// in the junction the whole time; the wrong step index is what asked for it.
-//
-// THIS IS F-25's FAMILY, ENTERED THROUGH THE OTHER DOOR. binForStep fixed "which
-// bin does this step want"; this fixes "which step is this order's entry", and
-// the failure they produce is the same sentence — a swap refused entry forever
-// because it was checked against the machine-side bin.
-//
-// PreDispatch IS THE PREDICATE, not a status list written out again: pending and
-// queued with no ask open are exactly the orders no robot has been sent for, so
-// no wait has been reached, so wait_index cannot mean what it says. Everything
-// else keeps laneEntryAfterWait, which is correct for an order that really is
-// standing at a mark.
+// entryStepIndex is which step of an order's plan its next lane entry is for.
+// A pre-dispatch order (PreDispatch: no robot sent, so no wait reached) enters
+// at its plan's first step: its wait_index 0 is the column's zero value, not
+// "parked at wait 0", and reading it as a wait asked a pre-dispatch swap about
+// the bin at the machine and refused it forever. Every other order keeps
+// laneEntryAfterWait.
+// PIN: TestWantedBin_PreDispatchSwapWantsItsFirstStepNotThePostWaitPickup
 func entryStepIndex(order *orders.Order, steps []resolvedStep) (int, bool) {
 	if order.PreDispatch() {
 		for i, s := range steps {

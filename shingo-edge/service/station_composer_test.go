@@ -18,23 +18,14 @@ import (
 	"shingoedge/store/stations"
 )
 
-// station_composer_test.go — the composer block, against the real Hopkinsville
-// pull rather than the golden's bare station.
-//
-// The golden fixture carries no styles at all, so it pins the block's PRESENCE
-// and nothing else. What U8 actually depends on is the block's CONTENTS: a
-// picker row cannot be drawn without a claim count, a flow summary needs the
-// modes and nodes, the set-up card needs the parts, and the position panel's
-// option lists are the routing set. Those are asserted here, on a plant that
-// has them.
-// TestFlowProvenance_SaysWhereAndWhen, and says nothing when the claims
-// disagree (owner ruling R1).
-//
-// The set-up card's dim line is the only place a flow's authorship is read
-// back, and the whole point of the handler choosing the source is that the
-// line can be TRUE. A style whose claims were written from both surfaces has
-// no single answer, and the rule is that it then says when without saying
-// where — the alternative is a caption picking whichever claim sorted first.
+// The tests in this file hold the composer block's contents on a plant that
+// has styles (the golden's bare station holds only its presence): a picker
+// row's claim count, a flow summary's modes and nodes, the set-up card's
+// parts, the position panel's routing set.
+
+// TestFlowProvenance_SaysWhereAndWhen: the set-up card's dim line says where
+// and when a flow was written, and says no surface when the claims disagree
+// (written from both surfaces), rather than whichever claim sorted first.
 func TestFlowProvenance_SaysWhereAndWhen(t *testing.T) {
 	t.Parallel()
 	at := func(day int) *time.Time {
@@ -63,19 +54,13 @@ func TestFlowProvenance_SaysWhereAndWhen(t *testing.T) {
 	}
 }
 
-// TestComposerPresets_AStoredPresetRendersACard is the bug U10 found sitting
-// at c40444fb: the strip card builder never rendered one.
+// TestComposerPresets_AStoredPresetRendersACard: a preset stored through the
+// real store renders as a card in the real composer block.
 //
-// CreateFlowPreset validates `{"cells":[…]}` — an OBJECT — and the card
-// builder unmarshalled the same string into a bare `[]FlowCell`. The two
-// never match, so `err != nil` fired on every stored preset and the `continue`
-// skipped it silently. U8 left the strip-card code unexercised (R9) and
-// nothing since had stored a preset and looked for its card, so a whole
-// feature was dead with no test red.
-//
-// One parser now (domain.ParsePresetShape) and this, which is the test that
-// would have caught it: store a preset through the real store, ask the real
-// composer block, expect a card.
+// Scar: CreateFlowPreset stored {"cells": ...}, an object, and the card
+// builder once unmarshalled it into a bare []FlowCell, so every stored preset
+// failed to parse and was skipped silently: the strip drew no cards, and no
+// test had stored a preset and looked for its card.
 func TestComposerPresets_AStoredPresetRendersACard(t *testing.T) {
 	t.Parallel()
 	fx := scenefixtures.A()
@@ -85,9 +70,7 @@ func TestComposerPresets_AStoredPresetRendersACard(t *testing.T) {
 	// Named through the service, exactly as the desktop names one.
 	presets := NewProcessService(db)
 	view, err := presets.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	if _, err := presets.CreateFromCandidate(seeded.ProcessID, "Press index, two positions", view.Candidates[0].ShapeKey, "s.brown"); err != nil {
 		t.Fatalf("CreateFromCandidate: %v", err)
 	}
@@ -98,9 +81,7 @@ func TestComposerPresets_AStoredPresetRendersACard(t *testing.T) {
 	geom := testdb.SceneGeometryOf(fx)
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return geom })
 	data, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if len(data.Presets) != 1 {
 		t.Fatalf("the composer block carries %d preset cards for one stored preset — a card the strip can draw is the whole point", len(data.Presets))
 	}
@@ -119,31 +100,17 @@ func TestComposerPresets_AStoredPresetRendersACard(t *testing.T) {
 			t.Errorf("%s carries part %q — a preset is a shape", node, cell.PayloadCode)
 		}
 	}
-	// THE SECOND LINE COUNTS PARTS, NOT POSITIONS. It said "2 positions",
-	// which the glyph and the name already say — a suggested name IS the mode
-	// word and the positions — so the line repeated the line above it and told
-	// the operator nothing they could act on. `used by 7 parts` is the only
-	// evidence the floor has that a shape is the right one for this press.
-	//
-	// The count is the candidate's member count, because naming an offered
-	// shape stamps exactly the styles that already run it.
+	// The count line counts parts (presetMemberCounts): the candidate's
+	// members, since naming an offered shape stamps exactly the styles that
+	// run it.
 	want := len(view.Candidates[0].Members)
 	if want < 2 {
 		t.Fatalf("the named shape has %d members; this pin needs a plural to be worth anything", want)
 	}
-	// THE POSITIONS COME FIRST AND THE COUNT SECOND (owner rulings R2 and R5,
-	// 2026-09-12): `PLN_01 / PLN_04 · used by 7 parts`. The positions are on
-	// the card because the NAME no longer carries them — a preset is called
-	// whatever the engineer typed — and the count is what makes a card worth
-	// tapping.
-	// TWO FACTS, TWO FIELDS, TWO LINES (owner rulings R2 and R5, 2026-09-12).
-	// The positions are on the card because the NAME no longer carries them —
-	// a preset is called whatever the engineer typed — and the count is what
-	// makes a card worth tapping. One line carrying both ellipsised inside the
-	// card's 200 px and cut the count off; a line each fits.
-	// The SAME press order the builder used: the positions are printed in the
-	// order the press has them, so a pin that passed nil would be asserting
-	// against a lexical sort the screen does not use.
+	// The positions and the count are two fields on two lines (one line cut
+	// the count off in the card's width); the name no longer carries the
+	// positions. They print in the press's order, as the builder does, not a
+	// lexical sort.
 	nodes, err := db.ListProcessNodesByProcess(seeded.ProcessID)
 	testutil.MustNoErr(t, err, "db.ListProcessNodesByProcess")
 	order := make([]string, 0, len(nodes))
@@ -160,9 +127,7 @@ func TestComposerPresets_AStoredPresetRendersACard(t *testing.T) {
 	if card.Use != "used by "+strconv.Itoa(want)+" parts" {
 		t.Errorf("card count line = %q, want %q", card.Use, "used by "+strconv.Itoa(want)+" parts")
 	}
-	// NO BIN WORD, ANYWHERE. It used to be appended by the render layer
-	// (`· totes`) from the style being built; owner ruling R2 removed it from
-	// every surface, so neither line may carry one.
+	// No bin word on either line (presetUse).
 	for _, line := range []string{card.Where, card.Use} {
 		if strings.Contains(strings.ToLower(line), "tote") {
 			t.Errorf("card line = %q — the bin word is gone from every surface", line)
@@ -193,9 +158,7 @@ func TestComposerPresets_AShapeNobodyRunsSaysSo(t *testing.T) {
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
 	presets := NewProcessService(db)
 	view, err := presets.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	styleID := view.Candidates[0].Members[0]
 	if _, err := presets.CreateFromStyle(seeded.ProcessID, styleID, "Named from one flow", "s.brown"); err != nil {
 		t.Fatalf("CreateFromStyle: %v", err)
@@ -204,15 +167,11 @@ func TestComposerPresets_AShapeNobodyRunsSaysSo(t *testing.T) {
 	svc := NewStationService(db)
 	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
 	data, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if len(data.Presets) != 1 {
 		t.Fatalf("%d cards for one preset", len(data.Presets))
 	}
-	// THE POSITIONS ARE ALWAYS THERE (R5); what follows them is the count, and
-	// a shape nobody runs says so rather than saying "used by 0 parts" — a
-	// zero reads as a broken count on a card that is still worth tapping.
+	// The positions are always there; a shape nobody runs says so.
 	if got := data.Presets[0].Use; got != "not used yet" {
 		t.Errorf("card count line = %q, want %q — naming a style's flow names a shape, "+
 			"it does not declare which parts run it", got, "not used yet")
@@ -231,20 +190,14 @@ func TestComposerDataCarriesWhatThePickerDraws(t *testing.T) {
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 	geom := testdb.SceneGeometryOf(fx)
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return geom })
-	// THE ROUTING SET, WRITTEN AS AN ENGINEER WOULD, and the gate opened — the
-	// only state in which the position panel is reachable at all. SeedPlant
-	// stops at the claims; testdb.SeedRoutingSet writes every name they route
-	// through via PutRoutingNodes (the boot-time backfill that used to derive
-	// it was deleted in pick-a-part unit A).
+	// The routing set, written as an engineer would, with the gate open (the
+	// only state the position panel is reachable in): testdb.SeedRoutingSet
+	// writes every name the claims route through (PutRoutingNodes).
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, true); err != nil {
-		t.Fatalf("open the gate: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, true), "open the gate")
 
 	view, err := svc.BuildView(context.Background(), seeded.Stations["screen-a4"])
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	c := view.Composer
 	if c == nil {
 		t.Fatal("the view carries no composer block; every station gets the picker (brief R7)")
@@ -280,10 +233,8 @@ func TestComposerDataCarriesWhatThePickerDraws(t *testing.T) {
 			t.Errorf("part %q carries no position; a placed part draws as green → node, an unplaced one amber", p.PayloadCode)
 		}
 	}
-	// WHAT THE POLL DOES NOT CARRY (S8). The cells, the routing set, the
-	// preset cards and the travel graph are the COMPOSER's, fetched once when
-	// it opens; the view carries the picker's rows. They rode the poll at
-	// 500 ms to be discarded on every one of them.
+	// What the poll does not carry: the cells, the routing set, the preset
+	// cards and the travel graph are the composer's own fetch.
 	if len(seven.Claims) != 0 {
 		t.Errorf("the view carries %d stored cells for one style; they belong on the composer's own read", len(seven.Claims))
 	}
@@ -292,13 +243,10 @@ func TestComposerDataCarriesWhatThePickerDraws(t *testing.T) {
 			c.Routing != nil, c.Presets != nil, c.PartRows != nil)
 	}
 
-	// And the station's own composer read carries what the pick-a-part modal
-	// reads (U4): the part rows, the recipe cards and the picture — and none
-	// of an editor's read: no cells, no routing lists, no travel graph.
+	// The station's composer read carries what the pick-a-part modal reads
+	// (the part rows, the recipe cards, the picture) and none of an editor's.
 	stn, err := svc.ComposerForStation(seeded.Stations["screen-a4"])
-	if err != nil {
-		t.Fatalf("ComposerForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForStation")
 	if len(stn.PartRows) == 0 {
 		t.Error("the station read carries no part rows; the modal's part list would be empty")
 	}
@@ -316,10 +264,10 @@ func TestComposerDataCarriesWhatThePickerDraws(t *testing.T) {
 	}
 }
 
-// TestComposerPresets_OnlyTheLatestVersionOfANameIsACardAndItCarriesSlots
-// (pick-a-part U3, O-4): an enabled recipe is the newest non-archived version
-// of its name, so naming the same shape twice leaves one card — the second
-// version — and the card says how many parts the recipe takes.
+// TestComposerPresets_OnlyTheLatestVersionOfANameIsACardAndItCarriesSlots: an
+// enabled recipe is the newest non-archived version of its name, so naming the
+// same shape twice leaves one card, the second version, and the card says how
+// many parts the recipe takes.
 func TestComposerPresets_OnlyTheLatestVersionOfANameIsACardAndItCarriesSlots(t *testing.T) {
 	t.Parallel()
 	fx := scenefixtures.A()
@@ -328,9 +276,7 @@ func TestComposerPresets_OnlyTheLatestVersionOfANameIsACardAndItCarriesSlots(t *
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
 	presets := NewProcessService(db)
 	view, err := presets.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	var key string
 	for _, c := range view.Candidates {
 		if c.Mode == "two_robot_press_index" {
@@ -344,20 +290,14 @@ func TestComposerPresets_OnlyTheLatestVersionOfANameIsACardAndItCarriesSlots(t *
 	if err != nil || len(v1) != 1 {
 		t.Fatalf("after v1: %d presets, %v", len(v1), err)
 	}
-	// The same shape under the same name is version 2 (owner ruling F2).
+	// The same shape under the same name is version 2.
 	cells, err := domain.ParsePresetShape(v1[0].FlowJSON)
-	if err != nil {
-		t.Fatalf("parse v1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse v1")
 	second, err := presets.CreateFromCells(seeded.ProcessID, "Standard", "s.brown", cells, nil)
-	if err != nil {
-		t.Fatalf("v2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "v2")
 
 	data, err := NewStationService(db).ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if len(data.Presets) != 1 || data.Presets[0].ID != strconv.FormatInt(second, 10) {
 		t.Fatalf("cards = %+v, want one: the latest version (%d)", data.Presets, second)
 	}
@@ -366,8 +306,8 @@ func TestComposerPresets_OnlyTheLatestVersionOfANameIsACardAndItCarriesSlots(t *
 	}
 }
 
-// TestComposerPresets_TheCardSuggestsWhereTheCellLastRanTheRecipe is W2's
-// pre-fill (SPR Press 6, 2026-10-21): the recipe still names PLN_01, but the
+// TestComposerPresets_TheCardSuggestsWhereTheCellLastRanTheRecipe is the
+// card's pre-fill: the recipe still names PLN_01, but the
 // last style built from it has since moved that position to PLN_03. The card
 // carries the move, so the pick step suggests PLN_03; the recipe itself is
 // unchanged. The read is the claims the builder already holds.
@@ -379,18 +319,14 @@ func TestComposerPresets_TheCardSuggestsWhereTheCellLastRanTheRecipe(t *testing.
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
 	presets := NewProcessService(db)
 	view, err := presets.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	cand := view.Candidates[0]
 	if _, err := presets.CreateFromCandidate(seeded.ProcessID, "Press index, two positions", cand.ShapeKey, "s.brown"); err != nil {
 		t.Fatalf("CreateFromCandidate: %v", err)
 	}
 	svc := NewStationService(db)
 	before, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if len(before.Presets) != 1 || before.Presets[0].LastMoves != nil {
 		t.Fatalf("cards before any move = %+v, want one with no pre-fill: every member runs the recipe's own spots", before.Presets)
 	}
@@ -406,9 +342,7 @@ func TestComposerPresets_TheCardSuggestsWhereTheCellLastRanTheRecipe(t *testing.
 		t.Fatalf("move the member's position: %v", err)
 	}
 	after, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if got := after.Presets[0].LastMoves; len(got) != 1 || got["PLN_01"] != "PLN_03" {
 		t.Errorf("last_moves = %v, want PLN_01 → PLN_03: where the cell last ran the recipe", got)
 	}

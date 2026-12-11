@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: audit-log CRUD lives in store/audit/. This file
+// Delegate file: audit-log CRUD lives in store/audit/. This file
 // preserves the *store.DB method surface so external callers don't need
 // to change. AddBinNote stays here as a thin convenience wrapper —
 // it crosses naming concerns ("bin" entity type) and is small enough to

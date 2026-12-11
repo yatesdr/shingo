@@ -58,18 +58,21 @@ type feedBook struct {
 	// coreSpeaksFeeds is true once an ack carried a Feeds map. Until then,
 	// and whenever an older Core answers, the Edge keeps its own timers.
 	coreSpeaksFeeds bool
-	// binWatchCarried is true while the last ack carried BinWatch (a Core
-	// serving the node-bins feed), and binWatchQuoted is the digest it quoted
-	// (node_bins.go).
-	binWatchCarried bool
-	binWatchQuoted  string
+	// owned is the cache of every Edge-owned family (owned.go): what this Edge
+	// holds, what the last heartbeat quoted and what Core held at the last ack.
+	// ownedSeq orders its builds; ownedFloorAt is when every family was last
+	// built together (ownedFloor).
+	owned        map[string]*ownedHeld
+	ownedSeq     uint64
+	ownedFloorAt time.Time
 	// lastAck is the local (monotonic) time of the last ack; lastServerTS is
 	// Core's stamp on it.
 	lastAck      time.Time
 	lastServerTS time.Time
 	// sent and flags are the Edge's side of the resend guard, for the data
-	// this Edge owns and sends to Core (its plant claims, its bins watch
-	// list): the same rule Core applies to its feeds (protocol/resend).
+	// this Edge owns and sends to Core (owned.go: its plant claims, its bins
+	// watch list, its cell catalog): the same rule Core applies to its feeds
+	// (protocol/resend).
 	sent  map[string]*resend.Record
 	flags map[string]string
 	// reconcile is what an ack after a gap runs; nil means StartupReconcile.
@@ -100,10 +103,9 @@ const (
 	agedOnContainment
 )
 
-// feedRow is everything the Edge says about one Core feed, in one place. A
-// feed's facts were six lists, and two had drifted: the Core-link page left
-// bins out, and its as-of rule was not the screens'. TestFeedRows_CoverAllFeeds
-// fails when a key of protocol.AllFeeds has no row.
+// feedRow is everything the Edge says about one Core feed, in one place, so
+// the Core-link page and the screens read one list and one as-of rule.
+// TestFeedRows_CoverAllFeeds fails when a key of protocol.AllFeeds has no row.
 type feedRow struct {
 	key string
 	// quote is the digest the heartbeat names for the feed; ok false leaves
@@ -118,7 +120,7 @@ type feedRow struct {
 	// keepRow: the feed has a feed_copy row at all (its times). The node-bins
 	// copy has none: it changes with every delivery, a row would be a SQLite
 	// write per bin movement, and after a restart the Edge quotes "" and Core
-	// sends it again. Pinned by TestNodeBins_NoSQLiteWrite.
+	// sends it again. PIN: TestNodeBins_NoSQLiteWrite.
 	keepRow bool
 	// aged is who a crossing of FeedAsOfAfter is announced to.
 	aged feedAged
@@ -133,8 +135,8 @@ var feedRows = [...]feedRow{
 	{key: protocol.FeedNodes, quote: quoteHeld, keepRow: true},
 	{key: protocol.FeedScene, quote: quoteScene, keepRow: true},
 	{key: protocol.FeedCatalog, quote: quoteHeld, persistDigest: true, keepRow: true, aged: agedOnBoard},
-	// Always quoted, "" while nothing is held: Core drops an Edge's watch
-	// list when its heartbeat does not name the key (a build without the feed).
+	// Always quoted, "" while nothing is held, so Core answers the feed on
+	// every beat.
 	{key: protocol.FeedBins, quote: quoteHeld, aged: agedOnBoard},
 	// Quoted from the cache itself (quoteSourcing), so its digest needs no
 	// persisting and a delta that never arrived shows as a different digest.
@@ -258,28 +260,22 @@ func (b *feedBook) clock() time.Time {
 
 // sendDue reports whether an Edge-owned key whose digest Core does not hold
 // should be sent now, and records the send, under the resend guard Core applies
-// to its feeds (protocol/resend) and on the book's clock, as Core's compare
-// reads its own. The same digest inside the guard is in flight and is held
-// back, unless Core held it and now quotes otherwise (a restarted Core): then
-// it goes at once. A third send in a row raises a flag. quoted is the digest
-// Core holds for the key: when it is the one sent last, that send converged
-// and the streak starts over: a key whose value moves on every heartbeat is
-// not stuck.
+// to its feeds (protocol/resend), on the book's clock. The same digest inside
+// the guard is in flight and held back, unless Core held it and now quotes
+// otherwise (a restarted Core): then it goes at once. A third send in a row
+// raises a flag. When quoted (Core's digest for the key) is any copy sent
+// since the last one Core proved (resend.Record.Quoted, Core's rule), the
+// streak starts over and the flag clears: Core's answer is as old as its ack,
+// and a key whose value moves on every heartbeat is not stuck. A Core frozen
+// at one digest is believed once.
+// PIN: TestSendDue_AQuoteOfAnOlderSendConverges, TestSendDue_AFrozenQuoteStillFlags
 func (e *Engine) sendDue(key, digest, quoted string) bool {
 	now := e.feeds.clock()
 	e.feeds.mu.Lock()
 	defer e.feeds.mu.Unlock()
-	if e.feeds.sent == nil {
-		e.feeds.sent = map[string]*resend.Record{}
-	}
-	rec := e.feeds.sent[key]
-	if rec != nil && rec.IsLast(quoted) {
-		rec.Converged()
+	rec := e.feeds.sentLocked(key)
+	if rec.Quoted(quoted) {
 		delete(e.feeds.flags, key)
-	}
-	if rec == nil {
-		rec = &resend.Record{}
-		e.feeds.sent[key] = rec
 	}
 	if !rec.Send(digest, quoted, now) {
 		return false
@@ -296,6 +292,16 @@ func (e *Engine) sendDue(key, digest, quoted string) bool {
 	return true
 }
 
+// recordPush records a send of an Edge-owned key made outside sendDue (the
+// claims publisher's publish on a save), as Core records its own: a quote of
+// it converges, and the resend guard and the streak are left alone.
+func (e *Engine) recordPush(key, digest string) {
+	now := e.feeds.clock()
+	e.feeds.mu.Lock()
+	defer e.feeds.mu.Unlock()
+	e.feeds.sentLocked(key).Pushed(digest, now)
+}
+
 // converged records that Core quoted an Edge-owned key back with the digest
 // this Edge holds: the streak ends and any flag on it clears.
 func (e *Engine) converged(key string) {
@@ -309,19 +315,23 @@ func (e *Engine) converged(key string) {
 
 // heldByCore records that Core holds digest for an Edge-owned key, learned
 // from something other than an ack's quote: the bins snapshot names the watch
-// list it answers. When it is the digest last sent, that send converged, as if
-// an ack had quoted it, so a Core that restarts before its next ack is healed
-// on its first one (resend.Record: a held send quoted otherwise was lost).
+// list it answers. It is a quote like an ack's: any copy sent since the last
+// one proved ends the streak, and when it is the last send, a Core that
+// restarts before its next ack is healed on its first one (resend.Record: a
+// held send quoted otherwise was lost). PIN:
+// TestHeldByCore_AnOlderSendEndsTheStreak and
+// TestSendDue_ARestartedCoreIsHealedAtOnce.
 func (e *Engine) heldByCore(key, digest string) {
 	e.feeds.mu.Lock()
 	defer e.feeds.mu.Unlock()
-	if rec := e.feeds.sent[key]; rec != nil && rec.IsLast(digest) {
-		rec.Converged()
+	if rec := e.feeds.sent[key]; rec != nil && rec.Quoted(digest) {
 		delete(e.feeds.flags, key)
 	}
 }
 
-// FeedFlags lists the Edge-owned keys flagged as not converging, for /status.
+// FeedFlags is the Edge's flag list, for /status and Diagnostics: the
+// Edge-owned keys flagged as not converging, then the start's schema drift
+// (store.DriftAtBoot), which stands until a start finds none.
 func (e *Engine) FeedFlags() []string {
 	e.feeds.mu.Lock()
 	defer e.feeds.mu.Unlock()
@@ -330,7 +340,7 @@ func (e *Engine) FeedFlags() []string {
 		out = append(out, text)
 	}
 	sort.Strings(out)
-	return out
+	return append(out, e.db.DriftAtBoot()...)
 }
 
 // LastCoreAck returns the local time of the last heartbeat ack and Core's
@@ -345,7 +355,7 @@ func (e *Engine) LastCoreAck() (local, server time.Time) {
 // (OnCoreAck): after LastCoreAck has moved, outside the book's lock, on the
 // ack's goroutine, so it must not block. It is how a reader of the Core link
 // learns the ack arrived without polling LastCoreAck; the www robot stream
-// says {available} from it. nil removes it. Pinned by
+// says {available} from it. nil removes it. PIN:
 // TestOnCoreAck_TellsTheObserverAfterTheAckMoved.
 func (e *Engine) SetCoreAckObserver(fn func()) {
 	e.feeds.mu.Lock()
@@ -361,6 +371,19 @@ func persistedRow(key string, h *feedHold) store.FeedCopy {
 		row.Digest, row.Body = h.digest, h.body
 	}
 	return row
+}
+
+// sentLocked is the send record of one Edge-owned key, made when there is none.
+func (b *feedBook) sentLocked(key string) *resend.Record {
+	if b.sent == nil {
+		b.sent = map[string]*resend.Record{}
+	}
+	rec := b.sent[key]
+	if rec == nil {
+		rec = &resend.Record{}
+		b.sent[key] = rec
+	}
+	return rec
 }
 
 func (b *feedBook) holdLocked(key string) *feedHold {
@@ -475,10 +498,11 @@ func (e *Engine) CoreSpeaksFeeds() bool {
 }
 
 // OnCoreAck takes Core's answer to a heartbeat: whether Core speaks feeds,
-// for each feed whose digest equals the one held, the confirmation, the
-// plant-claims digests Core holds for this station (feeds_claims.go), the bins
-// watch digest, the ask kinds, and the ephemeral topic Core names; then it
-// tells the ack observer (SetCoreAckObserver).
+// for each feed whose digest equals the one held, the confirmation, Core's
+// answer for each family this Edge owns (answerOwned: its plant claims, its
+// bins watch list, its cell catalog), the ask kinds, the ephemeral topic Core
+// names and the station's name; then it tells the ack observer
+// (SetCoreAckObserver).
 func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	if ack == nil {
 		return
@@ -512,12 +536,13 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 			e.logFn("feeds: save %s confirmation: %v", row.Feed, err)
 		}
 	}
-	e.answerClaims(ack.Claims)
-	e.answerBinWatch(ack.BinWatch)
+	e.answerOwned(ack)
 	e.setAskKinds(ack.Asks)
 	// Core's verified ephemeral topic, or none (an older Core, or one that
 	// could not verify it), which closes the live robot feed (robot_watch.go).
 	e.OfferEphemeralTopic(ack.EphemeralTopic)
+	// The station's name for people, held in memory (takeStationName).
+	e.takeStationName(ack.DisplayName)
 	if observer != nil {
 		observer()
 	}
@@ -529,6 +554,9 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 // reconcileAfterGap runs the order reconcile on the first ack after a silence
 // longer than feedAckGap: whatever Core pushed meanwhile may have expired on
 // the wire, and the reconcile asks Core for every order this Edge should hold.
+// StartupReconcile is that reconcile and nothing more: it asks for no node
+// list or catalog, which a Core that answers feeds sends when the heartbeat
+// quotes a digest it does not hold, and the heartbeater re-asks of an older one.
 func (e *Engine) reconcileAfterGap(reconcile func() error) {
 	if reconcile == nil {
 		reconcile = e.StartupReconcile

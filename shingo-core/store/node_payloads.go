@@ -1,7 +1,7 @@
 package store
 
-// Stage 2D delegate file: node_payloads junction writes live in store/nodes/
-// (AssignPayload/UnassignPayload/SetPayloads), while the cross-aggregate
+// Delegate file: node_payloads junction writes live in store/nodes/
+// (AssignPayload/SetPayloads), while the cross-aggregate
 // queries that return *payloads.Payload or *nodes.Node stay here as composition methods.
 
 import (
@@ -14,24 +14,6 @@ import (
 
 func (db *DB) AssignPayloadToNode(nodeID, payloadID int64) error {
 	return nodes.AssignPayload(db.DB, nodeID, payloadID)
-}
-
-func (db *DB) UnassignPayloadFromNode(nodeID, payloadID int64) error {
-	return nodes.UnassignPayload(db.DB, nodeID, payloadID)
-}
-
-// ListPayloadsForNode returns the directly-assigned payload templates for a
-// node. Cross-aggregate (nodes ↔ payloads).
-func (db *DB) ListPayloadsForNode(nodeID int64) ([]*payloads.Payload, error) {
-	rows, err := db.Query(fmt.Sprintf(`
-		SELECT %s FROM payloads
-		WHERE id IN (SELECT payload_id FROM node_payloads WHERE node_id=$1)
-		ORDER BY code`, payloads.SelectCols), nodeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return payloads.ScanPayloads(rows)
 }
 
 // ListNodesForPayload returns all nodes that have the given payload assigned.

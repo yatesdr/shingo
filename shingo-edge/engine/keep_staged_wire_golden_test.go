@@ -8,17 +8,15 @@ import (
 	"testing"
 
 	"shingo/protocol"
-	"shingoedge/store/processes"
+	"shingo/protocol/testutil"
 )
 
-// THE WIRE A KEEP-STAGED SWAP EMITS, frozen.
-//
-// A keep-staged claim's swap and changeover fetch the spare standing on its
-// spot. Every byte of what they send Core is captured here, for both roles of
-// single_robot and two_robot, steady state and changeover, the incoming part
-// the same and changed, so a rework of how those step lists are built is held
-// to the same wire.
-//
+// THE WIRE A KEEP-STAGED SWAP EMITS, frozen. A keep-staged claim's swap and
+// changeover fetch the spare standing on its spot; every byte they send Core
+// is captured here, for both roles of single_robot and two_robot, steady state
+// and changeover, the incoming part the same and changed, so a rework of how
+// those step lists are built is held to the same wire. The normal swap is the
+// orders a REQUEST sends with the spare standing (requestSwapSent).
 // Regenerate only on a deliberate wire change:
 //
 //	go test ./engine -run TestKeepStagedWireGolden -update-keep-staged-wire-golden
@@ -30,19 +28,15 @@ const keepStagedWireGoldenPath = "testdata/keep_staged_wire_golden.json"
 func buildKeepStagedWireGolden(t *testing.T) map[string]any {
 	t.Helper()
 	golden := map[string]any{}
-	node := &processes.Node{ID: 1, Name: "LINE", CoreNodeName: "LINE", ProcessID: 1}
+	eng := testEngine(t, testEngineDB(t))
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
 		for _, mode := range []protocol.SwapMode{protocol.SwapModeSingleRobot, protocol.SwapModeTwoRobot} {
-			claim := keepStagedClaim(role, mode, "P-FROM")
-			disp, err := BuildSwapDispatch(node, claim)
-			entry := map[string]any{"BuildSwapDispatch": disp}
-			if err != nil {
-				entry["BuildSwapDispatchErr"] = err.Error()
-			}
+			// The spare standing on the spot: the REQUEST takes it (requestClaim).
+			entry := map[string]any{"normal": requestSwapSent(t, eng, keepStagedClaim(role, mode, "P-FROM"))}
 			for _, pay := range []struct{ name, to string }{{"samePayload", "P-FROM"}, {"newPayload", "P-TO"}} {
 				for _, situation := range []ChangeoverSituation{SituationSwap} {
 					// The outgoing claim keeps no spare; the incoming one does.
-					from := goldenClaim(role, mode, "P-FROM", "", false)
+					from := goldenClaim(role, mode, "P-FROM", false)
 					from.PairedCoreNode = ""
 					to := keepStagedClaim(role, mode, pay.to)
 					entry[fmt.Sprintf("BuildChangeoverPlan/%s/%s", situation, pay.name)] = renderPlanActions(
@@ -58,14 +52,10 @@ func buildKeepStagedWireGolden(t *testing.T) map[string]any {
 func TestKeepStagedWireGolden(t *testing.T) {
 	t.Parallel()
 	got, err := json.MarshalIndent(buildKeepStagedWireGolden(t), "", "  ")
-	if err != nil {
-		t.Fatalf("marshal golden: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal golden")
 	got = append(got, '\n')
 	if *updateKeepStagedWireGolden {
-		if err := os.WriteFile(keepStagedWireGoldenPath, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(keepStagedWireGoldenPath, got, 0o644), "")
 		return
 	}
 	want, err := os.ReadFile(keepStagedWireGoldenPath)
@@ -73,7 +63,9 @@ func TestKeepStagedWireGolden(t *testing.T) {
 		t.Fatalf("read %s (run with -update-keep-staged-wire-golden to create it): %v", keepStagedWireGoldenPath, err)
 	}
 	if string(got) != string(want) {
-		t.Fatalf("the keep-staged wire moved. A keep-staged swap and changeover must stay byte-identical; "+
-			"diff %s against the regenerated output to see what changed", keepStagedWireGoldenPath)
+		t.Fatalf("the orders a keep-staged swap sends moved: its normal swap and changeover must send the same "+
+			"orders. Find the change with go test ./engine -run TestKeepStagedWireGolden "+
+			"-update-keep-staged-wire-golden and git diff %s; keep the regenerated file only for a named wire change",
+			keepStagedWireGoldenPath)
 	}
 }

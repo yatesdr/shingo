@@ -15,14 +15,12 @@ func chicago(t *testing.T) *time.Location {
 	return loc
 }
 
-// TestFormatPlantLocalOutput pins the rendered string byte for byte. This
-// is the drift guard that ships with the promotion: both binaries' UIs
-// render through this one function, and the pinned output — including the
-// zone label and the RFC3339 data-utc attribute — is the contract the
-// render tests on both sides assert against.
+// TestFormatPlantLocalOutput pins the rendered string byte for byte, the zone
+// label and the RFC3339 data-utc attribute included: both binaries' UIs
+// render through Format, and their render tests assert this output.
 func TestFormatPlantLocalOutput(t *testing.T) {
 	loc := chicago(t)
-	// 2026-09-05 14:23:01 UTC = 09:23:01 CDT, Sep 5.
+	// 14:23:01 UTC is 09:23:01 CDT.
 	in := time.Date(2026, 9, 5, 14, 23, 1, 0, time.UTC)
 	want := template.HTML(`<time data-utc="2026-09-05T14:23:01Z">Sep 5, 2026 09:23 CDT</time>`)
 	if got := Format(in, loc); got != want {
@@ -67,11 +65,9 @@ func TestClockVariants(t *testing.T) {
 	}
 }
 
-// TestDSTBoundary names the convention's known cost so it stays chosen
-// rather than discovered: across the US fall-back transition the same
-// wall-clock hour occurs twice and both render "01:xx CDT"/"01:xx CST"
-// distinguished only by the abbreviation. The abbreviation in
-// displayLayout is what keeps the pair readable rather than identical.
+// TestDSTBoundary names the convention's known cost: across the US fall-back
+// transition one wall-clock hour occurs twice, and only displayLayout's zone
+// abbreviation ("01:30 CDT", "01:30 CST") tells the pair apart.
 func TestDSTBoundary(t *testing.T) {
 	loc := chicago(t)
 	first := time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC)  // 01:30 CDT

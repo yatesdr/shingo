@@ -1,3 +1,5 @@
+// Package backoff is the exponential backoff with jitter that Core's and the
+// Edge's Kafka clients wait on between reconnects.
 package backoff
 
 import (
@@ -5,7 +7,7 @@ import (
 	"time"
 )
 
-// Exponential implements exponential backoff with optional jitter.
+// Exponential implements exponential backoff with ±20% jitter.
 // Usage:
 //
 //	b := backoff.New(500*time.Millisecond, 5*time.Second)

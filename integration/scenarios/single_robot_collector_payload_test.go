@@ -1,18 +1,5 @@
 // The single-robot changeover's fetch, end to end across the two modules.
 //
-// A single_robot changeover is one order (since 2026-10-16): it fetches the
-// incoming bin and parks it on the to-claim's inbound staging, evacuates the
-// line, and collects the parked bin by relay to deliver it. The order carries
-// the FROM payload — a pickup lifts the outgoing bin off the line, and
-// filtering that for the incoming part is ALN_001 — so its fetch must name the
-// TO part or Core judges it against the FROM part and finds nothing on a
-// payload change. (Until 2026-10-16 the same question sat on a second order's
-// collect at staging, which named the TO part and so could be given a stray.)
-//
-// This drives the Edge builder's real step list through Core's real complex
-// intake and the dispatch the scanner runs, so neither side's half can drift
-// from the other's without this failing.
-//
 //go:build docker
 
 package scenarios
@@ -21,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	"shingocore/dispatch"
 	corenodes "shingocore/store/nodes"
@@ -31,6 +19,14 @@ import (
 	"shingoedge/store/processes"
 )
 
+// TestScenario_SingleRobotCollectorCollectsTheIncomingPart: a single_robot
+// changeover is one order that fetches the incoming bin, parks it on the
+// to-claim's inbound staging, evacuates the line and collects the parked bin by
+// relay. The order carries the FROM payload (a pickup lifts the outgoing bin
+// off the line, and filtering that for the incoming part is the ALN_001
+// fault), so its fetch must name the TO part, or Core judges it against the
+// FROM part and finds nothing on a payload change. It drives the Edge builder's
+// real step list through Core's real complex intake and the scanner's dispatch.
 func TestScenario_SingleRobotCollectorCollectsTheIncomingPart(t *testing.T) {
 	t.Parallel()
 	coreDB := coreharness.OpenDB(t)
@@ -47,13 +43,9 @@ func TestScenario_SingleRobotCollectorCollectsTheIncomingPart(t *testing.T) {
 		}
 	}
 	line, err := coreDB.GetNodeByDotName("SRC-LINE")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	src, err := coreDB.GetNodeByDotName("SRC-SRC")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	// The outgoing bin on the line, and the incoming bin at its source.
 	coreharness.CreateBinAtNode(t, coreDB, "SRC-P-FROM", line.ID, "SRC-OUTGOING")
 	incoming := coreharness.CreateBinAtNode(t, coreDB, "SRC-P-TO", src.ID, "SRC-INCOMING")
@@ -66,7 +58,7 @@ func TestScenario_SingleRobotCollectorCollectsTheIncomingPart(t *testing.T) {
 		}
 	}
 	from, to := claim("SRC-P-FROM"), claim("SRC-P-TO")
-	collector := edgeengine.BuildSwapChangeoverSteps(from, to, "", "").StepsB
+	collector := edgeengine.BuildSwapChangeoverSteps(from, to, "", "").EvacSteps()
 	if len(collector) == 0 {
 		t.Fatal("fixture drift: the single_robot changeover built no order")
 	}
@@ -74,16 +66,14 @@ func TestScenario_SingleRobotCollectorCollectsTheIncomingPart(t *testing.T) {
 	backend := coreharness.NewTrackingBackend()
 	d := dispatch.NewDispatcher(coreDB, backend, &noopEmitter{}, "core", "shingo.dispatch", nil)
 	env := &protocol.Envelope{Src: protocol.Address{Station: "edge.test"}}
-	// The order carries the FROM payload, as assignDispatch stamps every
-	// evac-bearing changeover order (changeover_planner.go).
+	// The order carries the FROM payload, as assignSwap stamps every
+	// changeover order that takes the old bin away (material_orders.go).
 	d.HandleComplexOrderRequest(env, &protocol.ComplexOrderRequest{
 		OrderUUID: "src-collector", PayloadCode: from.PayloadCode, Quantity: 1,
 		ProcessNode: "SRC-LINE", Steps: collector,
 	})
 	order, err := coreDB.GetOrderByUUID("src-collector")
-	if err != nil {
-		t.Fatalf("collector order not created: %v", err)
-	}
+	testutil.MustNoErr(t, err, "collector order not created")
 	if err := d.DispatchPreparedComplex(order); err != nil {
 		t.Fatalf("the order did not dispatch: %v\n"+
 			"Its fetch is judged against the order's FROM payload while the bin it came for is "+

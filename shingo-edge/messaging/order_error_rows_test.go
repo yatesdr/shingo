@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/orders"
 )
 
@@ -16,9 +17,7 @@ func TestHandleOrderError_AppliesTheRowsBeforeTheOrder(t *testing.T) {
 	db := testHandlerDB(t)
 	h := NewEdgeHandler(orders.NewManager(db, noopEmitter{}, "edge"))
 	oid, err := db.CreateOrder("uuid-rows", protocol.OrderTypeMove, nil, false, 1, "HOLD-1", "", "SPOT-1", protocol.Height{}, true, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	row := protocol.NodeBinsRow{Node: "SPOT-1", State: protocol.BinsStateEmpty}
 	var applied []protocol.NodeBinsRow
 	var statusAtApply string
@@ -37,9 +36,7 @@ func TestHandleOrderError_AppliesTheRowsBeforeTheOrder(t *testing.T) {
 		t.Errorf("applied rows = %+v, want Core's row for SPOT-1", applied)
 	}
 	o, err := db.GetOrder(oid)
-	if err != nil {
-		t.Fatalf("read order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read order")
 	if statusAtApply == "" || statusAtApply == string(o.Status) {
 		t.Errorf("the order was already %q when the rows were applied; the rows go first", statusAtApply)
 	}

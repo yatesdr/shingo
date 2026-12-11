@@ -6,25 +6,21 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/store/processes"
 )
 
 // TestApiConfig_ListProcesses_CurtainAndCoreBoardsFromOneNodeRead pins the
-// two columns the list draws from process_nodes, and what it reads for them.
-//
-// curtain_nodes: each process's live positions whose curtain interlock is
-// switched on, by name, in the store's order (sequence, then name); a
-// curtain set up and switched off is not one, a deleted position is not
-// one, and a process with none carries no key. core_boards: true only for a
+// two columns the list draws from process_nodes, and that one statement over
+// process_nodes answers both, whatever the process count. curtain_nodes: each
+// process's live positions whose curtain interlock is switched on, by name, in
+// the store's order; a curtain switched off is not one, a deleted position is
+// not one, and a process with none carries no key. core_boards: true for a
 // process whose every position is a Core loader's window
 // (TestApiConfig_ListProcesses_CoreBoardsIsEveryPositionALoaderWindow holds
 // the rest of that rule).
-//
-// THE READ: one statement over process_nodes answers both columns, whatever
-// the process count. Two used to (one per column), each reading every live
-// position.
 func TestApiConfig_ListProcesses_CurtainAndCoreBoardsFromOneNodeRead(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
@@ -33,9 +29,7 @@ func TestApiConfig_ListProcesses_CurtainAndCoreBoardsFromOneNodeRead(t *testing.
 	cookie := authCookie(t, h)
 	loader, err := domain.NewSharedWindowLoader(domain.LoaderID("LD-READS"), domain.RoleConsume,
 		domain.ReplenishmentOperator, []domain.Window{{Node: "LRW_001"}}, nil)
-	if err != nil {
-		t.Fatalf("NewSharedWindowLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewSharedWindowLoader")
 	h.engine.(*stubEngine).loaders = oneLoader{l: loader}
 
 	on := true

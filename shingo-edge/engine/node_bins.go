@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -11,32 +12,16 @@ import (
 	"shingo/protocol/clock"
 )
 
-// node_bins.go — the Edge's half of the node-bins feed (protocol.FeedBins):
-// the bins at the nodes this Edge's operator stations draw.
-//
-// THE ONE FEED WHOSE SCOPE THE EDGE OWNS. Core serves an Edge the rows for the
-// names on its watch list (bins.watch), so the Edge publishes the list: the
-// names StationService.WatchedBinNodes builds from the plant, with no call to
-// Core. Core quotes the digest of the list it holds on every heartbeat ack
-// (EdgeHeartbeatAck.BinWatch); the Edge publishes when that differs from its
-// own, at once when its own list changes, and on the first ack that carries
-// the field while it holds no copy (a restarted Edge asks, rather than waiting
-// out Core's resend guard). sendDue is the guard. It never publishes to a Core
-// whose last ack lacked the field: that Core has no handler for the list.
-//
-// THE LIST GOES ON THE DIRECT PATH, NOT THE SQLITE OUTBOX: a lost publish is
-// healed by the next ack, which still quotes the old digest, so the publish
-// writes nothing on the Edge.
-//
-// THE COPY IS MEMORY ONLY. It changes with every delivery, so it has no
-// feed_copy row (its feedRow in feeds.go has keepRow false, so holdFeed and
-// OnCoreAck write none), and after a restart the Edge quotes "" and Core sends
-// it again. Screens draw from it by the display rule (CurrentAt); engine paths
-// read it for a group's members (groupMembers) and for the carrier a write
-// names (boardBinID, the tile's bin); and the decisions on occupancy read it
-// under the decision rule (BinsActable, through binsForDecision and binsRowAt),
-// each failing closed on a copy that rule refuses. A loader's carriers are
-// not decided from it: Core counts and places them (the loader retrieve ask).
+// node_bins.go is the Edge's half of the node-bins feed (protocol.FeedBins):
+// the bins at the nodes this Edge's operator stations draw. The Edge owns the
+// feed's scope: it publishes its watch list, the owned map's bins.watch family
+// (owned.go), built from the plant (StationService.WatchedBinNodes) and widened
+// by watchAlso, and Core serves the rows for those names. The list goes on the
+// direct path, not the outbox: the next ack heals a lost publish. The copy is
+// memory only (feedRows gives it no feed_copy row). Screens draw from it by the
+// display rule (CurrentAt); decisions read it under the decision rule
+// (BinsActable, through binsForDecision and binsRowAt), each failing closed. A
+// loader's carriers are not decided from it: Core counts and places them.
 
 // binWatchKey is the resend guard's key for the watch list.
 const binWatchKey = "bins.watch"
@@ -120,7 +105,7 @@ func nameSet[V any](m map[string]V) map[string]bool {
 // sends again. A snapshot that changed something fires EventNodeBinsUpdated
 // naming what; an identical re-send only moves the received time. The list
 // digest it answers is Core holding that watch list (heldByCore). Nothing is
-// written to SQLite (pinned by TestNodeBins_NoSQLiteWrite).
+// written to SQLite (PIN: TestNodeBins_NoSQLiteWrite).
 func (e *Engine) ApplyNodeBinsSnapshot(snap protocol.NodeBinsSnapshot) error {
 	if snap.Digest == "" {
 		return fmt.Errorf("node-bins snapshot carries no digest")
@@ -221,50 +206,99 @@ func (e *Engine) LocalNodeBins() NodeBinsState {
 	return st
 }
 
-// answerBinWatch takes an ack's BinWatch: nil is a Core without the feed, and
-// nothing is published to it. Otherwise the list is published when the
-// quoted digest differs from this Edge's, and on the first ack carrying the
-// field while nothing is held, whatever was quoted.
-func (e *Engine) answerBinWatch(quoted *string) {
-	e.feeds.mu.Lock()
-	first := !e.feeds.binWatchCarried
-	e.feeds.binWatchCarried = quoted != nil
-	if quoted != nil {
-		e.feeds.binWatchQuoted = *quoted
-	}
-	e.feeds.mu.Unlock()
-	if quoted == nil {
-		return
-	}
-	e.publishBinWatch(*quoted, first && e.nodeBins.Load() == nil)
-}
+// The watch list is the owned map's bins.watch family (owned.go): one member,
+// the list, at BinWatchDigest of it, and no member while this Edge watches
+// none (protocol.OwnedSingleton). Core answers it in the ack's owned map.
 
 // binWatchChanged runs when the stations' bin lists were rebuilt to a
-// different set of names: while Core serves the feed, the list goes at once.
+// different set of names: the family is rebuilt and, while Core serves it,
+// the list goes at once.
 func (e *Engine) binWatchChanged() {
-	e.feeds.mu.Lock()
-	speaks, quoted := e.feeds.binWatchCarried, e.feeds.binWatchQuoted
-	e.feeds.mu.Unlock()
-	if speaks {
-		e.publishBinWatch(quoted, false)
-	}
+	e.ownedChanged(protocol.OwnedBinWatch)
 }
 
-// binWatchList is this Edge's watch list and its digest; ok false when the
-// digest cannot be computed (logged).
+// watchAlso puts on the watch list each of names it does not hold, and when
+// one was added publishes the list at once (binWatchChanged); Core answers a
+// list with its snapshot (HandleBinWatch), so a read after that answer holds
+// a row for each. No statement of its own (the plant's list it reads is the
+// held one, heldBinNodes), and no call but that publish.
+//
+// It is for a name no rebuild of the station lists can add: they are built
+// from the process nodes and the stored claims' places, so a node only an
+// unsaved draft names (a running style's new staging) is never on them, and a
+// decision that waits for its row would wait for ever.
+// PIN: TestRunningMove_AStagingNoClaimNamesIsWatchedSoTheRetrySaves
+func (e *Engine) watchAlso(names ...string) {
+	own := e.binWatchNames()
+	var add []string
+	for _, n := range names {
+		if n != "" && !slices.Contains(own, n) && !slices.Contains(add, n) {
+			add = append(add, n)
+		}
+	}
+	if len(add) == 0 {
+		return
+	}
+	e.binWatchAsked.mu.Lock()
+	next := slices.Concat(e.binWatchAsked.names, add)
+	slices.Sort(next)
+	e.binWatchAsked.names = slices.Compact(next)
+	e.binWatchAsked.mu.Unlock()
+	e.binWatchChanged()
+}
+
+// binWatchList is this Edge's watch list (binWatchNames) and its digest; ok
+// false when the digest cannot be computed (logged). Read by the bins family's
+// build and by the decision rule (actableCopy), never by a heartbeat or an
+// ack (PIN: TestOwned_EveryOwnedDigestIsInABuildOrASend).
 func (e *Engine) binWatchList() (nodes []string, digest string, ok bool) {
-	if e.binWatchSource != nil {
-		nodes = e.binWatchSource()
-	}
-	if nodes == nil {
-		nodes = []string{}
-	}
+	nodes = e.binWatchNames()
 	digest, err := protocol.BinWatchDigest(nodes)
 	if err != nil {
 		e.logFn("feeds: bins watch digest: %v", err)
 		return nil, "", false
 	}
 	return nodes, digest, true
+}
+
+// binWatchNames is the watch list's names, never nil: the plant's
+// (binWatchSource) and the names a running style's save asked about
+// (watchAlso), sorted and each once when any was asked. No digest: watchAlso
+// reads the names alone.
+func (e *Engine) binWatchNames() []string {
+	var nodes []string
+	if e.binWatchSource != nil {
+		nodes = e.binWatchSource()
+	}
+	e.binWatchAsked.mu.Lock()
+	asked := e.binWatchAsked.names
+	e.binWatchAsked.mu.Unlock()
+	if len(asked) > 0 {
+		nodes = slices.Concat(nodes, asked)
+		slices.Sort(nodes)
+		nodes = slices.Compact(nodes)
+	}
+	if nodes == nil {
+		nodes = []string{}
+	}
+	return nodes
+}
+
+// buildBinWatchFamily is the bins family's build: the list, kept to send.
+func buildBinWatchFamily(e *Engine) (ownedBuild, bool) {
+	nodes, digest, ok := e.binWatchList()
+	if !ok {
+		return ownedBuild{}, false
+	}
+	return ownedBuild{members: protocol.OwnedSingleton(digest, len(nodes) == 0), raw: digest, value: nodes}, true
+}
+
+// heldWatchList is the list a build kept, never nil.
+func heldWatchList(h ownedHeld) []string {
+	if nodes, _ := h.value.([]string); nodes != nil {
+		return nodes
+	}
+	return []string{}
 }
 
 // PublishBinWatchAtBoot sends the watch list in the heartbeater's boot burst,
@@ -275,50 +309,47 @@ func (e *Engine) binWatchList() (nodes []string, digest string, ok bool) {
 // an older Core drops the subject as one it does not handle. A send that went
 // is recorded under the resend guard, so the first ack's own publish of the
 // same list is held back while this one is in flight; a failed send records
-// nothing, and the first ack asks as it always has. Pinned by
+// nothing, and the first ack asks as it always has. PIN:
 // TestBinWatch_PublishedAtBoot.
 func (e *Engine) PublishBinWatchAtBoot(publish func(*protocol.BinWatchList) error) {
-	nodes, digest, ok := e.binWatchList()
-	if !ok || publish == nil {
+	row, _ := ownedRowOf(protocol.OwnedBinWatch)
+	h := e.buildOwned(row)
+	if !h.ok || publish == nil {
 		return
 	}
-	if err := publish(&protocol.BinWatchList{Digest: digest, Nodes: nodes}); err != nil {
+	nodes := heldWatchList(h)
+	if err := publish(&protocol.BinWatchList{Digest: h.raw, Nodes: nodes}); err != nil {
 		e.logFn("feeds: publish bins watch at boot (%d nodes): %v — the first ack asks again", len(nodes), err)
 		return
 	}
-	e.sendDue(binWatchKey, digest, "")
+	e.sendDue(binWatchKey, h.raw, "")
 }
 
-// publishBinWatch sends this Edge's watch list when Core's quoted digest is
-// not its own (or force), through the resend guard.
-func (e *Engine) publishBinWatch(quoted string, force bool) {
-	nodes, digest, ok := e.binWatchList()
-	if !ok {
-		return
+// sendBinWatchMember sends the list the family holds (the empty list when this
+// Edge watches none) to a Core quoting quoted, through the resend guard.
+func sendBinWatchMember(e *Engine, h ownedHeld, _, quoted string) bool {
+	send := loaded(&e.sendFn)
+	if send == nil {
+		return true
 	}
-	if quoted == digest && !force {
-		e.converged(binWatchKey)
-		return
+	if !e.sendDue(binWatchKey, h.raw, quoted) {
+		return true
 	}
-	if !e.sendDue(binWatchKey, digest, quoted) {
-		return
-	}
-	if e.sendFn == nil {
-		return
-	}
+	nodes := heldWatchList(h)
 	env, err := protocol.NewDataEnvelope(
 		protocol.SubjectBinsWatch,
 		protocol.Address{Role: protocol.RoleEdge, Station: e.cfg.StationID()},
 		protocol.Address{Role: protocol.RoleCore},
-		&protocol.BinWatchList{Digest: digest, Nodes: nodes},
+		&protocol.BinWatchList{Digest: h.raw, Nodes: nodes},
 	)
 	if err != nil {
 		e.logFn("feeds: build bins watch: %v", err)
-		return
+		return true
 	}
-	if err := e.sendFn(env); err != nil {
+	if err := send(env); err != nil {
 		e.logFn("feeds: publish bins watch (%d nodes): %v — the next ack asks again", len(nodes), err)
 	}
+	return true
 }
 
 // BinsActable is Actable for this Edge's bins copy: whether a decision may be
@@ -369,7 +400,6 @@ type BinsNotCurrent struct {
 }
 
 func (err *BinsNotCurrent) Error() string {
-	// OWNER-WORDS
 	return fmt.Sprintf("Core's picture of %s is not current — try again", err.Node)
 }
 
@@ -385,17 +415,14 @@ func binsWhy(err error) string {
 
 // binsForDecision is the bins copy's rows for a decision about names, by
 // name, when the copy may be decided from (BinsActable); a *BinsNotCurrent
-// naming the first name otherwise. A name the copy holds no row for is absent
-// from the map, and each caller reads an absent name as its own fail-closed
-// answer, never as empty. An unknown name is present, with State unknown and
-// Occupied false. Memory only: no statement, no call — but for a miss.
-//
-// A MISS REBUILDS THE WATCH LIST. A claim edit moves no generation the
-// station lists are keyed on, so a place a save just named (a keep-staged
-// spot, a market) is not watched until the lists rebuild. On a non-blank name
-// with no row the lists are dropped and rebuilt now (the two statements of a
-// rebuild), as groupMembers does: when the place is new the list moves, is
-// published at once, and the decision after Core's answer finds the row.
+// naming the first name otherwise. A name with no row is absent from the map,
+// and each caller should read it as its own fail-closed answer, not as empty;
+// an unknown name is present, State unknown and Occupied false. Memory only,
+// but for a miss: a claim edit moves no generation the station lists are keyed
+// on, so on a non-blank name with no row the lists are dropped and rebuilt now
+// (two statements), as groupMembers does, and a new place goes on the list at
+// once. A place only an unsaved draft names is added by the save itself
+// (runningMoveOccupancy, watchAlso).
 func (e *Engine) binsForDecision(names ...string) (map[string]protocol.NodeBinsRow, error) {
 	c, why := e.actableCopy()
 	if c == nil {

@@ -15,7 +15,7 @@ import (
 // kanban_door.go — the one read behind a push into a kanban (plan.Planner.ChoosePush): the
 // verdict that the cart is of the kanban's loop, and each source's Short for its type, in one
 // statement. No door decides that verdict again: the resolver, the gate and the divert take it
-// from here (plan.DropNeed.Loop). Pin: TestKanbanPin_NoDoorReDerivesTheVerdict.
+// from here (plan.DropNeed.Loop). PIN: TestKanbanPin_NoDoorReDerivesTheVerdict
 
 type (
 	// DoorLine is one group at a push's door (nodes.DoorLine).

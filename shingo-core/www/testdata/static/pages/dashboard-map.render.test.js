@@ -1,25 +1,14 @@
-// Pins for the robot map AS DRAWN — the comets, the calm rule, click-to-focus,
-// zoom and rotate, the minimap, the intent line and the frozen lane — recorded
-// at the tree before the map's machinery moves to shared/, so that a move
-// which keeps the look keeps these green and a change of look changes them on
-// purpose. Run under plain Node via the Go wrapper dashboard_map_render_test.go.
-// Exit 0 on pass, 1 on any assertion failure.
+// Pins for the robot map AS DRAWN — comets, calm rule, click-to-focus, zoom and
+// rotate, minimap, intent line, frozen lane — so a change that keeps the look
+// keeps these green and a change of look changes them on purpose. Run under
+// plain Node by TestJSUnits (jsunits_test.go); exit 0 on pass.
 //
 // THE PAGE RUNS FOR REAL: dashboard-map.js and the shared scene modules it
-// imports (shared/scene-geom.js, scene-net.js, scene-view.js, comet-layer.js,
-// each loaded once as a browser's module map loads it: shared-modules.js), its
-// own data loads over a stubbed fetch, its own SSE handler (onRobotUpdate), its
-// own render() through its own requestAnimationFrame coalescing, its own click
-// and wheel listeners. What is stubbed is the DOM (an element here is a little
-// tree that records every attribute set on it), the clock (Date.now is a
-// number the pin sets, so "moving" is decided, not timed), the frame queue
-// (a frame runs when the pin says, with the `now` the pin gives), the page's
-// visibility (document.hidden, set by the pin, with the visibilitychange it
-// fires) and, for a pin that asks, an IntersectionObserver the pin drives.
-//
-// THE SCENE is shared/testdata/js/route-scene.json, the one the route vectors
-// in dashboard-map.curve.test.js and the Edge routers' pins read. No plant
-// data: a synthetic grid in whole metres.
+// imports (shared-modules.js), its own data loads over a stubbed fetch, SSE
+// handler, render() and listeners. Stubbed: the DOM (a recording element
+// tree), the clock and frame queue (run when the pin says), the page's
+// visibility and, when asked, an IntersectionObserver. THE SCENE is
+// shared/testdata/js/route-scene.json, a synthetic grid in whole metres.
 
 'use strict';
 
@@ -54,7 +43,7 @@ const EDGE_ROWS = RS.edgeRows();
 
 // RDS's planned paths for the stand-in robots, as scene names, the current
 // point first (the robot-update frame's `path`). A driving robot's route is
-// its path and nothing else (lead decision D10). PATH_A is route A, the
+// its path and nothing else. PATH_A is route A, the
 // directed way from SMN_05 to PLN_02, the one RDS plans; PATH_ISLAND is the
 // island's one row from LM941, a stand-in path for a robot on the island.
 const PATH_A = ['SMN_05', 'LM911', 'LM912', 'PLN_02'];
@@ -362,7 +351,7 @@ function paint(m) { m.frame(m.clock.t); }
 function order(id, status, robot, src, dst, carrying) {
     return {
         order_id: id, robot_id: robot, source_node: src, delivery_node: dst, status: status,
-        carrying: !!carrying, payload_code: '', station_id: '', created_at: '', current_station: '',
+        carrying: !!carrying, payload_code: '', station_uid: '', created_at: '', current_station: '',
     };
 }
 
@@ -429,9 +418,8 @@ test(async function cometSetSignature() {
         cls(c[1][0]) === 'map-comet-head' && c[1][1].attrs.fill === '#34c3e0',
         drawList(c[0][0]) + ' | ' + drawList(c[1][0]));
     const route = m.cometState()[1].pts.map(function (p) { return p.join(','); }).join(' ');
-    // RDS's path (lead decision D10), from the robot's projection onto its
-    // first hop, SMN_05 -> LM911 (D6). Before D10 the comet ran the map's own
-    // undirected route, C backwards (0.5,-0.3 0,0 2,-1 14,-1 16,0 16,0).
+    // RDS's path, from the robot's projection onto its first hop, SMN_05 ->
+    // LM911, not a route of the map's own.
     check('AMR-A\'s comet runs its path, SMN_05 -> LM911 -> LM912 -> PLN_02, from its projection onto the first hop',
         route === '0,-0.3 0,-2 16,-2 16,0', route);
 
@@ -531,8 +519,8 @@ test(async function countedPerOrderNotPerRobot() {
         'got ' + comets(m).length);
 });
 
-// Lead decision D10 keeps the calm rule's count as it was: a moving order
-// counts whether or not its robot's path can be drawn.
+// The calm rule's count: a moving order counts whether or not its robot's path
+// can be drawn.
 test(async function theCalmCountsMovingOrdersPathOrNot() {
     const m = await boot();
     const r13 = fleet(13);
@@ -617,9 +605,8 @@ test(async function theEndsFade() {
     m.vsync(5700);
     check('near the end of the lap the head fades out', m.cometLayer().children[0].attrs.opacity === '0.500',
         m.cometLayer().children[0].attrs.opacity);
-    // It used to ask for a frame on every display refresh; it now waits on a
-    // timer for the next 30 fps slot (the flat bug "the 30 fps cap still
-    // requested a frame every vsync", fixed 2026-11-14).
+    // It waits on a timer for the next 30 fps slot, not a frame on every
+    // display refresh.
     check('the loop stays armed while a comet exists: a timer waits for the next slot, no frame asked for yet',
         m.pendingTimers() === 1 && m.pendingFrames() === 0, 'timers ' + m.pendingTimers() + ', frames ' + m.pendingFrames());
 });
@@ -755,11 +742,15 @@ test(async function noCometWorkWithNoComets() {
         w.pendingFrames() === 0 && w.pendingTimers() === 0, 'frames ' + w.pendingFrames() + ', timers ' + w.pendingTimers());
 });
 
-// The flat bug "the 30 fps cap still requested a frame every vsync" (fixed
-// 2026-11-14): every frame asked for is a full main-thread frame, in which
+// Every frame asked for is a full main-thread frame, in which
 // the browser restyles every running CSS animation on the page, so a loop
 // that asks on every refresh and draws on half of them still costs every
 // refresh. The loop asks for a frame only when its next slot is close.
+//
+// Scar: the loop asked for a frame on every display refresh and drew on half
+// of them. Measured on the perf rig at 30 drawn frames a second: frames asked
+// for went 57 -> 29 a second and style recalculations 61 -> 32 once the loop
+// waited on a timer between slots.
 test(async function askForAFrameOnlyToDrawOne() {
     for (const hz of [60, 120]) {
         const m = await oneComet('carry');
@@ -987,8 +978,8 @@ test(async function theMinimap() {
         bots.map(drawList).join(' | '));
     check('a viewport rectangle on top', mm.children[2].tag === 'rect' && mm.children.length === 3);
 
-    // Built ONCE (U2, 2026-11-14; was rebuilt on every render, against its own
-    // comment). A build attaches a new network layer to the minimap; count them.
+    // Built ONCE. A build attaches a new network layer to the minimap; count
+    // them.
     let builds = 0;
     const attach = mm.insertBefore;
     mm.insertBefore = function (c, ref) {
@@ -1038,10 +1029,8 @@ test(async function intentAndFrozenLanes() {
     drive(m, [{ id: 'AMR-F', from: [0, 0], path: PATH_A }]);
     paint(m);
     const lines = intents(m).map(function (n) { return n.attrs.points; });
-    // The route model (lead decision D9): directed, weighed by the distance
-    // driven. Route C is stored one way, toward SMN_05, so SMN_05 -> PLN_02
-    // is A. Before the route model this line ran C backwards
-    // (0,0 0,0 2,-1 14,-1 16,0 16,0).
+    // The route model: directed, weighed by the distance driven. Route C is
+    // stored one way, toward SMN_05, so SMN_05 -> PLN_02 is A, not C backwards.
     check('a staged order draws its intent line source -> delivery along route A, the route model\'s way (D9)',
         lines.indexOf('0,0 0,0 0,-2 16,-2 16,0 16,0') >= 0, JSON.stringify(lines));
     check('an intent with no network route is a straight hint', lines.indexOf('30,-10 0,0') >= 0, JSON.stringify(lines));
@@ -1049,9 +1038,8 @@ test(async function intentAndFrozenLanes() {
     check('intent: unfilled, 0.34 opacity', it.attrs.fill === 'none' && it.attrs['stroke-opacity'] === '0.34',
         drawList(it));
     const f = frozen(m);
-    // RDS's path (lead decision D10), ending at its last point. Before D10 the
-    // lane ran the map's own route to the order's node, C backwards
-    // (0,0 0,0 2,-1 14,-1 16,0 16,0).
+    // RDS's path, ending at its last point, not the map's own route to the
+    // order's node.
     check('a blocked order draws one frozen lane, neutral grey, along its robot\'s path (D10)',
         f.length === 1 && f[0].attrs.stroke === m.IDLE_MOVE_COLOR && f[0].attrs.fill === 'none' &&
         f[0].attrs['stroke-opacity'] === '0.4' && f[0].attrs.points === '0,0 0,-2 16,-2 16,0',
@@ -1069,7 +1057,7 @@ test(async function reducedMotionDrawsLanesNotComets() {
         f[0].attrs.points === '0,-0.3 0,-2 16,-2 16,0', f.map(drawList).join(' | '));
 });
 
-// ═══ 8b. a driving robot's route is RDS's path (lead decisions D6, D10) ═════
+// ═══ 8b. a driving robot's route is RDS's path ═══════════════════════════════
 //
 // Its comet and its frozen lane follow the path RDS planned, the frame's
 // `path`, along the stored rows. Nothing stands in for a path the page cannot
@@ -1156,19 +1144,14 @@ test(async function theFrameTakesInThePath() {
 });
 
 // ═══ 9. the whole scene, as drawn ═══════════════════════════════════════════
-//
-// Every element of the drawn map in paint order, and the header legend, the
-// map key and the rail, for a floor that uses every glyph the page draws: a
-// snapped and an unsnapped action point, occupied, empty and hot bays, two
-// palette classes, moving robots on each leg, a blocked one, an errored one,
-// charging, paused, offline and docked robots, a stack of six staged robots
-// whose name chips de-collide down to a leader line, and an idle robot driving
-// away from a delivered order. Three states: as fed, AMR-A focused, and then
-// turned a quarter. Recorded at c0739799, the tree before the scene was
-// retained (dashboard-map.scene.golden.txt), and regenerated once since, on
-// purpose: AMR-F's frozen lane follows its RDS path (lead decision D10, the
-// three map-route-frozen lines, nothing else). Regenerate it only in a commit
-// that changes the look on purpose, and say so there:
+// Every element of the drawn map in paint order, the header legend, the map key
+// and the rail, for a floor using every glyph the page draws (snapped and
+// unsnapped action points, occupied, empty and hot bays, robots on each leg,
+// blocked, errored, charging, paused, offline and docked, six staged robots
+// whose chips de-collide to a leader line, an idle robot leaving a delivery),
+// in three states: as fed, AMR-A focused, turned a quarter
+// (dashboard-map.scene.golden.txt). Regenerate it in a commit that changes the
+// look on purpose, and say so there:
 //
 //     node dashboard-map.render.test.js --update-scene-golden
 
@@ -1407,10 +1390,12 @@ test(async function oneNodesBuildPerBayChange() {
     check('the scene as kept is the scene a fresh build draws', same.ok, same.why);
 });
 
-// A robot docks on the NEAREST bay in range, and lights only that one (flat
-// bug, fixed 2026-11-14: dockOf took the first bay within half a graphScale in
-// point order, and bayOccupied lit every bay in that radius). Two park bays
-// 1.5 m apart, closer than half the scene's 4 m graphScale.
+// A robot docks on the NEAREST bay in range, and lights that one alone. Two
+// park bays 1.5 m apart, closer than half the scene's 4 m graphScale.
+//
+// Scar: dockOf took the first bay within half a graphScale in point order, and
+// bayOccupied lit every bay in that radius, so a robot 0.03 m from one bay
+// docked on the other, 1.99 m away, and both drew as taken.
 test(async function aRobotDocksOnTheNearestBay() {
     const m = await boot({ extraPoints: [
         pointRow(201, 'PK_A', 'ParkPoint', 24, 3),
@@ -1548,7 +1533,7 @@ test(async function aLaneFollowsItsRobotInPlace() {
     const lane = frozen(m)[0];
     drive(m, [{ id: 'AMR-A', from: [0.5, 0.3], to: [0.7, 0.4], path: PATH_A }]);
     paint(m);
-    // Its path (D10) from the robot's projection onto the first hop (D6).
+    // Its path from the robot's projection onto the first hop.
     check('under reduced motion the frozen lane is the same element, its points following the robot',
         frozen(m).length === 1 && frozen(m)[0] === lane && lane.attrs.points === '0,-0.4 0,-2 16,-2 16,0',
         drawList(lane));

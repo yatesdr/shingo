@@ -22,20 +22,14 @@ import (
 var updateAutoRequestPlans = flag.Bool("update-auto-request-plans", false,
 	"rewrite testdata/auto-request-payload-plans.golden.txt")
 
-// AUTO REQUEST PART MOVES NOTHING BUT THE FINGERPRINT. Nothing has read
-// auto_request_payload since decffaa0 (2026-04-10). For every configurable
-// swap mode and both roles, a process whose running style and target style
-// both hold a value previews, plans and builds its steady state byte for byte
-// as the same process with the field blank: the target's preview (actions,
-// order count, findings, the steady steps), the running style's preview, and
-// the desktop's changeover plan.
-//
-// The golden holds the blank process's answers. It was written before the
-// column went (89e319b4, when the set process's fingerprint differed and
-// nothing else did), and the removal must leave it as it is. Since Edge v55
-// the set process is a database of the old shape, the column planted and
-// holding a value on every claim, upgraded: the drop leaves no trace of the
-// value, so its fingerprint is the blank one's too.
+// TestAutoRequestPayload_OnlyTheFingerprintMoves: auto request part moves
+// nothing but the fingerprint. For every configurable swap mode and both
+// roles, a process whose running and target styles both hold a value previews,
+// plans and builds its steady state byte for byte as the same process with the
+// field blank: the target's preview (actions, order count, findings, the
+// steady steps), the running style's preview, and the desktop's changeover
+// plan. The column is gone (Edge v55) and no database this build accepts holds
+// it, so the golden, the blank process's answers, is what holds.
 func TestAutoRequestPayload_OnlyTheFingerprintMoves(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder
@@ -44,14 +38,7 @@ func TestAutoRequestPayload_OnlyTheFingerprintMoves(t *testing.T) {
 	for _, mode := range protocol.ConfigurableSwapModes() {
 		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
 			name := string(mode) + "/" + string(role)
-			blank := autoRequestPlans(t, mode, role, false)
-			set := autoRequestPlans(t, mode, role, true)
-			if blank.text != set.text {
-				t.Errorf("%s: Auto request part moved a plan:\n blank %s\n set   %s", name, blank.text, set.text)
-			}
-			if blank.fingerprint != set.fingerprint {
-				t.Errorf("%s: an upgraded database that held the field fingerprints apart from a blank one", name)
-			}
+			blank := autoRequestPlans(t, mode, role)
 			b.WriteString("\n== " + name + "\n" + blank.text)
 		}
 	}
@@ -78,10 +65,8 @@ type autoRequestAnswer struct {
 // autoRequestPlans seeds one process in mode and role: a running style on
 // PART-OLD and a target on PART-NEW at LINE (and its partner PAIR on a
 // sequential line, PAIR being the press's back position on an index press),
-// every required field set. When set, the database is given the shape an Edge
-// before v55 left (the column on both claims tables, a value on every claim,
-// v55 not applied) and opened again, which upgrades it.
-func autoRequestPlans(t *testing.T, mode protocol.SwapMode, role protocol.ClaimRole, set bool) autoRequestAnswer {
+// every required field set.
+func autoRequestPlans(t *testing.T, mode protocol.SwapMode, role protocol.ClaimRole) autoRequestAnswer {
 	t.Helper()
 	path := testdb.Path(t)
 	db, err := store.Open(path)
@@ -119,25 +104,6 @@ func autoRequestPlans(t *testing.T, mode protocol.SwapMode, role protocol.ClaimR
 		claim(s.id, "LINE", "PAIR", s.part)
 		if mode == protocol.SwapModeSequential {
 			claim(s.id, "PAIR", "LINE", s.part)
-		}
-	}
-	if set {
-		for _, stmt := range []string{
-			`ALTER TABLE style_node_claims ADD COLUMN auto_request_payload TEXT NOT NULL DEFAULT ''`,
-			`ALTER TABLE style_node_claims_quarantine ADD COLUMN auto_request_payload TEXT`,
-			`UPDATE style_node_claims SET auto_request_payload = 'PART-AR'`,
-			`DELETE FROM schema_migrations WHERE version = 55`,
-		} {
-			_, err := db.Exec(stmt)
-			testutil.MustNoErr(t, err, stmt)
-		}
-		testutil.MustNoErr(t, db.Close(), "close the old shape")
-		db, err = store.Open(path)
-		testutil.MustNoErr(t, err, "upgrade")
-		var n int
-		testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('style_node_claims') WHERE name = 'auto_request_payload'`).Scan(&n), "probe")
-		if n != 0 {
-			t.Fatalf("the upgrade left auto_request_payload on style_node_claims")
 		}
 	}
 	t.Cleanup(func() { _ = db.Close() })

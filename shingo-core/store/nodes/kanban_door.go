@@ -19,20 +19,21 @@ type DoorLine struct {
 	// none, which leaves it short of nothing.
 	Level *KanbanLevel
 	kanban.Have
-	// TopsAndBottoms is the type's tops & bottoms line, a cart at 0's own: the row's
-	// want (0 with no row), the carts at 0 standing and coming. The keeper never
-	// fetches them, so nothing is asked.
+	// TopsWant, TopsResident and TopsComing are the type's tops & bottoms line, a
+	// cart at 0's own: the row's want (0 with no row), the carts at 0 standing and
+	// coming. The keeper does not fetch them (docs/terminology.md, "Tops &
+	// Bottoms"), so nothing is asked.
 	TopsWant, TopsResident, TopsComing int
 	// FreeSlots is the group's slots the store resolver's flat arm would take this cart on, its
 	// admits included: at 0 the door passes the group with no statement. A level is held in
-	// direct positions, so a line asked for a fit is flat. Pin:
-	// TestKanbanDoor_ItsFreeSlotsAreTheResolversSlots.
+	// direct positions, so a line asked for a fit is flat.
+	// PIN: TestKanbanDoor_ItsFreeSlotsAreTheResolversSlots
 	FreeSlots int
 }
 
 // Short is how short the group is of a cart in this state: want less what it has
 // (store.LevelState.Short) on the stack line, or the tops & bottoms line's for a
-// cart at 0. Never positive with no level.
+// cart at 0. Zero with no level.
 func (l DoorLine) Short(state protocol.CarrierState) int {
 	if l.Level == nil {
 		return 0
@@ -45,9 +46,10 @@ func (l DoorLine) Short(state protocol.CarrierState) int {
 
 // KanbanDoor is one read of a push: the kanban named, and its sources in rank order.
 //
-// LOOP is the verdict, decided once, in the read. A cart of the kanban's loop lands whenever a
+// Loop is the verdict, decided once, in the read. A cart of the kanban's loop lands whenever a
 // slot admits its type: no door below the read asks the level of it. A read that finds the
 // source is no part of the loop answers no door at all, and the cap stands.
+// PIN: TestKanbanPin_TheDoorKnowsTheLoopBySource
 type KanbanDoor struct {
 	Loop bool
 	// Family is the cart's carrier family, what a park says it waits for room for.

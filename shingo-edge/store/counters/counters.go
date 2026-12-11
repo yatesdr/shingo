@@ -1,13 +1,7 @@
-// Package counters holds counter-snapshot, hourly-count, and
-// reporting-point persistence for shingo-edge. All three sit on the
-// same PLC-counter aggregate: a reporting_point points at a PLC tag, a
-// counter_snapshot records each poll, and hourly_counts roll the
-// per-poll deltas up by hour for reporting.
-//
-// Phase 5b of the architecture plan moved this CRUD out of the flat
-// store/ package and into this sub-package. The outer store/ keeps
-// one-line delegate methods on *store.DB; callers name counters.Snapshot,
-// counters.HourlyCount and counters.ReportingPoint directly.
+// Package counters holds the Edge's PLC-counter rows: reporting points (one
+// PLC tag each), counter_snapshots (one row per poll), hourly_counts (the
+// per-poll deltas by UTC hour) and the station counters (line_counters). The
+// root store keeps one-line delegate methods on *store.DB.
 package counters
 
 import (
@@ -21,15 +15,10 @@ import (
 	"shingoedge/store/internal/helpers"
 )
 
-// HourlyCount and ReportingPoint are the counter-aggregate data types.
-// The structs live in shingoedge/domain (Stage 2A.2); these aliases keep
-// the unprefixed counters.X names used by every scan helper,
-// Insert/Upsert call site, and the outer store/ re-exports.
-//
-// There is no snapshot struct: the only read that scanned a whole
-// counter_snapshots row was the unconfirmed-jump list behind the navbar
-// bell, deleted with it (close-out 2b). The shipper reads its own
-// projection (ShippableTick).
+// HourlyCount and ReportingPoint are the counter-aggregate types, declared in
+// shingoedge/domain. There is no snapshot type: no read scans a whole
+// counter_snapshots row, and the shipper reads its own projection
+// (ShippableTick).
 type (
 	HourlyCount    = domain.HourlyCount
 	ReportingPoint = domain.ReportingPoint
@@ -53,9 +42,9 @@ type TickStamp struct {
 // InsertSnapshot writes one counter_snapshots row, stamp included, in one
 // statement.
 //
-// operator_confirmed is written 1 on every row. Nothing reads it any more: a
-// jump is counted at the poll like any delta, so there is nothing to confirm.
-// The column stays because SQLite keeps it, and 1 is the value that keeps a
+// operator_confirmed is written 1 on every row. Nothing reads it: a jump is
+// counted at the poll like any delta, so there is nothing to confirm. The
+// column stays because SQLite keeps it, and 1 is the value that keeps a
 // previous build honest after a rollback — that build's navbar bell lists
 // `anomaly = 'jump' AND operator_confirmed = 0`, and a Confirm there would
 // release units this build already counted.
@@ -83,10 +72,10 @@ func InsertSnapshot(db *sql.DB, rpID int64, countValue, delta int64, anomaly str
 
 // DateLayout is the shape a plant-local calendar date is rendered in.
 //
-// NOTHING STORED IS KEYED BY IT. It names a day only on the way out — in
-// DayBounds, which turns a date into the UTC range covering it. The one table
-// still holding dates in this shape is hourly_counts_local_legacy, the parked
-// pre-2026-09 hours, which nothing reads or writes.
+// Nothing stored is keyed by it. It names a day on the way out, in DayBounds,
+// which turns a date into the UTC range covering it. The one table still
+// holding dates in this shape is hourly_counts_local_legacy, the parked hours
+// from before UTC bucketing, which nothing reads or writes.
 const DateLayout = "2006-01-02"
 
 // LastCountedMs is the unix ms (the row's own clock) of the process's latest
@@ -134,8 +123,8 @@ func DayBounds(countDate string, loc *time.Location) (int64, int64, error) {
 }
 
 // UpsertHourly adds delta to the UTC hour bucket, or inserts it if new. Its
-// updated_at is the engine's clock, as every stamp in this file is
-// (store/counters joins the wall-clock guard, decision 48).
+// updated_at is the engine's clock (protocol/clock), as every stamp in this
+// file is.
 func UpsertHourly(db *sql.DB, processID, styleID, bucketStart, delta int64) error {
 	_, err := db.Exec(
 		`INSERT INTO hourly_counts (process_id, style_id, bucket_start, delta)
@@ -215,12 +204,8 @@ func scanReportingPoint(rp *ReportingPoint, scanner interface{ Scan(...any) erro
 
 // ListReportingPoints returns every reporting_point row.
 func ListReportingPoints(db *sql.DB) ([]ReportingPoint, error) {
-	// Join styles to resolve process_id (as ListPolledReportingPoints does).
-	// Without it ProcessID stays 0, and the Q-034 cell catalog (BuildCellCatalog,
-	// fed by this list) reports every cell with process_id=0 — so the auto-derived
-	// heartbeat tiles query process_id=0, match no cell_part_events (keyed by the
-	// real process_id) and render "No data" despite live production. The whole
-	// no-manual-setup auto-populate path depends on this resolving.
+	// Join styles to resolve process_id (as ListPolledReportingPoints does);
+	// without it ProcessID stays 0.
 	rows, err := db.Query(`SELECT rp.id, rp.plc_name, rp.tag_name, rp.style_id, rp.last_count, rp.last_poll_at, rp.last_part_at, rp.enabled, rp.warlink_managed, COALESCE(js.process_id, 0)
 		FROM reporting_points rp
 		LEFT JOIN styles js ON js.id = rp.style_id
@@ -316,17 +301,16 @@ func UpdateReportingPoint(db *sql.DB, id int64, plcName, tagName string, styleID
 	return err
 }
 
-// UpdateReportingPointCounter writes the latest counter value and poll
-// time for a reporting_point, ONLY while the point still reads the tag the
-// value came from: a re-point to another tag between the poll's list and this
+// UpdateReportingPointCounter writes the latest counter value and poll time for
+// a reporting_point while the point still reads the tag the value came from,
+// and reports whether it wrote: a re-point between the poll's list and this
 // write made the point unread, and writing the old tag's count would mark it
-// read, so the next pass charged the new tag's whole running total
-// (TestPoll_RepointMidPassKeepsTheSeed). Reports whether the row was written.
-//
-// last_poll_at is the engine's clock (decision 48): the station counter's
-// rollback verdict (plc bootVerdict) differences it against line_counters'
-// last_poll_at, which is the engine's; SQLite's own now is the wall,
-// and on a clock that runs ahead of it the verdict could never fire.
+// read, so the next pass would charge the new tag's whole running total.
+// last_poll_at is the engine's clock: the station counter's rollback verdict
+// (plc bootVerdict) differences it against line_counters' last_poll_at, which
+// is the engine's; SQLite's now is the wall, and on a clock that runs ahead of
+// it the verdict could not fire.
+// PIN: TestPoll_RepointMidPassKeepsTheSeed
 func UpdateReportingPointCounter(db *sql.DB, id int64, plcName, tagName string, count int64) (bool, error) {
 	return UpdateReportingPointCounted(db, id, plcName, tagName, count, false)
 }

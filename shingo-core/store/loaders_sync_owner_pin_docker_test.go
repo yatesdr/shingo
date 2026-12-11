@@ -10,14 +10,14 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// A loader's registry rows belong to the station that owns its position
-// (TRACE-line2-empties §7.1). Every station
-// used to derive every loader, so on the two-Edge plant line 2's loaders had
-// rows under edge1.line1 too, and all 13 of its PART-W loader orders went out
-// addressed to the Edge that does not own the node. A position no station owns
-// yet (an older Edge that reports no positions, or before its first plant.claims)
-// stays with every station, as before, so no plant loses a threshold. RED at
-// 7a341f92: edge1 derives the loader edge2 owns, and edge2 the one edge1 owns.
+// TestDemandRegistryPin_ALoaderIsDerivedForTheStationThatOwnsItsPosition pins a
+// loader's registry rows to the station that owns its position; a position no
+// station owns yet (an older Edge reporting none, or before its first
+// plant.claims) stays with every station, so no plant loses a threshold.
+//
+// Scar: every station once derived every loader, so on a two-Edge plant line
+// 2's loaders had rows under edge1.line1 too, and all 13 of its PART-W loader
+// orders went to the Edge that does not own the node.
 func TestDemandRegistryPin_ALoaderIsDerivedForTheStationThatOwnsItsPosition(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

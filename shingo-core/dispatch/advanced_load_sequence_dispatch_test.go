@@ -34,7 +34,7 @@ func TestDispatchDirect_ConfiguredPayload_ExpandsLoadAndKeepsKeyRouteEmpty(t *te
 
 	order := &orders.Order{
 		EdgeUUID:     "cart-1",
-		StationID:    "edge.line1",
+		StationUID:   "edge.line1",
 		OrderType:    OrderTypeRetrieve,
 		Status:       StatusPending,
 		Quantity:     1,
@@ -42,8 +42,6 @@ func TestDispatchDirect_ConfiguredPayload_ExpandsLoadAndKeepsKeyRouteEmpty(t *te
 		DeliveryNode: lineNode.Name,
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, string(StatusPending), "fixture"), "pending")
-	order.Status = StatusPending
 
 	if _, err := d.DispatchDirect(order, storageNode, lineNode); err != nil {
 		t.Fatalf("DispatchDirect: %v", err)
@@ -108,7 +106,7 @@ func TestDispatchDirect_UnconfiguredPayload_SingleLoadBlock(t *testing.T) {
 
 	order := &orders.Order{
 		EdgeUUID:     "plain-1",
-		StationID:    "edge.line1",
+		StationUID:   "edge.line1",
 		OrderType:    OrderTypeRetrieve,
 		Status:       StatusPending,
 		Quantity:     1,
@@ -116,8 +114,6 @@ func TestDispatchDirect_UnconfiguredPayload_SingleLoadBlock(t *testing.T) {
 		DeliveryNode: lineNode.Name,
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(order.ID, string(StatusPending), "fixture"), "pending")
-	order.Status = StatusPending
 
 	if _, err := d.DispatchDirect(order, storageNode, lineNode); err != nil {
 		t.Fatalf("DispatchDirect: %v", err)

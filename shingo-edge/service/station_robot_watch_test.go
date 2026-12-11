@@ -23,25 +23,17 @@ func TestRobotWatchOrders_TheBoardsTrackedOrdersWithAUUID(t *testing.T) {
 	db, counter := testdb.OpenCounting(t)
 	svc := NewStationService(db)
 	pid, err := db.CreateProcess("P", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	n, err := db.CreateOperatorStation(stations.Input{ProcessID: pid, Name: "N", Enabled: true})
 	testutil.MustNoErr(t, err, "create station N")
 	m, err := db.CreateOperatorStation(stations.Input{ProcessID: pid, Name: "M", Enabled: true})
 	testutil.MustNoErr(t, err, "create station M")
-	if err := setNodesErr(svc, n, []string{"LN01", "LN02"}); err != nil {
-		t.Fatalf("set N's nodes: %v", err)
-	}
-	if err := setNodesErr(svc, m, []string{"LM01"}); err != nil {
-		t.Fatalf("set M's nodes: %v", err)
-	}
+	testutil.MustNoErr(t, setNodesErr(svc, n, []string{"LN01", "LN02"}), "set N's nodes")
+	testutil.MustNoErr(t, setNodesErr(svc, m, []string{"LM01"}), "set M's nodes")
 	nodeID := map[string]int64{}
 	for _, st := range []int64{n, m} {
 		nodes, err := db.ListProcessNodesByStation(st)
-		if err != nil {
-			t.Fatalf("list nodes: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list nodes")
 		for _, node := range nodes {
 			nodeID[node.CoreNodeName] = node.ID
 		}
@@ -75,9 +67,7 @@ func TestRobotWatchOrders_TheBoardsTrackedOrdersWithAUUID(t *testing.T) {
 	counter.Reset()
 	got, err := svc.RobotWatchOrders(n)
 	statements := counter.Count()
-	if err != nil {
-		t.Fatalf("RobotWatchOrders(N): %v", err)
-	}
+	testutil.MustNoErr(t, err, "RobotWatchOrders(N)")
 	if !maps.Equal(got, wantN) {
 		t.Errorf("N watches %v, want %v", got, wantN)
 	}
@@ -89,9 +79,7 @@ func TestRobotWatchOrders_TheBoardsTrackedOrdersWithAUUID(t *testing.T) {
 	}
 
 	view, err := svc.BuildView(context.Background(), n)
-	if err != nil {
-		t.Fatalf("BuildView(N): %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView(N)")
 	board := map[string]int64{}
 	for _, tile := range view.Nodes {
 		for _, o := range tile.Orders {

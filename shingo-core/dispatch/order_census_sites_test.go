@@ -10,16 +10,13 @@ import (
 	"testing"
 )
 
-// order_census_sites_test.go — the census widened past "who writes an order row"
-// to the other questions that need answering by the tree rather than by memory:
-// who reaches a door because a PERSON pressed something, who asks the
+// Census of the questions answered by the tree rather than by memory: who
+// reaches a door because a person pressed something, who asks the
 // dropoff-capacity gate, who calls the fleet's CreateOrder without writing an
-// order row at all, who writes the block record and appends to the fleet, and
-// who builds an order's blocks.
-//
-// Each is pinned as a set of (file, enclosing function) sites, found by
-// parsing, not by grep — a grep counts a comment that names the call, and a
-// line number moves with every edit above it.
+// order row, who writes the block record and appends to the fleet, and who
+// builds an order's blocks. Each is pinned as a set of (file, enclosing
+// function) sites found by parsing: a grep counts a comment that names the
+// call, and a line number moves with every edit above it.
 
 // callSites returns "file:Func" for every call in sources whose selector or
 // function name is one of names. A call outside any function (a package-level
@@ -132,18 +129,13 @@ func sameSites(t *testing.T, what string, got []string, want map[string]string, 
 	}
 }
 
-// TestCensus_PersonDoors pins every Core UI handler through which a PERSON
-// brings an order into existence, and which door each one reaches.
-//
-// The door census above names the doors by what they are; this names who can
-// open them from Core's own pages. Every one of these reaches a door the census
-// already counts — none writes a row of its own — and that is the property
-// pinned: a new page that creates orders has to arrive here and say which door
-// it is, so the planner phase inherits the complete caller list for each door.
-//
-// The test-order pages that PUBLISH onto the bus reach the wire intake door
-// through messaging.CoreHandler, exactly as an Edge would; they are listed by
-// the helper that publishes.
+// TestCensus_PersonDoors pins every Core UI handler through which a person
+// brings an order into existence, and the door each reaches. Each reaches a
+// door the door census counts (none writes a row of its own), so a new page
+// that creates orders has to arrive here and say which door it is. The
+// test-order pages that publish onto the bus reach the wire intake door
+// through messaging.CoreHandler, as an Edge would; they are listed by the
+// helper that publishes.
 func TestCensus_PersonDoors(t *testing.T) {
 	t.Parallel()
 	www := only(scanCoreSources(t), "www/")
@@ -160,30 +152,30 @@ func TestCensus_PersonDoors(t *testing.T) {
 		"www/handlers_diagnostics.go:apiRepairAnomaly":            "carried-bin recovery: the Recover button on an anomaly",
 		"www/handlers_test_orders_kafka.go:apiTestOrderCancel":    "NOT a door: publishes a cancel for an order that exists",
 		"www/handlers_test_orders_kafka.go:apiTestOrderReceipt":   "NOT a door: publishes a receipt for an order that exists",
+		"www/handlers_test_orders_kafka.go:apiTestOrderRelease":   "NOT a door: publishes a release for an order that exists",
 	}, "A page that creates orders is a person door. Name it here with the door it reaches, "+
 		"or route it through one that is already named.")
 }
 
 // TestCensus_DropoffCapacityGateSites pins every place that asks the
-// dropoff-capacity gate, directly or through its in-flight count.
-//
-// The gate's count reads HOLDERS, not statuses (orders.InFlightForDropoffSQL:
-// an order counts when it hard-claims a bin bound for the node). So every site
-// below changes behaviour the moment what an order holds while it waits changes
-// — which is exactly what the one-step acquire does. The list is the blast
-// radius of that ruling, written down before it lands.
-//
-// The typed door (CheckDropoffCapacityForType) is the gate's body, in
-// dispatch/plan since B2 (plan.DropoffCapacityForType); its one caller outside
-// the gate is the cancel-return's loader chooser, which knows the carried bin's
-// type.
+// dropoff-capacity gate, directly or through its in-flight count. The count
+// reads holders, not statuses (orders.InFlightForDropoffSQL: an order counts
+// when it hard-claims a bin bound for the node), so every site below changes
+// behaviour when what a waiting order holds changes. The typed door
+// (CheckDropoffCapacityForType) is the gate's body (plan.DropoffCapacityForType);
+// its one caller outside the gate is the cancel-return's loader chooser, which
+// knows the carried bin's type.
 func TestCensus_DropoffCapacityGateSites(t *testing.T) {
 	t.Parallel()
 	got := callSites(t, scanCoreSources(t), "CheckDropoffCapacity", "DropoffCapacity", "DropoffCapacityForType", "CheckDropoffCapacityForType",
+		"CheckDropoffCapacityOver", "DropoffCapacityOver", "dropoffCapacityForTypeOver",
 		"CountInFlightOrdersByDeliveryNodeExcluding", "CountInFlightByDeliveryNode",
 		"CountInFlightByDeliveryNodeExcluding", "InFlightForDropoffSQL")
 	sameSites(t, "the dropoff-capacity gate's callers", got, map[string]string{
 		"dispatch/plan/capacity.go:DropoffCapacity":                   "the gate itself, through its typed form (the planner's since B2; dispatch's CheckDropoffCapacity is its face)",
+		"dispatch/plan/capacity.go:DropoffCapacityOver":               "the gate with its destination read by name through a walk's own read (a complex attempt's); DropoffCapacity is it over the store",
+		"dispatch/plan/capacity.go:DropoffCapacityForType":            "the typed door, over the store (dropoffCapacityForTypeOver is the gate's body)",
+		"dispatch/capacity.go:CheckDropoffCapacityOver":               "dispatch's face on the gate over a complex attempt's read of its plan",
 		"dispatch/capacity.go:CheckDropoffCapacityForType":            "the typed door's face, for the cancel-return chooser",
 		"dispatch/plan/capacity.go:DropoffCapacityAt":                 "the gate's in-flight arm (the cleanup phase folds the wrapper away)",
 		"dispatch/plan/capacity.go:checkNGRPCapacity":                 "the NGRP arm: in-flight per child",
@@ -193,8 +185,7 @@ func TestCensus_DropoffCapacityGateSites(t *testing.T) {
 		"dispatch/complex_dispatch.go:reserveComplexDestination":      "complex: the final dropoff and each intermediate one",
 		"dispatch/loader_place.go:placeForContainment":                "quality containment: whether the containment node has room",
 		"dispatch/place_by_contents.go:placeByContentsMove":           "the by-contents choice: whether the drop a move's carrier goes to by what it holds (a partial home, a kanban) has room (blocked keeps the authored drop)",
-		"dispatch/loader_place.go:placeForDedicatedLoader":            "dedicated loader: the home it would place at",
-		"dispatch/loader_place.go:tryPlaceFromHomeSource":             "dedicated loader: a home-sourced placement",
+		"dispatch/loader_place.go:placeSetDown":                       "dedicated loader: the in-flight half of whether a set-down's spot is clear at its step (the one walk, brief J J3)",
 		"dispatch/loader_place.go:homeForPayload":                     "dedicated loader: choosing a home for a payload",
 		"dispatch/loader_place.go:placeForLoader":                     "loader: choosing a buffer",
 		"dispatch/loader_place.go:returnLiftFrom":                     "a swap's supply, before its pick: whether a spot that takes the returning carrier stands free (asks placement's own gate, so it moves exactly when placement's answer does)",
@@ -232,7 +223,7 @@ func TestCensus_FleetTransportCreateIsNotADoor(t *testing.T) {
 	got := callSitesExcept(t, fleetCallers, "db", "CreateOrder")
 	sameSites(t, "the fleet CreateOrder callers", got, map[string]string{
 		"dispatch/fleet_handover.go:handoverToFleet":         "the handover: an order row that already exists goes to the fleet — the one sanctioned call",
-		"engine/cleaning.go:dispatchCleaning":                "the air-knife cleaning order: a pinned vendor transport with NO order row, recorded only in cleaning_missions — not a door, and invisible to every order reader by design",
+		"engine/maintenance.go:dispatchMaintenance":          "the maintenance call-over: a pinned vendor transport with NO order row, recorded only in maintenance_calls — not a door, and invisible to every order reader by design",
 		"fleet/seerrds/adapter.go:CreateOrder":               "the adapter's own implementation, calling the RDS client",
 		"fleet/seerrds/adapter.go:executeOrderCommand":       "the adapter's command path, calling the RDS client",
 		"internal/testdb/create_window_fleet.go:CreateOrder": "the create-window test fleet: a test double that runs the test inside a create, then answers through the tracking mock it embeds; no robot, no order row",
@@ -307,6 +298,7 @@ func TestCensus_EveryFleetAppendIsTheClaimedAppend(t *testing.T) {
 	sameSites(t, "the fleet ReleaseOrder callers", callSites(t, appenders, "ReleaseOrder"), map[string]string{
 		"dispatch/complex_release.go:appendSegment":       "the claimed append: its blocks are recorded by ClaimAppend",
 		"dispatch/complex_dispatch.go:afterComplexCreate": "the no-wait complex create's mark-complete: no blocks",
+		"engine/maintenance.go:ReleaseMaintenance":        "the call's release completes the hold order: the blocks were the create's, so the mark hands none",
 	}, "A new caller of a fleet's ReleaseOrder hands the fleet blocks no record names. "+
 		"Route it through appendSegmentAndAdvance.")
 }
@@ -334,7 +326,7 @@ func TestCensus_OneBlockBuilder(t *testing.T) {
 		"d.appendRun at an append), so a family's keys reach it. Name it here with what it sends.")
 	sameSites(t, "the fleet block literals", blockLiterals(t, sources), map[string]string{
 		"dispatch/complex_steps.go:stepsToBlocks":      "the builder's blocks, each with the name its step was given",
-		"engine/cleaning.go:dispatchCleaning":          "an orderless door: the air-knife cleaning mission drives points with no order row and no cart, so no binTask at all",
+		"engine/maintenance.go:dispatchMaintenance":    "an orderless door: the maintenance call-over drives a point with no order row and no cart, so no binTask at all",
 		"www/handlers_robots.go:apiRobotMoveTo":        "an orderless door: a person sends a robot to a point, no order row and no cart, so no binTask at all",
 		"fleet/seerrds/adapter.go:executeOrderCommand": "an orderless door: the adapter's own command order (move, jack, unjack, charge) for one robot, no order row and no cart, no binTask",
 		"fleet/seerrds/adapter.go:CreateOrder":         "the adapter copying a create's blocks onto the wire as the builder named them",

@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -37,28 +39,20 @@ func occMap(head string, occupied bool) map[string]bool {
 	return map[string]bool{head: occupied}
 }
 
-func TestBuildConsumePlan_SimpleMode(t *testing.T) {
+// TestBuildConsumePlan_ATypeWithNoSwapIsRefused: a stored "simple" row (a
+// type with no swap of its own) is refused by name at REQUEST, whatever stands
+// on the line.
+//
+// Scar: such a row got a bare delivery from its source on an occupied line, and
+// the vacant line's delivery on an empty one.
+func TestBuildConsumePlan_ATypeWithNoSwapIsRefused(t *testing.T) {
 	t.Parallel()
 	node, runtime, claim := consumeFixtures("simple")
-
-	plan, err := BuildConsumePlan(node, runtime, claim, 1, occMap(claim.CoreNodeName, true), Deck{}, true)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
-	if !plan.SimpleMove {
-		t.Errorf("SimpleMove = false, want true for simple mode")
-	}
-	if plan.Dispatch != nil {
-		t.Errorf("simple mode should have no Dispatch; got %+v", plan.Dispatch)
-	}
-	if plan.SimpleSource != "FILLED-STORAGE" || plan.SimpleDest != "CONSUME-NODE" {
-		t.Errorf("simple move endpoints = %q→%q, want FILLED-STORAGE→CONSUME-NODE", plan.SimpleSource, plan.SimpleDest)
-	}
-	if plan.DowngradedFromSwapMode != "" {
-		t.Errorf("DowngradedFromSwapMode should be empty on the occupied-head bare-move fallback; got %q", plan.DowngradedFromSwapMode)
-	}
-	if !plan.AutoConfirm {
-		t.Errorf("AutoConfirm = false, want true (passed in)")
+	for _, occupied := range []bool{true, false} {
+		plan, err := BuildConsumePlan(node, runtime, claim, 1, occMap(claim.CoreNodeName, occupied), Deck{}, true)
+		if err == nil || !strings.Contains(err.Error(), `the swap type "simple" has no swap of its own`) || plan != nil {
+			t.Errorf("occupied %v: plan %+v, err %v; want the refusal by name", occupied, plan, err)
+		}
 	}
 }
 
@@ -67,9 +61,7 @@ func TestBuildConsumePlan_NodeEmptyDowngrade(t *testing.T) {
 	node, runtime, claim := consumeFixtures("two_robot")
 
 	plan, err := BuildConsumePlan(node, runtime, claim, 2, occMap(claim.CoreNodeName, false), Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
 	if !plan.SimpleMove {
 		t.Errorf("empty-node should downgrade to SimpleMove")
 	}
@@ -85,35 +77,31 @@ func TestBuildConsumePlan_NodeEmptyDowngrade(t *testing.T) {
 }
 
 // TestBuildConsumePlan_PressIndexAllEmptyPrimes pins the empty-station
-// prime-fill: a 3-position press_index claim with A, B, C all empty
-// downgrades to 3 simple deliveries (head + 2 primes), not 1. Regression
-// guard for the cold-start case where the operator's single click used
-// to leave B and C empty and the next swap stalled on R2's pickup(B).
+// prime-fill: a press_index claim with A and B both empty downgrades to 2
+// simple deliveries (head + 1 prime), not 1. Regression guard for the
+// cold-start case where the operator's single click used to leave B empty
+// and the next swap stalled on R2's pickup(B).
 func TestBuildConsumePlan_PressIndexAllEmptyPrimes(t *testing.T) {
 	t.Parallel()
 	node, runtime, claim := consumeFixtures(protocol.SwapModeTwoRobotPressIndex)
-	claim.SecondPairedCoreNode = "CONSUME-NODE-BACK-2"
 	claim.OutboundDestination = "EMPTY-STORAGE"
 
 	occ := map[string]bool{
-		claim.CoreNodeName:         false,
-		claim.PairedCoreNode:       false,
-		claim.SecondPairedCoreNode: false,
+		claim.CoreNodeName:   false,
+		claim.PairedCoreNode: false,
 	}
 	plan, err := BuildConsumePlan(node, runtime, claim, 1, occ, Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
 	if !plan.SimpleMove || plan.SimpleDest != claim.CoreNodeName {
 		t.Errorf("head simple-move missing: SimpleMove=%v dest=%q", plan.SimpleMove, plan.SimpleDest)
 	}
 	if plan.DowngradedFromSwapMode != protocol.SwapModeTwoRobotPressIndex {
 		t.Errorf("DowngradedFromSwapMode = %q, want two_robot_press_index", plan.DowngradedFromSwapMode)
 	}
-	if len(plan.Chain.Prime) != 2 || len(plan.Chain.Clear) != 0 || plan.OrderCount() != 3 {
-		t.Fatalf("chain = %+v (%d orders), want B and C primed and 3 orders", plan.Chain, plan.OrderCount())
+	if len(plan.Chain.Prime) != 1 || len(plan.Chain.Clear) != 0 || plan.OrderCount() != 2 {
+		t.Fatalf("chain = %+v (%d orders), want B primed and 2 orders", plan.Chain, plan.OrderCount())
 	}
-	wantDests := map[string]bool{claim.PairedCoreNode: true, claim.SecondPairedCoreNode: true}
+	wantDests := map[string]bool{claim.PairedCoreNode: true}
 	for _, pos := range plan.Chain.Prime {
 		if !wantDests[pos] {
 			t.Errorf("unexpected prime dest %q", pos)
@@ -132,18 +120,14 @@ func TestBuildConsumePlan_PressIndexAllEmptyPrimes(t *testing.T) {
 func TestBuildConsumePlan_PressIndexHeadEmptyPairedFull(t *testing.T) {
 	t.Parallel()
 	node, runtime, claim := consumeFixtures(protocol.SwapModeTwoRobotPressIndex)
-	claim.SecondPairedCoreNode = "CONSUME-NODE-BACK-2"
 	claim.OutboundDestination = "EMPTY-STORAGE"
 
 	occ := map[string]bool{
-		claim.CoreNodeName:         false,
-		claim.PairedCoreNode:       true,
-		claim.SecondPairedCoreNode: true,
+		claim.CoreNodeName:   false,
+		claim.PairedCoreNode: true,
 	}
 	plan, err := BuildConsumePlan(node, runtime, claim, 1, occ, Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
 	if !plan.SimpleMove {
 		t.Fatalf("expected SimpleMove downgrade")
 	}
@@ -157,9 +141,7 @@ func TestBuildConsumePlan_TwoRobot_Occupied(t *testing.T) {
 	node, runtime, claim := consumeFixtures("two_robot")
 
 	plan, err := BuildConsumePlan(node, runtime, claim, 1, occMap(claim.CoreNodeName, true), Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
 	if plan.SimpleMove {
 		t.Errorf("occupied two_robot should not be SimpleMove")
 	}
@@ -173,22 +155,20 @@ func TestBuildConsumePlan_Sequential(t *testing.T) {
 	node, runtime, claim := consumeFixtures("sequential")
 
 	plan, err := BuildConsumePlan(node, runtime, claim, 1, occMap(claim.CoreNodeName, true), Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
-	if plan.Dispatch == nil || plan.Dispatch.CycleMode != "sequential" {
-		t.Errorf("expected sequential dispatch; got %+v", plan.Dispatch)
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
+	// A sequential swap at REQUEST is its removal alone: one leg, its backfill
+	// made at the removal's release.
+	if plan.Dispatch == nil || plan.Dispatch.steps(0) == nil || plan.Dispatch.steps(1) != nil {
+		t.Errorf("expected the sequential removal alone; got %+v", plan.Dispatch)
 	}
 }
 
 func TestBuildConsumePlan_QuantityFloor(t *testing.T) {
 	t.Parallel()
-	node, runtime, claim := consumeFixtures("simple")
+	node, runtime, claim := consumeFixtures("two_robot")
 
-	plan, err := BuildConsumePlan(node, runtime, claim, 0, occMap(claim.CoreNodeName, true), Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
+	plan, err := BuildConsumePlan(node, runtime, claim, 0, occMap(claim.CoreNodeName, false), Deck{}, false)
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
 	if plan.Quantity != 1 {
 		t.Errorf("Quantity = %d, want 1 (floor of qty<1 is 1)", plan.Quantity)
 	}
@@ -209,14 +189,6 @@ func TestBuildConsumePlan_PreconditionErrors(t *testing.T) {
 		c.Role = protocol.ClaimRoleProduce
 		if _, err := BuildConsumePlan(node, runtime, &c, 1, occMap(claim.CoreNodeName, true), Deck{}, false); err == nil {
 			t.Fatalf("expected error for non-consume role")
-		}
-	})
-
-	t.Run("simple_missing_inbound_source", func(t *testing.T) {
-		c := *claim
-		c.InboundSource = ""
-		if _, err := BuildConsumePlan(node, runtime, &c, 1, occMap(claim.CoreNodeName, true), Deck{}, false); err == nil {
-			t.Fatalf("expected error for missing inbound_source on simple mode")
 		}
 	})
 

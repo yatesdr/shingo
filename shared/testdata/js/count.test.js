@@ -2,9 +2,9 @@
 // over protocol/testdata/count-examples.json, the file TestCountExamples reads
 // for the Go copy) and the words a typed count box shows (count-words.js).
 //
-// The owner's rule (2026-11-19): a count above the pack is accepted where a
-// person types one, with a visible note. The note is said above the pack and
-// only there; a pack of 0 is unknown and says nothing.
+// A count above the pack is accepted where a person types one, with a visible
+// note. The note is said above the pack and only there; a pack of 0 is
+// unknown and says nothing.
 //
 // Run under plain Node via the Go wrapper count_words_test.go. Exit 0 on pass.
 

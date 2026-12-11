@@ -1,6 +1,6 @@
 // Unit tests for the settings-page helpers in /static/shared/settings.js:
 // durationFromText / durationToText, collectList and settingsPage.
-// Run under plain Node via the Go wrapper settings_page_test.go. Exit 0 on
+// Run under plain Node by TestJSUnits (jsunits_test.go). Exit 0 on
 // pass, 1 on any assertion failure.
 //
 // Self-contained: a DOM stub with just what the helpers touch (classes,
@@ -150,6 +150,32 @@ function mk(tag, cls, data, children) {
     return n;
 }
 
+// The page's timers are the harness's: each context gets these in place of
+// setTimeout and clearTimeout. A toast lives 10 s (notice.js LIFETIME_MS), and
+// the drop timers of the four toasts this file raises kept node up ten seconds
+// past the last assertion (the PASS line at 37 ms, the exit at 10,022 ms).
+// runPageTimers runs what is still pending, soonest first, once the
+// assertions are done and before the verdict, so one that throws still fails.
+const pageTimers = new Map(); // handle -> { fn, args, due, seq }
+let pageTimerSeq = 0;
+function pageSetTimeout(fn, ms, ...args) {
+    const h = setTimeout(() => { pageTimers.delete(h); fn(...args); }, ms);
+    pageTimers.set(h, { fn, args, due: Date.now() + (Number(ms) || 0), seq: pageTimerSeq++ });
+    return h;
+}
+function pageClearTimeout(h) {
+    pageTimers.delete(h);
+    clearTimeout(h);
+}
+function runPageTimers() {
+    for (let n = 0; pageTimers.size > 0; n++) {
+        if (n === 1000) throw new Error('the page keeps setting timers: ' + pageTimers.size + ' pending after 1000 run');
+        const [h, t] = Array.from(pageTimers).sort((a, b) => a[1].due - b[1].due || a[1].seq - b[1].seq)[0];
+        pageClearTimeout(h);
+        t.fn(...t.args);
+    }
+}
+
 function loadUtils(fetchImpl) {
     // notice.js's toast and http.js's send are settings.js's own.
     const src = sharedSource(['dom.js', 'notice.js', 'http.js', 'settings.js']);
@@ -169,7 +195,7 @@ function loadUtils(fetchImpl) {
             querySelectorAll: () => [],
         },
         window: { addEventListener: () => {} },
-        console, setTimeout, clearTimeout, Promise,
+        console, setTimeout: pageSetTimeout, clearTimeout: pageClearTimeout, Promise,
         fetch: fetchImpl || (() => Promise.reject(new Error('no fetch in this test'))),
         EventSource: function () {},
         location: { reload: () => {} },
@@ -522,13 +548,10 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
     }
 
     // ─── the default save door: http.js's send, the notice off ────────────
-    // Core's settings page (shingo-core/www/static/pages/config.js) and the
-    // Edge's (shingo-edge/www/static/js/pages/config.js) both save through
-    // settingsPage's default door, PUT /api/config. Each server's answers, as
-    // it writes them: Core configRefusal (handlers_config.go) and requireAuth's
-    // 401 (auth.go); the Edge's writeConfigRefusal (handlers_config_save.go)
-    // and its admin routes' 303 to /login, which fetch follows to the login
-    // page (router.go). A lapsed session is not a save (ruling 3).
+    // Both servers' config pages save through settingsPage's default door, PUT
+    // /api/config. Each answer is as its server writes it: Core configRefusal
+    // and requireAuth's 401; the Edge's writeConfigRefusal and its admin
+    // routes' 303 to /login, which fetch follows. A lapsed session is no save.
     {
         const reply = (status, text, extra) => Object.assign({
             ok: status >= 200 && status < 300, status, redirected: false, url: '',
@@ -552,7 +575,9 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
             draft.port = '9090';
             page.update();
             const out = await page.save();
-            const toasts = ctx.document.body.querySelectorAll('.notice-toast').map((t) => t.textContent);
+            // A toast's words and its action's label, without its ×.
+            const toasts = ctx.document.body.querySelectorAll('.notice-toast').map((t) => t.querySelector('.notice-text').textContent
+                + ((t.querySelector('.notice-action') || {}).textContent || ''));
             const errFor = root.querySelector('[data-err-for="port"]');
             return { out, page, sent, toasts, fieldErr: errFor ? errFor.textContent : null };
         };
@@ -607,6 +632,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
         assert(notice && !notice.hidden && /Station UID/.test(notice.textContent), 'the notice at render shows the server list');
     }
 
+    runPageTimers();
     if (failed > 0) {
         console.error('FAILED: ' + failed + ' of ' + (passed + failed));
         process.exit(1);

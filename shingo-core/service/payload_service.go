@@ -13,13 +13,9 @@ import (
 	"shingocore/store/payloads"
 )
 
-// PayloadService centralizes payload-template CRUD, manifest-item
-// mutations, bin-type associations, and node-compatibility lookups.
-// Handlers call PayloadService instead of reaching through engine
-// passthroughs to *store.DB.
-//
-// Absorbed from engine_db_methods.go as part of the Phase 3a closeout
-// (PR 3a.6). Methods are thin delegates today.
+// PayloadService centralizes payload-template CRUD, manifest-item mutations,
+// bin-type associations and node-compatibility lookups, so handlers call it
+// rather than *store.DB.
 type PayloadService struct {
 	db *store.DB
 	// containmentChanged is called after a successful containment write
@@ -28,11 +24,11 @@ type PayloadService struct {
 	// while HTTP handlers may already be writing. Nil: nothing is pushed and
 	// the heartbeat carries the change.
 	containmentChanged atomic.Pointer[func()]
-	// payloadsChanged is called after every successful payload write this
-	// service makes (a create, an update, a delete, a carrier-type set, a
-	// manifest or a part's cat id), so the Edges' feeds compare against a build
-	// made after it. Atomic, and nil, as containmentChanged.
-	payloadsChanged atomic.Pointer[func()]
+	// FeedDoors: every successful payload write this service makes (a create,
+	// an update, a delete, a carrier-type set, a manifest or a part's cat id)
+	// goes through the plant-wide door after it (payloadsWritten), so the
+	// Edges are pushed the catalog and node lists it changed.
+	FeedDoors
 	// catalogRow reads one part's catalog row and carrier rows as the feeds
 	// build them, for the floor create's answer (CatalogRow). Atomic, as the
 	// hooks above.
@@ -51,21 +47,13 @@ func (s *PayloadService) notifyContainmentChanged() {
 	}
 }
 
-// SetPayloadsChangedFunc installs the hook called after a successful payload
-// write. Set once, through Engine.SetPayloadsChangedFunc.
-func (s *PayloadService) SetPayloadsChangedFunc(fn func()) {
-	s.payloadsChanged.Store(&fn)
-}
-
-// payloadsWritten calls the payload hook after a write that succeeded, and
-// returns err untouched: a failed write calls nothing.
+// payloadsWritten goes through the plant-wide door after a write that
+// succeeded, and returns err untouched: a failed write calls nothing.
 func (s *PayloadService) payloadsWritten(err error) error {
 	if err != nil {
 		return err
 	}
-	if fn := s.payloadsChanged.Load(); fn != nil && *fn != nil {
-		(*fn)()
-	}
+	s.FeedsChangedPlantWide()
 	return nil
 }
 
@@ -101,40 +89,21 @@ var (
 	ErrPayloadToteNumber = errors.New("payload tote number")
 )
 
-// checkPayload is every check a payload's own fields are held to, in one place
-// for every door that writes them: the desktop's form and template API, on a
-// create and on an update, and the floor's part create. The importer alone
-// creates through Create without it (below).
-//
-// THE CODE IS TRIMMED, IN PLACE, AND MUST NOT BE BLANK. payloads.code is
-// unique but case-sensitive and untrimmed, so " SYN-A" would sit beside
-// "SYN-A" as a second part, and "" would be a part nobody can name; only the
-// browser's required box stood in the way. Trimming p.Code here means what is
-// stored is what was checked.
-//
-// THE CAPACITY IS 1 OR MORE. uop_capacity is the standard pack — how many
-// pieces of its part a full bin holds, or for a kit (several manifest lines)
-// how many cycles it feeds (protocol.ManifestItem) — and 0 is not "unknown":
-// the standard-pack fallback hands the line a carrier with nothing in it, and
-// the near-empty and over-capacity arithmetic divide by it. Rows already
-// stored at 0 are left alone until somebody edits them, as parts_per_cycle
-// was.
-//
-// EACH TOTE NUMBER IS UNKNOWN (nil) OR 1 OR MORE. The doors read nil from a
-// blank box or a null; a door that does not carry the field leaves the stored
-// value on p, which is checked again here.
-//
-// Create does NOT call this: the bulk importer creates through Create and
-// still admits a capacity of 0 with a warning, and its code is a spreadsheet
-// cell it has already trimmed and refused blank (groupImportRows).
+// checkPayload is every check a payload's own fields are held to, for every
+// door that writes them (the desktop's form and template API, on a create and
+// an update, and the floor's part create); the importer alone creates through
+// Create without it, and admits a capacity of 0 with a warning. The code is
+// trimmed in place and must not be blank: payloads.code is unique but
+// case-sensitive and untrimmed, so " SYN-A" would sit beside "SYN-A". The
+// capacity, the standard pack (protocol.ManifestItem), is 1 or more: 0 would
+// hand the line an empty carrier as full and the near-empty arithmetic
+// divides by it. Each tote number is unknown (nil) or 1 or more.
 func checkPayload(p *payloads.Payload) error {
 	p.Code = strings.TrimSpace(p.Code)
 	if p.Code == "" {
-		// OWNER-WORDS
 		return fmt.Errorf("%w: a part needs a part number", ErrPayloadCode)
 	}
 	if p.UOPCapacity < 1 {
-		// OWNER-WORDS
 		return fmt.Errorf("%w: %q needs a UoP capacity of 1 or more — how many pieces of the part "+
 			"a full bin holds (got %d)", ErrPayloadCapacity, p.Code, p.UOPCapacity)
 	}
@@ -143,7 +112,6 @@ func checkPayload(p *payloads.Payload) error {
 		v    *int
 	}{{"tote_layers", p.ToteLayers}, {"uop_per_tote", p.UOPPerTote}} {
 		if f.v != nil && *f.v < 1 {
-			// OWNER-WORDS
 			return fmt.Errorf("%w: %s must be 1 or more, or blank for unknown (got %d)",
 				ErrPayloadToteNumber, f.name, *f.v)
 		}
@@ -161,12 +129,10 @@ func (s *PayloadService) Update(p *payloads.Payload) error {
 	return s.payloadsWritten(s.db.UpdatePayload(p))
 }
 
-// checkUpdate is Update's refusals: checkPayload's, and a code change while
-// bins still carry the old code. An update runs checkPayload as a create does
-// because it writes the same columns: an edit that blanked the code renamed
-// the part to nothing, and the tote numbers' check left the template API's
-// handler for here. The trim can rename a part stored with padding; the
-// in-use guard below refuses that as it refuses any rename.
+// checkUpdate is Update's refusals: checkPayload's, since an update writes the
+// same columns as a create, and a code change while bins still carry the old
+// code. The trim can rename a part stored with padding; the in-use guard
+// refuses that as it refuses any rename.
 func (s *PayloadService) checkUpdate(p *payloads.Payload) error {
 	if err := checkPayload(p); err != nil {
 		return err
@@ -210,8 +176,8 @@ func (s *PayloadService) UpdateWithSets(p *payloads.Payload, sets PayloadSets) e
 // ratio change does to the counts that stand (seen): without it, a ratio change
 // on a payload whose bins or piles hold a count writes nothing and answers
 // *RatioChangeUnseen, the warning; a change between one line and several while
-// they do is refused (ErrKitFlip) either way (checkCountUnit). Pinned by
-// TestCountUnitGuard (the decision) and the update handler's docker test.
+// they do is refused (ErrKitFlip) either way (checkCountUnit).
+// PIN: TestCountUnitGuard
 func (s *PayloadService) UpdateWithSetsSeen(p *payloads.Payload, sets PayloadSets, seen bool) error {
 	if err := s.checkUpdate(p); err != nil {
 		return err
@@ -255,36 +221,16 @@ func (s *PayloadService) Delete(id int64) error {
 	return s.payloadsWritten(s.db.DeletePayload(id))
 }
 
-// refuseIfBinsCarry blocks a rename or delete that would orphan live bins.
-//
-// ── THE COLUMN THAT SKIPPED ITS FOREIGN KEY ──────────────────────────────────
-//
-// bins.payload_code is a bare TEXT column. Two columns above it in the same
-// table, bin_type_id is NOT NULL REFERENCES bin_types(id) — so the database
-// itself refuses to delete a carrier type that bins are using, while a payload
-// template could be renamed or deleted out from under every bin that names it.
-//
-// Those bins then resolve no template. The robot group degrades to "" — the
-// vendor default, any robot — because a config lookup must never stall material
-// flow, and that degradation is correct for a lookup that failed. What is not
-// correct is reaching it by an ordinary config action: a full heavy bin becomes
-// eligible for a 600kg robot, for as long as those bins hold that payload, with
-// no error anywhere. The order dispatches normally.
-//
-// ── REFUSE, DO NOT CASCADE ───────────────────────────────────────────────────
-//
-// Rewriting the bins would also have to rewrite orders.payload_code, which
-// carries the same denormalised string — so fixing a typo would mean editing
-// completed historical orders. And a bin whose code changes mid-flight can
-// strand an order already sourcing against the old one. A foreign key refuses;
-// it does not cascade, and this is that protection applied by hand to the
-// column that never got one.
-//
-// If the friction proves real, a cascade can be added later with the
-// in-flight-order check it would need. It is not the place to start.
-//
-// EXISTING orphans are unaffected: this prevents new ones and changes nothing
-// about how a bin already carrying a dead code dispatches.
+// refuseIfBinsCarry refuses a rename or delete that would orphan live bins.
+// bins.payload_code is a bare TEXT column with no foreign key, so without this
+// a template could be renamed or deleted out from under every bin naming it;
+// those bins then resolve no template and their robot group degrades to the
+// vendor default, any robot, with no error. It refuses rather than cascades:
+// a cascade would also rewrite orders.payload_code on completed orders, and a
+// code changed mid-flight can strand an order sourcing against the old one. A
+// bin already carrying a dead code is left as it is.
+// PIN: TestPayloadService_Delete_RefusedWhileBinsCarryTheCode
+// PIN: TestPayloadService_ExistingOrphanIsLeftAlone
 func (s *PayloadService) refuseIfBinsCarry(code, action string) error {
 	if code == "" {
 		return nil
@@ -370,9 +316,9 @@ func (s *PayloadService) ListHeldBins() ([]domain.HeldBinRow, error) {
 }
 
 // UnroutedProducersByPayload names, per payload code, the processes that
-// PRODUCE it but whose claims carry no containment route — activating
-// containment would not hold their output. A read error yields no map: the
-// page shows no warning rather than failing, as the per-payload read did.
+// PRODUCE it but whose claims carry no containment route, whose output
+// containment would not hold. A read error yields no map, so the page shows no
+// warning rather than failing.
 func (s *PayloadService) UnroutedProducersByPayload() map[string][]string {
 	byPayload, err := s.db.ListProducersByPayload()
 	if err != nil {
@@ -395,38 +341,10 @@ func (s *PayloadService) ListManifest(payloadID int64) ([]*payloads.ManifestItem
 	return s.db.ListPayloadManifest(payloadID)
 }
 
-// ValidateManifestLines rejects a manifest line that names no part or whose
-// per-cycle ratio is missing or non-positive, naming every offending line
-// rather than the first.
-//
-// IT LIVES HERE SO EVERY DOOR INHERITS IT. It used to sit in the www package
-// and be called by each handler that remembered to, which is the arrangement
-// that let apiSavePayloadManifestTemplate reach this column with no validation
-// at all. A rule enforced by five callers is a rule with five chances to be
-// forgotten; enforced by the write path, it has none.
-//
-// A MISSING RATIO ARRIVES AS ZERO AND CANNOT BE TOLD FROM A DECLARED ONE. JSON
-// omits it, a blank browser box submits as 0, and an empty spreadsheet cell
-// parses to 0 — three spellings of "I did not say" landing on a value that
-// reads as "there are none of these in the bin". Four rows reached Springfield
-// that way (payload_manifest ids 117/123/137/150) and were corrected by hand at
-// the plant once the owner declared them entry oversights.
-//
-// Non-positive is refused rather than only missing, because a zero line
-// looks configured and is not: a kit's line counts uop_remaining x this number
-// (zero, whatever is in the bin), and a one-part payload's is an assembly's
-// draw per cycle, which the Edge would read as 1 (protocol.ManifestItem). A part that
-// genuinely is not in the carrier is a line that does not belong on the
-// manifest.
-//
-// A BLANK PART NUMBER IS REFUSED, NOT SKIPPED. The old version continued past
-// one, so a line with no part and a zero ratio passed validation and was then
-// written — the blank-line `continue` that made the ratio check optional for
-// exactly the lines least likely to be deliberate.
 // ManifestLine is what a caller states about one line of a payload's manifest:
 // which part, that part's controls identity, and the per-cycle ratio. Aliased
 // here because a handler is not allowed to reach into store/ for it and should
-// not have to — this is the service's own request shape.
+// not have to: this is the service's own request shape.
 type ManifestLine = payloads.Line
 
 // CATIDConflict is raised when a caller supplies a cat id for a part that
@@ -438,6 +356,14 @@ type CATIDConflict = payloads.ErrCATIDConflict
 // caller's error rather than the server's, without matching on message text.
 var ErrManifestLine = errors.New("manifest line")
 
+// ValidateManifestLines refuses a manifest line that names no part or whose
+// per-cycle ratio is missing or below 1, naming every offending line. Every
+// door inherits it from the write path. A missing ratio arrives as 0 (omitted
+// JSON, a blank box, an empty cell) and cannot be told from a declared one;
+// a 0 line looks configured and is not (a kit counts uop_remaining × the
+// ratio). A blank part number is refused, not skipped, so a blank line cannot
+// slip its ratio check.
+// PIN: TestValidateManifestLines
 func ValidateManifestLines(lines []payloads.Line) error {
 	var bad []string
 	for i, l := range lines {
@@ -451,7 +377,6 @@ func ValidateManifestLines(lines []payloads.Line) error {
 	if len(bad) == 0 {
 		return nil
 	}
-	// OWNER-WORDS
 	return fmt.Errorf("%w: every manifest line needs a part number and pieces per assembly cycle of 1 "+
 		"or more — how many of the part one assembly cycle uses, usually 1. Fix: %s",
 		ErrManifestLine, strings.Join(bad, ", "))
@@ -592,10 +517,10 @@ func (s *PayloadService) BinTypeCodesByPayload() (map[int64][]string, error) {
 }
 
 // UOPRatios is every payload's UOP ratio above 1, by payload code: what a page
-// needs to show a count in UoP with its parts beside it (owner, 2026-11-19).
-// A payload at a ratio of 1 is absent, so a page's data at ratio 1 is what it
-// was. Two statements, the payloads and every manifest line; the arithmetic is
-// protocol.UOPRatio's (uopRatiosOf).
+// needs to show a count in UoP with its parts beside it. A payload at a ratio
+// of 1 is absent, so a page's data at ratio 1 is unchanged. Two statements,
+// the payloads and every manifest line; the arithmetic is protocol.UOPRatio's
+// (uopRatiosOf).
 func (s *PayloadService) UOPRatios() (map[string]int, error) {
 	ps, err := s.db.ListPayloads()
 	if err != nil {
@@ -609,8 +534,8 @@ func (s *PayloadService) UOPRatios() (map[string]int, error) {
 }
 
 // uopRatiosOf is UOPRatios over rows already read: each payload's ratio from
-// its manifest lines (protocol.UOPRatio), kept only above 1. Pinned by
-// TestUOPRatiosOf.
+// its manifest lines (protocol.UOPRatio), kept only above 1.
+// PIN: TestUOPRatiosOf
 func uopRatiosOf(ps []*payloads.Payload, lines map[int64][]*payloads.ManifestItem) map[string]int {
 	out := map[string]int{}
 	for _, p := range ps {

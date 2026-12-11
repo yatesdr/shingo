@@ -1,16 +1,13 @@
 // Package kanban is a kanban's arithmetic and its unloader's walk. A kanban is a node
 // group that declares a level per bin type and a pool per carrier family: Core counts its
-// loop, admits every cart of the loop, fetches only what the loop has lost, and caps stores
+// loop, admits every cart of the loop, fetches what the loop has lost, and caps stores
 // from outside the loop at the level.
 //
-// TWO HALVES. kanban.go and at_level.go are the concept: any kanban has a want, a have and a
-// family. assign.go and line.go are the instance: an unloader's windows and a tote cart's
-// heights, which a kanban with no unloader never reads. They live here because nothing else
-// imports them yet.
-//
-// It imports domain and protocol only: no SQL lives here. The store reads the
-// rows (store.ListKanbanPicture) and the answers are composed from them here, so
-// a number has one spelling whichever reader asks for it.
+// kanban.go and at_level.go hold what any kanban has: a want, a have and a family.
+// assign.go and line.go hold an unloader's walk over its windows, which a kanban with no
+// unloader never reads. The package imports domain and protocol only: the store reads the
+// rows (store.DB.ListKanbanPicture) and the answers are composed here, so a number has one
+// spelling whichever reader asks for it.
 package kanban
 
 // Level is the two terms of one (kanban, bin type)'s want.
@@ -27,25 +24,21 @@ type Level struct {
 func (l Level) Want() int { return l.Base + l.Cover }
 
 // SameFamily says a cart of one bin type may be set as another: a family is one physical
-// cart, and every bin type is one setting of exactly one. The only spelling of the
-// question. Its truth table is testdata/same_family.json, which the walk, the arm, the save,
-// the CLEAR door, simcalc and the Edge's panels all read.
+// cart, and every bin type is one setting of exactly one. Callers should ask it rather
+// than compare family ids. Its truth table is testdata/same_family.json, which the tests
+// of the walk, the arm, the save, the CLEAR door, simcalc and the Edge's panels read.
 func SameFamily(cart, asked int64) bool { return cart != 0 && cart == asked }
 
 // TypeLevel is one line of a kanban's declared level: how many unclaimed empty carriers of
-// one type the group holds ready.
+// one type the group holds ready. want=0 is a declared value meaning none of this type
+// ready: it zeroes a line without forgetting it.
 //
-// FOR A CART FROM OUTSIDE THE LOOP IT IS A CAP, and this is where it differs from
-// loaders.Quota, which is a preference bounded by the never-2N window count. A cart of the
-// kanban's own loop never meets it: its door has already said so (nodes.KanbanDoor.Loop).
-//
-// want=0 is a legitimate declared value meaning "none of this type ready": a way to zero a
-// line without forgetting it existed.
-//
-// Base is the declared number and Want the number a reader holds the group to.
-// Read for configuration the two are the same and Want is what the modal edits;
-// read for the plant (the store's level read) Want is the effective want,
-// Level.Want(). A save only ever writes a declared number.
+// For a cart from outside the loop it is a cap, unlike loaders.Quota, a preference inside
+// the loader's window count; a cart of the kanban's own loop never meets it
+// (nodes.KanbanDoor.Loop). Base is the declared number and Want the number a reader holds
+// the group to: read for configuration the two are the same and Want is what the modal
+// edits; read for the plant (the store's level read) Want is the effective want,
+// Level.Want(). A save writes a declared number.
 type TypeLevel struct {
 	GroupNodeID int64  `json:"group_node_id"`
 	BinTypeID   int64  `json:"bin_type_id"`

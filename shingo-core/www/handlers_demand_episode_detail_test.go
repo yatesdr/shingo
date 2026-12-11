@@ -18,8 +18,7 @@ import (
 	"shingocore/store/orders"
 )
 
-// handlers_demand_episode_detail_test.go — the episode detail page end to end
-// (5.12).
+// handlers_demand_episode_detail_test.go — the episode detail page end to end.
 //
 // The view rules are pinned without Docker in demand_episode_detail_view_test.go.
 // What needs a database is everything BETWEEN the rules and the reader: that the
@@ -39,7 +38,7 @@ func seedEpisode(t *testing.T, db *store.DB, originID string, opened time.Time) 
 		Direction:   "supply",
 		Trigger:     "autoreorder",
 		TriggerRef:  "claim-77",
-		StationID:   "edge1.line1",
+		StationUID:  "edge1.line1",
 		ProcessID:   "SNF2",
 		PayloadCode: "PANEL-A",
 		OpenedAt:    opened,
@@ -52,7 +51,7 @@ func seedChild(t *testing.T, db *store.DB, originID, uuid string) *orders.Order 
 	t.Helper()
 	o := &orders.Order{
 		EdgeUUID:     uuid,
-		StationID:    "edge1.line1",
+		StationUID:   "edge1.line1",
 		OrderType:    "move",
 		Status:       protocol.StatusPending,
 		Quantity:     1,
@@ -265,13 +264,9 @@ func realRouterFor(t *testing.T, h *Handlers) http.Handler {
 		t.Fatalf("fixture engine is %T, not *engine.Engine — cannot build the real router", h.engine)
 	}
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	router, stop, err := NewRouter(eng, NewDoors(eng), dbg)
-	if err != nil {
-		t.Fatalf("NewRouter: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewRouter")
 	t.Cleanup(stop)
 	return router
 }

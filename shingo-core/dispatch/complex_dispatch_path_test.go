@@ -43,7 +43,7 @@ func TestComplexDispatch_ApplyEndState(t *testing.T) {
 	stepsJSON, _ := json.Marshal(steps)
 	order := &orders.Order{
 		EdgeUUID:     "apply-endstate",
-		StationID:    "line-1",
+		StationUID:   "line-1",
 		OrderType:    OrderTypeComplex,
 		Status:       StatusQueued,
 		Quantity:     1,
@@ -55,9 +55,7 @@ func TestComplexDispatch_ApplyEndState(t *testing.T) {
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 
-	if err := d.DispatchPreparedComplex(order); err != nil {
-		t.Fatalf("DispatchPreparedComplex: %v", err)
-	}
+	testutil.MustNoErr(t, d.DispatchPreparedComplex(order), "DispatchPreparedComplex")
 
 	got, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "re-read order")

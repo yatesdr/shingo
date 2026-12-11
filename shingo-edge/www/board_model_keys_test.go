@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 )
 
@@ -22,8 +23,8 @@ import (
 // a served row, a bin and the view (operator-board-model.js), and the render
 // layer's and the modal's reads of a tile's loader.
 
-// keysLandingLater are reads the model makes ahead of the key: absent until
-// the item that sends it, and read as absent until then.
+// keysLandingLater are reads the model makes ahead of the key: absent from the
+// JSON until a change sends it, and read as absent until then.
 var keysLandingLater = map[string]string{}
 
 // readsIn returns the distinct `<prefix>.<key>` reads in a JS source for each
@@ -82,7 +83,8 @@ func boardFixture() domain.OperatorStationView {
 				Parts: []domain.TileLoaderPart{{Code: "PART-A"}}, Carriers: []string{"TOTE-1"},
 				LeavesBare: true, TakesBare: true, StageTwoSide: "consume", PartialParts: []string{"PART-A"},
 				FullParts: []string{"PART-A"}, PulledDirectly: true, NoClearPartials: true,
-				Buffer: []domain.BufferSpot{{Node: "SMN_F1", State: domain.SpotPartial}},
+				DwellMinutes: 5,
+				Buffer:       []domain.BufferSpot{{Node: "SMN_F1", State: domain.SpotPartial}},
 			},
 			// An order with every field set: the station's JSON carries the keys the
 			// glass reads and no other.
@@ -90,7 +92,9 @@ func boardFixture() domain.OperatorStationView {
 			BinState: &domain.NodeBinState{BinID: 3, BinLabel: "BIN-3", BinTypeCode: "TOTE-1", Bare: true,
 				PayloadCode: "PART-A", UOPRemaining: 7, Manifest: &manifest, ManifestConfirmed: true, Occupied: true,
 				// A held partial: its line, its arrival and its count (held_uop).
-				UOPCapacity: 10, HeldSince: "2026-10-18T10:00:00Z", HeldFor: "PRESS-1", Partial: true},
+				UOPCapacity: 10, HeldSince: "2026-10-18T10:00:00Z", HeldFor: "PRESS-1", Partial: true,
+				// The bin hold: the tile's countdown reads the deadline.
+				LockedAt: "2026-12-01T19:17:47Z"},
 			BinStocked:     &stocked,
 			BinTotes:       &domain.BinTotes{TotesOnCart: &have, TotesPerLayer: &have},
 			BinDisplayUOP:  &have,
@@ -104,11 +108,13 @@ func boardFixture() domain.OperatorStationView {
 		Serves: []domain.ServedRow{{Cell: "PRESS-1", Part: "PART-A", Role: "produce", Carrier: "TOTE-1",
 			HaveUOP: &have, CapacityUOP: 10, Incoming: true, Node: "PLN_1", ProcessID: 2, ProcessNodeID: 3,
 			ReorderUOP: 5, Waiting: true}},
-		Family:      map[string]string{"TOTE-1": "45x48"},
-		Empties:     &domain.Empties{Group: "EMPTY-SUPER", Rows: []domain.EmptiesRow{{BinType: "TOTE-1", Have: 1, Spots: 2}}},
-		Bins:        &domain.BinsKnown{Known: true},
-		Containment: &domain.ContainmentKnown{Known: false},
-		Catalog:     &domain.CatalogKnown{Known: false},
+		// The running banner's chips: the stage-2 board reads them (stageTwoBanner).
+		StageTwoBanner: []domain.StageTwoBannerRow{{Line: "PRESS-1", Carrier: "TOTE-1", Waiting: true}},
+		Family:         map[string]string{"TOTE-1": "45x48"},
+		Empties:        &domain.Empties{Group: "EMPTY-SUPER", Rows: []domain.EmptiesRow{{BinType: "TOTE-1", Have: 1, Spots: 2}}},
+		Bins:           &domain.BinsKnown{Known: true},
+		Containment:    &domain.ContainmentKnown{Known: false},
+		Catalog:        &domain.CatalogKnown{Known: false},
 		// The board reads a served row's part's ratio from it (ratioFor).
 		LoadTemplates: map[string]domain.LoadTemplate{"PART-A": {UOPCapacity: 10}},
 	}
@@ -129,19 +135,13 @@ func objectKeys(t *testing.T, raw json.RawMessage) map[string]json.RawMessage {
 func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 	t.Parallel()
 	raw, err := json.Marshal(boardFixture())
-	if err != nil {
-		t.Fatalf("marshal view: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal view")
 	view := objectKeys(t, raw)
 	var nodes []json.RawMessage
-	if err := json.Unmarshal(view["nodes"], &nodes); err != nil {
-		t.Fatalf("nodes: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(view["nodes"], &nodes), "nodes")
 	tile := objectKeys(t, nodes[0])
 	var rows []json.RawMessage
-	if err := json.Unmarshal(view["serves"], &rows); err != nil {
-		t.Fatalf("serves: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(view["serves"], &rows), "serves")
 	keys := map[string]map[string]json.RawMessage{
 		"view":   view,
 		"tile":   tile,
@@ -194,9 +194,7 @@ func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 func TestGlass_ReadsNoBinCount(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob(filepath.Join("static", "operator-station", "operator*.js"))
-	if err != nil {
-		t.Fatalf("glob: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob")
 	re := regexp.MustCompile(`\b(?:bin_state|binState|bs|bin)\.uop_remaining\b`)
 	checked := 0
 	for _, f := range files {
@@ -229,6 +227,7 @@ func fullOrder() domain.Order {
 		QueueReason: "r", QueueCode: "c", FaultSince: &at, FaultDeadline: &at, FaultNoticeAfterS: 1,
 		AuthoredBy: "a", OriginID: "o", OriginClass: "c", LaneHeld: true, StationWait: &wait, WaitKind: "k",
 		ReleaseHeld: "h", DepartedAt: &at, Departed: true, CreatedAt: at, UpdatedAt: at, RobotID: "r", ReleaseSent: true,
+		CancelSent: true, CancelRefused: "c",
 		ProcessName: "p", ProcessNodeName: "pn", StationName: "sn"}
 }
 
@@ -240,7 +239,8 @@ func fullOrder() domain.Order {
 // domain.Order stays on the Go tile for the engine and the Production page's
 // template.
 var stationOrderKeys = []string{
-	"auto_confirm", "created_at", "delivery_node", "departed", "eta", "fault_line", "id", "lane_held", "order_type",
+	"auto_confirm", "cancel_refused", "cancel_sent", "created_at", "delivery_node", "departed", "eta", "fault_line", "id",
+	"lane_held", "order_type",
 	"payload_code", "queue_code", "queue_reason", "release_sent", "robot_id", "sibling_order_id", "source_node", "status",
 }
 
@@ -250,17 +250,13 @@ var stationOrderKeys = []string{
 func TestStationView_OrderRowsCarryTheKeysTheGlassReads(t *testing.T) {
 	t.Parallel()
 	raw, err := json.Marshal(boardFixture())
-	if err != nil {
-		t.Fatalf("marshal view: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal view")
 	var view struct {
 		Nodes []struct {
 			Orders []map[string]json.RawMessage `json:"orders"`
 		} `json:"nodes"`
 	}
-	if err := json.Unmarshal(raw, &view); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &view), "unmarshal")
 	got := make([]string, 0)
 	for k := range view.Nodes[0].Orders[0] {
 		got = append(got, k)

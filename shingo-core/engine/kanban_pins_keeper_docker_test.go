@@ -33,7 +33,7 @@ func kanbanAsksOf(t *testing.T, db *store.DB, origin string) []*orders.Order {
 }
 
 // TestKanbanPin_TheKeeperFollowsTheDeclaredLevel: the asks, the episode's stored
-// threshold and the settle edge each read the row's want (kanban_keeper.go:273, :301).
+// threshold and the settle edge each read the row's want (kanban_keeper.go, tickLine).
 // Raised, the same episode asks the difference and keeps the threshold it opened
 // with. Lowered to what stands there with nothing outstanding, the episode closes.
 func TestKanbanPin_TheKeeperFollowsTheDeclaredLevel(t *testing.T) {
@@ -196,7 +196,7 @@ func TestKanbanPin_TheKeepersAskIsBornWithNoSource(t *testing.T) {
 	}
 
 	sim.DriveSimpleLifecycle(got.VendorOrderID)
-	started.Dispatcher().HandleOrderReceipt(&protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: got.StationID}},
+	started.Dispatcher().HandleOrderReceipt(&protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: got.StationUID}},
 		&protocol.OrderReceipt{OrderUUID: got.EdgeUUID, ReceiptType: "confirmed", FinalCount: 1})
 	done, err := db.GetOrder(ask.ID)
 	testutil.MustNoErr(t, err, "the ask, done")

@@ -1,3 +1,8 @@
+// Package outbox publishes each server's outbox: a message row written beside
+// the change it reports (Store) is sent to the broker by a Drainer, on its
+// tick or soon after Notify, and acked when the broker takes it. A message
+// whose publish fails MaxRetries times is dead-lettered, except the
+// must-arrive messages (neverDeadLetter), which are offered until delivered.
 package outbox
 
 import (
@@ -12,7 +17,7 @@ import (
 )
 
 // MaxRetries is the number of delivery attempts before a message is
-// dead-lettered. The two count subjects are exempt; see neverDeadLetter.
+// dead-lettered. The messages in neverDeadLetter are exempt.
 const MaxRetries = 10
 
 const (
@@ -20,6 +25,7 @@ const (
 	// purged. Wake-driven drains deliberately do not count: the purge cadence
 	// is PurgeCycleInterval x interval, so counting them would silently speed
 	// housekeeping up in proportion to message rate.
+	// PIN: TestDrainer_WakeDoesNotAdvancePurgeCadence
 	PurgeCycleInterval = 100
 
 	// MessageRetentionPeriod is how long DELIVERED messages are kept.
@@ -29,48 +35,21 @@ const (
 	// exhausted its retries is kept. Deliberately longer than the delivered
 	// window, because the two rows mean opposite things: a delivered row is
 	// receipt, a dead letter is the only surviving record of a message that
-	// was destroyed.
-	//
-	// They shared a 24h cutoff, and it cost real evidence twice in one week —
-	// once when an investigation found a clean table and concluded Springfield
-	// had never retried a message (it had; the proof had been purged), and once
-	// when two dead-lettered production deltas were ~50 minutes from deletion
-	// before anyone noticed they existed. Seven days spans a weekend, so a
-	// Friday-evening loss is still on disk on Monday.
+	// was destroyed. Seven days spans a weekend, so a Friday-evening loss is
+	// still on disk on Monday.
+	// PIN: TestDrainer_PurgeUsesSeparateRetentions
 	DeadLetterRetentionPeriod = 7 * 24 * time.Hour
 )
 
-// wakeSettle is how long a wake waits before draining.
-//
-// Note what it is NOT for: an instantaneous burst is already collapsed by the
-// wake channel's capacity of 1, which holds at most one pending signal no
-// matter how many enqueues raise it. Measured, 200 back-to-back notifications
-// produce a single drain with this set to zero.
-//
-// What it actually buys is two things. It smooths the drain rate under
-// SUSTAINED enqueues, where the channel refills the moment a drain finishes —
-// without it the loop would drain as fast as the queries return.
-//
-// It does NOT protect the retry budget, and an earlier version of this comment
-// claimed it did. A drain retries every pending row, so wake-driven drains are
-// retry attempts; bounding them at one per settle still burns MaxRetries far
-// faster than the tick would. The budget is protected by run()'s `muted` flag,
-// which stands the wake arm down entirely once a publish has failed.
-//
-// And it lets a transaction commit. EnqueueOutbox can run inside the
-// transaction that produced the message, so the notification arrives before
-// the row is visible to another connection. Draining instantly would query too
-// early and find nothing. This is best-effort for that case, not a guarantee —
-// the ticker remains the backstop, and a row missed here simply waits for it
-// as it does today.
-//
-// Core's three transactional announces (the epoch bump, the count, the epoch
-// repair) ring this way, at their INSERT, before their commit, and stay so
-// (orc, 2026-09-26): the settle and the ticker are the guarantee, and the
-// measured cost is nil (uop_adjustment p95 71 ms on the rig).
-//
-// Variable rather than const so tests can compress it and exercise many wake
-// cycles without the wall-clock cost, mirroring www's sseKeepaliveInterval.
+// wakeSettle is how long a wake waits before draining. It does not collapse an
+// instant burst, which the wake channel's capacity of 1 does
+// (TestDrainer_NotifyBurstCoalesces), and it does not protect the retry budget,
+// which run's muted flag does. It paces drains under sustained enqueues, which
+// would otherwise run as fast as the queries return, and gives a transactional
+// enqueue time to commit: Core's store/messaging EnqueueOutbox rings at its
+// INSERT, which may sit inside the caller's transaction. That is best-effort; a
+// row missed here waits for the ticker, and the settle and the ticker together
+// are what deliver it. A variable so tests can compress it.
 var wakeSettle = 50 * time.Millisecond
 
 // Message represents a pending outbox message.
@@ -89,7 +68,7 @@ type Store interface {
 	IncrementOutboxRetries(id int64) error
 	// MarkOutboxExhausted forces a row into the implicit dead-letter
 	// state (retries >= MaxRetries) in a single UPDATE. Used by the
-	// per-message panic boundary in drain() to prevent a poison-pill
+	// per-message panic boundary in publishOne to prevent a poison-pill
 	// message from looping forever. reason is logged at the panic
 	// site and may or may not be persisted by the implementation.
 	MarkOutboxExhausted(id int64, reason string) error
@@ -139,15 +118,11 @@ func NewDrainer(store Store, publisher Publisher, topic string, interval time.Du
 }
 
 // Notify tells the drainer a message was just enqueued, so it drains on the
-// next settle rather than waiting out the tick.
-//
-// Without it the drain loop was a bare ticker with nothing to tell it work had
-// arrived, so every message waited a uniform 0-interval before its first send
-// attempt — measured at Springfield on a 5s interval: mean 2.839s, p95 5.009s,
-// with zero rows ever backlogged. A core->edge->core round trip paid it twice.
-//
-// Never blocks, so an enqueue is never slowed by a busy drainer. Safe to call
-// on a stopped drainer.
+// next settle rather than waiting out the tick, which would delay every
+// message's first send attempt by up to one interval. It does not block, so an
+// enqueue is not slowed by a busy drainer, and it is safe to call on a stopped
+// drainer.
+// PIN: TestDrainer_NotifyDrainsBeforeTick
 func (d *Drainer) Notify() {
 	select {
 	case d.wake <- struct{}{}:
@@ -178,26 +153,11 @@ func (d *Drainer) run() {
 	defer ticker.Stop()
 
 	cycles := 0
-	// muted records that a publish failed on the last pass, which stands the
-	// wake arm down until a TICKER drain completes without one.
-	//
-	// The wake arm exists for first-attempt latency on the healthy path. Under
-	// a transport failure it stops being a latency feature and becomes a retry
-	// multiplier, because drain() retries every pending row: each enqueue would
-	// spend one of the message's MaxRetries attempts.
-	//
-	// Muting puts the cadence back on the ticker: at most one attempt per row
-	// per interval. That is NOT a budget of MaxRetries x interval. A pass walks
-	// up to `limit` rows in series and each failed Publish can itself take the
-	// client's timeout (10 s on Edge, with kafka-go's retries inside it), so a
-	// pass lasts far longer than the interval once rows fail, and how long a
-	// row takes to die depends on how many rows share its passes: modelled
-	// against kafka-go's retry schedule, 74-100 s on a quiet line and 45-75
-	// minutes on a busy one. The two count subjects have no budget at all;
-	// see neverDeadLetter.
-	//
-	// Only a ticker drain clears it: a wake-driven success would let a
-	// partially reachable broker re-arm the multiplier between failures.
+	// muted: a publish failed on the last pass, so the wake arm stands down
+	// until a TICKER drain completes without one. Under a transport failure each
+	// wake would spend one of every pending row's MaxRetries; muted, a row gets
+	// at most one attempt per tick (docs/wire-protocol.md, "The hole").
+	// PIN: TestDrainer_WakeDoesNotRetryFailedRows, TestDrainer_MuteClearsOnSuccessfulTick
 	muted := false
 	for {
 		select {
@@ -210,10 +170,9 @@ func (d *Drainer) run() {
 				// work regardless — the same backstop the settle relies on.
 				continue
 			}
-			// Settle before draining: coalesce the rest of a burst, and give a
-			// transactional enqueue time to commit. The ticker arm below still
-			// runs on its own schedule and is the backstop for anything this
-			// pass misses.
+			// Settle before draining (wakeSettle says why). The ticker arm below
+			// still runs on its own schedule and is the backstop for anything
+			// this pass misses.
 			settle := time.NewTimer(wakeSettle)
 			select {
 			case <-d.stopChan:
@@ -238,14 +197,12 @@ func (d *Drainer) run() {
 }
 
 // drain runs one pass and reports whether any publish in it failed, which is
-// what run() mutes the wake arm on.
-//
-// Only a publish failure counts. A false IsConnected() returns not-failed: on
-// edge it cannot fire at all (the flag is `kafkaW != nil` and Connect() does no
-// I/O), and on core it fires only before the first successful connect, where
-// there is no retry budget to protect yet. A ListPendingOutbox error likewise
-// returns not-failed — that is a database fault, and muting on it would stand
-// the doorbell down while the broker is perfectly healthy.
+// what run() mutes the wake arm on. Only a publish failure counts. A false
+// IsConnected() returns not-failed: it means no writer exists yet (on Core
+// before the first connect that reached a broker, on the Edge before its first
+// Connect), so nothing is published and no retry is spent. A ListPendingOutbox
+// error likewise returns not-failed — that is a database fault, and muting on
+// it would stand the doorbell down while the broker is perfectly healthy.
 func (d *Drainer) drain() (failed bool) {
 	if !d.publisher.IsConnected() {
 		return false
@@ -259,14 +216,10 @@ func (d *Drainer) drain() (failed bool) {
 		d.DebugLog.Log("drain: %d pending messages", len(msgs))
 	}
 	for _, msg := range msgs {
-		// Per-message panic boundary. Without this a panic in
-		// d.publisher.Publish (or any nested call) would kill the
-		// drainer goroutine — silent stop, the worst possible
-		// failure mode. The recover handler logs the panic with
-		// stack and forces the message into the implicit
-		// dead-letter state so a poison-pill payload doesn't loop
-		// forever. Subsequent messages in this drain pass continue
-		// processing normally.
+		// publishOne is the per-message panic boundary: it recovers, marks the
+		// row exhausted and returns false, so a poison payload neither stops
+		// the drainer goroutine silently nor the rest of this pass.
+		// PIN: TestPin_CountSubjectPanicIsExhausted
 		if !d.publishOne(msg) {
 			failed = true
 		}
@@ -274,45 +227,14 @@ func (d *Drainer) drain() (failed bool) {
 	return failed
 }
 
-// neverDeadLetter holds the subjects whose failed publishes do not spend a
-// retry, so they are offered on every pass until the broker takes them.
-//
-// They are the three count messages. A dead-lettered bin delta is parts
-// that happened and that Core never hears of; a dead-lettered pile level leaves
-// Core's mirror of the pile wrong until the pile next changes; a dead-lettered
-// ingest leaves a full produce bin with no confirmed manifest (its bin_epoch
-// fences a late one at Core); a dead-lettered bin pickup strands the slot's
-// clear and a changeover supply deferred to it; a dead-lettered release strands
-// a robot Core holds staged (see protocol/expiry.go). The order messages below
-// are safe late by their own guards and say why at their entries. The panic
-// path still exhausts them: a payload that panics the publisher on every pass
-// must be stood down.
-var neverDeadLetter = map[string]bool{
-	protocol.SubjectBinUOPDelta:         true,
-	protocol.SubjectLinesideBucketLevel: true,
-	protocol.TypeOrderIngest:            true,
-	// Core writes its data rows as "data."+subject (store/messaging).
-	"data." + protocol.SubjectBinPickedUp: true,
-	// A dead-lettered landing leaves a carrier unbound at its seat (H.6).
-	"data." + protocol.SubjectBinLanded: true,
-	protocol.TypeOrderRelease:           true,
-	// A dead-lettered hold drop is parts that left the count with no row
-	// anywhere saying so.
-	protocol.SubjectHoldDropped: true,
-	// An ask's answer is a fact already true at Core; one dead-lettered leaves
-	// the asking Edge's table and seat wrong until something else heals them.
-	"data.reply." + protocol.SubjectEdgeAnswer: true,
-	// Core's status tell (Core writes the row as "order.update"). A lost one
-	// leaves the station showing a status Core has left, and nothing repairs
-	// it on a healthy link. A late copy is safe: it carries the order's
-	// version, and a station applies only a newer one.
-	protocol.TypeOrderUpdate: true,
-	// The Edge's cancel (the Edge writes the row as "order.cancel"). A lost
-	// one leaves a robot working an order its operator ended. It never
-	// expires (protocol/expiry.go); a late copy is a no-op at Core on an order
-	// that has ended.
-	protocol.TypeOrderCancel: true,
-}
+// neverDeadLetter holds the outbox keys whose failed publishes do not spend a
+// retry, so they are offered on every pass until the broker takes them. It is
+// the must-arrive table's never-dead-letter rows, each keyed as its sending
+// side writes the row (protocol.NeverDeadLetterKeys); what a lost copy costs
+// and what makes a late one safe are on each row (protocol/must_arrive.go). The
+// panic path still exhausts them: a payload that panics the publisher on every
+// pass must be stood down.
+var neverDeadLetter = protocol.NeverDeadLetterKeys()
 
 // publishOne reports whether the message was acked. False means the publish
 // errored (retry incremented unless the subject is in neverDeadLetter,

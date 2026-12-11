@@ -12,10 +12,10 @@ import (
 	"shingoedge/uop"
 )
 
-// The Edge half of the record-count fence (SYNTH-round2 S7, citrine-kestrel
-// §8 S4). Core writes a counted number N absolutely and says where in this
-// station's stream it took it: AsOfNet, the running net Core had applied, and
-// AsOfSeq, the last seq. The station rebases:
+// The Edge half of the record-count fence. Core writes a counted number N
+// absolutely and says where in this station's stream it took it: AsOfNet, the
+// running net Core had applied, and AsOfSeq, the last seq. The station
+// rebases:
 //
 //	remaining = N + (flushed_net - AsOfNet) + unflushed
 //
@@ -340,10 +340,9 @@ func TestFence_AdjustmentsRacingTicksAndFlushesKeepTheInvariant(t *testing.T) {
 	t.Logf("%d fenced counts raced %d ticks; net %d", adjustments, ticks, net)
 }
 
-// TestSeatWriters_TakeTheCountLock: the seat writers that ran beside countMu
-// (census E.1, re-read at 55aa18a5) wait for it. Each is started while the test
-// holds the lock; it must not have written the seat until the lock is let go,
-// and must have written it after.
+// TestSeatWriters_TakeTheCountLock: the seat writers wait for countMu. Each is
+// started while the test holds the lock; it must not have written the seat
+// until the lock is let go, and must have written it after.
 func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -388,8 +387,8 @@ func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 // announcement for bin 4401 reads the seat (4401 bound, the check passes) and
 // then waits on countMu. In that window another carrier lands on the seat. When
 // the lock is let go the clear must find 4401 gone and leave the landed carrier
-// with its pointer and its count: the check and the clear are one statement
-// (owner, 2026-11-19). The clear of whatever is bound zeroed it.
+// with its pointer and its count: the check and the clear are one statement.
+// The clear of whatever is bound zeroed it.
 func TestCarrierLeftIfBound_ALandingInTheWindowStands(t *testing.T) {
 	t.Parallel()
 	const coreNode = "LOCK-WINDOW"
@@ -414,7 +413,7 @@ func TestCarrierLeftIfBound_ALandingInTheWindowStands(t *testing.T) {
 			binID, rt.ActiveBinID, rt.RemainingUOPCached, landed)
 	}
 	// With the named carrier still bound, the same verb clears it.
-	left, err := eng.carrierLeftIfBound(nodeID, coreNode, landed)
+	left, err := eng.carrierLeftIfBound(nodeID, coreNode, landed, 0)
 	testutil.MustNoErr(t, err, "clear the bound carrier")
 	rt, err = eng.db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read the seat")

@@ -11,25 +11,17 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestShouldBeZeroTalliesDoNotMatchThemselves is the standing guard for B1, and
-// it is the fourth appearance of the same lesson on this branch.
+// TestShouldBeZeroTalliesDoNotMatchThemselves: a periodic tally line must not
+// quote the marker it tells the reader to grep for, or the grep counts tally
+// lines plus events, a number that climbs with uptime as the tally re-emits
+// every sweep while non-zero. A new instrument adds a row; the markers are
+// exported constants so the emitter, the summariser and this test agree on the
+// string.
 //
-// A periodic tally line that QUOTES the string it tells the reader to grep for is
-// matched by that grep. The reading is then tally-lines-plus-events, and since the
-// tally re-emits every sweep for as long as the count is non-zero, the number
-// climbs with uptime. Measured: `grep -c "WARN: arrival refused at"` returned 148
-// against a true count of 2 (PLAN §R.9), and the same trap had already been
-// diagnosed once on `bypass_events=157` before that.
+// Scar: `grep -c "WARN: arrival refused at"` once returned 148 against a true
+// count of 2, after the same trap had been found on `bypass_events=157`.
 //
-// The lesson was applied to the mirror-jump ticket instrument and pointed at with
-// some pride in §R.19 — and never back-applied to the two instruments it was
-// learned on. Hence a test rather than another comment: this fails the moment a
-// tally line contains its own marker, whoever writes it and whichever instrument
-// it belongs to.
-//
-// Adding an instrument? Add a row. The markers are exported constants precisely so
-// the emitter, the summariser and this test cannot hold three different opinions
-// about what the string is.
+// serial: it resets, writes and reads arrivalRefusalTally, the process-wide tally any engine's arrival guard writes
 func TestShouldBeZeroTalliesDoNotMatchThemselves(t *testing.T) {
 	lines, svc := captureTallyLines(t)
 

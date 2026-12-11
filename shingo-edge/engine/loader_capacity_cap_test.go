@@ -10,18 +10,11 @@ import (
 	"shingoedge/store/processes"
 )
 
-// PR-0 capacity-cap regression suite — the SLN_002 incident class.
-//
-// The incident: a home-location loader configured as ONE core node carrying
-// ~20 payloads. A single threshold demand signal swept every payload at minStock=2
-// → ~40 retrieve_empty orders aimed at a one-bin window, all parked
-// "destination occupied" and cancelled. The fix was two-fold: (1) a per-node
-// capacity cap bounds total in-flight carriers at a core node to its physical
-// window slots (one per window) — Core's now, for every loader ask
-// (plan.LoaderWindows); (2) fallback-no-sweep stops an unrelated signal,
-// resolved by payload-first-match, from fanning across the resolved loader's
-// whole catalog. The unloader (consume) analog is pinned here, with what it
-// costs in asks.
+// The capacity-cap regression suite. A per-node cap bounds the in-flight
+// carriers at a core node to its window slots, Core's for every loader ask
+// (plan.LoaderWindows), and an unrelated signal resolved by payload-first-match
+// does not fan across the loader's whole catalog. This file holds the unloader
+// (consume) analog, with what it costs in asks.
 
 func capTestPayloads(n int) []string {
 	out := make([]string, n)
@@ -153,11 +146,8 @@ func multiPayloadLoaderInfo(coreNode, role, repl string, payloads []string, _ in
 	}
 }
 
-// NOTE: the produce bin-count cap tests (SweepBoundedByWindowSlots /
-// FallbackRefillsOnlySignaledPayload) were REMOVED with the bin-count floor: the
-// legacy produce DemandSignal sweep (retired: MaybeCreateLoaderEmptyIn / refillLoaderForPayload)
-// is retired. The never-2N cap they exercised is Core's for every loader ask
-// (dispatch's ported budget pins, loader_budget_port_docker_test.go).
+// The produce side's never-2N cap is Core's for every loader ask (dispatch's
+// ported budget pins, shingo-core/dispatch/loader_budget_port_docker_test.go).
 
 // TestUnloaderCapacityCap_AutoPushBoundedByWindowSlots is the consume-side
 // analog: a 20-payload AutoPush unloader's re-pull (rePushOwnUnloader, what the
@@ -165,6 +155,10 @@ func multiPayloadLoaderInfo(coreNode, role, repl string, payloads []string, _ in
 // covered locally) stages one full-in (U1) at its one window. The cost: ONE
 // ask naming the twenty parts in the unloader's order; Core places the first
 // and answers the other nineteen held.
+//
+// Scar: a one-node home loader of about 20 payloads swept every payload at
+// minStock=2 on one threshold signal: about 40 retrieve_empty orders at a
+// one-bin window, all parked "destination occupied" and cancelled.
 func TestUnloaderCapacityCap_AutoPushBoundedByWindowSlots(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

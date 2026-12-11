@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,12 +108,15 @@ func TestClient_Subscribe_NotConnected(t *testing.T) {
 	}
 }
 
-// TestClient_EnsureConnected_RetriesWhileDown pins the reboot-wedge fix: against
-// an unreachable broker, EnsureConnected keeps retrying in the background (it does
-// not falsely report connected, and it does not give up after the first failure),
-// and Close() stops the retry goroutine cleanly. The happy-path reconnect +
-// subscription-restore is exercised live on deploy; this pins the resilience
-// contract that a disconnected boot no longer runs Kafka-dead forever.
+// TestClient_EnsureConnected_RetriesWhileDown pins that against a refused broker
+// EnsureConnected tries Connect again after a failure (a second attempt within
+// the first backoff), does not report connected, and that Close returns with
+// the retry loop running. The reconnect and the subscriptions' restore need a
+// broker and are not exercised here.
+//
+// Scar: at Springfield a reboot brought Core up before its own broker. The
+// first Connect was refused, Subscribe made no reader, nothing retried, and
+// Core ran with no dispatch out and no ingest in until restarted by hand.
 func TestClient_EnsureConnected_RetriesWhileDown(t *testing.T) {
 	t.Parallel()
 	client := NewClient(&config.MessagingConfig{
@@ -120,11 +124,26 @@ func TestClient_EnsureConnected_RetriesWhileDown(t *testing.T) {
 		OrdersTopic:   "shingo.orders",
 		DispatchTopic: "shingo.dispatch",
 	})
+	// Each Connect attempt probes the broker once, through the client's own
+	// debug log, so the probes count the attempts.
+	var probes atomic.Int32
+	client.DebugLog = func(format string, _ ...any) {
+		if strings.HasPrefix(format, "connect: probing broker") {
+			probes.Add(1)
+		}
+	}
 	// A subscription registered before the broker is up is remembered.
 	_ = client.Subscribe("shingo.orders", func(string, []byte) {})
 
 	client.EnsureConnected() // spawns the background retry loop
-	time.Sleep(150 * time.Millisecond)
+	deadline := time.Now().Add(5 * time.Second)
+	for probes.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := probes.Load(); n < 2 {
+		t.Fatalf("EnsureConnected made %d connect attempt(s) in 5 s against a refused broker; "+
+			"it should retry after a failed connect, or a Core that boots before its broker never connects", n)
+	}
 	if client.IsConnected() {
 		t.Fatal("must not report connected against an unreachable broker")
 	}
@@ -164,9 +183,7 @@ func TestClient_PublishEnvelope(t *testing.T) {
 		protocol.Address{Role: protocol.RoleCore},
 		&protocol.OrderRequest{OrderUUID: "test-uuid", OrderType: "retrieve"},
 	)
-	if err != nil {
-		t.Fatalf("create envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create envelope")
 
 	// Should fail since not connected
 	err = client.PublishEnvelope("test-topic", env)
@@ -212,30 +229,6 @@ func TestClient_Reconfigure(t *testing.T) {
 	}
 }
 
-func TestClient_HandlerRegistration(t *testing.T) {
-	t.Parallel()
-	cfg := &config.MessagingConfig{
-		Kafka:         config.KafkaConfig{Brokers: []string{"localhost:9092"}},
-		OrdersTopic:   "shingo.orders",
-		DispatchTopic: "shingo.dispatch",
-	}
-	client := NewClient(cfg)
-
-	// Register multiple handlers directly
-	handler1 := func(topic string, payload []byte) {}
-	handler2 := func(topic string, payload []byte) {}
-
-	// Note: actual subscription requires connection
-	// This test verifies handler storage logic
-
-	client.handlers["topic1"] = handler1
-	client.handlers["topic2"] = handler2
-
-	if len(client.handlers) != 2 {
-		t.Errorf("handlers len = %d, want 2", len(client.handlers))
-	}
-}
-
 func TestClient_EnvelopeEncoding(t *testing.T) {
 	t.Parallel()
 	// Test that envelope encoding works correctly
@@ -251,14 +244,10 @@ func TestClient_EnvelopeEncoding(t *testing.T) {
 			Quantity:     1.0,
 		},
 	)
-	if err != nil {
-		t.Fatalf("create envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create envelope")
 
 	data, err := env.Encode()
-	if err != nil {
-		t.Fatalf("encode envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode envelope")
 
 	// Verify JSON structure
 	var decoded map[string]any
@@ -278,16 +267,12 @@ func TestClient_DataEnvelope(t *testing.T) {
 		"edge.heartbeat",
 		protocol.Address{Role: protocol.RoleEdge, Station: "line-1"},
 		protocol.Address{Role: protocol.RoleCore},
-		&protocol.EdgeHeartbeat{StationID: "line-1", Timezone: "America/Chicago"},
+		&protocol.EdgeHeartbeat{Timezone: "America/Chicago"},
 	)
-	if err != nil {
-		t.Fatalf("create data envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create data envelope")
 
 	data, err := env.Encode()
-	if err != nil {
-		t.Fatalf("encode envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode envelope")
 
 	var decoded map[string]any
 	testutil.MustNoErr(t, json.Unmarshal(data, &decoded), "decode envelope")
@@ -375,49 +360,20 @@ func TestClient_DebugLog(t *testing.T) {
 	}
 }
 
-// Test readLoop backoff logic
-func TestClient_BackoffCalculation(t *testing.T) {
-	t.Parallel()
-	const (
-		baseBackoff = 500 * time.Millisecond
-		maxBackoff  = 5 * time.Second
-	)
-
-	backoff := baseBackoff
-
-	// Simulate multiple failures
-	for i := 0; i < 10; i++ {
-		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
-		}
-	}
-
-	if backoff != maxBackoff {
-		t.Errorf("backoff = %v, want %v (capped)", backoff, maxBackoff)
-	}
-}
-
-// TestKafkaWriterSetsRequiredAcks guards the defect fixed in this package:
-// the writer was built as a &kafka.Writer{} struct literal that never set
-// RequiredAcks, so it published at the zero value — RequireNone — under which
-// the broker returns no response and WriteMessages reports success for a
-// message the broker rejected. The outbox drainer reads that nil as "sent"
-// and deletes the row. kafka-go's 0-means-RequireAll fixup is inside
-// NewWriter, which a struct literal does not go through.
+// TestKafkaWriterSetsRequiredAcks pins that every kafka.Writer literal in the
+// package sets RequiredAcks (writerBatchTimeout says why). It reads the source,
+// not a built writer, because Connect needs a live broker to reach the
+// construction site, and a composite literal is the shape that lost the field.
 //
-// The assertion is on the source, not on a constructed writer, because
-// connect() needs a live broker to reach the construction site. A composite
-// literal is exactly the shape that lost the field, so the literal is what
-// gets checked.
+// Scar: the writer was a struct literal that never set RequiredAcks, so it
+// published at RequireNone: WriteMessages reported success for a message the
+// broker rejected, and the outbox drainer marked the row sent.
 func TestKafkaWriterSetsRequiredAcks(t *testing.T) {
 	t.Parallel()
 
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read package dir")
 
 	found := 0
 	for _, entry := range entries {

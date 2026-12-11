@@ -1,46 +1,24 @@
-// pins.js — the node and part pickers on the Manual order, Production and
-// Kafka Direct pages, characterised (census rows 38–44, E14–E19).
-//
-// Run by www/edge_pages_pins_test.go with one argument: a JSON file holding
-// the three pages as their handlers rendered them, the SSE `core-nodes` frame
-// the engine would send for the same plant, and the answers the harness's
-// fetch replays (each from the handler or writer that makes it). It prints ONE
-// JSON object, golden file name -> text, and nothing else on stdout.
-//
-// WHAT IS REAL. The page markup (sliced from <main> to the page's module
-// tag), each page module byte for byte less its import/export lines, and the
-// helpers they import: shingoedge.js's api (over shared/http.js, read whole);
-// shared/layer.js's showModal and hideModal (read whole); shared/dom.js's
-// escapeHtml; ask-act.js's postAct; and shingoedge.js's refreshOnEvents. Each
-// is read off its own file.
-//
-// The node and part adapters (shared/node-picker.js, part-picker.js) are real
-// too, read whole: each field's rows, rules and reasons are theirs.
-//
-// WHAT IS STUBBED, AND WHY EACH IS SAFE FOR THESE PINS.
-//   - The picker's shell (shared/picker.js createPicker): a fake that keeps
-//     the selection and draws nothing. The pins read the rows the adapter
-//     hands it, and pick(value) moves the selection as the shell would: a
-//     greyed row cannot be picked, a single pick replaces, onChange fires.
-//     The shell's own behaviour is its spec's (TestSharedComponentSpecs).
-//   - The DOM (dom.js): elements parsed from the markup, selects answering
-//     value / selectedIndex as a browser does.
-//   - toast: recorded as [kind, text]; the pins read what the page said.
-//   - onSSE (shared/bus.js): each subscription is kept by type, and a pin
-//     fires core-nodes with the frame the engine sends
-//     (CoreNodesUpdatedEvent).
-//   - delegateActions: its handler map is kept, and a pin calls a handler
-//     with `this` set to the element the click would have been on.
-//   - fetch: every call is recorded (method, url, body) and answered by
-//     the next scripted answer, else by its route; an unrouted call is a 404.
-//     'reject' is a fetch that rejects (TypeError: Failed to fetch).
-//   - Date.now: a clock the pins move, so postAct's hold can be crossed.
-//   - crypto.randomUUID: one fixed uuid, so a golden never flaps.
-//   - The production chart's <canvas> is dropped from the markup: the chart
-//     is not a picker, and renderShiftChart returns without it.
-//
-// EACH SCENARIO IS ITS OWN BOOT, in its own vm context, so a held ask, a
-// cached catalog or a reset form never leaks from one into the next.
+// pins.js prints, as one JSON object of golden name -> text, what
+// TestEdgePagePickerPins compares with testdata/edge-pages/: the node and part
+// pickers of the Manual order, Production and Kafka Direct pages, and what each
+// page sends and shows for each pick and answer. Its one argument is a JSON
+// file: the three pages as their handlers render them, the `core-nodes` SSE
+// frame for the same plant (engine.CoreNodesUpdatedEvent) and the answers
+// fetch replays. Real: the markup (pageMarkup), each page module (unModule),
+// the helpers it imports (HELPERS) and the node and part adapters. Each
+// scenario boots in its own vm context, so a held ask or a cached catalog
+// cannot leak into the next. Stubbed, as the pins read requests and rows:
+//   - the picker's shell (FAKE_PICKER): keeps the selection, draws nothing;
+//     pick(value) refuses a greyed row, a single pick replaces, onChange
+//     fires. The shell's own behaviour is TestSharedComponentSpecs';
+//   - the DOM (dom.js); toast, recorded as [kind, text]; onSSE, kept by type
+//     so a pin fires core-nodes; delegateActions, its map kept so a pin calls
+//     a handler with `this` the element clicked;
+//   - fetch: recorded, answered by the next scripted answer, else its route,
+//     else a 404; 'reject' rejects as a browser's fetch does (TypeError);
+//   - Date.now, a clock the pins move past postAct's hold; crypto.randomUUID,
+//     one fixed uuid; the production chart's <canvas>, dropped from the
+//     markup (renderShiftChart returns without it).
 
 'use strict';
 
@@ -328,11 +306,9 @@ async function manualOrderOptions(page) {
     });
     lines.push('');
 
-    // THE SSE FRAME (census bug 8 was its rebuild dropping the group/lane
-    // tag, the indent and the description, and offering members to the
-    // pickup): a `core-nodes` frame names nodes and types, not groups, so the
-    // form reads the node list again (/api/core-nodes) and every field draws
-    // from it as at load. The pick is kept while its node is on the list.
+    // THE SSE FRAME names nodes and types, not groups, so the form reads the
+    // node list again (/api/core-nodes) and every field draws from it exactly
+    // as at load. The pick is kept while its node is on the list.
     const b2 = boot(page);
     pick(b2, 'mo-type', 'complex');
     pick(b2, 'mo-delivery', 'GRP-B.SLOT-A1');
@@ -401,7 +377,7 @@ async function manualOrderRequests(page) {
     out[page + '-requests.txt'] = L.join('\n');
 }
 
-// ── Production's two part pickers (census 42, 43) ────────────────────────────
+// ── Production's two part pickers ────────────────────────────────────────────
 
 // button is the element the template draws for the act
 // (partials/production-body.html): data-node-id and data-allowed-payloads as
@@ -472,8 +448,8 @@ async function productionPartPickers() {
     const many = ['PART-B', 'PART-A', 'PART-C'];
     const L = ['# production: Request empty ("compatible with") and Load bin part pickers', ''];
     // "COMPATIBLE WITH" SENDS ITS FIRST ALLOWED PART BY DEFAULT: the field
-    // opens on the first code, which is the pick unless the person changes it
-    // (pinned as is; the brief's REQUEST EMPTY ruling reads it).
+    // opens on the first code, which is the pick unless the person changes it.
+    // production-part-pickers.txt holds that as it is today.
     L.push(await requestEmpty('request empty, three allowed, left as opened', many, null, [A['act-ok']]));
     L.push(await requestEmpty('request empty, three allowed, the second picked', many, 'PART-A', [A['act-ok']]));
     L.push(await requestEmpty('request empty, one allowed', ['PART-A'], null, [A['act-ok']]));
@@ -499,13 +475,13 @@ async function productionPartPickers() {
     out['production-part-pickers.txt'] = L.join('\n');
 }
 
-// ── Kafka Direct (census 44, bugs 9 and 10) ──────────────────────────────────
+// ── Kafka Direct ─────────────────────────────────────────────────────────────
 
 // fieldsMarkup is #mm-fields' markup as the page wrote it, one form-group a
-// line. ESCAPED (census bug 9, fixed): renderField escapes the field values
-// and the order uuid/type/status, so the uuid `ab<b>&"'-0001` shows as text.
-// The node fields are the node adapter's, which draws a name as text (the
-// rows after each form).
+// line. renderField escapes the field values and the order uuid, type and
+// status, so the fixture's uuid `ab<b>&"'-0001` shows as text. The node fields
+// are the node adapter's, which draws a name as text (the rows after each
+// form).
 function fieldsMarkup(b) {
     return b.doc.getElementById('mm-fields').innerHTML.split('<div class="form-group">').filter(Boolean)
         .map(s => '  <div class="form-group">' + s);
@@ -524,9 +500,9 @@ async function kafkaDirect() {
     }
     L.push('');
 
-    // order.request CANNOT NAME A PART (census bug 10, pinned as is): the form
-    // has Payload Description (text) and no payload code, and the body has no
-    // payload_code key, though protocol.OrderRequest carries one.
+    // order.request CANNOT NAME A PART: the form has Payload Description
+    // (text) and no payload code, and the body has no payload_code key, though
+    // protocol.OrderRequest carries one. manual-message.txt holds it as it is.
     const send = async (title, picks, answers, withPreview) => {
         const s = boot('manual-message');
         const ty = s.doc.getElementById('mm-type');

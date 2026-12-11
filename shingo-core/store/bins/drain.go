@@ -9,39 +9,29 @@ import (
 	"shingocore/store/reservations"
 )
 
-// drain.go — the carts an unloader's drain boxes may pull out of its inbound
-// source (W14; dispatch.DrainLoader names each one it moves).
+// drain.go: the carts an unloader's drain boxes may pull out of its inbound
+// source; dispatch.DrainLoader names each one it moves.
 
 // ListDrainableInGroup returns the carts in an unloader's inbound source whose
-// carrier state is one of ticked (loaders.DrainStates.Ticked), best first: the
-// population the drain's windows are filled from, one statement.
+// carrier state is one of ticked (loaders.DrainStates.Ticked), best first, in
+// one statement: the empty finders' WHERE asked for no destination
+// (EmptyCarrierWhereInGroup), so a cart on a live loader position, an
+// unloader's window included, and a bare marker (stage 2's, ListBareInGroup)
+// stay put. To that it adds:
 //
-// THE EMPTY FINDERS' OWN WHERE. EmptyCarrierWhereInGroup, asked as no
-// destination (so no loader's buffers are exempted and no cleared home is
-// offered): sourceable and not staged, unheld, at a live node, no part, on no
-// claim's own position and no live loader position (so a cart already on any
-// unloader's window is never drained off it), not bare, not on quality hold. A
-// bare marker is never drained: it is no ordinary empty, and stage 2's own pull
-// (ListBareInGroup) is the only one that moves it. To that:
-//
-//   - the state, helpers.CarrierStateSQL = ANY(ticked), the SQL twin the
-//     agreement table pins equal to protocol.CarrierStateOf
-//     (TestCarrierState_GoSQLAgree), so each box pulls its state and only its
-//     state;
+//   - the state, helpers.CarrierStateSQL = ANY(ticked), so each box pulls its
+//     state and no other;
 //   - reachable only (helpers.ReachableSQL): the drain names its bin, so a
-//     buried cart would be a dig nobody planned, and the drain waits for the
-//     lane mouth to clear instead;
+//     buried cart waits for the mouth rather than become a dig nobody planned;
 //   - not in a lane a dig holds (NotForeignDugArm, asked as nobody's dig);
-//   - across the source node itself and its subtree, but never inside a group
-//     that declares a level below it (nodetree.NonKanbanDescendantsOf): an
-//     unloader never drains a kanban (owner, 2026-10-22). Whether the
-//     source itself declares one is the caller's re-check (store.DeclaresLevel).
+//   - the source node and its subtree, stopping at a group that declares a
+//     level (nodetree.NonKanbanDescendantsOf): an unloader does not drain a
+//     kanban. Whether the source itself declares one is the caller's re-check
+//     (store.DB.DeclaresLevel).
 //
-// NOT ListBareInGroup's clauses: those admit `staged` and exclude no loader or
-// line position. Ranked as every empty is ranked, by accessibleEmptyTerms
-// (accessible, shallowest, id; the first term is true for every row here), with
-// no LIMIT: the caller walks the list, one cart per free window that admits it.
-// An empty ticked set reads nothing.
+// Ranked by accessibleEmptyTerms with no LIMIT: the caller walks the list, one
+// cart per free window that admits it. An empty ticked set reads nothing.
+// PIN: TestDrainableInGroup_EachBoxPullsItsStateOnly, TestDrain_ABareMarkerIsNeverDrained, TestDrain_NeverFromAKanban
 func ListDrainableInGroup(db *sql.DB, groupNodeID int64, ticked []string) ([]*Bin, error) {
 	if len(ticked) == 0 {
 		return nil, nil

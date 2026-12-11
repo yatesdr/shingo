@@ -21,28 +21,20 @@ import (
 	"shingoedge/store/stations"
 )
 
-// handlers_flow_spots_test.go — the Spots step's moves, at the server, from
-// the station's own bodies (spots v0, 2026-10-22).
-//
-// THE OWNER'S RULE: the floor may select pairs, but only pairings the
-// engineer has set in recipes, and an on-deck spot never feeds the other
-// side. Springfield's Press 6 is the fixture, by node names only
-// (REPORT-agent-spr-press6-pair-nodes-2026-10-22): an on-deck card tapped and
-// sent to PLN_013 was accepted, a press swapped with its own deck, and a
-// spot-to-spot swap crossed the decks.
-//
-// Bodies come from composer-model.js mintBody under node, never a Go struct
-// (handlers_flow_mint_test.go says why).
+// handlers_flow_spots_test.go — the Spots step's moves at the server, from the
+// station's own bodies (composer-model.js mintBody under node, never a Go
+// struct; handlers_flow_mint_test.go says why). The rule: the floor may select
+// pairs, but only pairings the engineer has set in recipes, and an on-deck
+// spot never feeds the other side.
 
-// press6 is Press 6 as Springfield has it, with the recipe's cell 2 already
-// re-saved to ULN_005 (the deploy note's step) so a move is refused for the
-// move and not for the stale node: station "Press 6 Operator Screen" with
-// PLN_005..PLN_015 in press order, an unloader station with ULN_002 and
-// ULN_005, the two routing sources, "Two spot press index" (PLN_006←PLN_005,
-// PLN_007←PLN_008) and "One spot press index" (PLN_009←PLN_005, with a
-// tooling lane so lanes have something to pin), the running style built from
-// Two spot on PLN_010/PLN_012 (decks PLN_005/PLN_008), the one-off style on
-// PLN_009, and the deleted style whose PLN_009←PLN_008 the HMI once made.
+// press6 is a press-index line shaped as Springfield's Press 6, by node names
+// only: a screen with eleven positions in press order, an unloader screen with
+// two, two routing sources and two tooling lanes; "Two spot press index" (two
+// cells, each head with its deck) and "One spot press index" (one cell, with a
+// tooling lane so lanes have something to pin); the running style built from
+// Two spot on other heads with the same decks; a one-off style from One spot;
+// and a deleted style that crossed the decks. Every recipe cell names a live
+// position, so a move is refused for the move and not for a stale node.
 type press6 struct {
 	db        *store.DB
 	h         *Handlers
@@ -254,33 +246,38 @@ func withPrefill(extra map[string]string) map[string]string {
 }
 
 // TestFlowMint_ASpotMovesOnlyWhereTheRecipesPairIt is the server half of the
-// owner's rule, on Press 6's shape: every refusal is a 422 in the job's
-// words, naming the next act; every acceptance keeps the deck where it was.
+// rule, on Press 6's shape: every refusal is a 422 in the job's words, naming
+// the next act; every acceptance keeps the deck where it was.
+//
+// Scar: at Springfield an on-deck card tapped and sent to an idle front
+// position was accepted, a press swapped with its own deck, and a spot-to-spot
+// swap crossed the decks.
 func TestFlowMint_ASpotMovesOnlyWhereTheRecipesPairIt(t *testing.T) {
+	t.Parallel()
 	f := newPress6(t)
 	refused := map[string]struct {
 		args mintArgs
 		says string
 	}{
-		// The report's tap: the on-deck card, then an idle front position.
+		// The accepted tap: the on-deck card, then an idle front position.
 		"deck to PLN_013": {mintArgs{f.twoSpot, press6Pair, withPrefill(map[string]string{"PLN_005": "PLN_013"})},
 			"PLN_013 is not an on-deck spot your recipes set up for PLN_010 — an engineer adds one on the desktop"},
 		// The press and its own deck swapped.
 		"press swaps its deck": {mintArgs{f.twoSpot, press6Pair, map[string]string{"PLN_006": "PLN_005", "PLN_005": "PLN_006"}},
-			"PLN_005 is an on-deck spot; a press spot cannot move onto it"},
-		// Today's spot-to-spot swap, which crossed the decks.
+			"PLN_005 is an on-deck spot; a line spot cannot move onto it"},
+		// The spot-to-spot swap that crossed the decks.
 		"spots swap": {mintArgs{f.twoSpot, press6Pair, map[string]string{"PLN_006": "PLN_007", "PLN_007": "PLN_006"}},
-			"PLN_007 is not a press spot your recipes set up with PLN_005 on deck"},
+			"PLN_007 is not a line spot your recipes set up with PLN_005 on deck"},
 		"press to a lane chip": {mintArgs{f.twoSpot, press6Pair, withPrefill(map[string]string{"PLN_006": "STG_TOOL_2"})},
-			"STG_TOOL_2 is a staging lane; a press spot cannot move onto it"},
+			"STG_TOOL_2 is a staging lane; a line spot cannot move onto it"},
 		// The one-off's press onto the other side's deck: free on that
 		// recipe, and still only ever an attached place.
 		"press to an attached-only node": {mintArgs{f.oneSpot, press6One, map[string]string{"PLN_009": "PLN_008"}},
-			"PLN_008 is an on-deck spot; a press spot cannot move onto it"},
+			"PLN_008 is an on-deck spot; a line spot cannot move onto it"},
 		"press to the other side": {mintArgs{f.twoSpot, press6Pair, withPrefill(map[string]string{"PLN_006": "PLN_011"})},
-			"PLN_011 is not a press spot your recipes set up with PLN_005 on deck — an engineer adds one on the desktop"},
-		// The owner's same-side rule: the one-off's deck may not be the
-		// right-hand deck, whatever a deleted style once did.
+			"PLN_011 is not a line spot your recipes set up with PLN_005 on deck — an engineer adds one on the desktop"},
+		// The same-side rule: the one-off's deck may not be the right-hand
+		// deck, whatever a deleted style once did.
 		"deck to the other side": {mintArgs{f.oneSpot, press6One, map[string]string{"PLN_005": "PLN_008"}},
 			"PLN_008 is not an on-deck spot your recipes set up for PLN_009"},
 		"press to another station": {mintArgs{f.twoSpot, press6Pair, withPrefill(map[string]string{"PLN_006": "ULN_002"})},
@@ -335,6 +332,7 @@ func TestFlowMint_ASpotMovesOnlyWhereTheRecipesPairIt(t *testing.T) {
 // The pre-fill is the screen's own suggestion, so it is always legal: the
 // body it makes mints, and the style it writes keeps the decks.
 func TestFlowMint_ThePrefillAloneMints(t *testing.T) {
+	t.Parallel()
 	f := newPress6(t)
 	bodies := mintBodies(t, f.station, map[string]mintArgs{"prefill": {f.twoSpot, press6Pair, press6Prefil}})
 	resp := doRequest(t, f.router, "POST", "/api/processes/"+itoa(f.processID)+"/flow/mint", bodies["prefill"], nil)
@@ -355,7 +353,7 @@ func TestFlowMint_ThePrefillAloneMints(t *testing.T) {
 }
 
 // press6GroupedJSON is "Two spot press index" as an engineer saves it with
-// groups (SYNTH-round2 §2, on this fixture's source): the cells exactly as
+// groups, on this fixture's source: the cells exactly as
 // the plain recipe has them, and beside them Left Hand on PLN_006 or PLN_010
 // with PLN_005 on deck, Right Hand on PLN_007 or PLN_012 with PLN_008 on
 // deck and its own reorder point.
@@ -371,13 +369,13 @@ const press6GroupedJSON = `{"cells":[
   {"core_node_name":"PLN_012","paired_core_node":["PLN_008"]}],
   "advanced":{"reorder_point":1,"auto_reorder":true}}]}`
 
-// TestFlowMint_ARecipeCarryingGroupsMintsItsCells is the rollback pin: a
+// TestFlowMint_ARecipeCarryingGroupsMintsItsCells pins rollback safety: a
 // recipe whose flow_json carries `groups` beside its cells is stored, read
-// and minted by its cells. Written green at spots-v0, where the key is
-// unknown and ignored, and kept green after it: a binary rolled back past
-// recipe groups runs every grouped recipe as its cells and takes none off
-// the floor (SYNTH-round2 row 1, which is why groups sit beside the cells).
+// and, unmoved, minted by its cells. Groups sit beside the cells so a binary
+// that does not know them runs every grouped recipe as its cells and takes
+// none off the floor.
 func TestFlowMint_ARecipeCarryingGroupsMintsItsCells(t *testing.T) {
+	t.Parallel()
 	f := newPress6(t)
 	id, err := f.db.CreateFlowPreset(processes.FlowPresetInput{ProcessID: f.processID, Name: "Two spot grouped",
 		FlowJSON: press6GroupedJSON, CreatedBy: "test"})
@@ -401,12 +399,15 @@ func TestFlowMint_ARecipeCarryingGroupsMintsItsCells(t *testing.T) {
 	}
 }
 
-// TestFlowMint_ARecipeGroupSaysWhichRobotFetchesTheEmpty is SPR Press 6 on
-// 2026-11-05: two styles minted at the station both came out Robot 1 fetches
-// the empty, against every admin-built style on the press, because a recipe
-// had nowhere to say it. A group that says Robot 2 mints Robot 2 on every
-// claim it makes; a group that says nothing mints the default, Robot 1.
+// TestFlowMint_ARecipeGroupSaysWhichRobotFetchesTheEmpty: a group that says
+// Robot 2 mints Robot 2 on every claim it makes; a group that says nothing
+// mints the default, Robot 1.
+//
+// Scar: at Springfield two styles minted at the station both came out with
+// Robot 1 fetching the empty, against every admin-built style on the press,
+// because a recipe had nowhere to say it.
 func TestFlowMint_ARecipeGroupSaysWhichRobotFetchesTheEmpty(t *testing.T) {
+	t.Parallel()
 	f := newPress6(t)
 	flow := strings.Replace(press6GroupedJSON, `"advanced":{"reorder_point":1,"auto_reorder":true}`,
 		`"advanced":{"reorder_point":1,"auto_reorder":true,"refill_by":"index_robot"}`, 1)
@@ -454,6 +455,7 @@ func TestFlowMint_ARecipeGroupSaysWhichRobotFetchesTheEmpty(t *testing.T) {
 // claim validator refuses a carry-over on a claim that marks nothing, so the
 // station's Go was refused for a recipe the desktop had saved.
 func TestFlowMint_ARecipeGroupCarriesNoCarryOver(t *testing.T) {
+	t.Parallel()
 	f := newPress6(t)
 	flow := strings.Replace(press6GroupedJSON, `"advanced":{"reorder_point":1,"auto_reorder":true}`,
 		`"advanced":{"reorder_point":1,"auto_reorder":true,"changeover_carryover_disposition":"keep_lineside"}`, 1)
@@ -478,6 +480,7 @@ func TestFlowMint_ARecipeGroupCarriesNoCarryOver(t *testing.T) {
 // An archived version is not an enabled recipe: its pairings are no longer
 // known, so a spot that only it paired is refused.
 func TestFlowMint_AnArchivedRecipeGrantsNothing(t *testing.T) {
+	t.Parallel()
 	f := newPress6(t)
 	bodies := mintBodies(t, f.station, map[string]mintArgs{
 		"to the one-off's spot": {f.twoSpot, press6Pair, withPrefill(map[string]string{"PLN_006": "PLN_009"})},
@@ -488,12 +491,12 @@ func TestFlowMint_AnArchivedRecipeGrantsNothing(t *testing.T) {
 	must(t, f.db.ArchiveFlowPreset(f.oneSpot), "archive One spot")
 	status, out := f.preview(t, bodies["to the one-off's spot"])
 	if msg, _ := out["error"].(string); status != http.StatusUnprocessableEntity ||
-		!strings.Contains(msg, "PLN_009 is not a press spot your recipes set up with PLN_005 on deck") {
+		!strings.Contains(msg, "PLN_009 is not a line spot your recipes set up with PLN_005 on deck") {
 		t.Errorf("with One spot archived: %d %q, want the pairing refused", status, msg)
 	}
 }
 
-// spotsOf reads a card's spots: node → (job, of, targets).
+// cardSpot is the part of a recipe card's domain.RecipeSpot these tests read.
 type cardSpot struct {
 	Node    string   `json:"node"`
 	Job     string   `json:"job"`
@@ -501,6 +504,7 @@ type cardSpot struct {
 	Targets []string `json:"targets"`
 }
 
+// spotsOf reads a card's spots: node → (job, of, targets).
 func spotsOf(t *testing.T, card map[string]any) map[string]cardSpot {
 	t.Helper()
 	raw, err := json.Marshal(card["spots"])
@@ -519,6 +523,7 @@ func spotsOf(t *testing.T, card map[string]any) map[string]cardSpot {
 // cell has, the card lights it exactly when the server takes the move. The
 // card's job words and the pre-fill come from the same read.
 func TestComposerCard_TargetsAreWhatTheServerAccepts(t *testing.T) {
+	t.Parallel()
 	f := newPress6(t)
 	every := []string{"STG_TOOL_1", "STG_TOOL_2", "ULN_002", "ULN_005", "SMN_BUF_100"}
 	for n := range f.nodes {
@@ -538,9 +543,12 @@ func TestComposerCard_TargetsAreWhatTheServerAccepts(t *testing.T) {
 			// Not PLN_010: the running style that pairs it with PLN_005 was
 			// built from Two spot, and a style lends its pairings only to
 			// the recipe it was built from.
-			"PLN_009":    {Node: "PLN_009", Job: "spot", Targets: []string{"PLN_006", "PLN_009"}},
-			"PLN_005":    {Node: "PLN_005", Job: "on_deck", Of: "PLN_009", Targets: []string{"PLN_005"}},
-			"STG_TOOL_1": {Node: "STG_TOOL_1", Job: "lane", Of: "PLN_009", Targets: []string{"STG_TOOL_1", "STG_TOOL_2"}},
+			"PLN_009": {Node: "PLN_009", Job: "spot", Targets: []string{"PLN_006", "PLN_009"}},
+			"PLN_005": {Node: "PLN_005", Job: "on_deck", Of: "PLN_009", Targets: []string{"PLN_005"}},
+			// Not STG_TOOL_1: an Index Swap's inbound staging is a tool
+			// change's hold pick, which no Spots step shows; the server still
+			// takes its move (domain
+			// TestRecipeSpots_ALaneNothingReadsIsNoPlace).
 		},
 	}
 	cards := map[int64]map[string]any{f.twoSpot: two, f.oneSpot: one}
@@ -601,13 +609,14 @@ func TestComposerCard_TargetsAreWhatTheServerAccepts(t *testing.T) {
 // last-used style whose press sits on another recipe's deck suggests nothing,
 // rather than a layout the server would refuse.
 func TestComposerCard_APrefillOutsideTheTargetsIsDropped(t *testing.T) {
+	t.Parallel()
 	f := newPress6(t)
 	// The newest style built from One spot runs its press on PLN_008, the
 	// right-hand deck: a layout only a free-for-all Spots screen could make.
 	f.style(t, "SYN-ODD", f.oneSpot, "2026-10-22 09:00:00", claim("PLN_008", "PLN_005", "SYN-P6-F", "ULN_005"))
 	card := f.card(t, f.oneSpot)
 	if lm, ok := card["last_moves"]; ok {
-		t.Errorf("One spot's pre-fill = %v, want none: PLN_008 is an on-deck spot, never a press spot", lm)
+		t.Errorf("One spot's pre-fill = %v, want none: PLN_008 is an on-deck spot, never a line spot", lm)
 	}
 }
 
@@ -615,6 +624,7 @@ func TestComposerCard_APrefillOutsideTheTargetsIsDropped(t *testing.T) {
 // of a running A/B line read "back" on the cell picture (each names the
 // other), and the card still gives each a spot's job. Kind is never read.
 func TestComposerCard_ASequentialPairIsTwoSpotsWhateverTheirKind(t *testing.T) {
+	t.Parallel()
 	db := testdb.Open(t)
 	pid, err := db.CreateProcess("Line 9", "", "", "", false)
 	must(t, err, "process")
@@ -674,11 +684,11 @@ func TestComposerCard_ASequentialPairIsTwoSpotsWhateverTheirKind(t *testing.T) {
 
 // A recipe naming a node the process no longer has is refused at the preview
 // and at the mint, by name, before anything is placed, and its card carries
-// the same sentence (owner, 2026-10-22: refuse and flag, never carry the last
-// style's node). Re-saved under its own name with the current routing it is
-// v2, its card is clean and it mints: the deploy note's step at Springfield,
-// where "Two spot press index" still sends cell 2 to ULN_003.
+// the same sentence: refuse and flag, never carry the last style's node.
+// Re-saved under its own name with the current routing it is v2, its card is
+// clean and it mints.
 func TestFlowMint_AStaleRecipeIsRefusedUntilReSaved(t *testing.T) {
+	t.Parallel()
 	f := newPress6(t)
 	unloader := *mustNode(t, f, "ULN_002").OperatorStationID
 	uln3, err := f.db.CreateProcessNode(processes.NodeInput{ProcessID: f.processID, OperatorStationID: &unloader,
@@ -732,9 +742,9 @@ func mustNode(t *testing.T, f press6, name string) *processes.Node {
 	return n
 }
 
-// ── recipe groups (2026-10-24): the group is the whole answer ───────────────
+// ── recipe groups: the group is the whole answer ────────────────────────────
 //
-// SYNTH-round2 rows 7 and 8: a grouped recipe's spot moves only to its group's
+// A grouped recipe's spot moves only to its group's
 // spots, an attached place only within the list its spot's stand has, and
 // nothing is lent from another recipe or style. An on-deck spot follows its
 // spot: the card says where (carry), and the Spots step's body carries the
@@ -789,12 +799,14 @@ func groupedSpotsOf(t *testing.T, card map[string]any) map[string]groupedSpot {
 	return out
 }
 
-// TestComposerCard_AGroupedCardOffersOnlyItsGroups is v0's card ⇔ server table
-// over the grouped recipe: the card's places are its groups' (no PLN_009, which
-// v0 lent from "One spot press index"), and for every place and every node the
+// TestComposerCard_AGroupedCardOffersOnlyItsGroups is the ungrouped card ⇔
+// server table over the grouped recipe: the card's places are its groups' (no
+// PLN_009, which the ungrouped recipe borrows from "One spot press index"),
+// and for every place and every node the
 // card lights it exactly when the server takes the move — a spot's move with
 // the carry the card gives for it, as the Spots step sends it.
 func TestComposerCard_AGroupedCardOffersOnlyItsGroups(t *testing.T) {
+	t.Parallel()
 	f := newPressGrouped(t)
 	card := f.card(t, f.grouped)
 	got := groupedSpotsOf(t, card)
@@ -845,30 +857,31 @@ func TestComposerCard_AGroupedCardOffersOnlyItsGroups(t *testing.T) {
 }
 
 // TestFlowMint_AGroupedRecipeMovesOnlyWithinItsGroups is the server's
-// final-state check, in the group's words: v0's lending took PLN_006 to
-// PLN_009 and the group refuses it; a spot moved to PLN_013 is refused
-// without its deck and taken with the carry; the decks never cross. "One spot
-// press index", still ungrouped on the same process, lends and moves as v0.
+// final-state check, in the group's words: the ungrouped lending of PLN_006 to
+// PLN_009 is refused; a spot moved to PLN_013 is refused without its deck and
+// taken with the carry; the decks never cross. "One spot press index", still
+// ungrouped on the same process, lends and moves as before.
 func TestFlowMint_AGroupedRecipeMovesOnlyWithinItsGroups(t *testing.T) {
+	t.Parallel()
 	f := newPressGrouped(t)
 	refused := map[string]struct {
 		args mintArgs
 		says string
 	}{
 		"to the one-off's spot": {mintArgs{f.grouped, press6Pair, withPrefill(map[string]string{"PLN_006": "PLN_009"})},
-			"PLN_009 is not a press spot of Left Hand — an engineer adds it on the desktop"},
+			"PLN_009 is not a line spot of Left Hand — an engineer adds it on the desktop"},
 		"the deck to an idle position": {mintArgs{f.grouped, press6Pair, withPrefill(map[string]string{"PLN_005": "PLN_011"})},
 			"PLN_011 is not an on-deck spot Left Hand has for PLN_010 — an engineer adds one on the desktop"},
 		"a spot moved without its deck": {mintArgs{f.grouped, press6Pair, withPrefill(map[string]string{"PLN_006": "PLN_013"})},
 			"PLN_005 is not an on-deck spot Left Hand has for PLN_013 — an engineer adds one on the desktop"},
 		"spots swap": {mintArgs{f.grouped, press6Pair, map[string]string{"PLN_006": "PLN_007", "PLN_007": "PLN_006"}},
-			"PLN_007 is not a press spot of Left Hand — an engineer adds it on the desktop"},
+			"PLN_007 is not a line spot of Left Hand — an engineer adds it on the desktop"},
 		"decks cross": {mintArgs{f.grouped, press6Pair, map[string]string{"PLN_005": "PLN_008", "PLN_008": "PLN_005"}},
 			"PLN_008 is not an on-deck spot Left Hand has for PLN_006 — an engineer adds one on the desktop"},
 		"press to a lane": {mintArgs{f.grouped, press6Pair, withPrefill(map[string]string{"PLN_006": "STG_TOOL_2"})},
-			"STG_TOOL_2 is a staging lane; a press spot cannot move onto it"},
+			"STG_TOOL_2 is a staging lane; a line spot cannot move onto it"},
 		"press onto the other side's deck": {mintArgs{f.grouped, press6Pair, map[string]string{"PLN_006": "PLN_008"}},
-			"PLN_008 is an on-deck spot; a press spot cannot move onto it"},
+			"PLN_008 is an on-deck spot; a line spot cannot move onto it"},
 		"press to another station": {mintArgs{f.grouped, press6Pair, withPrefill(map[string]string{"PLN_006": "ULN_002"})},
 			"ULN_002 is another station's position"},
 	}
@@ -916,9 +929,9 @@ func TestFlowMint_AGroupedRecipeMovesOnlyWithinItsGroups(t *testing.T) {
 
 // A grouped recipe's pre-fill is kept slot by slot: the last style that used
 // it ran Left Hand on PLN_013 with PLN_005 on deck, which Left Hand does not
-// set up, and Right Hand on PLN_012, which it does. Right Hand's half ships;
-// v0 kept both, lent by that same style.
+// set up, and Right Hand on PLN_012, which it does. Right Hand's half ships.
 func TestComposerCard_AGroupedPrefillKeepsTheSlotsThatStand(t *testing.T) {
+	t.Parallel()
 	f := newPressGrouped(t)
 	f.style(t, "SYN-ODD", f.grouped, "2026-10-23 09:00:00",
 		claim("PLN_013", "PLN_005", "SYN-P6-F", "ULN_002"), claim("PLN_012", "PLN_008", "SYN-P6-G", "ULN_005"))
@@ -929,7 +942,7 @@ func TestComposerCard_AGroupedPrefillKeepsTheSlotsThatStand(t *testing.T) {
 	}
 }
 
-// ── the mint, grouped (SYNTH-round2 rows 4 and 24) ──────────────────────────
+// ── the mint, grouped ───────────────────────────────────────────────────────
 
 // mintedClaims mints a body and returns the new style's claims by node.
 func (f press6) mintedClaims(t *testing.T, body map[string]any) map[string]processes.NodeClaim {
@@ -951,9 +964,10 @@ func (f press6) mintedClaims(t *testing.T, body map[string]any) map[string]proce
 
 // A group's Advanced is laid over the minted defaults on every cell of its
 // slot: Right Hand's reorder point, auto-reorder and curtain, kept through the
-// mint's curtain stamp (D10, which ORs the node's own curtain in). Left Hand
-// says nothing and mints as today, with the curtain its node already has.
+// mint's curtain stamp (mintStamp, which ORs the node's own curtain in). Left
+// Hand says nothing and mints the defaults, with the curtain its node has.
 func TestFlowMint_AGroupsAdvancedIsLaidOnItsCells(t *testing.T) {
+	t.Parallel()
 	f := newPressGrouped(t)
 	_, err := f.db.Exec(`UPDATE style_node_claims SET curtain_required = 1 WHERE style_id = ? AND core_node_name = 'PLN_010'`, f.running)
 	must(t, err, "PLN_010's curtain")
@@ -977,12 +991,14 @@ func TestFlowMint_AGroupsAdvancedIsLaidOnItsCells(t *testing.T) {
 	}
 }
 
-// A part goes where it last ran once the Spots step has moved the recipe
-// (round 1's F7: the parts were placed before the moves, on the recipe's own
-// nodes, so the history never matched a moved cell), and on a grouped recipe
-// onto any of its group's spots. Tapped second, SYN-P6-A still lands on the
-// slot of PLN_010, where the running style has it.
+// A part goes where it last ran once the Spots step has moved the recipe, and
+// on a grouped recipe onto any of its group's spots. Tapped second, SYN-P6-A
+// still lands on the slot of PLN_010, where the running style has it.
+//
+// Scar: the parts were once placed before the moves, on the recipe's own
+// nodes, so the history never matched a moved cell.
 func TestFlowMint_APartGoesWhereItLastRanAfterTheMoves(t *testing.T) {
+	t.Parallel()
 	f := newPressGrouped(t)
 	bodies := mintBodies(t, f.station, map[string]mintArgs{
 		// Two spot v1, ungrouped, moved onto the running style's spots.

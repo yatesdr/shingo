@@ -6,7 +6,7 @@ import "shingo/protocol"
 // reaches a gate whose facts are not loaded returns the group it needs, and
 // the door's loop has the loader read it and plans again. So reads happen in
 // gate order and stop at the gate that decides: a refused leg reads nothing
-// past its refusal, exactly as the code before the extraction read lazily.
+// past its refusal.
 type Need uint32
 
 const (
@@ -85,7 +85,7 @@ type Leg struct {
 	PullNode string
 
 	// NeedRuntime. ActiveClaim renders the runtime's active claim for the
-	// no-claim breadcrumb ("<nil>" when unset).
+	// no-claim log line ("<nil>" when unset).
 	RuntimeErr  error
 	ActiveClaim string
 
@@ -111,7 +111,7 @@ type Leg struct {
 }
 
 // Flip is the sequential partner a release on the feeding side moves the line
-// to (L3).
+// to.
 type Flip struct {
 	Applies    bool // a paired sequential position
 	Node       string

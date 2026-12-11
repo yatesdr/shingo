@@ -12,9 +12,9 @@ import (
 
 // The six producers of `cancelled`, each as the terminal row it actually
 // writes (dispatch/lifecycle.go CancelOrder and its callers), through the one
-// predicate that decides them. The owner's ruling is that every one returns:
-// cancelled is cancelled, and the trigger's physical gates are the safety. A
-// new producer is a new row here.
+// predicate that decides them. Every one returns: cancelled is cancelled, and
+// the trigger's physical gates are the safety. A new producer is a new row
+// here.
 func TestReturnEligible_TheProducers(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)

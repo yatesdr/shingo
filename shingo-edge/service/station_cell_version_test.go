@@ -4,23 +4,21 @@ import (
 	"context"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/store/processes"
 )
 
-// station_cell_version_test.go — every door that changes the cell picture,
-// driven through the real write path, with the version read off a real poll.
-//
-// WHY THIS EXISTS BESIDE THE DOMAIN TEST. domain/cell_picture_version_test.go
-// holds the FUNCTION: given these inputs, the string moves. It cannot see the
-// half that actually breaks — whether the input reaches the function at all
-// when somebody edits a cell. A writer that forgets to publish its generation,
-// or a poll that reads a stale copy of the claims, leaves every board drawing a
-// cell that is not there, with nothing saying so. So each door below is opened
-// the way the product opens it, and the version is read the way a board reads
-// it.
+// The tests in this file open doors that change the cell picture through the
+// real write paths and read the version off a real poll: whether an edit
+// reaches the version at all, which the function's own test
+// (TestCellPictureVersion_MovesOnEveryDoor, which holds every input, refill_by
+// among them) cannot see. A writer that forgets to publish its generation, or
+// a poll reading a stale copy, leaves every board drawing a cell that is not
+// there. The doors here are a cutover, a claim save and retire, a node list,
+// a changeover start that mints a position, and the plant caches.
 
 func versionFixture(t *testing.T) (*StationService, int64, testdb.SeededPlant) {
 	t.Helper()
@@ -38,9 +36,7 @@ func versionFixture(t *testing.T) (*StationService, int64, testdb.SeededPlant) {
 func pollVersion(t *testing.T, svc *StationService, stationID int64) string {
 	t.Helper()
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	if view.CellVersion == "" {
 		t.Fatal("a poll carried no cell-picture version")
 	}
@@ -78,9 +74,7 @@ func TestCellVersion_MovesOnEveryDoorThroughTheRealPath(t *testing.T) {
 	}
 
 	// ── a cutover ────────────────────────────────────────────────────────
-	if err := db.SetActiveStyle(seeded.ProcessID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(seeded.ProcessID, &styleID), "set active style")
 	moved("a cutover (the running style changed)")
 
 	// ── a flow save: the claim write every save path ends in ─────────────
@@ -99,9 +93,7 @@ func TestCellVersion_MovesOnEveryDoorThroughTheRealPath(t *testing.T) {
 	moved("a flow save moved a claim's outbound destination")
 
 	// ── a claim retired ──────────────────────────────────────────────────
-	if err := db.DeleteStyleNodeClaim(claims[len(claims)-1].ID); err != nil {
-		t.Fatalf("retire a claim: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(claims[len(claims)-1].ID), "retire a claim")
 	moved("a claim was deleted")
 
 	// ── a station's node list is set ─────────────────────────────────────
@@ -112,9 +104,7 @@ func TestCellVersion_MovesOnEveryDoorThroughTheRealPath(t *testing.T) {
 	if err != nil || len(names) < 2 {
 		t.Fatalf("station node names: %v (%v)", err, names)
 	}
-	if err := setNodesErr(svc, stationID, names[:len(names)-1]); err != nil {
-		t.Fatalf("SetNodes: %v", err)
-	}
+	testutil.MustNoErr(t, setNodesErr(svc, stationID, names[:len(names)-1]), "SetNodes")
 	moved("a station's node list was set (a position left the cell)")
 
 	// ── a changeover start that mints a position ─────────────────────────
@@ -124,9 +114,7 @@ func TestCellVersion_MovesOnEveryDoorThroughTheRealPath(t *testing.T) {
 	// for, so STARTING one can change the cell's shape.
 	co := NewChangeoverService(db)
 	existing, err := db.ListProcessNodesByProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	if _, err := co.Create(seeded.ProcessID, nil, styleID, "test", "",
 		nil,
 		[]processes.NodeTaskInput{{
@@ -138,11 +126,8 @@ func TestCellVersion_MovesOnEveryDoorThroughTheRealPath(t *testing.T) {
 	moved("a changeover start minted a position")
 
 	// ── the plant caches were replaced ───────────────────────────────────
-	//
-	// The geometry cache and the NGRP map are replaced together by a node-list
-	// response and published on one counter; the service reads that counter
-	// rather than either cache, because reading the group map is the deep copy
-	// this whole change exists to take off the poll.
+	// The geometry and the NGRP map are replaced together and published on
+	// one counter, which the poll reads instead of the group map's deep copy.
 	gen := uint64(1)
 	svc.SetPlantGenerationResolver(func() uint64 { return gen })
 	before = pollVersion(t, svc, stationID)

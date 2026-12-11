@@ -10,38 +10,16 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// TestCompound_FleetRefusalParksTheLegAndKeepsTheDemand — a dig leg the fleet
-// will not take must WAIT, not kill the line's demand.
+// TestCompound_FleetRefusalParksTheLegAndKeepsTheDemand pins that a dig leg the
+// fleet will not take waits rather than kill the line's demand: a failed leg fails
+// its parent through HandleChildOrderFailure, and the parent is the demand. It
+// asserts the recovery, not the park: (a) leg and parent not failed, (b) the leg
+// not stranded at `dispatched`, (c) the fleet-refused cause, and (d) the dig goes
+// out once the fleet is willing, since a test ending at "not failed" stays green
+// while a leg sits unreachable.
 //
-// ── THE DEFECT ────────────────────────────────────────────────────────────
-//
-// dispatchToFleet called failOrder on ANY error from the fleet create. On the
-// dig path that is a failed leg, and a failed leg fails its parent through the
-// sibling cascade (HandleChildOrderFailure) — and the parent IS the demand. So a
-// robot system that was busy for one second terminated a request for material,
-// with no fault anywhere and nothing a human asked for.
-//
-// `51a97a56` had already drawn the line for the plain path ("a fleet that will
-// not take an order right now is congestion, not a permanent failure") and fixed
-// DispatchDirect. The compound caller went through the OTHER wrapper and kept
-// the terminal disposition.
-//
-// ── WHY IT ASSERTS THE RECOVERY AND NOT THE PARK ──────────────────────────
-//
-// A test that ends at "it was not failed" is green while the leg sits claimed
-// and unreachable forever, which is the more expensive half of this bug: the
-// leg has already been CAS-claimed to `dispatched` before the fleet call, and
-// nothing selects a `dispatched` leg with no vendor order. So the park is the
-// setup; the assertion is that the dig goes out once the fleet is willing.
-//
-// ── MUTATIONS RUN (all three fire) ────────────────────────────────────────
-//
-//  1. restore `d.failOrder(order, env, "fleet_failed", err.Error())` inside
-//     dispatchToFleet  → assertion (a): leg `failed`, parent `failed`.
-//  2. drop the DemoteAfterFleetRefusal call in parkLegOnFleetRefusal
-//     → assertion (b): leg stranded at `dispatched`, and (d) never dispatches.
-//  3. revert GetNextChild to `status='pending'`
-//     → assertion (d): the willing fleet never sees the leg; it stays parked.
+// MUTATION: drop the DemoteAfterFleetRefusal call in parkLegOnFleetRefusal:
+// (b) the leg strands and (d) never dispatches.
 func TestCompound_FleetRefusalParksTheLegAndKeepsTheDemand(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -52,18 +30,12 @@ func TestCompound_FleetRefusalParksTheLegAndKeepsTheDemand(t *testing.T) {
 	backend := testdb.NewFailingBackend()
 	d, _ := newTestDispatcher(t, db, backend)
 
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (fleet refusing): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (fleet refusing)")
 
 	leg, err := db.GetOrder(children[0].ID)
-	if err != nil {
-		t.Fatalf("get leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get leg")
 	par, err := db.GetOrder(parent.ID)
-	if err != nil {
-		t.Fatalf("get parent: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get parent")
 
 	// (a) THE DEMAND SURVIVES. This is the whole finding: neither the leg nor the
 	// parent may be terminal because a robot system was busy.
@@ -117,9 +89,7 @@ func TestCompound_FleetRefusalParksTheLegAndKeepsTheDemand(t *testing.T) {
 
 	// The cause does not outlive the wait.
 	out, err := db.GetOrder(children[0].ID)
-	if err != nil {
-		t.Fatalf("get dispatched leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get dispatched leg")
 	if out.QueueCode != "" || out.QueueCause != "" {
 		t.Errorf("dispatched leg still carries queue_code=%q queue_cause=%q; want both cleared",
 			out.QueueCode, out.QueueCause)

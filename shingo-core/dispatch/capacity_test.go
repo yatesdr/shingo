@@ -61,11 +61,9 @@ func (f *fakeCapacityDB) ListChildNodes(int64) ([]*nodes.Node, error) {
 	return f.children, f.childrenErr
 }
 
-// TestCheckDropoffCapacity is the table-driven gate test for Phase 4 of
-// bin-transit-state. Locks down every behavior of the predicate so a
-// future regression doesn't quietly stop blocking (or start blocking
-// on a path that should pass through). Per the regression-test rigor
-// pillar: positive AND negative cases for the predicate.
+// TestCheckDropoffCapacity is the table-driven gate test: every behaviour of the
+// predicate, positive and negative cases, so a regression cannot quietly stop
+// blocking or start blocking a path that should pass.
 func TestCheckDropoffCapacity(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -91,9 +89,8 @@ func TestCheckDropoffCapacity(t *testing.T) {
 			wantBlocked:  false,
 		},
 		{
-			// Same read, different fact. This used to be folded in with the row
-			// above, so a database blip on the node lookup passed the gate while
-			// the identical blip on either read below failed it closed.
+			// Same read, different fact: a read error on the node lookup fails
+			// closed, as on either read below.
 			name:         "node lookup read error fails closed (blocked)",
 			deliveryNode: "CONC-NODE",
 			db:           &fakeCapacityDB{getNodeErr: errors.New("db blip")},
@@ -121,11 +118,9 @@ func TestCheckDropoffCapacity(t *testing.T) {
 			wantCause:    "capacity-check-failed",
 		},
 		// ── the three NGRP arms ──────────────────────────────────────────
-		// All three used to fail open, and the two per-child ones failed open in
-		// the worst direction: `err == nil && count > 0` means a read error skips
-		// the continue and the child is counted FREE — "there is room", on no
-		// evidence. The outer gate's reads have failed closed since they were
-		// written; these are the same reads one level down.
+		// Each fails closed: with `err == nil && count > 0`, a read error would
+		// skip the continue and count the child free on no evidence. They are
+		// the outer gate's reads, one level down.
 		{
 			name:         "NGRP child list unreadable fails closed (blocked)",
 			deliveryNode: "SMG_01",
@@ -346,11 +341,10 @@ func TestCheckDropoffCapacity(t *testing.T) {
 	}
 }
 
-// ── The kanban level (MG4-3) ──────────────────────────────────────
+// ── The kanban level ────────────────────────────────────────────────
 //
-// Both default to "no level declared", so every existing case keeps its
-// behaviour: the level gate is a no-op for a group nobody configured, which is
-// every group in every plant today.
+// Both default to "no level declared", so every existing case keeps its behaviour:
+// the level gate is a no-op for a group nobody configured.
 
 func (f *fakeCapacityDB) ListKanbanLevels(groupNodeID int64) ([]nodes.KanbanLevel, error) {
 	return f.kanbanLevels[groupNodeID], nil
@@ -365,10 +359,8 @@ func (f *fakeCapacityDB) CountEmptyBinsOfTypeInGroup(binTypeCode string, groupNo
 
 // ── The per-node Allowed Bin Types fence ────────────────────────────────────
 //
-// Both default to "nothing declared, carrier unknown", which is the state every
-// existing case was written in and the state of every node at both live plants:
-// node_bin_types is empty everywhere, so the fence is a no-op until somebody
-// configures one.
+// Both default to "nothing declared, carrier unknown", the state every existing
+// case was written in; the fence is a no-op until somebody configures one.
 
 func (f *fakeCapacityDB) GetEffectiveBinTypes(nodeID int64) ([]*bins.BinType, error) {
 	if f.effBinTypesErr != nil {

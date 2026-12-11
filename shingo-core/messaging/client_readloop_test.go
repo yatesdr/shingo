@@ -101,15 +101,14 @@ func runReadLoopOver(t *testing.T, r *orderRecordingReader, handler MessageHandl
 	}
 }
 
-// TestReadLoop_CommitsAfterTheHandlerRuns holds SYNTH-round2 S2 ("Core commits
-// after handling"): readLoop fetches, runs the handler, then commits. It used
-// to call ReadMessage, which on a consumer-group reader fetches AND commits
-// before returning (kafka-go v0.4.50 reader.go ReadMessage), so a Core crash
-// inside the handler lost the message. Now the offset moves only after the
-// handler has run, and a crash between the two delivers the message once more.
+// TestReadLoop_CommitsAfterTheHandlerRuns pins that readLoop fetches, runs the
+// handler, then commits: the recorded order is [fetch:m1, handle:m1, commit:m1,
+// fetch:m2, ...], so a crash between the handler and the commit delivers the
+// message once more.
 //
-// The recorded order is [fetch:m1, handle:m1, commit:m1, fetch:m2, ...].
-// Before S2 it was [read+commit:m1, handle:m1, read+commit:m2, handle:m2].
+// Scar: readLoop called ReadMessage, which on a consumer-group reader fetches
+// and commits before returning, so a Core crash inside the handler lost the
+// message.
 func TestReadLoop_CommitsAfterTheHandlerRuns(t *testing.T) {
 	t.Parallel()
 	r := newOrderRecordingReader(
@@ -147,5 +146,49 @@ func TestReadLoop_HandlerPanicIsRecoveredAndTheLoopMovesOn(t *testing.T) {
 	want := []string{"fetch:poison", "handle:poison", "commit:poison", "fetch:m2", "handle:m2", "commit:m2"}
 	if got := r.snapshot(); !reflect.DeepEqual(got, want) {
 		t.Errorf("readLoop call order = %v, want %v", got, want)
+	}
+}
+
+// TestClose_AWedgedHandlerHoldsCloseNoLongerThanItsLimit pins that Close waits
+// for the message in hand (TestCoreHandler_AnOrderCutInHalfIsCreatedOnceAfterRedelivery
+// pins the wait) only until closeWait, then closes under the handler: one that
+// never returned would otherwise hold Core's shutdown until the service manager
+// killed it.
+func TestClose_AWedgedHandlerHoldsCloseNoLongerThanItsLimit(t *testing.T) {
+	t.Parallel()
+	r := newOrderRecordingReader(kafka.Message{Topic: "shingo.orders", Value: []byte("wedged")})
+	c := NewClient(&config.MessagingConfig{})
+	c.closeWait = 50 * time.Millisecond
+	inHandler, unwedge, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		c.readLoop("shingo.orders", r, func(string, []byte) {
+			close(inHandler)
+			<-unwedge
+		})
+		close(done)
+	}()
+	select {
+	case <-inHandler:
+	case <-time.After(5 * time.Second):
+		t.Fatal("readLoop never handed the message to its handler")
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		c.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close still waited on a wedged handler 5 s into a 50 ms limit")
+	}
+
+	close(unwedge)
+	close(r.release)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("readLoop did not exit once its handler returned")
 	}
 }

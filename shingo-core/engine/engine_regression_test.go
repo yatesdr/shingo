@@ -71,18 +71,13 @@ func TestRegression_BinMovesOnDelivered(t *testing.T) {
 	testdb.AssertBinAtNode(t, db, *testdb.OnlyCart(t, order), lineNode.ID)
 }
 
-// TestRegression_OrderFailedNotifiesEdge regression-tests the fix that adds
-// sendToEdge(TypeOrderError) to the EventOrderFailed handler in wiring.go.
+// TestRegression_OrderFailedNotifiesEdge: the EventOrderFailed handler
+// (wireEventHandlers) sends the station a TypeOrderError when StationID and
+// EdgeUUID are set. Fleet-driven, scanner-driven and compound-parent failures
+// all flow through it.
 //
-// Before the fix, the EventOrderFailed handler only logged + audited + called
-// maybeCreateReturnOrder. It never sent a message to Edge. Fleet-driven
-// failures, scanner-driven failures, and compound-parent failures all flowed
-// through this handler — so Edge never learned about any of them, and the
-// operator's UI showed orders as still active even after Core had marked them
-// failed.
-//
-// The fix mirrors the EventOrderCancelled handler's pattern: when StationID
-// and EdgeUUID are populated, send a TypeOrderError envelope to the outbox.
+// Scar: the handler once only logged and audited, so the Edge never learned of
+// any failure and the operator's screen showed failed orders as still active.
 func TestRegression_OrderFailedNotifiesEdge(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -104,11 +99,9 @@ func TestRegression_OrderFailedNotifiesEdge(t *testing.T) {
 	var count int
 	err := db.QueryRow(`
 		SELECT COUNT(*) FROM outbox
-		WHERE msg_type = 'order.error' AND station_id = $1
+		WHERE msg_type = 'order.error' AND dst_station = $1
 	`, "line-1").Scan(&count)
-	if err != nil {
-		t.Fatalf("query outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "query outbox")
 	if count == 0 {
 		t.Errorf("expected order.error in outbox for line-1 after EventOrderFailed; got 0 rows — " +
 			"EventOrderFailed handler is not pushing failure notifications to Edge")
@@ -144,7 +137,8 @@ func TestRegression_OrderFailedSkipsEmptyEdgeUUID(t *testing.T) {
 // Auto-return orders created by Core have no EdgeUUID and are never dispatched
 // to the fleet, so cancellation is engine-internal (recovery/timeout) and
 // emits EventOrderCancelled directly — not through handleVendorStatusChange.
-// The guard at wiring.go:98 prevents sendToEdge with an empty UUID.
+// The guard in wireEventHandlers' EventOrderCancelled subscription (wiring.go)
+// prevents sendToEdge with an empty UUID.
 func TestRegression_CancelEmptyEdgeUUID(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -158,8 +152,8 @@ func TestRegression_CancelEmptyEdgeUUID(t *testing.T) {
 
 	// Create an order with empty EdgeUUID (simulates auto-return order)
 	autoReturn := &orders.Order{
-		EdgeUUID:  "",
-		StationID: "line-1",
+		EdgeUUID:   "",
+		StationUID: "line-1",
 		// Incidental to this test, which is about cancelling an order with a
 		// blank EdgeUUID. Literal because "store" is no longer an order type.
 		OrderType:    protocol.OrderType("store"),
@@ -238,9 +232,7 @@ func TestRegression_MultiBinMovesOnDelivered(t *testing.T) {
 
 	// Verify junction table was populated (multi-bin path)
 	orderBins, err := db.ListOrderBins(order.ID)
-	if err != nil {
-		t.Fatalf("list order bins: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list order bins")
 	if len(orderBins) < 2 {
 		t.Fatalf("expected >= 2 order_bins rows, got %d", len(orderBins))
 	}

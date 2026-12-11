@@ -20,11 +20,9 @@ import (
 // stores it (a complex leg's steps_json and its derived delivery node, the last
 // node it acts at; a plain order's delivery node, with the plan Core persists
 // at dispatch when the case carries one), answers CarrierComingTo at every
-// node it names exactly as the case says: the statement's prefilter finds it,
-// and its decision agrees. A complex case with no steps is skipped: Core's
-// intake refuses a complex order with none (dispatch
-// handleComplexOrderRequest), so Core never holds the row; it is the Edge's,
-// a row Core projected down without its steps.
+// node it names exactly as the case says. A complex case with no steps is
+// skipped: Core's intake refuses one (dispatch handleComplexOrderRequest), so
+// Core never holds that row.
 func TestComingVectors_CoreAgreesOverStoredRows(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -51,7 +49,7 @@ func TestComingVectors_CoreAgreesOverStoredRows(t *testing.T) {
 		}
 		// A live leg is one the fleet has: born pending (the INSERT binds no
 		// vendor id), then `dispatched` naming its job in one write.
-		o := &orders.Order{EdgeUUID: fmt.Sprintf("cv-%d", i), StationID: "line-1", OrderType: protocol.OrderType(c.OrderType),
+		o := &orders.Order{EdgeUUID: fmt.Sprintf("cv-%d", i), StationUID: "line-1", OrderType: protocol.OrderType(c.OrderType),
 			Status: protocol.StatusPending, Quantity: 1, DeliveryNode: delivery, StepsJSON: raw}
 		testutil.MustNoErr(t, db.CreateOrder(o), c.Name)
 		testdb.SeedDispatched(t, db, o.ID, fmt.Sprintf("sg-cv-%d", i))

@@ -7,6 +7,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/router"
+	"shingo/protocol/testutil"
 )
 
 // fakeSubjectPayload stands in for a concrete subject payload type like
@@ -19,9 +20,7 @@ type fakeSubjectPayload struct {
 func makeDataEnvelope(t *testing.T, subject string, body fakeSubjectPayload) (*protocol.Envelope, *protocol.Data) {
 	t.Helper()
 	bodyBytes, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal subject body: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal subject body")
 	data := &protocol.Data{Subject: subject, Body: bodyBytes}
 	env := &protocol.Envelope{
 		Type: protocol.TypeData,
@@ -185,20 +184,16 @@ func TestUnknownSubjectIsDroppedAndTheNextIsHandled(t *testing.T) {
 
 	raw := func(env *protocol.Envelope, err error) []byte {
 		t.Helper()
-		if err != nil {
-			t.Fatalf("build envelope: %v", err)
-		}
+		testutil.MustNoErr(t, err, "build envelope")
 		b, err := json.Marshal(env)
-		if err != nil {
-			t.Fatalf("marshal envelope: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal envelope")
 		return b
 	}
 	drop := raw(protocol.NewDataEnvelope("inventory.hold_dropped", src, dst,
 		map[string]any{"node": "ALN_011", "payload_code": "SYN44-PARTA.06", "qty": 3, "reason": "sweep"}))
 	unknownType := raw(protocol.NewEnvelope("order.not_yet_invented", src, dst, map[string]any{"x": 1}))
 	report := protocol.NewDataEnvelope
-	next, err := report(protocol.SubjectLinesideLevelReport, src, dst, &protocol.LinesideLevelReport{Station: "plant-a.line-1"})
+	next, err := report(protocol.SubjectLinesideLevelReport, src, dst, &protocol.LinesideLevelReport{})
 	nextRaw := raw(next, err)
 
 	ing.HandleRaw(drop)

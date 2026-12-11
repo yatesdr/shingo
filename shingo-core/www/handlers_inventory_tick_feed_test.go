@@ -8,11 +8,10 @@ import (
 	"testing"
 )
 
-// TestHandleInventory_TickFeedPanel: the count history page (the tick feed
-// moved there from /inventory, 2026-10-29) carries one row per station for the
-// production tick feed, flagging a station whose Edge reports
-// an unsent tick older than the lag threshold and one that has never reported
-// the lag (an Edge from before the shipper).
+// TestHandleInventory_TickFeedPanel: the count history page carries one row
+// per station for the production tick feed, flagging a station whose Edge
+// reports an unsent tick older than the lag threshold and one that has never
+// reported the lag (an Edge from before the shipper).
 func TestHandleInventory_TickFeedPanel(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForPages(t)

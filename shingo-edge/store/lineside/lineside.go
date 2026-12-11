@@ -12,11 +12,12 @@
 //
 // A row whose qty reaches 0 is deleted, so a level of 0 means "no row". Core
 // mirrors each (core node, payload, state) by its level (Level), which the
-// delta accumulator reads at flush; every function here that writes a row is
-// one the accumulator must be told about (the Key of the row it wrote).
-//
-// The outer store/ package keeps delegate methods on *store.DB and
-// re-exports the state constants; callers name this package's types directly.
+// delta accumulator reads at flush; every writer here is one the accumulator
+// must be told about (the Key of the row it wrote). The root store keeps
+// delegate methods on *store.DB and re-exports the state constants.
+// PIN: TestDrain_NeverDrainsAStrandedPile
+// PIN: TestListLinesideLevels_StrandedPileIsNotSummedIn
+// PIN: TestCapture_NeverTouchesAStrandedPile
 package lineside
 
 import (
@@ -183,6 +184,7 @@ func listForNodes(db *sql.DB, nodeIDs []int64, state string) (map[int64][]Bucket
 // never reads or writes a stranded row: a part stranded at an earlier cutover
 // stays stranded, and this pull is a new active pile beside it. qty <= 0 is a
 // no-op returning 0.
+// PIN: TestCapture_NeverTouchesAStrandedPile
 func Capture(db Execer, nodeID int64, payloadCode string, qty int) (int, error) {
 	if qty <= 0 {
 		return 0, nil
@@ -202,14 +204,13 @@ func Capture(db Execer, nodeID int64, payloadCode string, qty int) (int, error) 
 // Drain decrements the node's ACTIVE pile of the payload by up to delta and
 // returns the amount it took; the caller passes the remainder (delta -
 // drained) to the node's bin count. No active pile returns (0, nil): the tick
-// flows through to the bin. A stranded pile is never drained.
+// flows through to the bin. A stranded pile is not drained. A pile that
+// reaches zero is deleted.
 //
 // Style is not part of the match, and is not part of the pile: during a
 // changeover the pile captured at the release keeps draining while the process
-// still runs the from-style, until the cutover strands it (the 2026-05-19 fix,
-// kept).
-//
-// A pile that reaches zero is deleted.
+// still runs the from-style, until the cutover strands it.
+// PIN: TestDrain_NeverDrainsAStrandedPile
 func Drain(db Execer, nodeID int64, payloadCode string, delta int) (int, error) {
 	if delta <= 0 {
 		return 0, nil
@@ -252,12 +253,10 @@ func DeleteByID(db Execer, id int64) error {
 // summed, updated_at touched) and the active row is deleted. Returns what it
 // folded, so the caller can log each as a count anomaly and send both levels.
 // A node the changeover does not touch is stranded too: the rule is the
-// process's style flip, not the node's swap.
-//
-// also, when not nil, runs on the same transaction after the piles fold and
-// before the commit: the rest of the cutover's writes (the engine's clear of
-// the departing part's produce holds), so the strand and they commit together
-// or not at all. Its error rolls the strand back.
+// process's style flip, not the node's swap. also, when not nil, runs on the
+// same transaction after the piles fold and before the commit (the engine's
+// clear of the departing part's produce holds), so the strand and the rest of
+// the cutover commit together or not at all; its error rolls the strand back.
 func StrandProcess(db *sql.DB, processID int64, also func(tx *sql.Tx) error) ([]Stranded, error) {
 	tx, err := db.Begin()
 	if err != nil {

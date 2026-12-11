@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
@@ -225,9 +226,7 @@ func TestSimCallerTag_Table(t *testing.T) {
 // frames are skipped, and frames read module-relative.
 func TestSimCallerTag_RealStackThroughTheStore(t *testing.T) {
 	db, _, err := store.OpenCounting(filepath.Join(t.TempDir(), "edge.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	t.Cleanup(func() { db.Close() })
 	obs := newStmtObserver()
 	store.SetStatementObserver(obs.observe)

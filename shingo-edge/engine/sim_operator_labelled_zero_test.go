@@ -9,10 +9,10 @@ import (
 	"shingo/protocol/clock"
 )
 
-// The sim operator at a loader that holds a labelled carrier, ruling (a) of
-// RULINGS-C2b-rebase6-and-loader-orphan §3: at 0 units it clears the carrier
-// through the operator's CLEAR door and loads it, as a trained person would; a
-// labelled carrier with units is never cleared and waits for its outbound move.
+// The sim operator at a loader that holds a labelled carrier: at 0 units it
+// clears the carrier through the operator's CLEAR door and loads it, as a
+// trained person would; a labelled carrier with units is never cleared and
+// waits for its outbound move.
 
 func simLoaderAction(t *testing.T, window string, payload string, uop int) (func() error, *scCore) {
 	t.Helper()

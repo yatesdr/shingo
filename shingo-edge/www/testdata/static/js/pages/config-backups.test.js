@@ -1,13 +1,11 @@
-// config-backups.test.js — E5 pinned through delegateActions: a click on a
-// listed backup's Restore button posts exactly the listed key. Run under node
-// by config_backups_js_test.go.
+// config-backups.test.js, a case of TestJSUnits: a click on a listed backup's
+// Restore button, through delegateActions, posts exactly the listed key, which
+// rides in data-key. It loads the real shared/dom.js (el, delegateActions) and
+// config-backups.js into one VM with a small DOM stub; nothing else.
 //
-// Before U3 the button was built as data-action="stageRestore:"<key>")", so
-// the handler got the key wrapped in quotes with a stray bracket and posted a
-// key matching no backup. The key now rides in data-key.
-//
-// Loads the real shared/dom.js (el, delegateActions) and config-backups.js
-// into one VM with a small DOM stub; nothing else.
+// Scar: a key built into the action string (data-action="stageRestore:...")
+// arrived wrapped in quotes with a stray bracket, and the restore posted a key
+// matching no backup.
 
 'use strict';
 
@@ -87,13 +85,13 @@ const ctx = vm.createContext({
     location: { reload: () => {} },
 });
 vm.runInContext(load(path.join(SRC_DIR, '..', '..', '..', '..', '..', 'shared', 'dom.js'), ['el', 'delegateActions']), ctx);
-vm.runInContext(load(path.join(SRC_DIR, 'config-backups.js'), ['backupRow', 'makeStageRestore', 'backupWords', 'formatBytes', 'stationBody', 'stationErrors']), ctx);
+vm.runInContext(load(path.join(SRC_DIR, 'config-backups.js'), ['backupRow', 'makeStageRestore', 'backupWords', 'formatBytes']), ctx);
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 (async () => {
-    // Keys with the characters the old string-built action mangled: quotes,
-    // a bracket, a colon (delegateActions splits verb:args on it), spaces.
+    // Keys with the characters an action string mangles: quotes, a bracket,
+    // a colon (delegateActions splits verb:args on it), spaces.
     const keys = [
         'edge/stn-0001/2026-10-07T10:00:00Z.tar.gz',
         'edge/stn-0001/"quoted") odd:key.tar.gz',
@@ -188,20 +186,6 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
         'warn', 'words: stale warns');
     eq(ctx.backupWords({ available: false }, clock).text, 'unavailable', 'words: no service');
     eq(ctx.formatBytes(1536), '1.5 KB', 'formatBytes');
-
-    // The Station body on a legacy-only Edge carries the legacy id unchanged,
-    // so a timezone save is not refused for want of a UID (lead ruling on E1).
-    {
-        const d = { station_uid: '', timezone: 'America/Chicago', auto_confirm: true };
-        eq(ctx.stationErrors(d, 'plant-a.line-1'), null, 'legacy-only: no client error');
-        const b = ctx.stationBody(d, 'plant-a.line-1');
-        eq(b.station_id, 'plant-a.line-1', 'legacy-only: body carries station_id unchanged');
-        eq(b.station_uid, '', 'legacy-only: no UID invented');
-        eq(b.timezone, 'America/Chicago', 'legacy-only: timezone sent');
-        eq(Object.prototype.hasOwnProperty.call(ctx.stationBody({ station_uid: 'stn-1', timezone: '', auto_confirm: false }, ''), 'station_id'),
-            false, 'UID Edge: no station_id in the body');
-        eq(ctx.stationErrors({ station_uid: '' }, '') !== null, true, 'neither id: client error (E1)');
-    }
 
     console.log(passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);

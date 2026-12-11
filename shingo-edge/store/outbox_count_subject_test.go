@@ -37,14 +37,11 @@ func outboxRowExists(t *testing.T, db *DB, id int64) bool {
 	return n == 1
 }
 
-// TestPurgeKeepsAnUndeliveredCountRow is S1's purge half. An undelivered
-// bin_uop_delta or lineside_bucket_level row is never deleted, whatever its age
-// or retries: it is the only record of counts Core has not received. (A count
-// row is exhausted only by the drainer's panic boundary, or by a failure budget
-// spent before S1 deployed.)
-//
-// Inverted pin: at base (TestPin_P0a_PurgeDeletesAnExhaustedCountRow) such a
-// row was deleted once past the 7-day dead-letter retention.
+// TestPurgeKeepsAnUndeliveredCountRow pins that the purge keeps an undelivered
+// bin_uop_delta or lineside_bucket_level row, whatever its age or retries: it is
+// the only record of counts Core has not received. The fixture rows are
+// exhausted and past the dead-letter retention (messaging.PurgeOld says how a
+// count row comes to be exhausted).
 func TestPurgeKeepsAnUndeliveredCountRow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -59,9 +56,9 @@ func TestPurgeKeepsAnUndeliveredCountRow(t *testing.T) {
 	}
 }
 
-// TestPurgeOld_OtherRowsKeepTheirRetention is the control arm, green before and
-// after S1: a dead letter of any other subject and a DELIVERED count row are
-// still deleted past their retention, and a young exhausted row is kept.
+// TestPurgeOld_OtherRowsKeepTheirRetention is the control arm: a dead letter of
+// any other subject and a delivered count row are deleted past their retention,
+// and a young exhausted row is kept.
 func TestPurgeOld_OtherRowsKeepTheirRetention(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

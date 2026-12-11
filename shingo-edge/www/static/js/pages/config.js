@@ -1,22 +1,13 @@
-// config.js — the Edge Configuration page (U3).
-//
-// One page, one Save (docs/ui-style-guide/33-settings-pages.md). The settings
-// in shingoedge.yaml go through ONE request, PUT /api/config, for the dirty
-// sections only; the shifts live in the database and keep PUT /api/shifts,
-// sent only when the shift rows are dirty (an own-save section). Actions that
-// are not settings — Test connection, Refresh, Test brokers, Back up now,
-// Show backups, Restore, Change password — are their own buttons and never
-// touch the draft.
-//
-// A load makes no request: the live words, the restart notice and the backup
-// status come in the render. The backup list is fetched only when storage is
-// configured and someone opens it (E6).
-//
-// Each button answers on its own line, so its request goes through the HTTP
-// door (shared/http.js) with the notice off and the line says the door's
-// sentence. A lapsed session is a refusal (the login page the 303 lands on
-// is not a save): the door has put "Signed out" with its Sign-in link on the
-// notice (shown), and the line says only that it failed.
+// config.js: the Edge Configuration page. One page, one Save
+// (docs/ui-style-guide/33-settings-pages.md): the settings in shingoedge.yaml
+// go through one request, PUT /api/config, for the dirty sections only; the
+// shifts live in the database and keep PUT /api/shifts, sent when their rows
+// are dirty. Actions that are not settings (Test connection, Refresh, Test
+// brokers, Back up now, Show backups, Restore, Change password) are their own
+// buttons and leave the draft alone. A load makes no request; the backup list
+// is fetched when storage is configured and someone opens it. Each button
+// answers on its own line through the HTTP door with the notice off, and a
+// lapsed session's "Signed out" is the notice's (shown), the line saying it failed.
 
 import { api } from '/static/js/shingoedge.js';
 import { delegateActions, el } from '/static/shared/dom.js';
@@ -25,7 +16,7 @@ import { toast } from '/static/shared/notice.js';
 import { formatClock, formatTime } from '/static/shared/clock.js';
 import { settingsPage, durationFromText, collectList } from '/static/shared/settings.js';
 import { send } from '/static/shared/http.js';
-import { backupRow, backupWords, makeStageRestore, stationBody, stationErrors } from '/static/js/pages/config-backups.js';
+import { backupRow, backupWords, makeStageRestore } from '/static/js/pages/config-backups.js';
 
 const root = document.getElementById('config');
 const $ = (sel) => root.querySelector(sel);
@@ -46,8 +37,6 @@ function readJSON(attr, fallback) {
 }
 
 const stationID = root.dataset.stationId || '';
-// Set only on a legacy-only Edge (no UID): carried unchanged in the station body.
-const legacyStationID = root.dataset.legacyStationId || '';
 let backupStatus = readJSON('data-backup-status', { available: false });
 let storageOpen = false;
 let secretRemoved = false;
@@ -116,19 +105,16 @@ const intOrText = (s) => (/^\d+$/.test(s) ? parseInt(s, 10) : s);
 const failedWhy = (r) => (r.shown ? '.' : ': ' + r.error);
 
 const sections = {
+    // The Station UID is shown as text and never sent: it is not set here.
     station: {
         read: () => ({
-            station_uid: val('station_uid'),
             timezone: val('timezone'),
             auto_confirm: sw('auto_confirm'),
         }),
         write: (v) => {
-            setVal('station_uid', v.station_uid);
             setVal('timezone', v.timezone);
             setSw('auto_confirm', v.auto_confirm);
         },
-        validate: (d) => stationErrors(d, legacyStationID),
-        body: (d) => stationBody(d, legacyStationID),
     },
     plc: {
         read: () => ({

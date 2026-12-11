@@ -118,14 +118,10 @@ func (h *FeedHealth) Verdict() {
 	h.Healthy, h.Why = verdict(h)
 }
 
-// verdict names the first thing that is wrong, or says what the evidence for
-// working is.
-//
-// ORDERED WORST FIRST, because a page that reports the mildest of several
-// problems sends someone to fix the wrong one. A muted poster with a growing
-// backlog should say "muted", not "backlog". The order below is the whole
-// ranking and it is deliberate at every step; TestVerdict_RankingIsPinnedInOrder
-// pins it, so changing one of these cases means changing that test on purpose.
+// verdict names the first thing that is wrong, or what the evidence for
+// working is, worst first, since a page reporting the mildest of several
+// problems sends someone to fix the wrong one (a muted poster with a growing
+// backlog says "muted"). The order is the ranking:
 //
 //	BuildFailures        a move that reached no table at all. Invisible
 //	                     everywhere else, so nothing may rank above it.
@@ -142,10 +138,9 @@ func (h *FeedHealth) Verdict() {
 //	                     not settling.
 //	Never posted         configured but unproven. Not a failure.
 //
-// Failed and Rejected are read through their WINDOWED counts. Everything above
-// them is a live condition that clears itself when the cause is fixed; those
-// two are permanent marks on a row, and ranked on the lifetime totals they
-// would hold the verdict red forever. See cms.Health.RejectedRecent.
+// Failed and Rejected read their windowed counts (cms.Health.RejectedRecent):
+// on lifetime totals those permanent marks would hold the verdict red.
+// PIN: TestVerdict_RankingIsPinnedInOrder
 func verdict(h *FeedHealth) (bool, string) {
 	switch {
 	case h.BuildFailures > 0:
@@ -163,15 +158,18 @@ func verdict(h *FeedHealth) (bool, string) {
 			"produce a posting — the boundary nodes have not been tagged"
 	case h.UnresolvableInflight > 0:
 		return false, countOf(h.UnresolvableInflight, "posting") +
-			" went out and was never acknowledged with a transaction id. Nothing can resolve " +
+			" went out and " + plural(h.UnresolvableInflight, "was", "were") +
+			" never acknowledged with a transaction id. Nothing can resolve " +
 			"that automatically; someone has to check the middleware for it"
 	case h.Unposted > 0:
-		return false, countOf(h.Unposted, "transaction") +
-			" has been recorded but never queued for posting — the subscriber is failing to enqueue"
+		return false, countOf(h.Unposted, "transaction") + " " + plural(h.Unposted, "has", "have") +
+			" been recorded but never queued for posting — the subscriber is failing to enqueue"
 	case h.FailedRecent > 0:
-		return false, countOf(h.FailedRecent, "posting") + " ran out of attempts and is waiting for a person"
+		return false, countOf(h.FailedRecent, "posting") + " ran out of attempts and " +
+			plural(h.FailedRecent, "is", "are") + " waiting for a person"
 	case h.RejectedRecent > 0:
-		return false, countOf(h.RejectedRecent, "posting") + " was refused by the middleware and will not be retried"
+		return false, countOf(h.RejectedRecent, "posting") + " " + plural(h.RejectedRecent, "was", "were") +
+			" refused by the middleware and will not be retried"
 	case h.OldestPendingAgeSeconds > agedPendingSeconds:
 		return false, "the oldest pending posting has been waiting " +
 			forSeconds(h.OldestPendingAgeSeconds) + " — the queue is not draining"

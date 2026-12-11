@@ -5,22 +5,18 @@ package dispatch
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/reservations"
 )
 
-// A HELD COMPOUND LEG'S SENTENCE NAMES THE LANE THAT REFUSED IT.
+// TestCompound_HeldLegSentence_NamesTheRefusingLane pins that a held compound leg's
+// sentence names the lane that refused it (GateVerdict.Lane), not the leg's
+// delivery node. The leg picks from a lane a foreign order occupies and delivers
+// to LINE1-IN, a line node that is no lane at all.
 //
-// AdvanceCompoundOrder's refusal arm used to write QueueParams{Lane: destName},
-// so the sentence named the leg's DELIVERY node as the lane being rearranged,
-// whichever lane actually refused. For a U1 whose source was buried, the
-// reshuffle's last leg delivers to the unloader window, and the B5 board read
-// "Rearranging lane HLU_S1 to reach this material" for a loader window. Pinned
-// at e83cccd1 (c82c8654) as "Rearranging lane LINE1-IN …". The verdict carries
-// the refusing lane (GateVerdict.Lane), and that is the name now.
-//
-// The leg picks from a lane a foreign order occupies and delivers to LINE1-IN,
-// a line node that is no lane at all.
+// Scar: a reshuffle's last leg delivering to an unloader window put "Rearranging
+// lane <window> to reach this material" on the board for a loader window.
 func TestCompound_HeldLegSentence_NamesTheRefusingLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -31,18 +27,12 @@ func TestCompound_HeldLegSentence_NamesTheRefusingLane(t *testing.T) {
 	if _, err := reservations.AcquireOccupancy(db.DB, foreign.ID, lane); err != nil {
 		t.Fatalf("foreign occupancy: %v", err)
 	}
-	if err := d.AdvanceCompoundOrder(parent.ID); err != nil {
-		t.Fatalf("advance (held): %v", err)
-	}
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(parent.ID), "advance (held)")
 
 	held, err := db.GetOrder(children[0].ID)
-	if err != nil {
-		t.Fatalf("get held leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get held leg")
 	laneNode, err := db.GetNode(lane)
-	if err != nil {
-		t.Fatalf("get lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get lane")
 	if held.QueueCause != string(CauseLaneOccupied) {
 		t.Fatalf("queue_cause = %q, want %q", held.QueueCause, CauseLaneOccupied)
 	}

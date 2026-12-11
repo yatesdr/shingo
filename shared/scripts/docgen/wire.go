@@ -1,23 +1,14 @@
 package main
 
-// wire.go — the generated blocks of docs/wire-protocol.md: the message type
-// and subject registries, their TTLs, every wire struct's field table, and the
-// order status table.
-//
-// TWO KINDS OF SOURCE. The lists and values come from the protocol package
-// itself, imported (AllTypes, AllSubjects, CoreInboundSubjects, DefaultTTLFor,
-// DataTTLFor, AllStatuses, AllValidTransitions): they are the running truth,
-// not a reading of it. What only the source text carries — json tags, field
-// doc comments, constant names and comments — is read from protocol/*.go by
-// go/parser, relative to root.
-//
-// WHICH STRUCT A MESSAGE CARRIES is said nowhere in the protocol package: it
-// is the type parameter of each handler registration in the two composition
-// roots (router.Register / router.RegisterSubject in shingo-core's routers.go
-// and shingo-edge's main.go). Those are parsed too: a func literal names the
-// struct in its second parameter, a method value is resolved to the method's
-// declaration in its module. A type's direction is which side registers a
-// handler that does something; the other side's is an empty func literal.
+// wire.go: the generated blocks of docs/wire-protocol.md, the message type and
+// subject registries, their TTLs, every wire struct's field table and the order
+// status table. Lists and values come from the protocol package, imported
+// (AllTypes, AllSubjects, DefaultTTLFor, AllStatuses, ...); json tags, field
+// docs and constant comments are read from protocol/*.go by go/parser. Which
+// struct a message carries is the type parameter of each handler registration
+// in the two composition roots (shingo-core's routers.go, shingo-edge's
+// main.go), parsed too; a type's direction is the side whose handler does
+// something, the other side's being an empty func literal.
 
 import (
 	"bytes"
@@ -47,6 +38,7 @@ func init() {
 	register(Generator{Name: "protocol/expiry.go DataTTLFor", Emit: emitSubjectTTLs})
 	register(Generator{Name: "protocol struct", Emit: emitStruct})
 	register(Generator{Name: "protocol/status.go AllStatuses", Emit: emitStatuses})
+	register(Generator{Name: "protocol/must_arrive.go MustArriveTable", Emit: emitMustArrive})
 }
 
 // The composition roots whose registrations say which struct each message
@@ -608,6 +600,40 @@ func emitSubjectTTLs(root string, args []string) (string, error) {
 	}
 	fmt.Fprintf(&b, "\nA subject not listed gets the `data` type's TTL (%s).\n",
 		ttlText(protocol.DefaultTTLFor(protocol.TypeData)))
+	return b.String(), nil
+}
+
+// ---------------------------------------------------------------------------
+// The must-arrive table.
+
+// emitMustArrive renders protocol's must-arrive table, row for row: the
+// message, the side that sends it, the two mechanisms it takes, the key its
+// outbox row carries when it never dead-letters, and why.
+func emitMustArrive(root string, args []string) (string, error) {
+	if len(args) > 0 {
+		return "", fmt.Errorf("takes no arguments")
+	}
+	yes := func(v bool) string {
+		if v {
+			return "yes"
+		}
+		return "no"
+	}
+	var b strings.Builder
+	b.WriteString("| Message | From | Never expires | Never dead-letters | Outbox key | A lost copy | A late copy is safe because |\n")
+	b.WriteString("|---|---|---|---|---|---|---|\n")
+	for _, m := range protocol.MustArriveTable() {
+		from := "Core"
+		if m.Sender == protocol.SentByEdge {
+			from = "Edge"
+		}
+		key := "—"
+		if m.NeverDeadLetters {
+			key = "`" + m.OutboxKey() + "`"
+		}
+		fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s | %s | %s |\n", m.Name, from, yes(m.NeverExpires),
+			yes(m.NeverDeadLetters), key, cell(m.Lost), cell(m.Late))
+	}
 	return b.String(), nil
 }
 

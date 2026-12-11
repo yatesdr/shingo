@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"reflect"
 	"shingo/protocol"
+	"strings"
 	"testing"
 
 	"shingo/protocol/testutil"
@@ -21,15 +23,11 @@ func seedDropScenario(t *testing.T, db *store.DB) (processID, nodeID, fromStyleI
 	t.Helper()
 
 	processID, err := db.CreateProcess("DROP-PROC", "drop test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "DROP-NODE", Code: "DN1", Name: "Drop Node", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 
 	fromStyleID, _ = db.CreateStyle("DROP-FROM", "drop from", processID)
 	toStyleID, _ = db.CreateStyle("DROP-TO", "drop to", processID)
@@ -40,9 +38,7 @@ func seedDropScenario(t *testing.T, db *store.DB) (processID, nodeID, fromStyleI
 		PayloadCode: "PART-DROP", UOPCapacity: 100, InboundSource: "SRC-DROP",
 		OutboundStaging: "OUT-STAGE", OutboundDestination: "DEST-DROP",
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 	// To-style has NO claim on DROP-NODE → SituationDrop
 
 	db.EnsureProcessNodeRuntime(nodeID)
@@ -75,8 +71,8 @@ func seedMultiNodeScenario(t *testing.T, db *store.DB) (processID int64, nodes m
 
 	// From-style claims: SWAP (full staging), UNCHANGED, DROP (full staging)
 	swapFC, _ := upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: fromStyleID, CoreNodeName: "NODE-SWAP", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-OLD", UOPCapacity: 100, InboundSource: "SRC-OLD",
+		StyleID: fromStyleID, CoreNodeName: "NODE-SWAP", Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
+		PayloadCode: "PART-OLD", UOPCapacity: 100, InboundSource: "SRC-OLD", InboundStaging: "IN-STAGE",
 		OutboundStaging: "OUT-STAGE", OutboundDestination: "DEST-OLD",
 	})
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -91,8 +87,9 @@ func seedMultiNodeScenario(t *testing.T, db *store.DB) (processID int64, nodes m
 
 	// To-style claims: SWAP (new payload, full staging), UNCHANGED (same), ADD (new node)
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: toStyleID, CoreNodeName: "NODE-SWAP", Role: "consume", SwapMode: "simple",
+		StyleID: toStyleID, CoreNodeName: "NODE-SWAP", Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
 		PayloadCode: "PART-NEW", UOPCapacity: 200, InboundSource: "SRC-NEW", InboundStaging: "IN-STAGE",
+		OutboundStaging: "OUT-STAGE", OutboundDestination: "DEST-NEW",
 	})
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "NODE-UNCHANGED", Role: "consume", SwapMode: "simple",
@@ -152,12 +149,14 @@ func findTaskByNode(tasks []processes.NodeTask, coreName string) *processes.Node
 // Section 3: Changeover flow gaps
 // ===========================================================================
 
-// Default drop (no tool-change mark): task is terminal-from-plan
-// at line_cleared so cutover doesn't wait on the bin's return trip. The
-// order still runs (operator releases with partial count at the lineside,
-// robot returns the bin), it just isn't on the critical path. Plant
-// 2026-05-11 fix: ALN_002 cutover stuck in line_cleared because the gate
-// treated drop's intermediate state as non-terminal.
+// TestChangeoverFlow_SituationDrop: a default drop (no tool-change mark) has
+// its task terminal-from-plan at line_cleared, so cutover doesn't wait on the
+// bin's return trip. The order still runs (operator releases with partial
+// count at the lineside, robot returns the bin), it just isn't on the critical
+// path.
+//
+// Scar: a plant's cutover stuck in line_cleared because the gate treated a
+// drop's intermediate state as non-terminal.
 func TestChangeoverFlow_SituationDrop(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -167,14 +166,10 @@ func TestChangeoverFlow_SituationDrop(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "drop test")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get task")
 	if task.Situation != "drop" {
 		t.Fatalf("expected situation=drop, got %s", task.Situation)
 	}
@@ -219,14 +214,10 @@ func TestChangeoverFlow_MultiNode(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "multi node")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	tasks, err := db.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tasks")
 
 	// Verify situations
 	wantSituations := map[string]string{
@@ -352,9 +343,7 @@ func TestChangeoverFlow_DoubleChangeover(t *testing.T) {
 
 	// Second changeover
 	co2, err := eng.StartProcessChangeover(processID, styleC, "test", "second changeover")
-	if err != nil {
-		t.Fatalf("second changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second changeover")
 	if co2.ID == changeover.ID {
 		t.Error("second changeover should be a new record, not the same as first")
 	}
@@ -386,9 +375,7 @@ func TestChangeoverFlow_NoClaimChanges(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "no changes")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	if task.Situation != "unchanged" {
@@ -454,45 +441,131 @@ func TestChangeoverFlow_CancelMidRelease(t *testing.T) {
 	}
 }
 
-// Order A fails — staging order fails, node goes to error, retry succeeds.
-func TestChangeoverFlow_OrderAFails(t *testing.T) {
+// TestChangeoverFlow_RetryPlansTheNodeAsStartDoes — a 2-Robot Swap node whose
+// two legs both failed is in error, and Retry makes the mode's two legs again,
+// as START made them (the same steps), linked to the task as siblings: not a
+// stage order. While they are live, Retry is refused and names the live order.
+// With no changeover open it is refused in plain words, not the
+// store's "sql: no rows in result set".
+func TestChangeoverFlow_RetryPlansTheNodeAsStartDoes(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, nodeID, _, toStyleID := seedPhase3SwapScenarioMode(t, db, protocol.SwapModeTwoRobot)
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
+	// The door the desktop's error row posts.
+	retry := func() error { return eng.ReplanChangeoverNode(processID, nodeID) }
+	if err, want := retry(), "no changeover is open on this process, so there is nothing to Retry"; err == nil || err.Error() != want {
+		t.Errorf("Retry with no changeover open = %v, want %q", err, want)
+	}
 
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-
-	// Fail Order A (staging)
-	orderA, _ := db.GetOrder(*task.NextMaterialOrderID)
-	db.UpdateOrderStatus(orderA.ID, string(orders.StatusSubmitted))
-	db.UpdateOrderStatus(orderA.ID, string(orders.StatusFailed))
-	emitOrderFailed(eng, orderA.ID, orderA.UUID, orderA.OrderType, "staging failed")
-
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the node's task")
+	if task.NextMaterialOrderID == nil || task.OldMaterialReleaseOrderID == nil {
+		t.Fatalf("START made supply %v evac %v, want both legs", task.NextMaterialOrderID, task.OldMaterialReleaseOrderID)
+	}
+	startLegs := map[string]int64{"supply": *task.NextMaterialOrderID, "evac": *task.OldMaterialReleaseOrderID}
+	for _, id := range startLegs {
+		o, err := db.GetOrder(id)
+		testutil.MustNoErr(t, err, "START's leg")
+		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(orders.StatusSubmitted)), "submitted")
+		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(orders.StatusFailed)), "failed")
+		emitOrderFailed(eng, id, o.UUID, o.OrderType, "no robot could take it")
+	}
+	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the node's task")
 	if task.State != domain.NodeTaskError {
-		t.Fatalf("expected error after Order A failure, got %s", task.State)
+		t.Fatalf("after both legs failed the task is %s, want error", task.State)
 	}
 
-	// Retry staging
-	retryOrder, err := eng.StageNodeChangeoverMaterial(processID, nodeID)
-	if err != nil {
-		t.Fatalf("retry staging: %v", err)
+	testutil.MustNoErr(t, retry(), "Retry")
+	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the node's task")
+	retried := map[string]*int64{"supply": task.NextMaterialOrderID, "evac": task.OldMaterialReleaseOrderID}
+	for _, leg := range []string{"supply", "evac"} {
+		id := retried[leg]
+		if id == nil || *id == startLegs[leg] {
+			t.Errorf("Retry made no new %s leg (task links %v): want the 2-Robot Swap's two legs", leg, id)
+			continue
+		}
+		got, err := eng.storedStepsOf(*id)
+		testutil.MustNoErr(t, err, "Retry's steps")
+		want, err := eng.storedStepsOf(startLegs[leg])
+		testutil.MustNoErr(t, err, "START's steps")
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("Retry's %s leg steps\n  %+v\nwant START's\n  %+v", leg, got, want)
+		}
+	}
+	if s, e := retried["supply"], retried["evac"]; s != nil && e != nil && *s != startLegs["supply"] && *e != startLegs["evac"] {
+		o, err := db.GetOrder(*s)
+		testutil.MustNoErr(t, err, "Retry's supply")
+		if o.SiblingOrderID == nil || *o.SiblingOrderID != *e {
+			t.Errorf("Retry's supply %d has sibling %v, want its evac %d", *s, o.SiblingOrderID, *e)
+		}
+	}
+	if task.State != domain.NodeTaskStagingRequested {
+		t.Errorf("after Retry the task is %s, want staging_requested, as START leaves it", task.State)
 	}
 
-	// Complete retry
-	markOrderTerminal(db, retryOrder.ID)
-	emitOrderCompleted(eng, retryOrder.ID, retryOrder.UUID, retryOrder.OrderType, &nodeID)
-
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskStaged {
-		t.Errorf("expected staged after retry, got %s", task.State)
+	if task.NextMaterialOrderID != nil {
+		live, err := db.GetOrder(*task.NextMaterialOrderID)
+		testutil.MustNoErr(t, err, "the live supply")
+		err = retry()
+		if err == nil || !strings.Contains(err.Error(), live.UUID) {
+			t.Errorf("Retry with order %s live = %v, want a refusal naming it", live.UUID, err)
+		}
 	}
 }
 
-// Order B fails — swap/evacuate order fails, node goes to error.
+// TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder — rule 13:
+// START cannot plan a drop whose row lost its outbound destination after it
+// was saved, so it places no order and opens no changeover, and its refusal
+// names the position, the style and the field. Once the row is fixed, START
+// plans the drop.
+func TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, nodeID, fromStyleID, toStyleID := seedDropScenario(t, db)
+	outbound := func(v string) {
+		t.Helper()
+		_, err := db.DB.Exec(`UPDATE style_node_claims SET outbound_destination=? WHERE style_id=? AND core_node_name='DROP-NODE'`,
+			v, fromStyleID)
+		testutil.MustNoErr(t, err, "the drop's outbound destination")
+	}
+	outbound("")
+	eng := testEngine(t, db)
+	eng.wireEventHandlers()
+
+	_, err := eng.StartProcessChangeover(processID, toStyleID, "test", "")
+	if err == nil {
+		t.Fatal("START planned a drop with no outbound destination; want a refusal")
+	}
+	for _, want := range []string{"DROP-NODE", "DROP-FROM", "Outbound destination"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("START's refusal %q does not name %q (the position, the style and the field)", err, want)
+		}
+	}
+	if co, cerr := db.GetActiveProcessChangeover(processID); cerr == nil {
+		t.Errorf("a refused START opened changeover %d", co.ID)
+	}
+	live, lerr := db.ListActiveOrders()
+	testutil.MustNoErr(t, lerr, "the orders")
+	if len(live) != 0 {
+		t.Errorf("a refused START placed %d orders, want none", len(live))
+	}
+
+	outbound("DEST-DROP")
+	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
+	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the node's task")
+	if task.SkipNote != "" || task.OldMaterialReleaseOrderID == nil {
+		t.Errorf("START with the row fixed: reason %q, evac %v; want no reason and the drop's evac", task.SkipNote, task.OldMaterialReleaseOrderID)
+	}
+}
+
+// Order B fails — swap/evacuate order fails, node goes to error, for Retry or
+// Skip (TestChangeoverFlow_RetryPlansTheNodeAsStartDoes is the Retry).
 func TestChangeoverFlow_OrderBFails(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -513,24 +586,6 @@ func TestChangeoverFlow_OrderBFails(t *testing.T) {
 	if task.State != domain.NodeTaskError {
 		t.Fatalf("expected error after Order B failure, got %s", task.State)
 	}
-
-	// Manual recovery: empty + release should still work (failed order is terminal)
-	emptyOrder, err := eng.EvacuateNode(processID, nodeID, 0)
-	if err != nil {
-		t.Fatalf("manual empty after Order B failure: %v", err)
-	}
-	markOrderTerminal(db, emptyOrder.ID)
-	emitOrderCompleted(eng, emptyOrder.ID, emptyOrder.UUID, emptyOrder.OrderType, &nodeID)
-
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	// The manual empty on an uncurtained node is the Material page's move,
-	// carrying the operator's count. It only lifts: the line is clear and the
-	// incoming material is still owed, so the task reads line_cleared, not
-	// released. (Until 2026-10-16 a node with outbound staging took a complex
-	// shape here and read released, a terminal state with nothing delivered.)
-	if task.State != domain.NodeTaskLineCleared {
-		t.Errorf("expected line_cleared after the manual empty (a move that only lifts), got %s", task.State)
-	}
 }
 
 // Partial completion — 3 nodes, 2 complete, 1 errors. Cutover blocked.
@@ -550,13 +605,14 @@ func TestChangeoverFlow_PartialCompletion(t *testing.T) {
 			ProcessID: processID, CoreNodeName: name, Code: suffix, Name: name, Sequence: i + 1, Enabled: true,
 		})
 		fcID, _ := upsertClaimRetiredMode(db, processes.NodeClaimInput{
-			StyleID: fromStyleID, CoreNodeName: name, Role: "consume", SwapMode: "simple",
-			PayloadCode: "OLD-" + suffix, UOPCapacity: 100, InboundSource: "SRC-OLD",
+			StyleID: fromStyleID, CoreNodeName: name, Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
+			PayloadCode: "OLD-" + suffix, UOPCapacity: 100, InboundSource: "SRC-OLD", InboundStaging: "IN-" + suffix,
 			OutboundStaging: "OUT-" + suffix, OutboundDestination: "DEST-" + suffix,
 		})
 		upsertClaimRetiredMode(db, processes.NodeClaimInput{
-			StyleID: toStyleID, CoreNodeName: name, Role: "consume", SwapMode: "simple",
+			StyleID: toStyleID, CoreNodeName: name, Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
 			PayloadCode: "NEW-" + suffix, UOPCapacity: 200, InboundSource: "SRC-NEW", InboundStaging: "IN-" + suffix,
+			OutboundStaging: "OUT-" + suffix, OutboundDestination: "DEST-NEW-" + suffix,
 		})
 		db.EnsureProcessNodeRuntime(nodeIDs[i])
 		db.SetProcessNodeRuntime(nodeIDs[i], &fcID, 50)
@@ -566,9 +622,7 @@ func TestChangeoverFlow_PartialCompletion(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "partial")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	tasks, _ := db.ListChangeoverNodeTasks(changeover.ID)
 	if len(tasks) != 3 {
@@ -678,65 +732,3 @@ func TestChangeoverFlow_CutoverCompletion(t *testing.T) {
 // ===========================================================================
 // Section 4: Keep-staged edge cases
 // ===========================================================================
-
-// setLegacyKeepStagedClaim names the claim's inbound staging as its keep-staged
-// node behind the store's back, on a claim whose retired mode the field matrix
-// would refuse it on. A row written before the matrix may carry one, and the
-// planner has to answer for it.
-func setLegacyKeepStagedClaim(t *testing.T, db *store.DB, claimID int64) {
-	t.Helper()
-	if _, err := db.DB.Exec(`UPDATE style_node_claims SET keep_staged_node=inbound_staging WHERE id=?`, claimID); err != nil {
-		t.Fatalf("set legacy keep_staged_node on claim %d: %v", claimID, err)
-	}
-}
-
-// Keep-staged with missing staging config — falls back to simple staging.
-func TestChangeoverFlow_KeepStagedMissingStaging(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-
-	processID, _ := db.CreateProcess("KSMS-PROC", "ks missing staging", "", "", false)
-	nodeID, _ := db.CreateProcessNode(processes.NodeInput{
-		ProcessID: processID, CoreNodeName: "KSMS-NODE", Code: "KM1", Name: "KS Missing Staging", Sequence: 1, Enabled: true,
-	})
-	fromStyleID, _ := db.CreateStyle("KSMS-FROM", "from", processID)
-	toStyleID, _ := db.CreateStyle("KSMS-TO", "to", processID)
-	db.SetActiveStyle(processID, &fromStyleID)
-
-	fcID, _ := upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: fromStyleID, CoreNodeName: "KSMS-NODE", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-OLD", UOPCapacity: 100, InboundSource: "SRC-OLD",
-		OutboundStaging: "OUT-STAGE", OutboundDestination: "DEST",
-		// InboundStaging not set — can't stage
-	})
-	upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: toStyleID, CoreNodeName: "KSMS-NODE", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-NEW", UOPCapacity: 200, InboundSource: "SRC-NEW",
-		// InboundStaging not set
-	})
-	// The staging check comes before the keep-staged branch (changeoverDispatch),
-	// so a stored flag on a node with no staging still falls back.
-	setLegacyKeepStagedClaim(t, db, fcID)
-
-	db.EnsureProcessNodeRuntime(nodeID)
-	db.SetProcessNodeRuntime(nodeID, &fcID, 50)
-
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "ks missing staging")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
-
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	// SituationSwap but InboundStaging empty → fallback to simple staging/retrieve
-	// Only Order A (staging/retrieve), no Order B (can't do Phase 3 without staging)
-	if task.NextMaterialOrderID == nil {
-		t.Fatal("expected fallback staging/retrieve order (Order A)")
-	}
-	// Order B should NOT be created (no InboundStaging for Phase 3)
-	if task.OldMaterialReleaseOrderID != nil {
-		t.Error("expected NO Order B when InboundStaging is missing (fallback path)")
-	}
-}

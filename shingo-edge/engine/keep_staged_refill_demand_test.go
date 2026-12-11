@@ -17,7 +17,7 @@ import (
 // Core must read those orders as demand already open, not look for them among
 // demand records: the keeper writes no demand_origins_open row, holds nothing,
 // and its refill carries the live leg's episode or no_demand, nothing else.
-// Characterisation: no source change; this pins what the keeper does today.
+// Characterisation of what the keeper does; no source change.
 
 func countOpenEpisodes(t *testing.T, db *store.DB) int {
 	t.Helper()

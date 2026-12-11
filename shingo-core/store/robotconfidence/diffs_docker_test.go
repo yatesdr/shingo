@@ -5,15 +5,14 @@ package robotconfidence_test
 import (
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
-// RecentSceneDiffs lists EDITS, not archives.
-//
-// The .smap sync path commits its diff row even when nothing moved — the row
-// is the map version's provenance, and it must keep existing. The change rail
-// is a different audience: a "0 changed · 0 added · 0 removed" entry is noise
-// that buries the real edits, and at Springfield it was half the list. The
-// read filters it; the write keeps it.
+// TestRecentSceneDiffs_ListsEditsNotArchives: the .smap path commits its diff
+// row even when nothing moved (the row is the map version's provenance), and
+// the change rail lists edits only, since a "0 changed · 0 added · 0 removed"
+// entry buries the real ones. The read filters; the write keeps.
 func TestRecentSceneDiffs_ListsEditsNotArchives(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -23,13 +22,11 @@ func TestRecentSceneDiffs_ListsEditsNotArchives(t *testing.T) {
 	mk := func(at time.Time, changed int) int64 {
 		t.Helper()
 		var id int64
-		if err := db.QueryRow(
+		testutil.MustNoErr(t, db.QueryRow(
 			`INSERT INTO scene_diffs (source, gate_hash, observed_at,
 			                          objects_changed)
 			 VALUES ('scene-sync', 'h', $1, $2) RETURNING id`,
-			at, changed).Scan(&id); err != nil {
-			t.Fatalf("insert diff: %v", err)
-		}
+			at, changed).Scan(&id), "insert diff")
 		if _, err := db.Exec(
 			`UPDATE scene_diffs SET objects_added = 0, objects_removed = 0
 			  WHERE id = $1`, id); err != nil {
@@ -43,9 +40,7 @@ func TestRecentSceneDiffs_ListsEditsNotArchives(t *testing.T) {
 	_ = empty
 
 	diffs, err := db.RecentSceneDiffs(10)
-	if err != nil {
-		t.Fatalf("recent diffs: %v", err)
-	}
+	testutil.MustNoErr(t, err, "recent diffs")
 	if len(diffs) != 2 {
 		t.Fatalf("got %d diffs, want 2 (the empty archive row must not list): %v",
 			len(diffs), diffs)
@@ -56,14 +51,10 @@ func TestRecentSceneDiffs_ListsEditsNotArchives(t *testing.T) {
 	}
 }
 
-// LanesChangedByDiffs answers for a page of diffs in one query, and it has to
-// answer for EVERY id it was handed — including ones that changed no lanes.
-//
-// The per-diff form it replaced returned `[]string{}` for a diff with no lane
-// rows, and that is not interchangeable with nil here: the localization board
-// reads this straight out of JSON, where nil marshals to `null` and empty to
-// `[]`. A batched query that simply omits absent ids would flip that for every
-// archive-only diff on the rail.
+// TestLanesChangedByDiffs_GroupsByDiffAndKeepsEmptyNonNil: one query answers
+// for a page of diffs and for every id it was handed, a diff with no lane rows
+// as an empty slice, not nil: the board reads this as JSON, where nil is null
+// and empty is [].
 func TestLanesChangedByDiffs_GroupsByDiffAndKeepsEmptyNonNil(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -71,11 +62,9 @@ func TestLanesChangedByDiffs_GroupsByDiffAndKeepsEmptyNonNil(t *testing.T) {
 	mkDiff := func(at time.Time) int64 {
 		t.Helper()
 		var id int64
-		if err := db.QueryRow(
+		testutil.MustNoErr(t, db.QueryRow(
 			`INSERT INTO scene_diffs (source, gate_hash, observed_at, objects_changed)
-			 VALUES ('scene-sync', 'h', $1, 1) RETURNING id`, at).Scan(&id); err != nil {
-			t.Fatalf("insert diff: %v", err)
-		}
+			 VALUES ('scene-sync', 'h', $1, 1) RETURNING id`, at).Scan(&id), "insert diff")
 		return id
 	}
 	mkLane := func(diffID int64, area, lane string) {
@@ -103,9 +92,7 @@ func TestLanesChangedByDiffs_GroupsByDiffAndKeepsEmptyNonNil(t *testing.T) {
 	mkLane(oneLane, "area-1", "LN_09")
 
 	got, err := db.LanesChangedByDiffs([]int64{twoLanes, oneLane, noLanes})
-	if err != nil {
-		t.Fatalf("lanes by diffs: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lanes by diffs")
 	if len(got) != 3 {
 		t.Fatalf("got %d entries, want one per requested id: %v", len(got), got)
 	}

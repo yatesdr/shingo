@@ -25,7 +25,7 @@ const OpTotesDerived = "totes_derived"
 //     (FedClaimSQL; a sequential pair's partner and a second paired position
 //     are not);
 //   - whether this (cart, order) has already been derived (op $5);
-//   - the FRONT, always by id: the cart standing on that cell's press, else
+//   - the FRONT's id: the cart standing on that cell's press, else
 //     the cart the sibling lifted off the press (its row whose pick step is at
 //     the press: the sibling's carts are its order_bins rows, one per lift, kept
 //     after it ends);

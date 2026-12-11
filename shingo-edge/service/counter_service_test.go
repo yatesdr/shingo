@@ -5,6 +5,7 @@ import (
 
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
 	"shingoedge/store/counters"
@@ -14,9 +15,7 @@ func seedCounterFixture(t *testing.T, db *store.DB) (procID, styleID, rpID int64
 	t.Helper()
 	procID, styleID = testdb.SeedProcessStyle(t, db, "PressLine", "StyleA")
 	rpID, err := db.CreateReportingPoint("PLC1", "P42_SNF3", styleID)
-	if err != nil {
-		t.Fatalf("create reporting point: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create reporting point")
 	return procID, styleID, rpID
 }
 
@@ -47,16 +46,14 @@ func TestHourlyTotals_ReportsPlantLocalHours(t *testing.T) {
 	procID, styleID, _ := seedCounterFixture(t, db)
 	svc := NewCounterService(db, loc)
 
-	// 07:00 and 08:00 plant-local on 2026-05-04.
+	// 07:00 and 08:00 plant-local on the asked day.
 	mustUpsert(t, db, procID, styleID, bucketAt(t, "2026-05-04T12:00:00Z"), 10)
 	mustUpsert(t, db, procID, styleID, bucketAt(t, "2026-05-04T13:00:00Z"), 4)
-	// 23:00 plant-local on 2026-05-03 — the previous day, and must not appear.
+	// 23:00 plant-local on the day before, which must not appear.
 	mustUpsert(t, db, procID, styleID, bucketAt(t, "2026-05-04T04:00:00Z"), 99)
 
 	totals, err := svc.HourlyTotals(procID, "2026-05-04")
-	if err != nil {
-		t.Fatalf("hourly totals: %v", err)
-	}
+	testutil.MustNoErr(t, err, "hourly totals")
 	if totals[7] != 10 {
 		t.Errorf("local hour 7 = %d, want 10 — buckets are not being mapped to plant hours", totals[7])
 	}
@@ -68,14 +65,10 @@ func TestHourlyTotals_ReportsPlantLocalHours(t *testing.T) {
 	}
 }
 
-// TestHourlyTotals_DSTFallBackSumsTheRepeatedHour pins the deliberate choice at
-// the one moment a local hour is ambiguous.
-//
-// On 2026-11-01 Chicago passes through 01:00 twice — 06:00Z as CDT and 07:00Z
-// as CST. They are two distinct hours of real production that share one label
-// on the operator's clock, so the chart adds them. The old plant-local schema
-// reached the same number by accident, through a UNIQUE collision that merged
-// the two rows in storage and left nothing able to tell them apart again.
+// TestHourlyTotals_DSTFallBackSumsTheRepeatedHour: on the fixture's fall-back
+// day Chicago passes 01:00 twice (06:00Z as CDT, 07:00Z as CST), two hours of
+// production under one label on the operator's clock, so the chart adds them;
+// storage keeps them apart as UTC buckets.
 func TestHourlyTotals_DSTFallBackSumsTheRepeatedHour(t *testing.T) {
 	t.Parallel()
 	loc, err := time.LoadLocation("America/Chicago")
@@ -90,9 +83,7 @@ func TestHourlyTotals_DSTFallBackSumsTheRepeatedHour(t *testing.T) {
 	mustUpsert(t, db, procID, styleID, bucketAt(t, "2026-11-01T07:00:00Z"), 2)  // 01:00 CST
 
 	totals, err := svc.HourlyTotals(procID, "2026-11-01")
-	if err != nil {
-		t.Fatalf("hourly totals: %v", err)
-	}
+	testutil.MustNoErr(t, err, "hourly totals")
 	if totals[1] != 42 {
 		t.Errorf("local hour 1 = %d, want 42 — both passes through the repeated hour "+
 			"must be reported", totals[1])

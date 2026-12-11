@@ -80,23 +80,17 @@ func TestHoldsAtRest_OrdinaryTrafficHoldsNothingWhileWaiting(t *testing.T) {
 	rest("a retrieve parked behind another at the dropoff gate")
 }
 
-// TestHoldsAtRest_SplitConfirmParksHoldingTheSlot — red at the base, green
-// with the one-step acquire.
+// TestHoldsAtRest_SplitConfirmParksHoldingTheSlot: the slot and the bin are
+// confirmed in the order's hand (DispatchHand), one transaction, so a bin
+// refusal rolls the slot back and the order waits holding only its soft
+// reservations, which it keeps, so the next tick re-enters through the held-bin
+// arm without re-shopping. The lever is a lock on the bin after the order
+// soft-held it: the hold still stands (the transient "retry" arm, not the
+// lost-hold one), the slot confirms inside the hand, the bin's claim CAS refuses.
 //
-// At the base, ConfirmForDispatch hard-claimed the destination slot in one
-// transaction and then the bin in another. When the bin leg failed, the scanner
-// parked the order in `sourcing` under claim-failed and the slot's hard claim was
-// never rolled back: the order waited holding nodes.claimed_by (and a confirmed
-// slot reservation) on its destination. Flat bug, SYNTH §0 row 1.
-//
-// Now the slot and the bin are confirmed in the order's hand (DispatchHand), one
-// transaction: the bin's refusal rolls the slot back, and the order waits
-// holding only its SOFT reservations — which it must keep (Rule 1), so the next
-// tick re-enters through the held-bin arm without re-shopping.
-//
-// The lever is a lock on the bin after the order soft-held it: the hold still
-// stands (so the arm is the transient "retry" one, not the lost-hold one), the
-// slot confirms inside the hand, the bin's claim CAS refuses.
+// Scar: the slot and the bin were once confirmed in two transactions, so a bin
+// refusal parked the order holding a hard claim (nodes.claimed_by) and a
+// confirmed reservation on its destination slot.
 func TestHoldsAtRest_SplitConfirmParksHoldingTheSlot(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

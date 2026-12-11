@@ -8,24 +8,16 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// The query string is the whole redirect.
-//
-// /wall-display/{id} serves two different pages off one route: bare renders the
-// framed version with Core's nav, ?kiosk=1 renders the chromeless page. A wall
-// monitor is pointed at the kiosk form; a person clicking from the hub gets the
-// framed one. So a redirect from the old /dashboard/{id} that forwards the path
-// and drops the query does not 404 and does not error — it returns 301 and a
-// page, and every floor screen in the plant quietly grows a nav bar. Nobody
-// finds out from a log; somebody finds out by walking past a monitor.
-//
-// This is the same failure /heartbeat already had from the other direction (it
-// redirected to the framed page having never attached ?kiosk=1 at all — fixed
-// in handlers_cells.go alongside this), which is the argument for pinning it
-// rather than trusting the one line to survive.
-//
-// No engine: handleWallDisplayMoved reads nothing but the URL, so the test
-// mounts it on a bare chi router. That also makes the route pattern itself part
-// of what is asserted — the {id} param has to come from somewhere.
+// TestWallDisplayMoved_PreservesQueryString: the query string is the whole
+// redirect. /wall-display/{id} serves two pages off one route: bare renders
+// the framed version with Core's nav, ?kiosk=1 the chromeless page. A wall
+// monitor is pointed at the kiosk form, so a redirect from the old
+// /dashboard/{id} that forwards the path and drops the query returns 301 and a
+// page, and every floor screen quietly grows a nav bar; nobody finds out from
+// a log. /heartbeat had the same failure from the other direction
+// (TestHeartbeatKiosk_RedirectStaysChromeless). handleWallDisplayMoved reads
+// nothing but the URL, so the test mounts it on a bare chi router, and the
+// route pattern that supplies {id} is part of what is asserted.
 func TestWallDisplayMoved_PreservesQueryString(t *testing.T) {
 	t.Parallel()
 
@@ -54,13 +46,11 @@ func TestWallDisplayMoved_PreservesQueryString(t *testing.T) {
 		wantCode: http.StatusMovedPermanently,
 		wantLoc:  "/wall-display/12?kiosk=1&station=plant-a.line-1",
 	}, {
-		// The id is re-parsed rather than pasted through, so the Location this
-		// emits is always a number the /wall-display/{id} route could have
-		// produced — nothing from the request path reaches the header. A
-		// non-numeric id was already broken at the old path, so refusing it
-		// here costs nobody a working link. (Traversal is not tested: chi
+		// The id is re-parsed, not pasted through, so the Location is a number
+		// the /wall-display/{id} route could have produced; a non-numeric id
+		// was already broken at the old path. Traversal is not tested: chi
 		// cleans "/dashboard/../x" before routing, so it 404s at the mux and
-		// never reaches this handler.)
+		// does not reach this handler.
 		name:     "non-numeric id is refused, not forwarded",
 		req:      "/dashboard/abc?kiosk=1",
 		wantCode: http.StatusBadRequest,

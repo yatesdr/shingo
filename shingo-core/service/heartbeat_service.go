@@ -8,8 +8,8 @@ import (
 	"shingocore/store/heartbeat"
 )
 
-// HeartbeatService is the read surface for the production-heartbeat dashboards
-// (plan §12): it reads cell_part_events and runs the pure analytical core
+// HeartbeatService is the read surface for the production-heartbeat
+// dashboards: it reads cell_part_events and runs the pure analytical core
 // (ComputeCellState/Stops/Metrics). Reached via the engine by handlers_cells
 // (www-no-direct-store depguard). The ingest/projection side lives in
 // messaging.CoreDataService.
@@ -33,74 +33,32 @@ func (s *HeartbeatService) CellCatalog(station string) ([]store.EdgeCell, error)
 	return s.db.ListEdgeCells(station)
 }
 
-// State returns the live cell state as of now. Target cycle comes from
-// cell_targets, falling back to a rolling median estimate over the last 2h
-// (§8 #11).
-func (s *HeartbeatService) State(cellID string, now time.Time) (heartbeat.CellState, error) {
-	events, err := s.db.ListCellPartEvents(cellID, now.Add(-2*time.Hour), now)
-	if err != nil {
-		return heartbeat.CellState{}, err
-	}
-	target := s.resolveTarget(cellID, events)
-	return heartbeat.ComputeCellState(events, target, now, heartbeat.DefaultThresholds()), nil
-}
-
-// Stops returns the discrete stop events in [since, until].
+// Stops returns the discrete stop events in [since, until]. The target cycle is
+// the stream's own median per-part gap (heartbeat.EstimateTarget): nothing
+// configures one.
 func (s *HeartbeatService) Stops(cellID string, since, until time.Time) ([]heartbeat.StopEvent, error) {
 	events, err := s.db.ListCellPartEvents(cellID, since, until)
 	if err != nil {
 		return nil, err
 	}
-	return heartbeat.ComputeStops(events, s.resolveTarget(cellID, events), heartbeat.DefaultThresholds()), nil
+	return heartbeat.ComputeStops(events, heartbeat.EstimateTarget(events), heartbeat.DefaultThresholds()), nil
 }
 
-// Metrics returns the aggregate loss/MTBF numbers for [since, until].
-func (s *HeartbeatService) Metrics(cellID string, since, until time.Time) (heartbeat.CellMetrics, error) {
-	events, err := s.db.ListCellPartEvents(cellID, since, until)
-	if err != nil {
-		return heartbeat.CellMetrics{}, err
-	}
-	return heartbeat.ComputeMetrics(events, since, until, s.resolveTarget(cellID, events), heartbeat.DefaultThresholds()), nil
-}
-
-// resolveTarget prefers the configured cell target, else a rolling estimate
-// from the supplied events.
-func (s *HeartbeatService) resolveTarget(cellID string, events []heartbeat.PartEvent) time.Duration {
-	if t, ok := s.db.GetCellTarget(cellID, ""); ok {
-		return t
-	}
-	return heartbeat.EstimateTarget(events)
-}
-
-// ── cell_config (Phase E, Q-025) ────────────────────────────────────────────
+// ── cells ───────────────────────────────────────────────────────────────────
 
 // ListCells returns the cells to display: the auto-derived catalog cells
-// (Q-034 — a cell per PLC an edge reported) UNION the operator-configured cells,
-// with a configured cell overriding the derived one of the same id (curation
-// wins). This is why a freshly-registered edge's heartbeat populates with zero
-// manual setup; cell_config is now only an optional override.
+// (Q-034), a cell per PLC an Edge reported, so a freshly registered Edge's
+// heartbeat populates with no manual setup. Nothing stores a hand-made cell
+// (v189 dropped cell_config); a board renames or hides a cell in its own setup
+// (DashboardCells). A catalog-read failure is the error, not an empty list.
 func (s *HeartbeatService) ListCells() ([]heartbeat.CellConfig, error) {
-	configured, err := s.db.ListCellConfigs()
-	if err != nil {
-		return nil, err
-	}
-	have := make(map[string]bool, len(configured))
-	for _, c := range configured {
-		have[c.CellID] = true
-	}
-	out := configured
-	for _, d := range s.derivedCatalogCells() {
-		if !have[d.CellID] {
-			out = append(out, d)
-		}
-	}
-	return out, nil
+	return s.derivedCatalogCells()
 }
 
-// DashboardCells resolves the cells a heartbeat dashboard shows: the full cell
-// set (catalog-derived + configured) scoped to the dashboard's stations, with
+// DashboardCells resolves the cells a heartbeat dashboard shows: the catalog
+// cells (ListCells) scoped to the dashboard's stations, with
 // per-dashboard overrides from its config JSON applied (hide a cell, rename it).
-// This is the "cell setup lives with the dashboard" path (refactor #4) — the
+// This is the "cell setup lives with the dashboard" path: the
 // kiosk reads it instead of the global /api/cells when rendered as a board.
 // Empty stations = whole plant; empty/absent config = show all, default names.
 func (s *HeartbeatService) DashboardCells(stations []string, configJSON []byte) ([]heartbeat.CellConfig, error) {
@@ -115,7 +73,7 @@ func (s *HeartbeatService) DashboardCells(stations []string, configJSON []byte) 
 		}
 		kept := make([]heartbeat.CellConfig, 0, len(cells))
 		for _, c := range cells {
-			if want[c.Station] {
+			if want[c.StationUID] {
 				kept = append(kept, c)
 			}
 		}
@@ -133,7 +91,7 @@ func (s *HeartbeatService) DashboardCells(stations []string, configJSON []byte) 
 	}
 	out := make([]heartbeat.CellConfig, 0, len(cells))
 	for _, c := range cells {
-		if ov, ok := cfg.Cells[c.CellID]; ok {
+		if ov, ok := cfg.Cells[c.CellLabel]; ok {
 			if ov.Hide {
 				continue
 			}
@@ -147,12 +105,13 @@ func (s *HeartbeatService) DashboardCells(stations []string, configJSON []byte) 
 }
 
 // derivedCatalogCells turns the live (non-stale) edge_cells catalog into
-// display cells. A catalog-read failure is swallowed to []: the heartbeat
-// degrades to whatever cell_config exists rather than erroring.
-func (s *HeartbeatService) derivedCatalogCells() []heartbeat.CellConfig {
+// display cells. A catalog-read failure is an error: the catalog is the only
+// source of cells (v189 dropped cell_config), so a list read through a failure
+// would show "no cells" for an outage.
+func (s *HeartbeatService) derivedCatalogCells() ([]heartbeat.CellConfig, error) {
 	cells, err := s.db.ListEdgeCells("")
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]heartbeat.CellConfig, 0, len(cells))
 	for _, c := range cells {
@@ -163,13 +122,13 @@ func (s *HeartbeatService) derivedCatalogCells() []heartbeat.CellConfig {
 			out = append(out, cfg)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // deriveCellConfig maps one catalog cell to a CellConfig. cell_id = the PLC
 // label (PLC names are plant-unique in practice); the first binding's process
 // is the primary pulse, the rest satellites — an operator refines this via the
-// per-dashboard setup (refactor #4). Returns false when the cell has no
+// per-dashboard setup. Returns false when the cell has no
 // process bindings (nothing to pulse).
 func deriveCellConfig(c store.EdgeCell) (heartbeat.CellConfig, bool) {
 	var bindings []struct {
@@ -183,8 +142,8 @@ func deriveCellConfig(c store.EdgeCell) (heartbeat.CellConfig, bool) {
 		subs = append(subs, b.ProcessID)
 	}
 	return heartbeat.CellConfig{
-		CellID:           c.CellLabel,
-		Station:          c.Station,
+		CellLabel:        c.CellLabel,
+		StationUID:       c.StationUID,
 		PrimaryProcessID: bindings[0].ProcessID,
 		SubProcessIDs:    subs,
 		DisplayName:      c.CellLabel,
@@ -192,85 +151,45 @@ func deriveCellConfig(c store.EdgeCell) (heartbeat.CellConfig, bool) {
 }
 
 // resolveCellConfig resolves a cell_id to its grouping for the live heartbeat:
-// an operator cell_config wins; otherwise the auto-derived catalog cell of the
-// same label; otherwise (false) the caller falls back to the station grain.
-// This is the single seam that makes every resolve path (state, heartbeat,
-// stops) catalog-aware without duplicating the lookup.
-func (s *HeartbeatService) resolveCellConfig(cellID string) (heartbeat.CellConfig, bool, error) {
-	cfg, ok, err := s.db.GetCellConfig(cellID)
-	if err != nil {
-		return heartbeat.CellConfig{}, false, err
-	}
-	if ok {
-		return cfg, true, nil
-	}
+// the auto-derived catalog cell of that label (the first live one, in
+// ListEdgeCells' station order); otherwise (false) the caller falls back to
+// the station grain. A catalog-read failure falls back too. This is the single
+// seam that makes every resolve path (state, heartbeat, stops) catalog-aware
+// without duplicating the lookup.
+func (s *HeartbeatService) resolveCellConfig(cellID string) (heartbeat.CellConfig, bool) {
 	cells, err := s.db.ListEdgeCells("")
 	if err != nil {
-		return heartbeat.CellConfig{}, false, nil // non-fatal → station-grain fallback
+		return heartbeat.CellConfig{}, false // non-fatal → station-grain fallback
 	}
 	for _, c := range cells {
 		if c.CellLabel == cellID && !c.Stale {
 			if dcfg, ok := deriveCellConfig(c); ok {
-				return dcfg, true, nil
+				return dcfg, true
 			}
 		}
 	}
-	return heartbeat.CellConfig{}, false, nil
-}
-
-// GetCell returns one cell by id; ok is false when it isn't configured.
-func (s *HeartbeatService) GetCell(cellID string) (heartbeat.CellConfig, bool, error) {
-	return s.db.GetCellConfig(cellID)
-}
-
-// UpsertCell creates or updates a cell. Takes primitives (not a heartbeat
-// type) so www handlers can call it without importing the store sub-package
-// (depguard www-no-direct-store).
-func (s *HeartbeatService) UpsertCell(cellID, station string, primaryProcessID int64, subProcessIDs []int64, displayName string) error {
-	if subProcessIDs == nil {
-		subProcessIDs = []int64{}
-	}
-	return s.db.UpsertCellConfig(heartbeat.CellConfig{
-		CellID:           cellID,
-		Station:          station,
-		PrimaryProcessID: primaryProcessID,
-		SubProcessIDs:    subProcessIDs,
-		DisplayName:      displayName,
-	})
-}
-
-// DeleteCell removes a cell.
-func (s *HeartbeatService) DeleteCell(cellID string) error {
-	return s.db.DeleteCellConfig(cellID)
-}
-
-// CellProcesses lists the Processes ticking for a station, for the admin picker.
-func (s *HeartbeatService) CellProcesses(station string) ([]heartbeat.ProcessOption, error) {
-	return s.db.DistinctCellProcesses(station)
+	return heartbeat.CellConfig{}, false
 }
 
 // ResolveCellState resolves a cell_id to its primary/sub-Process split as of
-// now. When the id has no cell_config row it falls back to the Phase B
+// now. When the id is no live catalog cell it falls back to the Phase B
 // station-grain behavior — the whole station stream as a single primary
-// (process_id 0) — so the endpoint keeps working for an unconfigured station.
+// (process_id 0) — so the endpoint keeps working for a bare station id.
 func (s *HeartbeatService) ResolveCellState(cellID string, now time.Time) (heartbeat.ResolvedCellState, error) {
-	cfg, ok, err := s.resolveCellConfig(cellID)
-	if err != nil {
-		return heartbeat.ResolvedCellState{}, err
-	}
+	cfg, ok := s.resolveCellConfig(cellID)
 	if !ok {
 		events, err := s.db.ListCellPartEvents(cellID, now.Add(-2*time.Hour), now)
 		if err != nil {
 			return heartbeat.ResolvedCellState{}, err
 		}
-		cs := heartbeat.ComputeCellState(events, s.resolveTarget(cellID, events), now, heartbeat.DefaultThresholds())
+		cs := heartbeat.ComputeCellState(events, heartbeat.EstimateTarget(events), now, heartbeat.DefaultThresholds())
 		return heartbeat.ResolvedCellState{
 			CellID: cellID, Station: cellID, DisplayName: cellID,
 			Primary:      heartbeat.ProcessState{ProcessID: 0, CellState: cs},
 			SubProcesses: []heartbeat.ProcessState{},
 		}, nil
 	}
-	events, err := s.db.ListCellPartEvents(cfg.Station, now.Add(-2*time.Hour), now)
+	events, err := s.db.ListCellPartEvents(cfg.StationUID, now.Add(-2*time.Hour), now)
 	if err != nil {
 		return heartbeat.ResolvedCellState{}, err
 	}
@@ -278,22 +197,19 @@ func (s *HeartbeatService) ResolveCellState(cellID string, now time.Time) (heart
 }
 
 // ResolveCellHeartbeat returns a cell's windowed history split per Process —
-// the drill payload (Phase E). Unconfigured ids fall back to the station-grain
-// whole stream as a single primary Process (process_id 0).
+// the drill payload (Phase E). An id that is no live catalog cell falls back
+// to the station-grain whole stream as a single primary Process (process_id 0).
 func (s *HeartbeatService) ResolveCellHeartbeat(cellID string, since, until time.Time) (heartbeat.CellHeartbeat, error) {
-	cfg, ok, err := s.resolveCellConfig(cellID)
-	if err != nil {
-		return heartbeat.CellHeartbeat{}, err
-	}
+	cfg, ok := s.resolveCellConfig(cellID)
 	if !ok {
 		events, err := s.db.ListCellPartEvents(cellID, since, until)
 		if err != nil {
 			return heartbeat.CellHeartbeat{}, err
 		}
-		cfg = heartbeat.CellConfig{CellID: cellID, Station: cellID, DisplayName: cellID, PrimaryProcessID: 0}
+		cfg = heartbeat.CellConfig{CellLabel: cellID, StationUID: cellID, DisplayName: cellID, PrimaryProcessID: 0}
 		return heartbeat.ComputeCellHeartbeat(events, cfg, since, until, heartbeat.DefaultThresholds()), nil
 	}
-	events, err := s.db.ListCellPartEvents(cfg.Station, since, until)
+	events, err := s.db.ListCellPartEvents(cfg.StationUID, since, until)
 	if err != nil {
 		return heartbeat.CellHeartbeat{}, err
 	}
@@ -304,8 +220,8 @@ func (s *HeartbeatService) ResolveCellHeartbeat(cellID string, since, until time
 // back to treating the id as the station itself (Phase B). Used by the
 // station-grain Stops endpoint until it gains a per-Process split.
 func (s *HeartbeatService) resolveStation(cellID string) string {
-	if cfg, ok, err := s.resolveCellConfig(cellID); err == nil && ok {
-		return cfg.Station
+	if cfg, ok := s.resolveCellConfig(cellID); ok {
+		return cfg.StationUID
 	}
 	return cellID
 }

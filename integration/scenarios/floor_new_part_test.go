@@ -4,11 +4,6 @@
 // the changeover to that style. Then the same submit again, answered as a
 // repeat with nothing new written.
 //
-// Core is the real engine behind its real ask server (registerAsks), with the
-// catalog read the part.create door answers with and the memo drop after a
-// payload write wired as cmd/shingocore wires them. The ask and its answer
-// travel the Bus.
-//
 //go:build docker
 
 package scenarios
@@ -20,15 +15,14 @@ import (
 
 	"shingo/integration/harness"
 	"shingo/protocol"
-	"shingo/protocol/router"
 
-	coremessaging "shingocore/messaging"
 	coreservice "shingocore/service"
 	corestore "shingocore/store"
 	corebins "shingocore/store/bins"
 	corenodes "shingocore/store/nodes"
 	coreorders "shingocore/store/orders"
 	corepayloads "shingocore/store/payloads"
+	coreharness "shingocore/testharness"
 
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
@@ -38,6 +32,10 @@ import (
 	edgeharness "shingoedge/testharness"
 )
 
+// TestScenario_FloorNewPart_SubmitMintStartChangeover runs Core's real engine
+// behind its real ask server (testharness.NewCore), with the catalog row the
+// part.create door answers with and the memo drop after a payload write wired
+// as cmd/shingocore wires them; the ask and its answer travel the Bus.
 func TestScenario_FloorNewPart_SubmitMintStartChangeover(t *testing.T) {
 	t.Parallel()
 	core := startKeepStagedCore(t)
@@ -65,10 +63,16 @@ func TestScenario_FloorNewPart_SubmitMintStartChangeover(t *testing.T) {
 	mustNil(t, coreDB.ConfirmBinManifest(lineBin.ID, ""), "the line's confirm")
 	empty := &corebins.Bin{BinTypeID: carrier.ID, Label: "SYN-FNP-EMPTY", NodeID: &at[empties].ID, Status: "available"}
 	mustNil(t, coreDB.CreateBin(empty), "an empty carrier at the source")
-	coreHandler := coremessaging.NewCoreHandler(coreDB, nil, "core", "shingo.dispatch", core.eng.Dispatcher())
-	coreData := coremessaging.NewCoreDataService(coreDB, coreHandler, coreservice.EpochAnnounce{})
-	core.eng.SetPayloadsChangedFunc(coreData.PayloadsChanged)
-	core.eng.SetCatalogRowFunc(coreData.CatalogRow)
+	// Core's tables and hooks as main builds them, less what this cell leaves
+	// out: every subject but the asks, the watch list and the heartbeat (its
+	// Edge also sends a demand origin, never routed here), the release, the
+	// redirect and the ingest, and every hook but the bins feed's, the change
+	// door and the catalog row the floor part answers with.
+	coreSide := coreharness.NewCore(t, core.eng,
+		coreharness.RoutesOnly(protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel,
+			protocol.TypeOrderReceipt, protocol.SubjectEdgeAsk, protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat),
+		coreharness.HooksOnly(append([]coreharness.Hook{coreharness.HookFeedsChanged, coreharness.HookCatalogRow},
+			coreharness.FeedHooks...)...))
 
 	// ── Edge: one produce line running SYN-FNP-RUN, HMI setup on, its recipe named ──
 	edge := edgeharness.NewEdge(t, edgeStation)
@@ -130,22 +134,12 @@ func TestScenario_FloorNewPart_SubmitMintStartChangeover(t *testing.T) {
 	}
 	edge.Engine.ApplyNodeList(&protocol.NodeListResponse{Family: family, PayloadBinTypes: rule})
 
-	// ── the Bus, and Core's ask server named on the Edge's ack ──
-	coreIngestor := protocol.NewIngestor(nil)
-	coreRouter := router.New[string]()
-	router.Register(coreRouter, protocol.TypeOrderRequest, coreHandler.HandleOrderRequest)
-	router.Register(coreRouter, protocol.TypeComplexOrderRequest, coreHandler.HandleComplexOrderRequest)
-	router.Register(coreRouter, protocol.TypeOrderCancel, coreHandler.HandleOrderCancel)
-	router.Register(coreRouter, protocol.TypeOrderReceipt, coreHandler.HandleOrderReceipt)
-	askKinds := registerAsks(dataSubjects(coreRouter), coreDB, core.doors, coreHandler)
-	coreIngestor.Dispatch = func(env *protocol.Envelope) { coreRouter.Dispatch(env, env.Type) }
+	// ── the Bus, and Core's real bins feed, whose ack names Core's asks ──
 	bus := harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edge.Ingestor},
-		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreIngestor},
+		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor},
 	)
-	push := harness.StartBinsPush(t, coreDB, edge.Engine, 20*time.Millisecond)
-	bus.SetBinsPush(push)
-	push.AnswerAsks(askKinds)
+	harness.StartBinsFeed(t, bus, coreSide.Data, edge)
 	settle := func() {
 		for i := 0; i < 40; i++ {
 			if bus.PumpAll() == 0 {
@@ -227,12 +221,12 @@ func TestScenario_FloorNewPart_SubmitMintStartChangeover(t *testing.T) {
 		var out []string
 		for _, r := range rows {
 			var rec struct {
-				Station   string `json:"station"`
-				ProcessID int64  `json:"process_id"`
-				Part      string `json:"part_number"`
+				StationUID string `json:"station_uid"`
+				ProcessID  int64  `json:"process_id"`
+				Part       string `json:"part_number"`
 			}
 			mustNil(t, json.Unmarshal([]byte(r.NewValue), &rec), "the audit row's record")
-			if r.EntityID != part.ID || r.Actor != edgeStation || rec.Station != edgeStation ||
+			if r.EntityID != part.ID || r.Actor != edgeStation || rec.StationUID != edgeStation ||
 				rec.ProcessID != processID || rec.Part != newPart {
 				t.Errorf("audit row %+v (record %+v), want part %d made by %s for process %d",
 					r, rec, part.ID, edgeStation, processID)

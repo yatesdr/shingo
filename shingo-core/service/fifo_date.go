@@ -8,25 +8,22 @@ import (
 	"shingocore/store/audit"
 )
 
-// fifo_date.go — a correction does not cost a carrier its place in line.
-//
-// Every confirm stamped a new loaded_at, the key FIFO ranks carriers by, and
-// every clear blanked it. So a carrier whose count was corrected by clearing it
-// and setting the same part again, or topped up with the same part, ranked as
-// the newest stock of its part while its parts were the same old ones.
-// Hopkinsville's 4x2 supermarket carts were cleared and set again at the same
-// count five times in two days, 4 seconds to 13 minutes apart (2026-10-21/22).
+// fifo_date.go: a correction does not cost a carrier its place in line. A
+// confirm stamps loaded_at, the key FIFO ranks carriers by, and a clear blanks
+// it, so without this a count corrected by clearing and setting the same part
+// again, or a top-up, would rank the same old parts as the newest stock.
+// PIN: TestKeepFIFODate
 
-// correctionWindow bounds a clear and its re-add as one correction. The
-// longest HK correction took 13 minutes; past this, a carrier cleared with
-// parts could have been emptied and refilled with fresh ones.
+// correctionWindow bounds a clear and its re-add as one correction; past it, a
+// carrier cleared with parts could have been emptied and refilled with fresh
+// ones.
 const correctionWindow = 20 * time.Minute
 
 // keepFIFODate decides whether a confirm keeps the carrier's earlier FIFO date
 // rather than stamping now. rows are the bin's newest carrier rows
 // (audit.RecentCarrierRows), newest first; the first must be the
 // set_for_production this confirm completes. It answers the date to keep and
-// why, or nil, and a nil is today's behaviour: the confirm stamps now.
+// why, or nil, and on nil the confirm stamps now.
 //
 //   - Case 1, the same part set again without a clear (a top-up, or a count
 //     fixed by setting it again): the carrier held that part with parts in it.
@@ -35,9 +32,8 @@ const correctionWindow = 20 * time.Minute
 //     correctionWindow of the clear.
 //
 // Anything else is new stock: a different part, a carrier that moved, was
-// lifted or released between, or a re-add past the window. A carrier released
-// at a count of 0 and set again looks exactly like a refill, so it is new stock
-// too.
+// lifted or released between, or a re-add past the window; a carrier released
+// at 0 and set again looks exactly like a refill.
 func keepFIFODate(rows []audit.CarrierRow) (*time.Time, string) {
 	if len(rows) < 2 || rows[0].Op != audit.OpSetForProduction || rows[0].Payload == "" {
 		return nil, ""
@@ -63,7 +59,7 @@ func keepFIFODate(rows []audit.CarrierRow) (*time.Time, string) {
 }
 
 // keptLoadedAt reads the bin's history for keepFIFODate, on the confirm's own
-// transaction. An explicit production time is the date and is never replaced.
+// transaction. An explicit production time is the date and is not replaced.
 // A history that cannot be read stamps now, as every confirm did.
 func keptLoadedAt(tx *sql.Tx, binID int64, producedAt string) (*time.Time, string) {
 	if producedAt != "" {

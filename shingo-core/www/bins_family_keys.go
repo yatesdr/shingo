@@ -21,26 +21,13 @@ import (
 // ── THE BIN TYPES SECTION'S RDS KEYS ────────────────────────────────────────
 //
 // A carrier family names the RDS binTask key a lift of its carts sends and the
-// one a wait directly in front of such a lift sends (carrier_families
-// .lift_bintask, .wait_bintask; dispatch/carrier_keys.go). Each family's tab of
-// the Bin Types section shows its keys once, as two pickers with one Save, over
-// the family's types (binTypeFamilies): one key per family, every type of it
-// sends them.
-//
-// The options are the distinct keys Core's scene copy lists at bin locations
-// (GeneralLocation rows), each with the operation RDS gives it there as the
-// row's note: one scene_points read for the page (TestBinsPage_FamilyKeys). The
-// default is offered first, stored blank and labelled with the key it sends. A
-// saved key the copy no longer lists stays offered and selected, marked "not in
-// RDS". Nothing is typed, and the save takes any key the copy lists.
-//
-// Each field is the shared picker (shared/picker.js, style guide §34) through
-// the page's RDS keys adapter (static/pages/bins-rdskeys.js), with two views:
-// Lift keys (or Wait keys), then All. A view keeps a key by the operation RDS
-// gives it, never by its name: the operations the copy gives the default key
-// this field sends (seerrds.BinTaskForAction, the one list of defaults). The
-// default row and the saved row are in every view; a key with no operation is
-// under All only.
+// one a wait in front of such a lift sends (carrier_families.lift_bintask,
+// .wait_bintask; dispatch/carrier_keys.go). Each family's tab shows them once,
+// as two shared pickers (shared/picker.js through static/pages/bins-rdskeys.js)
+// with one Save. The options are the keys Core's scene copy lists at bin
+// locations, from one scene_points read (readSceneKeys, TestBinsPage_FamilyKeys),
+// in keyOptions' order; a view keeps a key by the operation RDS gives it, not
+// by its name (viewOps). Nothing is typed.
 
 // keyOption is one row of a key picker, as the adapter reads it.
 type keyOption struct {
@@ -187,7 +174,7 @@ type pageFamilyKeys struct {
 	lift, wait string
 }
 
-// ── THE BIN TYPES SECTION: A TAB PER CARRIER FAMILY (owner, 2026-11-18) ────
+// ── THE BIN TYPES SECTION: A TAB PER CARRIER FAMILY ────
 //
 // One tab per family, in family code order, each with its count of types. At
 // the top of a tab, the family's Lift and Wait keys once, with one Save; under

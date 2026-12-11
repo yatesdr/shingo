@@ -9,34 +9,24 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestFindActiveClaim_AddNodeChangeoverFallback pins the 2026-05-12 fix:
-// when a changeover adds a brand-new process_node (e.g. 1-node → 2-node
-// topology), that node has NO claim on the active (from) style — it
-// didn't exist there. Pre-fix, requestedClaimAtNode returned nil and every
-// downstream handler (handleNodeOrderDelivered, manual_swap completion,
-// counter delta, status changed) silently short-circuited. Plant
-// symptom: bin arrived at the new node with correct UOP in Core's
-// bins table, but runtime.remaining_uop_cached stayed at 0 because
-// SetProcessNodeRuntimeForDeliveredBin never ran. HMI rendered 0.
+// TestFindActiveClaim_AddNodeChangeoverFallback: a node a changeover adds
+// (1-node to 2-node topology) has no claim on the active (from) style, so the
+// claim lookup consults TargetStyleID when the ActiveStyleID lookup returns
+// nothing for a node in an active changeover; other flows are unaffected.
 //
-// The fix consults TargetStyleID when ActiveStyleID lookup returns
-// nil — only during a changeover (target is non-nil), so existing-node
-// flows are unaffected.
+// Scar: requestedClaimAtNode returned nil there, and every downstream handler
+// (delivered, manual_swap completion, counter delta, status changed) silently
+// short-circuited: the bin reached the new node with the right UOP at Core
+// while the HMI showed 0.
 func TestFindActiveClaim_AddNodeChangeoverFallback(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, err := db.CreateProcess("ADD-PROC", "add-node test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	fromStyleID, err := db.CreateStyle("ADD-FROM", "from-style", processID)
-	if err != nil {
-		t.Fatalf("create from-style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from-style")
 	toStyleID, err := db.CreateStyle("ADD-TO", "to-style", processID)
-	if err != nil {
-		t.Fatalf("create to-style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to-style")
 
 	// Mid-changeover: active=from, target=to.
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active=from")
@@ -50,9 +40,7 @@ func TestFindActiveClaim_AddNodeChangeoverFallback(t *testing.T) {
 		Sequence:     2,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	// Claim exists ONLY on to-style — mirrors the add-node topology
 	// where the new node didn't exist under from-style.
 	toClaimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
@@ -66,14 +54,10 @@ func TestFindActiveClaim_AddNodeChangeoverFallback(t *testing.T) {
 		PayloadCode:         "PART-ADD",
 		UOPCapacity:         3600,
 	})
-	if err != nil {
-		t.Fatalf("upsert to-style claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert to-style claim")
 
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("get node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node")
 
 	got := requestedClaimAtNode(db, node)
 	if got == nil {

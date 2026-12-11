@@ -1,6 +1,6 @@
 # Designing a Sim Plant
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 Reference for building a section of `plants/master.yaml`, the one plant spec, so it **flows end-to-end in the
 local-dev simulator** (the dockerized `shingo-dev` stack + `//go:build sim`
@@ -85,30 +85,37 @@ judgment calls (the standard has no loader/unloader code). PLC/process/style nam
 ## 2. The swap-mode contract (THE table)
 
 A claim's `swap_mode` determines which staging/pairing fields it **requires**. `plantspec.Validate`
-refuses a spec without them (✅), mirroring the runtime checks of `BuildSwapDispatch`
-(`shingo-edge/engine/swap_dispatch.go`); the step choreographies are in `material_orders.go`. The four
-swap modes are `protocol.ConfigurableSwapModes`; `simple` is refused.
+refuses a spec without them (✅), reading the one table the Edge's claim save reads too
+(`shared/claimrules`: what each type requires, and for `single_robot` forbids), plus its own rules for
+what a per-field table cannot say (both-or-neither stagings, No staging, distinct stagings, lanes). The
+runtime checks of `BuildSwapDispatch` (`shingo-edge/engine/swap_dispatch.go`) refuse the same blanks; the
+step choreographies are in `material_orders.go`. The four swap modes are `protocol.ConfigurableSwapModes`;
+`simple` and a type with no row are refused. Every line mode requires a `payload`.
 
 | `swap_mode` | inbound_staging | outbound_staging | paired_core_node | keep_staged_node | refill_by | also requires | robots | sim drives? |
 |---|:---:|:---:|:---:|:---:|:---:|---|:---:|:---:|
-| `sequential` (A/B) | – | – | the A/B partner | optional | – | `active_pull` arbitration | 1/leg | yes (release) |
-| `single_robot` | ✅ **required** | ✅ **required**, distinct | – | optional | – | — | 1 | yes (release) |
-| `two_robot` | ✅ **required** | – | – | optional | – | `outbound_destination` (refused at dispatch) | 2 | yes (release ×2) |
+| `sequential` (A/B) | – (required with a tool change's marks) | – | the A/B partner (blank: a one-node line) | optional | – | `inbound_source` ✅, `outbound_destination` ✅; `active_pull` arbitration | 1/leg | yes (release) |
+| `single_robot` | both or neither (neither: No staging, needs `inbound_source`), distinct | both or neither | refused | optional (needs the stagings) | – | `outbound_destination` ✅ | 1 | yes (release) |
+| `two_robot` | optional (blank: No staging, the robot waits at `inbound_source`: one node or a group, not a lane, no keep-staged spot) | – | – | optional | – | `outbound_destination` ✅ | 2 | yes (release ×2) |
 | `two_robot_press_index` | – | – | ✅ **required** | optional | optional | `outbound_destination` ✅ | 2 | yes (release ×2) |
 | `manual_swap` | – | – | – | – | – | `outbound_destination` ✅ (not on a produce `home_of` position); a demand threshold (loaders) | 0 | yes (LOAD/CLEAR) |
 
-> **The #1 pitfall:** `single_robot` requires inbound **and** outbound staging, and
-> they must be **DISTINCT nodes**: the new bin parks at inbound (step 2) and the old bin at outbound
-> (step 5), so one node for both strands the swap. The validator refuses the same node for both.
+> **The #1 pitfall:** a `single_robot` claim's inbound and outbound staging go together, and
+> when set they must be **DISTINCT nodes**: the new bin parks at inbound (step 2) and the old bin at outbound
+> (step 5), so one node for both strands the swap. The validator refuses the same node for both, and one
+> set without the other.
 
 `keep_staged_node` is one more place a line's carrier comes from instead of `inbound_source`, with a spare
-kept standing on it; the spot may be the claim's own `inbound_staging` and is otherwise dedicated to the
+kept standing on it; it is the claim's own `inbound_staging` (keep staged is a switch on the inbound staging,
+`claimrules.KeptSpotRefused`, which the Edge's save and `plantspec.Validate` both ask), and dedicated to the
 line (`plantspec.Validate` restates the Edge's `CheckKeepStagedSpots` rule over the spec). `refill_by:
 index_robot` (Robot 2 brings the next carrier) belongs to `two_robot_press_index` only (§3); blank or
 `clearing_robot` is Robot 1.
 
 A tool change's marks (`changeover_evac_nodes`) may name the positions of any mode but `manual_swap`, and a
-claim with marks requires `inbound_staging`: the new carrier waits there for the operator's Tooling done.
+claim with marks requires `inbound_staging`: the new carrier waits there for the operator's Tooling done. An
+Index Swap's paired position has no staging of its own: its carrier waits at its source and is lifted on the
+release.
 `plantspec.Validate` refuses both, as the Edge's save does.
 
 ---
@@ -132,14 +139,13 @@ keep-staged claim whose spot is its inbound staging skips steps 1-2: the spare a
 - Order B (removal): wait(node)→pickup(node)→dropoff(OutboundDestination)
 - Edge releases B (remove old) then A (deliver new).
 
-**`two_robot_press_index`** — 2 robots, paired positions, **no staging** (`BuildTwoRobotPressIndexSwapSteps`):
-- 2-position (front=CoreNode, back=`PairedCoreNode`):
+**`two_robot_press_index`** — 2 robots, two positions, **no staging** (`BuildTwoRobotPressIndexSwapSteps`):
+- front=CoreNode, back=`PairedCoreNode`:
   - R1: wait(front)→pickup(front)→dropoff(OutboundDestination)→pickup(InboundSource)→dropoff(back)
   - R2: wait(back)→pickup(back)→dropoff(front)
-- 3-position adds `SecondPairedCoreNode` (C→B→A index). One front-node claim drives it;
-  the paired node(s) are **not** separate claims.
+- One front-node claim drives it; the paired node is **not** a separate claim.
 - `refill_by: index_robot` (Robot 2) flips the supply trip: R1 stops at OutboundDestination, and R2 indexes
-  forward and then fetches the replacement to the rearmost position.
+  forward and then fetches the replacement to the back.
 
 **`sequential`** (A/B) — the **two-bins-at-the-line, rotate** pattern (`BuildSequential{Removal,Backfill}Steps`):
 - Two positions (A, B) share one process+style; `paired_core_node` points each at the other;

@@ -9,12 +9,14 @@
 #          the sim compile, the unit tests through Go's test cache. Seconds to a
 #          minute; run it on every change.
 #   push = bash scripts/gate.sh full        fmt, then at once: modbuild, lint, every
-#          guard but the script pins whose inputs are unchanged, the sim compile,
+#          guard but the script pins whose inputs are unchanged and the
+#          `alone` ones (`gate.sh scripts` runs those), the sim compile,
 #          the unit tests (-count=1), the docker suites (scoped by diff), the
 #          sim-only tests natively without -race. Before a push. race: CI.
 #   cert = bash scripts/gate.sh full --unscoped   push's steps at full strength:
-#          every guard, docker whatever the diff, race over core's engine and
-#          www, the sim-only tests under -race. Certifies a tip.
+#          every guard (but the `alone` ones, which `gate.sh scripts` runs),
+#          docker whatever the diff, race over core's engine and www, the
+#          sim-only tests under -race. Certifies a tip.
 #
 # WHERE EACH TAG SET COMPILES AND RUNS (every tag compiles somewhere before a
 # push and runs somewhere before origin):
@@ -28,6 +30,12 @@
 #
 # The minor tags compile in push and in CI's guards job, not in dev; the
 # screenshot (shots) and explain tests run by hand.
+#
+# "run" MEANS RUN, NOT SKIPPED (owner, 2026-11-28). Every test step runs go
+# test verbose and fails over any skip that scripts/gate-skips.txt does not
+# list as by design (scripts/gate-logs.sh, skips_check), naming the test, its
+# message and what to install; the listed ones are counted in the step's ok
+# line, and the unit step's count in the dev sentence.
 #
 # A script rather than a checklist, because a gate re-derived by hand from
 # `git diff --name-only` is a gate a step can quietly go missing from.
@@ -74,7 +82,9 @@
 #                                         certify with this.
 #   bash scripts/gate.sh scope [BASE]     say whether the docker suites are needed
 #                                         (exit 0 = needed, 1 = not needed)
-#   bash scripts/gate.sh race             -race -tags docker over ./engine/... and
+#   bash scripts/gate.sh order            print the order each docker module's
+#                                         packages would run in (docker_order)
+#   bash scripts/gate.sh race            -race -tags docker over ./engine/... and
 #                                         ./www/... (borrows WSL's cgo on Windows;
 #                                         needs docker for its Postgres)
 #   bash scripts/gate.sh docker           run the docker suites (no -race)
@@ -94,51 +104,109 @@
 #                                         as a whole-repo one
 #
 #   bash scripts/gate.sh lock-status      who holds the machine gate lock, or "free"
+#   GATE_LOCK=1 bash scripts/gate.sh ...  take that lock: wait for, and be waited
+#                                         on by, the runs that take it too (THE
+#                                         GATE LOCK, below)
 #
-# ONE GATE PER MACHINE AT A TIME. Every step except fmt, scope and lock-status
-# takes a lock shared by all worktrees of this clone, and a second gate waits
-# for it, printing who holds it. fmt is exempt because the pre-push hook runs it
-# and must never wait. The lock frees itself if the holding gate dies (its
-# heartbeat stops). GATE_NO_LOCK=1 skips it, for emergencies only. See
-# scripts/gate-lock.sh.
+#   GATE_SIDE=windows bash scripts/gate.sh ...   from Windows, run on the Windows
+#                                         side, as before the Linux side existed
+#   GATE_SIDE=linux bash scripts/gate.sh ...     the Linux side or FAILED; unset,
+#                                         the Linux side when it is set up, else
+#                                         the Windows side, saying why (below)
+#
+# THE GATE LOCK IS OPT-IN (owner, 2026-11-29). With GATE_LOCK=1, every mode
+# except fmt, scope, order, cachescope and lock-status takes a lock shared by
+# all worktrees of this clone, and a second gate that asked for it too waits,
+# printing who holds it. Without GATE_LOCK=1 a gate neither waits nor touches
+# the lock; GATE_NO_LOCK=1 skips it even beside GATE_LOCK=1. fmt never takes
+# it because the pre-push hook runs it and must never wait. A held lock frees
+# itself if the holding gate dies (its heartbeat stops). See
+# scripts/gate-lock.sh. A gate in a worktree's mirror on the Linux side joins
+# its caller's lock, and keeps its heartbeat while it runs, so a caller killed
+# under it leaves the lock held, not free (scripts/gate-mirror.sh).
+#
+# WHY IT IS OFF BY DEFAULT. It began (2026-10-06) as one gate per machine, when
+# concurrent gates ran a 16 GB laptop out of memory. On 2026-11-21, the laptop
+# at 63.5 GB, the owner kept it for the runs whose verdict or timing had to be
+# clean (`full`, `full --unscoped`, `race`, proofs, sims, rigs, gate timings),
+# a parallel lane skipping it with GATE_NO_LOCK=1. On 2026-11-29 he took it
+# off by default ("we can always reinstitute if we need it"): its reason,
+# memory, is gone. Opt in with GATE_LOCK=1 for a timing study or a run you
+# want alone; it is alone only among the runs that opted in too. A red that
+# could be load (a timeout, a slow-path assertion, a container start) is worth
+# a re-run with nothing beside it before anyone debugs it.
+#
+# ONE GATE PER WORKTREE, LOCK OR NO LOCK. Two gates in one worktree share its
+# .gate/ and its mirror, so the same modes that take the lock refuse to start
+# while another gate runs in this worktree, naming it; a gate a guard starts
+# inside this one runs, and other worktrees are untouched. A dead gate's
+# record frees GATE_LOCK_STALE seconds after its last heartbeat
+# (scripts/gate-lock.sh, ONE GATE PER WORKTREE).
 #
 
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 
-# RUN THIS FROM WINDOWS (Git Bash / PowerShell), NOT FROM WSL.
+# START IT FROM THE WINDOWS WORKTREE; IT RUNS ON THE LINUX SIDE (R37, 2026-11-24).
 #
-# WSL reaches a Windows path through a 9p/virtio-fs bridge, and Go's build
-# and test-compile phases are metadata-heavy — thousands of stat calls on
-# files that have not changed. Crossing that bridge costs 10-20x, MEASURED on
-# this host with a warm cache, which is the normal case:
+# Started from a Windows worktree (Git Bash, or PowerShell through it), every
+# mode but fmt, scope, order, cachescope and lock-status runs in a
+# mirror of that worktree on WSL's own ext4 filesystem, and its output and exit
+# code come back to the caller; scripts/gate-mirror.sh says how the mirror is
+# held equal to the working tree and how one gate lock covers both sides.
+# GATE_SIDE=windows runs it on the Windows side as before, and a Linux side
+# that is not set up (scripts/gate-linux-setup.sh --check) falls back to the
+# Windows side, the sentence saying so. Off Windows nothing changes.
+#
+# WHY, MEASURED. The same tree's gate, same tool versions, Windows clone against
+# a WSL ext4 clone (R31 and the round 2 close-out, work/loc-census-2026-11-20/
+# REPORT-gate-fast.md): push 348.9 against 127.1 s, cert 353.5 against 177.4 s,
+# dev 109.5 against 40.5 s. This block used to say Windows-native was within
+# ~2x of Linux-native so the repo did not want moving to ext4; per command that
+# held, for the whole gate it did not, and the mirror is the ext4 copy while
+# the editing stays on Windows.
+#
+# WHAT STILL HOLDS: never gate a Windows path from inside WSL (/mnt/c). WSL
+# reaches it through a 9p/virtio-fs bridge, and Go's build and test-compile
+# phases are metadata-heavy; crossing it costs 10-20x, MEASURED on this host
+# with a warm cache:
 #
 #                        WSL -> /mnt/c   Windows -> C:   WSL -> ext4
 #   go build ./...          48.6s            2.4s           1.2s
 #   go vet ./...            24.1s            2.2s           0.9s
 #   test compile            28.2s            7.6s           3.3s
 #
-# Windows-native is within ~2x of Linux-native, so the repo does NOT want
-# moving to ext4 — the penalty is not where the files live, it is the
-# crossing. The only reason to be in WSL at all is `-race` (Windows has no
-# gcc): step_race and step_sim borrow its cgo for their runs and nothing else
-# crosses.
-#
-# Docker Desktop serves Windows directly, so the docker suites do not need
-# WSL either.
+# On the Windows side `-race` still borrows WSL's cgo (step_race, step_sim
+# cross for their runs); on the Linux side they run natively in the mirror.
 if [ -n "${WSL_DISTRO_NAME:-}" ] && case "$ROOT" in /mnt/*) true ;; *) false ;; esac; then
   echo "WARNING: running under WSL against a Windows path ($ROOT)." >&2
-  echo "         This is 10-20x slower than running the same gate from Git Bash." >&2
-  echo "         Nothing here needs WSL — Docker Desktop serves Windows directly." >&2
+  echo "         This is 10-20x slower than starting the same gate from Git Bash," >&2
+  echo "         which runs it in a mirror on WSL's own filesystem (scripts/gate-mirror.sh)." >&2
   echo >&2
+fi
+
+# A MIRROR (scripts/gate-mirror.sh) knows itself by .git/gate-mirror, which
+# names the Windows worktree it copies. A gate in it, synced by that worktree's
+# gate or started here by hand, takes the Windows clone's lock, whose path the
+# mirror records, never a private one (mirror_prelock refuses a mirror that
+# records none), and uses the Linux side's pinned tools.
+GATE_IN_MIRROR="" GATE_LINUX_ENV_MISSING=""
+if [ -f "$ROOT/.git/gate-mirror" ]; then
+  GATE_IN_MIRROR=1
+  [ -n "${GATE_LOCK_DIR:-}" ] || GATE_LOCK_DIR="$(git config --get gate.lockdir 2>/dev/null)"
+  [ -n "$GATE_LOCK_DIR" ] && export GATE_LOCK_DIR
+  _env="${GATE_LINUX_ENV:-$HOME/gate-tools/env.sh}"
+  # shellcheck source=/dev/null
+  if [ -r "$_env" ]; then . "$_env"; else GATE_LINUX_ENV_MISSING="$_env"; fi
 fi
 
 ALL_MODULES="protocol shared shingo-core shingo-edge integration"
 usage() {
-  echo "usage: bash scripts/gate.sh [fmt|vet|modbuild|lint|scripts|test|race|sim|simvet|scope|docker|full|lock-status] [BASE]" >&2
+  echo "usage: bash scripts/gate.sh [fmt|vet|modbuild|lint|scripts|test|race|sim|simvet|scope|order|docker|full|lock-status] [BASE]" >&2
   echo "       bash scripts/gate.sh full --unscoped                 docker whatever the diff (certification)" >&2
   echo "       bash scripts/gate.sh lint|test [MODULE...]   MODULE in: $ALL_MODULES" >&2
+  echo "       GATE_SIDE=windows|linux bash scripts/gate.sh ...   from Windows: which side runs it" >&2
   exit 2
 }
 
@@ -159,6 +227,10 @@ for _m in $MODULES; do
   esac
 done
 [ -n "${MODULES// /}" ] || { echo "gate.sh: empty module list" >&2; usage; }
+case "${GATE_DOCKER_P:-}" in
+  "") ;;
+  0|*[!0-9]*) echo "gate.sh: GATE_DOCKER_P must be a positive integer, got '$GATE_DOCKER_P'" >&2; usage ;;
+esac
 # The scope the sentence names: empty when every module ran.
 gate_scope=""
 [ "$(echo $MODULES)" = "$ALL_MODULES" ] || gate_scope="$(echo $MODULES)"
@@ -221,12 +293,35 @@ step_fmt() {
 # the only thing in this gate that sees a missing require or a missing go.sum
 # entry — shingo-edge was also short a go.sum line for klauspost/compress, via
 # minio-go, which only the workspace build was covering.
+#
+# THE FIVE BUILDS RUN AT ONCE (2026-11-23). One after another they were a sum,
+# 47-50 s in the dev gate, the longest one (shingo-core) 18.6 s of it (the
+# gate-time baseline of 2026-11-22). They share only Go's build cache, which
+# the unit step's per-module `go test` runs already share at once. Each build
+# writes its own log and verdict under .gate/; the logs print in $MODULES
+# order whatever order the builds finish in, each followed by its FAIL line,
+# as the serial loop printed them. A module with no verdict file (its build
+# was killed) reads as a failure.
 step_modbuild() {
-  local m failed=0 t0
+  local m failed=0 pids="" rc secs
   for m in $MODULES; do
-    t0="$EPOCHREALTIME"
-    ( cd "$ROOT/$m" && GOWORK=off go build ./... ) || { echo "  FAIL $m — does not build standalone (GOWORK=off)"; failed=1; }
-    steps_log "modbuild:$m" "$(_secs "$t0")"
+    rm -f "$ROOT/.gate/modbuild-$m.log" "$ROOT/.gate/modbuild-$m.rc"
+    (
+      t0="$EPOCHREALTIME"
+      ( cd "$ROOT/$m" && GOWORK=off go build ./... ) >"$ROOT/.gate/modbuild-$m.log" 2>&1
+      echo "$? $(_secs "$t0")" >"$ROOT/.gate/modbuild-$m.rc"
+    ) &
+    pids="$pids $!"
+  done
+  # By pid, so this waits for these five builds and nothing else.
+  # shellcheck disable=SC2086 # pids
+  wait $pids
+  for m in $MODULES; do
+    cat "$ROOT/.gate/modbuild-$m.log" 2>/dev/null
+    rc=1 secs=0
+    [ -e "$ROOT/.gate/modbuild-$m.rc" ] && read -r rc secs <"$ROOT/.gate/modbuild-$m.rc"
+    [ "$rc" = 0 ] || { echo "  FAIL $m — does not build standalone (GOWORK=off)"; failed=1; }
+    steps_log "modbuild:$m" "$secs"
   done
   [ "$failed" -eq 0 ] && echo "ok   modbuild" || echo "FAIL modbuild"
   return $failed
@@ -294,11 +389,19 @@ step_lint() {
   # invocation and this loop makes five short ones per module set rather than
   # one long one. The thing being bought is that the gate's verdict is about
   # the code. A gate that can fail for a reason outside the diff is not a gate.
-  local m failed=0 t0
+  #
+  # AND A HANDOFF CAN STILL FAIL WITH THE FLAG ON: the laptop probe's second
+  # cert run (2026-11-21) had its scripts step exit 3 with it. So the run goes through
+  # golangci_run (scripts/golangci-run.sh), which retries exactly that exit and
+  # message a bounded number of times, and says when it did.
+  local m failed=0 t0 err
+  mkdir -p "$ROOT/.gate"
   for m in $MODULES; do
     t0="$EPOCHREALTIME"
-    ( cd "$ROOT/$m" && golangci-lint run --allow-serial-runners --build-tags docker,lockcheck \
+    err="$ROOT/.gate/lint-$m.err"
+    ( cd "$ROOT/$m" && golangci_run "$err" run --allow-serial-runners --build-tags docker,lockcheck \
         --config="$ROOT/.golangci.yml" --issues-exit-code=1 ./... ) || failed=1
+    cat "$err" >&2
     steps_log "lint:$m" "$(_secs "$t0")"
   done
   [ "$failed" -eq 0 ] && echo "ok   lint" || echo "FAIL lint"
@@ -318,7 +421,8 @@ step_lint() {
 # window and failed ~1 run in 6 under concurrent load — and that test is now
 # gone: Stop() became synchronous (it waits on doneChan) and
 # TestPollerStop_IsSynchronous asserts the same property with no timing window
-# at all. MEASURED serial vs concurrent on the 20-core host: 45s -> ~26s bare
+# at all. MEASURED serial vs concurrent on the 20-core host of the time (not
+# re-run on the 24-thread laptop): 45s -> ~26s bare
 # (all five modules), 29.5s -> ~18s in `full` (the three modules the docker
 # step does not cover).
 #
@@ -381,15 +485,30 @@ untagged_only_modules() {
 # does not trust the cache. A stale origin/main widens the diff, which fails
 # the same safe way.
 DIFF_FILE="$ROOT/.gate/diff.files"
+
+# tree_diff <base> — the paths this tree changes against <base>, one a line,
+# sorted: `git diff --name-only <merge-base HEAD base>` (commits since the
+# base, staged and unstaged edits, deletions) plus untracked files. Returns 1,
+# printing nothing, when there is no merge base. The ONE reading of "what this
+# tree changes": write_diff and step_scope both take it, so the dev tier's pins
+# and the push tier's docker scope cannot see different trees (G11: scope read
+# `git diff BASE...HEAD`, the commits alone, and a level tree with an
+# uncommitted Go edit skipped docker; scripts/check-docker-scope.sh pins it).
+tree_diff() {
+  local mb
+  mb="$(git merge-base HEAD "$1" 2>/dev/null)" && [ -n "$mb" ] || return 1
+  { git diff --name-only "$mb" 2>/dev/null
+    git ls-files --others --exclude-standard 2>/dev/null
+  } | sed '/^$/d' | LC_ALL=C sort -u
+}
+
 # ALWAYS origin/main, whatever `full BASE` scopes the docker suites against: the
 # wider diff is the safe one (more pins run).
 write_diff() {
-  local base
+  local files
   mkdir -p "$ROOT/.gate"
-  if base="$(git merge-base HEAD origin/main 2>/dev/null)" && [ -n "$base" ]; then
-    { git diff --name-only "$base" 2>/dev/null
-      git ls-files --others --exclude-standard 2>/dev/null
-    } | sed '/^$/d' | LC_ALL=C sort -u >"$DIFF_FILE"
+  if files="$(tree_diff origin/main)"; then
+    printf '%s\n' "$files" | sed '/^$/d' >"$DIFF_FILE"
   else
     echo '*' >"$DIFF_FILE"
   fi
@@ -434,10 +553,34 @@ diff_go_only() {
   return 0
 }
 
-# guard_header <file> <key> — a guard's `# key: value` header line (first 30
-# lines), or empty.
+# module_uncached <module> — why the dev tier must run <module>'s unit tests
+# -count=1, or nothing when Go's test cache may serve them. Today: whenever
+# the diff is not Go-only, for every module (diff_go_only). `gate.sh
+# cachescope -` prints it per module for a path list on stdin
+# (scripts/check-cache-scope.sh).
+module_uncached() {
+  diff_go_only && return 0
+  echo "the diff has non-Go files"
+}
+
+# guard_header <file> <key> [var] — a guard's `# key: value` header line (the
+# first in its first 30 lines), or empty; into var when one is named, else
+# printed. Builtins only, and no fork in the var form: step_scripts reads three
+# keys of every guard, and on the loaded Windows host each process costs
+# 0.1-0.7 s (this was sed | head | tr in a command substitution, per key).
 guard_header() {
-  sed -n "1,30s/^# $2:[[:space:]]*//p" "$1" | head -1 | tr -d '\r'
+  local _gh_l _gh_v="" _gh_lines=()
+  mapfile -t -n 30 _gh_lines 2>/dev/null <"$1"
+  for _gh_l in "${_gh_lines[@]}"; do
+    case "$_gh_l" in
+      "# $2:"*)
+        _gh_v="${_gh_l#"# $2:"}"
+        _gh_v="${_gh_v#"${_gh_v%%[![:space:]]*}"}"
+        _gh_v="${_gh_v//$'\r'/}"
+        break ;;
+    esac
+  done
+  if [ -n "${3:-}" ]; then printf -v "$3" '%s' "$_gh_v"; else printf '%s\n' "$_gh_v"; fi
 }
 
 # THE GREP-BASED GUARDS, WHICH RAN ONLY IN CI UNTIL 2026-08-19.
@@ -474,18 +617,43 @@ guard_header() {
 #                  only when those paths change; the bare gate and `full` skip it
 #                  when none is in the diff (write_diff, diff_touches); `full --unscoped` and
 #                  `gate.sh scripts` (CI's guards job) always run it
-# The step writes its account to .gate/scripts.summary for the sentence.
+#   # tier: alone  runs only in `gate.sh scripts` (CI's guards job), never in a
+#                  tier: it times tests (check-test-cost.sh), and a tier's own
+#                  build and test steps beside it are the load it must not time
+#
+# AND BY WHERE THEY RUN (R49, brief A2 step 5):
+#   # side: linux  a pin of the gate's own tooling (the scripts it names in
+#                  `# inputs:`): the Linux side and GitHub (CI's guards job,
+#                  ubuntu) run it as any guard, by its tier and inputs; the
+#                  Windows side (a gate whose steps run on Git Bash:
+#                  GATE_SIDE=windows, or the fallback, both of which export it)
+#                  skips it in every tier and mode, and the sentence names the
+#                  skip. These pins drive real gates in fixtures, and on the
+#                  loaded Windows host each process costs 0.1-0.7 s:
+#                  check-gate-mirror.sh alone took about 227 s there against 5-7
+#                  s on Linux, and a branch that edits the gate scripts took the
+#                  Windows guards step to 395-463 s (REPORT-brief-A.md).
+# The step writes its account to .gate/scripts.summary for the sentence, and
+# the side's skip alone to .gate/scripts.side (scripts_side_note).
 step_scripts() {
   local f n s failed=0 ran=0 total=0 logdir="$ROOT/.gate/scripts" pids="" names=""
-  local tier="${GATE_TIER:-step}" gtier inputs skipped_inputs="" skipped_push=""
+  local tier="${GATE_TIER:-step}" gtier inputs gside skipped_inputs="" skipped_push="" skipped_alone="" skipped_side=""
   mkdir -p "$logdir" || { echo "FAIL scripts — cannot create $logdir"; return 1; }
   for f in "$ROOT"/scripts/check-*.sh; do
     [ -e "$f" ] || continue
     total=$((total + 1))
     n="$(basename "$f" .sh)"
     s="${n#check-}"
-    gtier="$(guard_header "$f" tier | cut -d' ' -f1)"
-    inputs="$(guard_header "$f" inputs)"
+    guard_header "$f" tier gtier
+    gtier="${gtier%% *}"
+    guard_header "$f" inputs inputs
+    if [ "${GATE_SIDE:-}" = windows ]; then
+      guard_header "$f" side gside
+      if [ "$gside" = linux ]; then skipped_side="${skipped_side:+$skipped_side, }$s"; continue; fi
+    fi
+    if [ "$gtier" = alone ] && [ "$tier" != step ]; then
+      skipped_alone="${skipped_alone:+$skipped_alone, }$s"; continue
+    fi
     case "$tier" in
       dev|push)
         if [ "$tier" = dev ] && [ "$gtier" = push ]; then
@@ -506,7 +674,10 @@ step_scripts() {
   s="$ran of $total"
   [ -n "$skipped_inputs" ] && s="$s; skipped: $skipped_inputs — inputs unchanged"
   [ -n "$skipped_push" ] && s="$s; push-only: $skipped_push"
+  [ -n "$skipped_alone" ] && s="$s; alone, in \`gate.sh scripts\`: $skipped_alone"
+  [ -n "$skipped_side" ] && s="$s; Linux side and GitHub only: $skipped_side"
   echo "$s" >"$ROOT/.gate/scripts.summary"
+  echo "${skipped_side:+Linux side and GitHub only: $skipped_side}" >"$ROOT/.gate/scripts.side"
   if [ "$total" -eq 0 ]; then
     echo "ok   scripts (none found)"
     return 0
@@ -521,6 +692,16 @@ step_scripts() {
   done
   [ "$failed" -eq 0 ] && echo "ok   scripts ($s)" || echo "FAIL scripts"
   return $failed
+}
+
+# scripts_side_note — " (Linux side and GitHub only: ...)", the gate-tooling
+# pins this side's step_scripts skipped (R49), for the sentence of a run whose
+# scripts entry carries no summary (`gate.sh scripts`, cert); or nothing.
+scripts_side_note() {
+  local l=""
+  read -r l 2>/dev/null <"$ROOT/.gate/scripts.side"
+  [ -n "$l" ] && printf ' (%s)' "$l"
+  return 0
 }
 
 
@@ -540,32 +721,55 @@ step_scripts() {
 #
 # No `ok` lines and no unindented app logging: the 30-line `grep -Ev` excerpts
 # this replaced interleaved both and buried the index of what broke.
-# Pinned against the preserved docker fixture (evidence-lead/a3-proof.sh).
+#
+# A test's lines are the ones lg_owner gives it (scripts/gate-logs.sh), in the
+# package it failed in: after its report in a plain log, before the report
+# under its own headers in a verbose one (-v; GATE_TESTSET=on's -json). The
+# block after the report alone was empty in a verbose log, so the excerpt
+# printed each header and no assertion. Pinned by scripts/check-gate-logs.sh,
+# which reads this function out of this file; it was also pinned against the
+# preserved docker fixture (evidence-lead/a3-proof.sh), which must now source
+# scripts/gate-logs.sh beside it.
 excerpt_failures() {
   # Caps: at most 30 leaf tests, 8 block lines each. Inside the function so it
-  # can be lifted out alone (evidence-lead/a3-proof.sh sources just this).
+  # can be lifted out with GATE_LOG_AWK alone.
   local log="$1" maxt=30 maxl=8
-  awk -v maxt="$maxt" -v maxl="$maxl" '
-    function indent(s) { match(s, /^ */); return RLENGTH }
-    { line[NR] = $0 }
+  awk -v maxt="$maxt" -v maxl="$maxl" "$GATE_LOG_AWK"'
+    {
+      line[NR] = $0; pseq[NR] = seq; o = lg_owner($0)
+      own[NR] = (o == "" ? "" : seq SUBSEP o)
+      if ($0 ~ /^(ok|FAIL)[ \t]+[^ \t]/) seq++
+    }
     END {
-      shown = 0; extra = 0
+      shown = 0; extra = 0; nl = 0
       for (i = 1; i <= NR; i++) {
         if (line[i] !~ /^ *--- FAIL: /) continue
-        ind = indent(line[i])
+        ind = lg_indent(line[i])
         leaf = 1
-        for (j = i + 1; j <= NR && line[j] != "" && indent(line[j]) > ind; j++)
+        for (j = i + 1; j <= NR && line[j] != "" && lg_indent(line[j]) > ind; j++)
           if (line[j] ~ /^ *--- FAIL: /) leaf = 0
         if (!leaf) continue
         if (shown >= maxt) { extra++; continue }
         shown++
-        # Keep the assertion lines (and their deeper continuation lines).
-        n = 0; keep = 0; any = 0
-        for (k = i + 1; k < j; k++) if (line[k] ~ /_test\.go:[0-9]+:/) any = 1
-        for (k = i + 1; k < j; k++) {
-          if (!any) { sel[++n] = line[k]; continue }
-          if (indent(line[k]) == ind + 4) keep = (line[k] ~ /_test\.go:[0-9]+:/)
-          if (keep) sel[++n] = line[k]
+        nm = line[i]; sub(/^ *--- FAIL: /, "", nm); sub(/ .*$/, "", nm)
+        leafi[++nl] = i; leafk[nl] = pseq[i] SUBSEP nm; want[leafk[nl]] = 1
+      }
+      for (k = 1; k <= NR; k++) if (own[k] in want) body[own[k], ++cnt[own[k]]] = line[k]
+      for (x = 1; x <= nl; x++) {
+        i = leafi[x]; key = leafk[x]
+        # Keep the assertion lines (and their deeper continuation lines). An
+        # assertion sits at the shallowest indent among the assertion lines of
+        # the test: four past its report in a plain log, four for every test
+        # in a verbose one.
+        n = 0; keep = 0; any = 0; base = -1
+        for (c = 1; c <= cnt[key]; c++) if (body[key, c] ~ /_test\.go:[0-9]+:/) {
+          any = 1; d = lg_indent(body[key, c]); if (base < 0 || d < base) base = d
+        }
+        for (c = 1; c <= cnt[key]; c++) {
+          s = body[key, c]
+          if (!any) { sel[++n] = s; continue }
+          if (lg_indent(s) == base) keep = (s ~ /_test\.go:[0-9]+:/)
+          if (keep) sel[++n] = s
         }
         hdr = line[i]; sub(/^ +/, "", hdr)
         print "  " hdr
@@ -588,15 +792,20 @@ excerpt_failures() {
 # An "other" failure that fails again alone is real. The verdict names the
 # split so the reader re-runs before debugging.
 # A3's pin: A3-block-classification.txt — 36 of 37 CONNECT, 1 OTHER.
+#
+# A failing test's lines are the ones lg_owner gives it or its subtests
+# (scripts/gate-logs.sh): its block after its report in a plain log, the lines
+# under its own headers before the report in a verbose one. This read from the
+# report to the next top-level `--- FAIL:`, which in a verbose log held no line
+# of the test and every line of the tests printing after it.
 harness_verdict() {
   local log="$1" name total=0 other=0
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     total=$((total + 1))
-    if ! awk -v t="$name" '
-      index($0, "--- FAIL: " t) { infail=1; next }
-      /^--- FAIL: / { infail=0 }
-      infail && /failed to connect|failed SASL auth|connection refused|dial tcp/ { found=1; exit }
+    if ! awk -v t="$name" "$GATE_LOG_AWK"'
+      { o = lg_owner($0) }
+      (o == t || index(o, t "/") == 1) && /failed to connect|failed SASL auth|connection refused|dial tcp/ { found=1; exit }
       END { exit !found }
     ' "$log"; then
       other=$((other + 1))
@@ -606,11 +815,10 @@ harness_verdict() {
       # `_test.go:NN:` lines (up to 3). Engine and store log lines in the same
       # block come first and say nothing about the failure; only when the
       # block has no _test.go line does its first line stand in.
-      awk -v t="$name" '
-        index($0, "--- FAIL: " t) { infail=1; next }
-        /^--- FAIL: / { infail=0 }
-        infail && first == "" { first = $0 }
-        infail && /_test\.go:[0-9]+:/ { print "      " $0; n++; if (n >= 3) exit }
+      awk -v t="$name" "$GATE_LOG_AWK"'
+        { o = lg_owner($0); mine = (o == t || index(o, t "/") == 1) }
+        mine && first == "" { first = $0 }
+        mine && /_test\.go:[0-9]+:/ { print "      " $0; n++; if (n >= 3) exit }
         END { if (n == 0 && first != "") print "      " first }
       ' "$log"
     fi
@@ -623,19 +831,27 @@ harness_verdict() {
 step_test() {
   local m failed=0 logdir mods
   mods="${1:-$MODULES}"
-  # NODE IS A PRECONDITION, NOT A NICETY. Five suites of the edge's JS run
-  # under plain node through Go wrappers — composer-model.test.js (1,220
-  # lines), composer-fields.characterization.test.js (the 528-assertion floor
-  # the retired claim editor's suite left), apply-loop.test.js,
-  # operator-flow.test.js, scene-geom.test.js — and every wrapper does
-  # `t.Skipf("node not on PATH")`. That is right for a machine that genuinely
-  # has no node; it is wrong for a gate, which then reports ok on ~2,100 lines
-  # of JS it never executed. CI's ubuntu-latest ships node, so this fires only
-  # on a dev box, which is exactly where the silence was.
+  # NODE IS A PRECONDITION, NOT A NICETY. The JS is tested under plain node
+  # through Go wrappers, and each wrapper skips when node is missing
+  # (`t.Skipf("node not on PATH ...")`): 96 test files at 2026-11-23 (shared 10,
+  # Core engine 1 and www 23, Edge cmd/shingoedge 2 and www 60, among them
+  # TestProcessSetupPagePins, the dev tier's longest test). This said "five
+  # suites"; it was a hand list, and it had rotted by the costliest member.
+  # Skipping is right for a machine that genuinely has no node; it is wrong for
+  # a gate, which would then report ok on JS it never executed. CI's
+  # ubuntu-latest ships node, so this fires only on a dev box, which is exactly
+  # where the silence was. Count them: grep -rl 'node not on PATH' --include=*_test.go
+  #
+  # THIS IS THE EARLY ANSWER, NOT THE GUARANTEE (2026-11-28). It asks this
+  # shell for node before any test runs; skips_check, after them, fails the
+  # step over any skip no list names (scripts/gate-logs.sh), node's or any
+  # other tool's, in the process that ran the tests. The docker, race and sim
+  # steps had no such check, and race and sim from the Windows side run in a
+  # WSL shell this one cannot see.
   if ! command -v node >/dev/null 2>&1; then
     echo "FAIL tests — node not on PATH"
-    echo "  Five JS suites skip silently without it (composer-model,"
-    echo "  composer-fields, apply-loop, operator-flow, scene-geom)."
+    echo "  The JS tests skip silently without it (shared, Core engine and www,"
+    echo "  Edge cmd/shingoedge and www)."
     echo "  Install Node LTS (nodejs.org) — CI's ubuntu-latest already has it."
     return 1
   fi
@@ -645,13 +861,16 @@ step_test() {
   fi
   logdir="$ROOT/.gate"
   mkdir -p "$logdir" || { echo "FAIL tests — cannot create $logdir"; return 1; }
-  # THE BARE GATE READS GO'S TEST CACHE; every other tier runs -count=1. The
-  # cache is content-keyed — the test binary and every file and env var the
-  # test's own process touched — so a package whose inputs did not change is
-  # not run again: Go's cache is the affected-packages tool. FAIL-SAFE: any
-  # path in the diff that is not Go under a module (diff_go_only) reruns
-  # everything, because a subprocess's reads (node over the edge's JS) are the
-  # cache's blind spot. A flake cached green re-rolls at `full`.
+  # THE BARE GATE MAY READ GO'S TEST CACHE; every other tier runs -count=1. This
+  # said the cache is "content-keyed — the test binary and every file and env
+  # var the test's own process touched". It is not (go1.25.x
+  # cmd/go/internal/test/test.go): an opened file is keyed on size, mode and
+  # mtime, not content, and one under 2 s old makes the run uncacheable; opens
+  # and stats outside the package's module root are dropped; a child process's
+  # reads and anything read before m.Run are not seen; GODEBUG is in every key.
+  # So FAIL-SAFE: any path in the diff that is not Go under a module
+  # (diff_go_only) reruns everything; the cache engaged in 1 of 57 recorded dev
+  # runs (docket D21). A flake cached green re-rolls at `full`.
   local count="-count=1" how=""
   if [ "${GATE_TIER:-}" = dev ]; then
     if diff_go_only; then count=""; else how="-count=1: the diff has non-Go files"; fi
@@ -665,11 +884,13 @@ step_test() {
     # -tags lockcheck: every lock goes through protocol/lockcheck's guard, which fails a
     # re-entry or a backwards take loudly (LOCKS.md). The docker and race steps carry it too.
     # shellcheck disable=SC2086 # count is one flag or none
-    ( cd "$ROOT/$m" && go test -tags lockcheck $count ./... >"$logdir/test-$m.log" 2>&1
+    ( cd "$ROOT/$m" && gotest_to "$logdir/test-$m.log" lockcheck -tags lockcheck $count ./...
       echo $? >"$logdir/test-$m.rc" ) &
   done
   wait
+  local logs=()
   for m in $mods; do
+    logs+=("$logdir/test-$m.log")
     if [ "$(cat "$logdir/test-$m.rc" 2>/dev/null)" != 0 ] \
         || grep -qE '^(FAIL|--- FAIL)' "$logdir/test-$m.log" 2>/dev/null; then
       echo "  --- $m ---"
@@ -677,6 +898,8 @@ step_test() {
       failed=1
     fi
   done
+  # No green over a skip no list names (scripts/gate-logs.sh).
+  skips_check unit "$(skips_side)" "${logs[@]}" || failed=1
   # What the sentence says about the cache: reused out of run, from go test's
   # own `ok pkg (cached)` lines.
   if [ "${GATE_TIER:-}" = dev ] && [ -z "$how" ]; then
@@ -687,6 +910,8 @@ step_test() {
       | grep -cE '^(ok|FAIL)[[:space:]]+[^[:space:]]+[[:space:]]')"
     how="cached: $reused of $ran packages reused"
   fi
+  # The skips that ran listed go in the sentence beside the cache.
+  [ -n "$SKIPS_NOTE" ] && how="${how:+$how; }$SKIPS_NOTE"
   echo "$how" >"$logdir/unit.summary"
   [ "$failed" -eq 0 ] && echo "ok   tests${how:+ ($how)}" || echo "FAIL tests"
   return $failed
@@ -791,6 +1016,52 @@ sim_plan() {
   [ "$total" -gt 0 ] || { echo "sim: no sim-only test found anywhere; the discovery is broken" >&2; return 1; }
 }
 
+# GATE_GO is the toolchain CI runs: every workflow's setup-go pins it, and
+# scripts/check-gate-toolchain.sh holds those pins to go.mod's go line, which is
+# where it is read from here. The steps that borrow WSL's cgo (race, sim) run it
+# too, through GOTOOLCHAIN: WSL's own go is newer (go1.26.8 on 2026-11-21), the
+# Windows steps run the host's go1.25.x, and a race verdict from a third
+# compiler is not CI's verdict (docket D7). On the Windows side two toolchains
+# remain in one local verdict: the host's for every native step, and GATE_GO
+# for race and sim in WSL. Only the second is CI's; nothing pins the first. The
+# toolchain is fetched once into WSL's module cache; wsl_go_check fails the
+# step, saying why, if it cannot be. On the Linux side (a mirror's gate,
+# scripts/gate-mirror.sh) race and sim run natively under GOTOOLCHAIN=GATE_GO
+# too (native_go_check), and the other steps under ~/gate-tools/env.sh's go.
+GATE_GO="go$(sed -n 's/^go[[:space:]]*//p' "$ROOT/shingo-core/go.mod" 2>/dev/null | tr -d '\r')"
+
+# WSL_GATE_ENV — what a step that borrows WSL from the Windows side (race, sim,
+# wsl_go_check) runs first in WSL's login shell: the Linux side's tools, when
+# that side is set up (~/gate-tools/env.sh, written by scripts/
+# gate-linux-setup.sh: the pinned go, golangci-lint and node, GOTOOLCHAIN=local,
+# which the steps then set to GATE_GO, the same version). WSL's own shell has
+# no node, so from the Windows side the race step's JS wrappers (Core's engine
+# and www: 30 skip sites in 24 test files, 2026-11-28) skipped under the
+# detector, and read green until the skip check (skips_check,
+# scripts/gate-logs.sh). Without the file nothing is sourced, those tests skip,
+# and the check fails the step naming them and gate-linux-setup.sh. No quotes:
+# the string crosses wsl.exe.
+WSL_GATE_ENV='test -r ~/gate-tools/env.sh && . ~/gate-tools/env.sh;'
+
+# wsl_go_check <step> — passes when WSL's go under GOTOOLCHAIN=$GATE_GO is
+# $GATE_GO; otherwise prints what it is and fails.
+wsl_go_check() {
+  local v
+  v="$(wsl.exe -d Ubuntu -- bash -lc "$WSL_GATE_ENV GOTOOLCHAIN=$GATE_GO go env GOVERSION" 2>&1 | tr -d '\r\0' | tail -1)"
+  [ "$v" = "$GATE_GO" ] && return 0
+  echo "FAIL $1 — WSL's go under GOTOOLCHAIN=$GATE_GO reports '$v', not $GATE_GO (CI's toolchain)"
+  return 1
+}
+
+# native_go_check <step> — wsl_go_check for a gate already inside WSL.
+native_go_check() {
+  local v
+  v="$(GOTOOLCHAIN="$GATE_GO" go env GOVERSION 2>&1 | tr -d '\r' | tail -1)"
+  [ "$v" = "$GATE_GO" ] && return 0
+  echo "FAIL $1 — go under GOTOOLCHAIN=$GATE_GO reports '$v', not $GATE_GO (CI's toolchain)"
+  return 1
+}
+
 # sim_cmd <root> <plan> — the tagged runs, one `go test` per module, each with
 # the module's sim-only tests as its -run. Every module runs even after one
 # fails, and the string exits non-zero if any did. The root is INLINED rather
@@ -800,8 +1071,12 @@ sim_plan() {
 # is single-quoted: it is names, `^`, `(`, `|`, `)` and `$`, none of which a
 # single-quoted word expands.
 sim_cmd() {
-  local r="$1" plan="$2" mode="${3:-race}" m pkgs re s="rc=0;" flags="CGO_ENABLED=1 go test -race"
-  [ "$mode" = plain ] && flags="go test"
+  # -v: step_sim's skips_check reads every skip from the log.
+  local r="$1" plan="$2" mode="${3:-race}" m pkgs re s="rc=0;" flags="CGO_ENABLED=1 go test -v -race"
+  [ "$mode" = plain ] && flags="go test -v"
+  # GATE_TESTSET=on: the plain run's verdicts are recorded (step_sim pipes it
+  # through gatetime testset; scripts/gate-testsets.sh).
+  [ "$mode" = plain ] && [ -n "${TESTSET_DIR_RUN:-}" ] && flags="go test -json"
   while IFS=$'\t' read -r m pkgs re; do
     [ -n "$m" ] || continue
     s="$s ( cd '$r/$m' && $flags -count=1 -timeout=15m -tags sim -run '$re' $pkgs ) || rc=1;"
@@ -817,6 +1092,9 @@ sim_cmd() {
 # not the silent downgrade the branch below refuses.
 step_sim() {
   local logdir rrc how plan ntests npkgs mode="${1:-race}"
+  # Where the test binaries run (skips_check): this host for the plain run and
+  # a C toolchain here, Linux for WSL's.
+  local sside=linux
   logdir="$ROOT/.gate"
   mkdir -p "$logdir" || { echo "FAIL sim — cannot create $logdir"; return 1; }
   if ! plan="$(sim_plan 2>"$logdir/sim-plan.err")"; then
@@ -827,15 +1105,23 @@ step_sim() {
   ntests="$(printf '%s\n' "$plan" | cut -f3 | tr -cd '|\n' | awk '{ n += length($0) + 1 } END { print n }')"
   npkgs="$(printf '%s\n' "$plan" | cut -f2 | wc -w | tr -d ' ')"
 
-  if [ "$mode" = plain ]; then
+  if [ "$mode" = plain ] && [ -n "${TESTSET_DIR_RUN:-}" ]; then
+    ( eval "$(sim_cmd "$ROOT" "$plan" plain)" 2>&1 \
+        | "$GATETIME_BIN" testset -tags sim -record "$TESTSET_DIR_RUN/sim.tsv" >"$logdir/sim.log"
+      exit "${PIPESTATUS[0]}" ); rrc=$?
+    how="no -race: CI's sim job races them"; sside="$(skips_side)"
+  elif [ "$mode" = plain ]; then
     ( eval "$(sim_cmd "$ROOT" "$plan" plain)" >"$logdir/sim.log" 2>&1 ); rrc=$?
-    how="no -race: CI's sim job races them"
+    how="no -race: CI's sim job races them"; sside="$(skips_side)"
   elif [ -n "${WSL_DISTRO_NAME:-}" ]; then
-    ( eval "$(sim_cmd "$ROOT" "$plan")" >"$logdir/sim.log" 2>&1 ); rrc=$?
-    how="-race"
+    # Inside WSL (a mirror's gate, scripts/gate-mirror.sh): natively, under the
+    # toolchain the wsl.exe branch below runs, CI's.
+    native_go_check sim || return 1
+    ( export GOTOOLCHAIN="$GATE_GO"; eval "$(sim_cmd "$ROOT" "$plan")" >"$logdir/sim.log" 2>&1 ); rrc=$?
+    how="-race, $GATE_GO"
   elif command -v go >/dev/null 2>&1 && [ "${CGO_ENABLED:-}" = "1" ] && command -v gcc >/dev/null 2>&1; then
     ( eval "$(sim_cmd "$ROOT" "$plan")" >"$logdir/sim.log" 2>&1 ); rrc=$?
-    how="-race"
+    how="-race"; sside="$(skips_side)"
   elif command -v wsl.exe >/dev/null 2>&1; then
     # Windows: borrow WSL's cgo, exactly as step_race does, and translate the
     # path rather than assuming /mnt/c — a worktree is not always under it.
@@ -845,8 +1131,9 @@ step_sim() {
       echo "FAIL sim — could not translate $ROOT into a WSL path"
       return 1
     fi
-    ( wsl.exe -d Ubuntu -- bash -lc "$(sim_cmd "$wslroot" "$plan")" >"$logdir/sim.log" 2>&1 ); rrc=$?
-    how="-race, via WSL"
+    wsl_go_check sim || return 1
+    ( wsl.exe -d Ubuntu -- bash -lc "$WSL_GATE_ENV export GOTOOLCHAIN=$GATE_GO; $(sim_cmd "$wslroot" "$plan")" >"$logdir/sim.log" 2>&1 ); rrc=$?
+    how="-race, via WSL, $GATE_GO"
   else
     # NO SILENT DOWNGRADE. A plain `-tags sim` run compiles the sim files and
     # would have passed with the concurrent map write in place, so reporting it
@@ -857,12 +1144,14 @@ step_sim() {
     return 1
   fi
 
-  if [ "$rrc" -eq 0 ]; then
-    echo "ok   sim ($how; $ntests sim-only tests in $npkgs packages)"
+  local skipped=0
+  skips_check sim "$sside" "$logdir/sim.log" || skipped=1
+  if [ "$rrc" -eq 0 ] && [ "$skipped" -eq 0 ]; then
+    echo "ok   sim ($how; $ntests sim-only tests in $npkgs packages${SKIPS_NOTE:+; $SKIPS_NOTE})"
     return 0
   fi
   echo "FAIL sim"
-  excerpt_failures "$logdir/sim.log"
+  [ "$rrc" -eq 0 ] || excerpt_failures "$logdir/sim.log"
   return 1
 }
 
@@ -940,8 +1229,11 @@ step_scope() {
     # rule can be exercised directly:
     #   printf 'a.css\nb/templates/c.html\n' | bash scripts/gate.sh scope -
     files="$(cat)"
-  else
-    files="$(git diff --name-only "$base"...HEAD 2>/dev/null)"
+  elif ! files="$(tree_diff "$base")"; then
+    # No merge base (an unknown base, a shallow clone): nothing says the tree
+    # is level, so docker runs. This read as an empty diff and skipped it.
+    echo "scope: cannot diff against $scope_against (no merge base) — docker NEEDED"
+    return 0
   fi
   if [ -z "$files" ]; then
     echo "scope: no diff against $scope_against — docker NOT needed"
@@ -1062,7 +1354,8 @@ step_scope() {
 # So: start one server here, hand its address to every package through
 # $SHINGO_TEST_PG, and let the first process that needs a template build it
 # under an advisory lock while the rest wait and reuse it. Per-package setup
-# becomes one CREATE DATABASE ... TEMPLATE, which is a file copy.
+# becomes one CREATE DATABASE ... TEMPLATE: a clone written through the WAL
+# (Postgres 16's default STRATEGY WAL_LOG), not a file copy.
 #
 # THE TEMPLATE NAME IS SCOPED TO THIS RUN ($$). testdb defaults the name to the
 # migration version, which is enough to stop a new migration reusing an old
@@ -1076,25 +1369,73 @@ step_scope() {
 # tmpfs for the same reason — via a SUBDIRECTORY of the mount, because the
 # entrypoint creates that subdirectory with the 0700 postgres-owned permissions
 # initdb insists on, while the mount point itself lands world-writable and
-# initdb refuses it. max_connections is raised because every package's pool
+# initdb refuses it. BUT NOT FROM GIT BASH: MSYS rewrites the --tmpfs path
+# into a Windows path, so on the laptop PGDATA is not on tmpfs (docket R16; the
+# fix is held on wip/test-gate-time/pgtmp by the orc's R16 ruling, untested with
+# cert's two servers). max_connections is raised because every package's pool
 # lands on this one server now.
 sharedPG="shingo-gate-docker-$$"
 SHARED_PG_MARK="$ROOT/.gate/docker-pg.$$"
 
-# pg_up starts one such server as container $1 and prints its address once it
-# answers. NAMED, so gate_on_exit can take it down by name: the race step's
-# server is started inside `full`'s side job, a subshell whose variables the
-# parent never sees, and $$ is the gate's pid in both.
+# pg_up NAME ROLE starts one such server as container NAME and prints its
+# address once it answers. NAMED, so gate_on_exit can take it down by name: the
+# race step's server is started inside `full`'s side job, a subshell whose
+# variables the parent never sees, and $$ is the gate's pid in both.
+#
+# PG_IMAGE is a floating tag, so once the server has started pg_up writes the
+# image id its container runs, as docker reports it, into .gate/pg-ROLE.log
+# (ROLE is the step whose server it is: docker, race), and the run's kept logs
+# take that file (gate_keep_run). One line, for a person reading a run's logs;
+# nothing in the gate reads it (docket G14). Pinned by
+# scripts/check-gate-exec.sh.
+#
+# ON A HOST PORT PG_UP PICKS, ABOVE THE PORTS LINUX HANDS A CLIENT (docket
+# G23). Docker Desktop opens a published port inside WSL once, when the
+# container starts, by listening on the same number there. If a socket that is
+# not listening holds the number at that instant, the listen fails ("failed to
+# expose port ... address already in use" in Docker Desktop's log), nothing
+# retries it, and every dial from WSL is refused for the container's life,
+# while Windows still reaches the server (lane pg's readings, 2026-11-24). A
+# docker step leaves thousands of its own client ports in TIME-WAIT, and with
+# `-p 127.0.0.1::5432` the number was docker's, from Windows' dynamic range
+# (49152-65535), most of which Linux also hands to clients
+# (ip_local_port_range, 32768-60999 on WSL). MEASURED 2026-11-24 with every
+# number 49152-60999 held in WSL that way: docker's pick was refused in 6 of 6
+# starts, pg_up's own in 0 of 6. The binding's shape protects nothing (those
+# six were this same 127.0.0.1 binding); the number does.
+#
+# So the port is one of 61000-65535, from a random first pick, and a start
+# that fails on it moves 257 on (past a Windows exclusion block of 100), eight
+# picks in all: another gate's server may have the number, or a Windows
+# process, since Windows does hand out ports up there. Either way docker fails
+# the start and leaves the container, created, and it is removed before the
+# next pick, because its name is the next run's. A run that left no container
+# did not fail on its port (docker down, no image) and is not repeated. Pinned
+# by scripts/check-gate-exec.sh, which on WSL also reads the client range. Do
+# not hand the port back to docker, or lower the range into the client range;
+# the rule can go if Docker Desktop comes to retry that listen.
+PG_IMAGE="postgres:16-alpine"
 pg_up() {
-  local name=$1 port deadline
-  docker run -d --name "$name" \
-      -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres \
-      -e PGDATA=/var/lib/postgresql/data/pgdata \
-      --tmpfs /var/lib/postgresql/data:rw,size=4g \
-      -p 127.0.0.1::5432 \
-      postgres:16-alpine \
-      -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
-      -c max_connections=500 -c shared_buffers=256MB >/dev/null 2>&1 || return 1
+  local name=$1 role=$2 port="" deadline first try img
+  first=$(( RANDOM % 4536 ))
+  for try in 0 1 2 3 4 5 6 7; do
+    port=$(( 61000 + (first + try * 257) % 4536 ))
+    docker run -d --name "$name" \
+        -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres \
+        -e PGDATA=/var/lib/postgresql/data/pgdata \
+        --tmpfs /var/lib/postgresql/data:rw,size=4g \
+        -p "127.0.0.1:$port:5432" \
+        "$PG_IMAGE" \
+        -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+        -c max_connections=500 -c shared_buffers=256MB >/dev/null 2>&1 && break
+    port=""
+    docker container inspect "$name" >/dev/null 2>&1 || return 1
+    docker rm -fv "$name" >/dev/null 2>&1
+  done
+  [ -n "$port" ] || return 1
+  img="$(docker container inspect --format '{{.Image}}' "$name" 2>/dev/null | tr -d '\r')"
+  echo "$role: $name runs $PG_IMAGE, image ${img:-unknown (docker container inspect answered nothing)}" \
+    >"$ROOT/.gate/pg-$role.log"
 
   deadline=$(( $(date +%s) + 60 ))
   until docker exec "$name" pg_isready -U test -q 2>/dev/null; do
@@ -1102,8 +1443,6 @@ pg_up() {
     sleep 0.5
   done
 
-  port="$(docker port "$name" 5432/tcp 2>/dev/null | head -1 | sed 's/.*://')"
-  [ -z "$port" ] && return 1
   echo "127.0.0.1:$port"
 }
 
@@ -1116,7 +1455,7 @@ start_shared_pg() {
   # variables the parent's exit trap never sees.
   sharedPG="shingo-gate-docker-$$"
   : >"$SHARED_PG_MARK"
-  addr="$(pg_up "$sharedPG")" || return 1
+  addr="$(pg_up "$sharedPG" docker)" || return 1
   export SHINGO_TEST_PG="$addr"
   export SHINGO_TEST_PG_TEMPLATE="template_gate_$$"
   return 0
@@ -1124,7 +1463,7 @@ start_shared_pg() {
 
 stop_shared_pg() {
   [ -e "$SHARED_PG_MARK" ] || return 0
-  docker rm -f "$sharedPG" >/dev/null 2>&1
+  docker rm -fv "$sharedPG" >/dev/null 2>&1
   rm -f "$SHARED_PG_MARK"
 }
 
@@ -1137,7 +1476,7 @@ RACE_PG="shingo-gate-race-$$"
 RACE_PG_MARK="$ROOT/.gate/race-pg.$$"
 stop_race_pg() {
   [ -e "$RACE_PG_MARK" ] || return 0
-  docker rm -f "$RACE_PG" >/dev/null 2>&1
+  docker rm -fv "$RACE_PG" >/dev/null 2>&1
   rm -f "$RACE_PG_MARK"
 }
 
@@ -1146,7 +1485,11 @@ stop_race_pg() {
 # It used to be a hardcoded `-p 1`, to stop packages fighting over containers.
 # One shared server removes that reason, but the obvious follow-up — turn the
 # packages loose — is WRONG, and measured wrong rather than argued wrong. On
-# this 20-core host, shingo-core's docker suite from a fresh container:
+# the 20-core host the gate ran on then, shingo-core's docker suite from a
+# fresh container (today's 24-thread laptop re-ran part of it on 2026-11-22:
+# the docker step at -p 4 216-237 s against 259.7 s at -p 2, no wall
+# difference by the timing rule; work/loc-census-2026-11-20 raw/base/2.7, and
+# GATE_DOCKER_P exists for the next series):
 #
 #   -p 1                183s
 #   -p 2                151s
@@ -1191,7 +1534,13 @@ docker_packages() {
   done | sed 's#/[^/]*$##' | sort -u | wc -l | tr -d ' '
 }
 
+#
+# GATE_DOCKER_P, when set, is the -p instead (checked at startup: a positive
+# integer or a usage error). It exists for the -p series a timing study runs,
+# and the gate sentence names it, so a run at a hand-set -p is never read as a
+# default one. scripts/check-docker-order.sh pins it.
 docker_p() {
+  if [ -n "${GATE_DOCKER_P:-}" ]; then echo "$GATE_DOCKER_P"; return; fi
   local cores
   cores="$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")"
   case "$cores" in *[!0-9]*|"") cores=4 ;; esac
@@ -1202,21 +1551,37 @@ docker_p() {
 }
 
 # docker_order <module> — the packages to hand `go test` for one module's docker
-# run: longest first, by each package's seconds in the last run the steps log
-# holds (`docker:<importpath>` lines; a later line overwrites an earlier one),
-# then every other package in `go list` order. LONGEST FIRST because `go test -p`
-# starts binaries in the order it is given them, and in-gate the module ended on
-# whichever slow package happened to start late. A package the log names that
-# the tree no longer has is dropped. `./...` when the log has no line for this
-# module (a first run, a fresh clone, GATE_STEPS_LOG off): the order is a speedup,
-# never the list of what runs.
+# run: longest first, by each package's MEDIAN seconds over the last 5 clean runs
+# the steps log holds (`docker:<importpath>` lines of a run that also logged
+# `total`, not `total-FAILED`), then every other package in `go list` order.
+# LONGEST FIRST because `go test -p` starts binaries in the order it is given
+# them, and in-gate the module ended on whichever slow package happened to start
+# late. A MEDIAN OF CLEAN RUNS because the last line alone made the order the
+# noise of one run: a package that ran short beside a quiet machine, or ended a
+# failed run early, dropped to the back, and the next run's wall was not
+# comparable with the last. A package the log names that the tree no longer has
+# is dropped. `./...` when the log has no clean line for this module (a first
+# run, a fresh clone, GATE_STEPS_LOG off): the order is a speedup, never the list
+# of what runs. Pinned by scripts/check-docker-order.sh.
+#
+# GATE_DOCKER_ORDER_LOG names a steps log to rank from instead (a snapshot), so a
+# timing before/after runs both sides in one order however the live log moves.
 docker_order() {
-  local m="$1" mod timed all
-  { [ -n "$STEPS_LOG" ] && [ -s "$STEPS_LOG" ]; } || { echo "./..."; return; }
+  local m="$1" mod timed all src="${GATE_DOCKER_ORDER_LOG:-$STEPS_LOG}"
+  { [ -n "$src" ] && [ -s "$src" ]; } || { echo "./..."; return; }
   mod="$(sed -n 's/^module[[:space:]]*//p' "$ROOT/$m/go.mod" | tr -d '\r')"
   timed="$(awk -v pre="docker:$mod" '
-      ($3 == pre || index($3, pre "/") == 1) && $4 ~ /^[0-9.]+$/ { p = $3; sub(/^docker:/, "", p); t[p] = $4 }
-      END { for (p in t) print t[p], p }' "$STEPS_LOG" | LC_ALL=C sort -k1,1gr | awk '{ print $2 }')"
+      NR == FNR { if ($3 == "total") clean[$5] = 1; next }
+      ($3 == pre || index($3, pre "/") == 1) && $4 ~ /^[0-9.]+$/ && ($5 in clean) {
+        p = $3; sub(/^docker:/, "", p); n[p]++; v[p, n[p]] = $4 }
+      END {
+        for (p in n) {
+          k = 0
+          for (i = (n[p] > 5 ? n[p] - 4 : 1); i <= n[p]; i++) s[++k] = v[p, i] + 0
+          for (i = 2; i <= k; i++) { x = s[i]; j = i - 1; while (j >= 1 && s[j] > x) { s[j + 1] = s[j]; j-- } s[j + 1] = x }
+          print (k % 2 ? s[(k + 1) / 2] : (s[k / 2] + s[k / 2 + 1]) / 2), p
+        }
+      }' "$src" "$src" | LC_ALL=C sort -k1,1gr | awk '{ print $2 }')"
   [ -n "$timed" ] || { echo "./..."; return; }
   all="$(cd "$ROOT/$m" && go list -tags docker,lockcheck ./... 2>/dev/null)" || { echo "./..."; return; }
   [ -n "$all" ] || { echo "./..."; return; }
@@ -1281,7 +1646,7 @@ step_docker() {
     echo "  docker: $m ($( [ "$order" = "./..." ] && echo "./..." || echo "longest first, from the steps log"))"
     rm -f "$logdir/docker-$m.rc"
     # shellcheck disable=SC2086 # order is a package list
-    ( cd "$ROOT/$m" && go test -tags=docker,lockcheck -timeout=20m -count=1 -p "$p" $order >"$logdir/docker-$m.log" 2>&1
+    ( cd "$ROOT/$m" && gotest_to "$logdir/docker-$m.log" docker,lockcheck -tags=docker,lockcheck -timeout=20m -count=1 -p "$p" $order
       echo $? >"$logdir/docker-$m.rc" ) &
     pids="$pids $!"
   done
@@ -1293,18 +1658,22 @@ step_docker() {
       || { failed=1
            echo "  --- $m ---"
            excerpt_failures "$logdir/docker-$m.log"; }
-    # The per-package ok-count the Sunday smoke asserts on. `ok  pkg  1.2s`
-    # only prints when that package's binary ran and passed; a package whose
-    # tests all skipped still prints ok, so the smoke's assertion is on the
-    # sentinel being ABSENT and the count being non-zero IN THE PACKAGES THAT
-    # CARRY DOCKER TESTS — testdb's RanItsTests is the canary that cannot skip
-    # green.
+    # `ok  pkg  1.2s` only prints when that package's binary ran and passed, and
+    # a package whose tests all skipped still prints ok, so the exit code cannot
+    # tell a skipped run from a green one: the check below is on the sentinel
+    # being ABSENT. (This comment named a "Sunday smoke" that asserts on the
+    # ok-count; no such workflow or script exists: docket L8.)
     if grep -q '^SHINGO-DOCKER-DOWN' "$logdir/docker-$m.log"; then
       echo "  FAIL docker ($m): the run reported docker down —" \
            "the exit code was 0 and the tests skipped. Not a green gate." >&2
       failed=1
     fi
   done
+  # Every other skip as well: these modules' untagged tests run here too, the
+  # JS wrappers among them (scripts/gate-logs.sh).
+  local dlogs=()
+  for m in $mods; do dlogs+=("$logdir/docker-$m.log"); done
+  skips_check docker "$(skips_side)" "${dlogs[@]}" || failed=1
   # Explicit teardown as well as the trap: the trap covers the interrupted run,
   # this covers the normal one, and it takes the server down before the verdict
   # is printed rather than after the script has already returned.
@@ -1319,7 +1688,7 @@ step_docker() {
       fi
     done
   fi
-  [ "$failed" -eq 0 ] && echo "ok   docker" || echo "FAIL docker"
+  [ "$failed" -eq 0 ] && echo "ok   docker${SKIPS_NOTE:+ ($SKIPS_NOTE)}" || echo "FAIL docker"
   return $failed
 }
 
@@ -1362,9 +1731,9 @@ step_docker() {
 RACE_PKGS="./engine/... ./www/..."
 
 step_race() {
-  local rrc addr pgenv="" inner
+  local rrc addr pgenv="" inner racego=""
   touch "$RACE_PG_MARK" 2>/dev/null
-  if addr="$(pg_up "$RACE_PG")"; then
+  if addr="$(pg_up "$RACE_PG" race)"; then
     pgenv="SHINGO_TEST_PG=$addr SHINGO_TEST_PG_TEMPLATE=template_gate_race_$$"
   else
     # As in step_docker: a speedup, not a gate. testdb starts a container per
@@ -1372,14 +1741,21 @@ step_race() {
     stop_race_pg
     echo "  race: WARNING — could not start its postgres; each docker package starts its own" >&2
   fi
-  inner="$pgenv SHINGO_TEST_REQUIRE_DOCKER=1 CGO_ENABLED=1 go test -race -tags docker,lockcheck -count=1 -timeout=20m $RACE_PKGS"
+  # -v: skips_check below reads every skip from the log.
+  inner="$pgenv SHINGO_TEST_REQUIRE_DOCKER=1 CGO_ENABLED=1 go test -v -race -tags docker,lockcheck -count=1 -timeout=20m $RACE_PKGS"
   local rcmd="cd \"$ROOT/shingo-core\" && $inner"
+  # Where the test binaries run: Linux, but for a C toolchain on this host.
+  local rside=linux
 
   if [ -n "${WSL_DISTRO_NAME:-}" ]; then
-    # Already inside WSL — run directly.
-    ( eval "$rcmd" >"$ROOT/.gate/race.log" 2>&1 ); rrc=$?
+    # Already inside WSL (a mirror's gate, scripts/gate-mirror.sh): run
+    # directly, under the toolchain the wsl.exe branch below runs, CI's.
+    native_go_check race || { stop_race_pg; return 1; }
+    racego=", $GATE_GO"
+    ( export GOTOOLCHAIN="$GATE_GO"; eval "$rcmd" >"$ROOT/.gate/race.log" 2>&1 ); rrc=$?
   elif command -v go >/dev/null 2>&1 && [ "${CGO_ENABLED:-}" = "1" ] && command -v gcc >/dev/null 2>&1; then
     # A host that genuinely has a C toolchain (a Linux or macOS dev box).
+    rside="$(skips_side)"
     ( eval "$rcmd" >"$ROOT/.gate/race.log" 2>&1 ); rrc=$?
   elif command -v wsl.exe >/dev/null 2>&1; then
     # Windows: re-enter through WSL, which is the only place cgo exists here.
@@ -1391,7 +1767,9 @@ step_race() {
       echo "FAIL race — could not translate $ROOT into a WSL path"
       return 1
     fi
-    ( wsl.exe -d Ubuntu -- bash -lc "cd '$wslroot/shingo-core' && $inner" \
+    wsl_go_check race || { stop_race_pg; return 1; }
+    racego=", via WSL, $GATE_GO"
+    ( wsl.exe -d Ubuntu -- bash -lc "$WSL_GATE_ENV export GOTOOLCHAIN=$GATE_GO; cd '$wslroot/shingo-core' && $inner" \
         >"$ROOT/.gate/race.log" 2>&1 ); rrc=$?
   else
     stop_race_pg
@@ -1405,15 +1783,17 @@ step_race() {
     echo "FAIL race — the run reported docker down: the docker tests skipped. Not a green gate." >&2
     return 1
   fi
-  if [ "$rrc" -eq 0 ]; then
-    echo "ok   race (-tags docker, $RACE_PKGS)"
+  local skipped=0
+  skips_check race "$rside" "$ROOT/.gate/race.log" || skipped=1
+  if [ "$rrc" -eq 0 ] && [ "$skipped" -eq 0 ]; then
+    echo "ok   race (-tags docker, $RACE_PKGS$racego${SKIPS_NOTE:+; $SKIPS_NOTE})"
     return 0
   fi
   echo "FAIL race"
   # A race fails its test with "race detected during execution of test", so
   # the leaf block names the test and the DATA RACE line says why; the stacks
   # are in the log the excerpt ends by naming.
-  excerpt_failures "$ROOT/.gate/race.log"
+  [ "$rrc" -eq 0 ] || excerpt_failures "$ROOT/.gate/race.log"
   return 1
 }
 
@@ -1422,9 +1802,155 @@ mkdir -p "$ROOT/.gate" 2>/dev/null || true
 # ── The machine gate lock ─────────────────────────────────────────────────
 # One trap for everything the script must undo on the way out, however it
 # leaves: the two throwaway Postgres servers (step_docker's, step_race's) and
-# the gate lock. INT and TERM exit explicitly so the EXIT trap runs for them
-# too.
+# the gate lock, when the run took it. INT and TERM exit explicitly so the EXIT
+# trap runs for them too.
 . "$ROOT/scripts/gate-lock.sh"
+# golangci_run: golangci-lint with a bounded retry on its lock handoff (step_lint).
+. "$ROOT/scripts/golangci-run.sh"
+# mirror_prelock / mirror_route / mirror_on_exit: which side a heavy mode runs
+# on, and the mirror on WSL's ext4 that the Linux side runs it in.
+. "$ROOT/scripts/gate-mirror.sh"
+# gotest_to / testset_setup / testset_finish: with GATE_TESTSET=on, the test
+# steps' verdicts recorded and held against the other side's for this tree.
+. "$ROOT/scripts/gate-testsets.sh"
+# GATE_LOG_AWK: which test printed each line of a go test log, plain or
+# verbose (excerpt_failures, harness_verdict).
+. "$ROOT/scripts/gate-logs.sh"
+
+# ── Each run's logs, kept (R48, brief A2 step 1) ──────────────────────────
+#
+# The steps write their logs under fixed names in .gate/ (test-<module>.log,
+# docker-<module>.log, race.log, sim.log, fan-<step>.out, scripts/<guard>.out,
+# modbuild-<module>.log), so each run overwrote the last one's: the logs of two
+# of the three Linux-side schemadump failures in brief A's timing series were
+# lost that way. So a gate that runs steps copies every log it wrote (newer than
+# a mark made before its first step) into .gate/runs/<UTC start>-<tier>-<pid>/,
+# with its own lines of the steps log, and the newest GATE_KEPT_RUNS of those
+# directories stay. A red gate's last line names, for each step that failed,
+# the log it left in that directory (gate_failed_line).
+#
+# THE OUTERMOST GATE OF A TREE KEEPS, NOT ONE A GUARD STARTS IN THE SAME TREE
+# (scripts/check-gate-lock.sh runs nested gates in $ROOT): that one sees
+# GATE_RUN_KEPT=$ROOT and keeps nothing, so it neither copies the outer run's
+# logs while they are being written nor pushes the outer runs out. A mirror's
+# gate keeps in the mirror (its ROOT is the mirror); the Windows caller that
+# synced it ran no step and keeps nothing.
+GATE_KEPT_RUNS=10
+GATE_KEEP_MARK=""   # the mark this run's logs are newer than, while it runs
+GATE_KEPT_DIR=""    # where this run's logs were kept, once they are
+GATE_FAILED=""      # the steps that failed, in the order the gate judged them
+
+# gate_keep_start — called once this gate knows it runs its steps here.
+gate_keep_start() {
+  [ "${GATE_RUN_KEPT:-}" = "$ROOT" ] && return 0
+  GATE_KEEP_MARK="$ROOT/.gate/.keep.$$"
+  : >"$GATE_KEEP_MARK" 2>/dev/null || { GATE_KEEP_MARK=""; return 0; }
+  export GATE_RUN_KEPT="$ROOT"
+}
+
+# gate_keep_run — copies this run's logs into its directory and prunes the
+# older runs; idempotent (the EXIT trap calls it again, and it is the only call
+# for a run that was interrupted).
+gate_keep_run() {
+  [ -n "$GATE_KEEP_MARK" ] && [ -e "$GATE_KEEP_MARK" ] || return 0
+  local tier="${GATE_TIER:-step}" run="${GATE_RUN:-}" d f rel n=0 old
+  [ "$tier" = step ] && tier="${GATE_MODE:-step}"
+  run="${run//[:-]/}"
+  d="$ROOT/.gate/runs/${run:-undated}-$tier-$$"
+  if mkdir -p "$d" 2>/dev/null; then
+    for f in "$ROOT"/.gate/*.log "$ROOT"/.gate/*.err "$ROOT"/.gate/*.out "$ROOT"/.gate/scripts/*.out; do
+      [ -f "$f" ] && [ "$f" -nt "$GATE_KEEP_MARK" ] || continue
+      [ "$f" = "${STEPS_LOG:-}" ] && continue
+      rel="${f#"$ROOT"/.gate/}"
+      case "$rel" in */*) mkdir -p "$d/${rel%/*}" ;; esac
+      cp -p "$f" "$d/$rel" 2>/dev/null && n=$((n + 1))
+    done
+    if [ -n "${STEPS_LOG:-}" ] && [ -s "$STEPS_LOG" ] && [ -n "${GATE_RUN:-}" ]; then
+      awk -v r="$GATE_RUN" '$5 == r' "$STEPS_LOG" >"$d/steps.log" 2>/dev/null
+    fi
+  fi
+  rm -f "$GATE_KEEP_MARK"
+  GATE_KEEP_MARK=""
+  if [ "$n" -eq 0 ]; then rm -rf "$d"; return 0; fi
+  GATE_KEPT_DIR="$d"
+  # The newest GATE_KEPT_RUNS by name: each name starts with its run's UTC start.
+  old="$(find "$ROOT/.gate/runs" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | LC_ALL=C sort \
+         | awk -v k="$GATE_KEPT_RUNS" '{ a[NR] = $0 } END { for (i = 1; i <= NR - k; i++) print a[i] }')"
+  [ -n "$old" ] && printf '%s\n' "$old" | while IFS= read -r f; do rm -rf "$f"; done
+  return 0
+}
+
+# fail_step STEP — the gate is red, and STEP is one reason why.
+fail_step() { rc=1; GATE_FAILED="${GATE_FAILED:+$GATE_FAILED }$1"; }
+
+# gate_failed_logs STEP — the logs STEP's failure left, one path a line: the
+# module's log for unit, docker and modbuild, the guard's for scripts, and for
+# a test step that skipped what no list names, its skips report first
+# (skips_check, scripts/gate-logs.sh).
+gate_failed_logs() {
+  local m f r secs logdir="$ROOT/.gate"
+  case "$1" in
+    unit|docker|race|sim) [ -s "$logdir/skips-$1.out" ] && echo "$logdir/skips-$1.out" ;;
+  esac
+  case "$1" in
+    modbuild)
+      for m in $MODULES; do
+        r=1; [ -e "$ROOT/.gate/modbuild-$m.rc" ] && read -r r secs <"$ROOT/.gate/modbuild-$m.rc"
+        [ "$r" = 0 ] || echo "$ROOT/.gate/modbuild-$m.log"
+      done ;;
+    unit)
+      for m in $MODULES; do
+        if [ "$(cat "$logdir/test-$m.rc" 2>/dev/null)" != 0 ] \
+            || grep -qE '^(FAIL|--- FAIL)' "$logdir/test-$m.log" 2>/dev/null; then
+          echo "$logdir/test-$m.log"
+        fi
+      done ;;
+    docker)
+      for m in $MODULES; do
+        [ -e "$ROOT/.gate/docker-$m.log" ] || continue
+        if [ "$(cat "$ROOT/.gate/docker-$m.rc" 2>/dev/null)" != 0 ] \
+            || grep -q '^SHINGO-DOCKER-DOWN' "$ROOT/.gate/docker-$m.log" 2>/dev/null; then
+          echo "$ROOT/.gate/docker-$m.log"
+        fi
+      done ;;
+    scripts)
+      for f in "$ROOT"/.gate/scripts/*.rc; do
+        [ -e "$f" ] && [ "$(cat "$f" 2>/dev/null)" != 0 ] && echo "${f%.rc}.out"
+      done ;;
+    lint|simvet) echo "$ROOT/.gate/fan-$1.out" ;;
+    race) echo "$ROOT/.gate/race.log" ;;
+    sim) echo "$ROOT/.gate/sim.log" ;;
+  esac
+}
+
+# gate_failed_line — the red gate's last line: each failed step with the logs
+# it left in this run's kept directory (a log an earlier run left, not this
+# one, is not named), then the directory. A step whose output is all above
+# (fmt, testsets) is named alone.
+gate_failed_line() {
+  local s f rel names parts="" line unc=""
+  for s in $GATE_FAILED; do
+    names=""
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      case "$f" in
+        "$ROOT"/.gate/*) rel="${f#"$ROOT"/.gate/}"
+                         [ -n "$GATE_KEPT_DIR" ] && [ -e "$GATE_KEPT_DIR/$rel" ] || continue ;;
+        *) [ -e "$f" ] || continue; rel="$f" ;;
+      esac
+      names="${names:+$names, }$rel"
+    done < <(gate_failed_logs "$s")
+    parts="${parts:+$parts; }$s${names:+: $names}"
+  done
+  line="gate: FAILED${parts:+ — $parts}"
+  if [ -n "$GATE_KEPT_DIR" ]; then
+    # From a mirror, the Windows path too: the person reading this is there.
+    [ -n "$GATE_IN_MIRROR" ] && [ -n "${WSL_DISTRO_NAME:-}" ] && command -v wslpath >/dev/null 2>&1 \
+      && unc="$(wslpath -w "$GATE_KEPT_DIR" 2>/dev/null)"
+    line="$line. Logs of this run: $GATE_KEPT_DIR${unc:+ ($unc)}"
+  fi
+  echo "$line"
+}
 # FAN_PIDS are the steps `all` and `full` run at once (fan): an interrupted
 # gate takes them down too, rather than leaving them running against a tree
 # nobody is gating.
@@ -1432,18 +1958,33 @@ FAN_PIDS=""
 gate_on_exit() {
   # shellcheck disable=SC2086 # pids
   [ -n "${FAN_PIDS:-}" ] && kill $FAN_PIDS 2>/dev/null
-  stop_shared_pg; stop_race_pg; gate_lock_release
+  # The mirror's gate before the lock: it runs under this run's lock. An
+  # interrupted run's logs are kept like a finished one's (gate_keep_run).
+  stop_shared_pg; stop_race_pg; mirror_on_exit; gate_keep_run; gate_lock_release; gate_live_release
 }
 trap gate_on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
 case "${1:-all}" in
-  # fmt: the pre-push hook runs it and must never wait. scope: reads git only.
-  fmt|scope) ;;
+  # fmt: the pre-push hook runs it and must never wait. scope: reads git only. order:
+  # reads the steps log and go list only. cachescope: reads stdin.
+  fmt|scope|order|cachescope) ;;
   lock-status) gate_lock_status; exit 0 ;;
   vet|modbuild|lint|scripts|test|race|sim|simvet|docker|full|all)
-    gate_lock_acquire "${*:-all}" || { echo "gate: FAILED (gate lock not acquired)"; exit 1; } ;;
+    mirror_prelock || exit 1
+    # One gate per worktree, lock or no lock (ONE GATE PER WORKTREE, above).
+    gate_live_acquire "${*:-all}" || { echo "gate: FAILED (another gate is running in this worktree)"; exit 1; }
+    # Taken only with GATE_LOCK=1 (THE GATE LOCK IS OPT-IN, above).
+    gate_lock_acquire "${*:-all}" || { echo "gate: FAILED (gate lock not acquired)"; exit 1; }
+    # Then, under the lock when it was taken: from Windows, sync the mirror and
+    # run this gate there (its exit code is this one's); in a mirror, check its
+    # tree is the one the caller named before any step runs
+    # (scripts/gate-mirror.sh).
+    mirror_route "$@"
+    [ -n "$MIRROR_RC" ] && exit "$MIRROR_RC"
+    # The steps run here: this run's logs are kept (gate_keep_run).
+    gate_keep_start ;;
 esac
 
 # ── THE GATE SENTENCE ─────────────────────────────────────────────────────
@@ -1477,8 +2018,8 @@ gate_unscoped=""  # 1 = `full --unscoped`
 # test's own `ok pkg Ns` lines in the logs that step wrote — the format
 # shingo-core/scripts/shardplan's rePkgTime parses. lint and modbuild add a
 # `step:module` line each. `run` is the gate's start (UTC) and groups one
-# invocation's lines; a sha ending `+` had uncommitted changes. A log for
-# measuring the schedule, read by people, never by a test. In-gate package
+# invocation's lines; a sha ending `+` had uncommitted changes. Its readers:
+# docker_order (the docker step's package order) and people. In-gate package
 # times overlap one another, so they attribute nothing on their own: a
 # package's cost is measured solo, and a step's wall judges the schedule.
 GATE_MODE="${1:-all}"
@@ -1499,6 +2040,11 @@ git diff --quiet HEAD 2>/dev/null || GATE_SHA="$GATE_SHA+"
 # gate-lock pin runs nested gates whose times are not a schedule).
 STEPS_LOG="${GATE_STEPS_LOG-$ROOT/.gate/steps.log}"
 GATE_T0="$EPOCHREALTIME"
+# Test-set records, off unless GATE_TESTSET=on (scripts/gate-testsets.sh).
+case "${1:-all}" in
+  vet|modbuild|lint|scripts|test|race|sim|simvet|docker|full|all)
+    testset_setup "${1:-all}" || exit 1 ;;
+esac
 
 # _secs <from> — seconds since an $EPOCHREALTIME reading, to 0.1s.
 _secs() {
@@ -1554,8 +2100,9 @@ note_step() { gate_steps="${gate_steps:+$gate_steps, }$1"; }
 #
 # fan <label> <cmd...> runs one step as a background job whose output goes to
 # .gate/fan-<label>.out and whose exit code to .gate/fan-<label>.rc; fan_join
-# waits for those jobs by pid (a bare wait would also wait for the gate lock's
-# heartbeat); fan_print prints a step's held output, so the log reads in the
+# waits for those jobs by pid (so it waits for these steps and nothing else the
+# gate started; the lock's heartbeat is no job of it: check-gate-lock.sh case
+# 1b); fan_print prints a step's held output, so the log reads in the
 # order the steps always printed whatever order they finished in; fan_ok is the
 # step's verdict. A missing rc reads as a failure, so fan_reset clears last
 # run's first.
@@ -1594,7 +2141,8 @@ gate_sentence() {
              # `full` says what put them in scope; `gate.sh docker` runs them
              # by name and needs no qualifier.
              if [ -n "$gate_unscoped" ]; then s="$s (unscoped)"
-             elif [ -n "$scope_against" ]; then s="$s (scoped against $scope_against)"; fi ;;
+             elif [ -n "$scope_against" ]; then s="$s (scoped against $scope_against)"; fi
+             [ -n "${GATE_DOCKER_P:-}" ] && s="$s at -p $GATE_DOCKER_P (GATE_DOCKER_P)" ;;
     skipped) : ;;
   esac
   [ -n "$s" ] || { echo "Gate sentence: (nothing ran)"; return; }
@@ -1614,28 +2162,46 @@ gate_sentence() {
   [ "$gate_docker" = skipped ] && out="$out Docker suites SKIPPED by scope against $scope_against (nothing in this diff can reach one)."
   [ "${GATE_TIER:-}" = push ] && out="$out race: CI (the docker-race shards and the sim job)."
   [ "${GATE_TIER:-}" = dev ] && out="$out Not run here: the docker suites (compiled by lint), the sim-only tests (compiled), race — \`full\` and CI run them."
+  # Which side ran it, why, and the tree it gated (scripts/gate-mirror.sh): set
+  # only where there are two sides (from Windows, and in a mirror).
+  [ -n "$gate_side_note" ] && out="$out Ran $gate_side_note."
   echo "$out"
 }
 
 case "${1:-all}" in
-  fmt)   if step_fmt;  then note_step fmt;  else rc=1; fi ;;
-  vet)   if timed step_vet;  then note_step vet;  else rc=1; fi ;;
-  modbuild) if timed step_modbuild; then note_step modbuild; else rc=1; fi ;;
-  lint)  if timed step_lint; then note_step lint; else rc=1; fi ;;
-  scripts) if timed step_scripts; then note_step scripts; else rc=1; fi ;;
-  test)  if timed step_test; then note_step unit; else rc=1; fi ;;
-  race)  if timed step_race; then note_step race; else rc=1; fi ;;
-  sim)   if timed step_sim;  then note_step sim;  else rc=1; fi ;;
-  simvet) if timed step_simvet; then note_step "sim compile"; else rc=1; fi ;;
+  fmt)   if step_fmt;  then note_step fmt;  else fail_step fmt; fi ;;
+  vet)   if timed step_vet;  then note_step vet;  else fail_step vet; fi ;;
+  modbuild) if timed step_modbuild; then note_step modbuild; else fail_step modbuild; fi ;;
+  lint)  if timed step_lint; then note_step lint; else fail_step lint; fi ;;
+  scripts) if timed step_scripts; then note_step "scripts$(scripts_side_note)"; else fail_step scripts; fi ;;
+  test)  if timed step_test; then note_step unit; else fail_step unit; fi ;;
+  race)  if timed step_race; then note_step race; else fail_step race; fi ;;
+  sim)   if timed step_sim;  then note_step sim;  else fail_step sim; fi ;;
+  simvet) if timed step_simvet; then note_step "sim compile"; else fail_step simvet; fi ;;
   # EXIT CODE IS THE VERDICT: 0 = docker needed, 1 = not needed. It used to
   # `exit 0` unconditionally, which made the answer readable only by a human
   # reading the text — so nothing could gate on it. `if bash scripts/gate.sh
   # scope; then ...` now works, and matches step_scope's own return
   # convention, which `full` has always branched on.
   scope) step_scope "${2:-}"; exit $? ;;
-  docker) if timed step_docker; then gate_docker=ran; else rc=1; fi ;;
+  cachescope)
+    # Which modules the dev tier would run -count=1 for a diff given as paths on
+    # stdin (module_uncached), one line per module: `gate.sh cachescope -`.
+    [ "${2:-}" = - ] || { echo "usage: bash scripts/gate.sh cachescope -   (paths on stdin)" >&2; exit 2; }
+    DIFF_FILE="$ROOT/.gate/cachescope.$$"
+    cat >"$DIFF_FILE"
+    for m in $MODULES; do why="$(module_uncached "$m")"; echo "$m: ${why:-cached}"; done
+    rm -f "$DIFF_FILE"
+    exit 0 ;;
+  order)
+    # The order each docker module's packages would be handed to go test
+    # (docker_order), one line per module; reads only the steps log.
+    for m in $(docker_modules); do echo "$m: $(docker_order "$m")"; done
+    echo "docker -p: $(docker_p)${GATE_DOCKER_P:+ (GATE_DOCKER_P)}"
+    exit 0 ;;
+  docker) if timed step_docker; then gate_docker=ran; else fail_step docker; fi ;;
   full)
-    if timed step_fmt;  then note_step fmt;  else rc=1; fi
+    if timed step_fmt;  then note_step fmt;  else fail_step fmt; fi
     # Scope is decided BEFORE the steps start, because it decides what the unit
     # step has to cover: when the docker step runs it already runs every untagged
     # test in the modules that carry docker tests, so only the modules it does
@@ -1682,24 +2248,24 @@ case "${1:-all}" in
     fi
     fan_join
     for l in modbuild lint scripts simvet unit docker side sim; do fan_print "$l"; done
-    if fan_ok modbuild; then note_step modbuild; else rc=1; fi
-    if fan_ok lint; then note_step lint; else rc=1; fi
+    if fan_ok modbuild; then note_step modbuild; else fail_step modbuild; fi
+    if fan_ok lint; then note_step lint; else fail_step lint; fi
     if fan_ok scripts; then
       if [ "$GATE_TIER" = push ]; then note_step "scripts ($(cat "$ROOT/.gate/scripts.summary" 2>/dev/null))"
-      else note_step scripts; fi
-    else rc=1; fi
+      else note_step "scripts$(scripts_side_note)"; fi
+    else fail_step scripts; fi
     if [ "$GATE_TIER" = push ]; then
-      if fan_ok simvet; then note_step "sim compile"; else rc=1; fi
+      if fan_ok simvet; then note_step "sim compile"; else fail_step simvet; fi
     fi
-    if fan_ok unit; then note_step unit; else rc=1; fi
+    if fan_ok unit; then note_step unit; else fail_step unit; fi
     if [ "$GATE_TIER" = cert ]; then
-      if fan_ok race; then note_step race; else rc=1; fi
-      if fan_ok sim; then note_step sim; else rc=1; fi
+      if fan_ok race; then note_step race; else fail_step race; fi
+      if fan_ok sim; then note_step sim; else fail_step sim; fi
     else
-      if fan_ok sim; then note_step "sim (no -race)"; else rc=1; fi
+      if fan_ok sim; then note_step "sim (no -race)"; else fail_step sim; fi
     fi
     if [ "$docker_in" -eq 1 ]; then
-      if fan_ok docker; then gate_docker=ran; else rc=1; fi
+      if fan_ok docker; then gate_docker=ran; else fail_step docker; fi
     else
       gate_docker=skipped
       echo "     (docker suites skipped — nothing in this diff can reach one)"
@@ -1712,7 +2278,7 @@ case "${1:-all}" in
     # cache) all at once, printed in that order afterwards. Every step runs even
     # after one fails: a gate that stops at the first problem makes you re-run
     # the slow parts once per problem.
-    if timed step_fmt;  then note_step fmt;  else rc=1; fi
+    if timed step_fmt;  then note_step fmt;  else fail_step fmt; fi
     write_diff
     fan_reset modbuild lint scripts simvet unit
     fan modbuild timed step_modbuild
@@ -1722,17 +2288,21 @@ case "${1:-all}" in
     fan unit timed step_test
     fan_join
     for l in modbuild lint scripts simvet unit; do fan_print "$l"; done
-    if fan_ok modbuild; then note_step modbuild; else rc=1; fi
-    if fan_ok lint; then note_step lint; else rc=1; fi
-    if fan_ok scripts; then note_step "scripts ($(cat "$ROOT/.gate/scripts.summary" 2>/dev/null))"; else rc=1; fi
-    if fan_ok simvet; then note_step "sim compile"; else rc=1; fi
+    if fan_ok modbuild; then note_step modbuild; else fail_step modbuild; fi
+    if fan_ok lint; then note_step lint; else fail_step lint; fi
+    if fan_ok scripts; then note_step "scripts ($(cat "$ROOT/.gate/scripts.summary" 2>/dev/null))"; else fail_step scripts; fi
+    if fan_ok simvet; then note_step "sim compile"; else fail_step simvet; fi
     if fan_ok unit; then
       u="$(cat "$ROOT/.gate/unit.summary" 2>/dev/null)"
       note_step "unit${u:+ ($u)}"
-    else rc=1; fi
+    else fail_step unit; fi
     ;;
   *) usage ;;
 esac
+
+# GATE_TESTSET=on: this side's verdicts recorded for this tree, and held
+# against the other side's when they are there (scripts/gate-testsets.sh).
+testset_finish || fail_step testsets
 
 # The run's wall, marked when it failed: a red run is not a measurement. fmt
 # is the pre-push hook's step and is left out.
@@ -1740,7 +2310,9 @@ if [ "$GATE_MODE" != fmt ]; then
   if [ "$rc" -eq 0 ]; then steps_log total "$(_secs "$GATE_T0")"
   else steps_log total-FAILED "$(_secs "$GATE_T0")"; fi
 fi
-if [ "$rc" -eq 0 ]; then echo "gate: clean"; else echo "gate: FAILED"; fi
+# This run's logs into .gate/runs, before the last line names them.
+gate_keep_run
+if [ "$rc" -eq 0 ]; then echo "gate: clean"; else gate_failed_line; fi
 # Printed on PASS only: there is no sentence to paste for a gate that failed, and
 # emitting one would be the same hand-waving this replaces.
 [ "$rc" -eq 0 ] && gate_sentence

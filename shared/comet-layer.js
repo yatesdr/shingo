@@ -1,26 +1,16 @@
-// comet-layer.js — a scene map's route comets: a bright head and nine fading,
-// tapering dots running along each moving robot's route, on an <svg> of their
-// own laid over the map.
-//
-// Moved whole, 2026-11-14, from Core's pages/dashboard-map.js (the robot map),
-// which still decides which comets there are and along what (its calm rule,
-// its focus, a robot's leg and RDS's path). The look and the loop are as they
-// were: drawn at most 30 times a second, and not at all while the page is
-// hidden or the map is off screen. Pinned there, in
-// dashboard-map.render.test.js: the draw lists theCarryCometAtHalfLap,
-// theFetchCometAtHalfLap, theHeadTurnsTheCorner and theEndsFade, and the loop's
-// cost thirtyDrawnFramesASecond, askForAFrameOnlyToDrawOne,
-// aSkippedFrameIsSkippedNotSlowed, noCometWorkWhileHidden,
-// noCometWorkWhileOffScreen and noCometWorkWithNoComets.
-//
-// ONE LAYER PER createCometLayer, its state its own: a page that made two would
-// run two loops, never one loop for both.
+// comet-layer.js draws a scene map's route comets: a bright head and nine
+// fading, tapering dots running along each moving robot's route, on an <svg>
+// of their own laid over the map, at most 30 times a second and not at all
+// while the page is hidden or the map is off screen. The callers (Core's robot
+// map, pages/dashboard-map.js; the Edge station's robot panel,
+// operator-robot-map.js) decide which comets there are and along what. Each
+// createCometLayer is one layer with its own state and its own loop.
+// PIN: TestJSUnits (Core's www, dashboard-map.render.test.js: the comet draw and loop cases)
 
 import { svgNode } from '/static/shared/scene-view.js';
 
-// Mix a hex color toward white by `amt` (0..1) — used to brighten the comet's
-// leading arrow so the head reads as the front of the streak while the tail
-// keeps the route's status hue.
+// hexLighten mixes a hex color toward white by amt (0..1): the comet's head is
+// its route's hue brightened, so it reads as the front of the streak.
 function hexLighten(hex, amt) {
   var h = String(hex).replace('#', '');
   if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
@@ -38,15 +28,13 @@ var COMET_PERIOD = 6000;  // ms per lap
 var COMET_COUNT = 10;     // dots per comet (head + 9 tail)
 var COMET_SPAN = 0.16;    // tail occupies this fraction of the path length
 
-// buildCometDots appends one comet's dot elements to the overlay and returns
-// their specs. NO SMIL: positions are set every frame by tickComets from the
-// route's LIVE polyline, so the comet leaves the robot and tracks it as it
-// drives, and never restarts/teleports when the path is retargeted. (P17 —
-// replaces the animateMotion/mpath approach, which Chrome would not re-sample
-// when the referenced path's geometry changed mid-animation.)
-// leg: 'fetch' → hollow (outlined) dots = empty run to source; 'carry' → solid
-// (filled) dots = loaded run to delivery. So the map reads loaded vs empty at a
-// glance.
+// buildCometDots appends one comet's dots to the layer and returns their
+// specs. No SMIL: placeComets sets the positions every frame from the route's
+// live polyline, so the comet tracks the robot as it drives and does not jump
+// when the path is retargeted (Chrome does not re-sample an animateMotion
+// whose path changes mid-animation). A 'fetch' leg (the empty run to the
+// source) draws hollow dots, a 'carry' leg (loaded, to delivery) solid ones,
+// so the map reads loaded against empty at a glance.
 function buildCometDots(layer, color, robotR, leg) {
   var fetch = leg === 'fetch';
   var headK = robotR * 0.5;
@@ -136,31 +124,12 @@ export function createCometLayer(host) {
   var cometState = [];      // live comet geometry + dot elements, positioned each frame by rAF
   var cometRAF = 0;         // requestAnimationFrame handle for the comet positioner loop
 
-  // tickComets is the comet loop, drawing at most 30 frames a second. Where a
-  // dot sits is a function of the frame's own timestamp, never of how many
-  // frames were drawn, so a skipped frame is skipped, not slowed, and after a
-  // pause the comets come back where the clock says. The 1 ms slack is for a
-  // 60 Hz display, whose second frame lands a hair under 1000/30 ms after the
-  // first.
-  //
-  // IT ASKS FOR A FRAME ONLY WHEN IT IS ABOUT TO DRAW ONE. It used to ask on
-  // every display refresh and skip the draw in most of them, which halved the
-  // drawing but not the frames: every frame asked for is a full main-thread
-  // frame, in which the browser restyles every running CSS animation on the
-  // page (the header's connection dot, the robots' halos). So after a drawn
-  // frame the loop waits on a timer until just before the next 30 fps slot,
-  // then asks for the frame that draws it. Measured on the perf rig
-  // (2026-11-14, a variant of this shape against the every-refresh loop, both
-  // drawing 30 frames a second): frames asked for 57 -> 29 a second, style
-  // recalculations 61 -> 32 (work/map-machinery-attack-2026-11-14/perf/
-  // PERF-core-map-steps2-3.md). Pinned: askForAFrameOnlyToDrawOne.
-  //
-  // The loop runs only while there is something to see (cometsMayRun): a comet,
-  // a visible page, the map on screen. Otherwise it stops re-arming,
-  // stopComets cancels the frame or the timer it is waiting on, and
-  // startComets arms it again, once (never beside a frame or a timer already
-  // pending), from sync, visibilitychange or the map's IntersectionObserver
-  // (wirePause).
+  // tickComets is the comet loop, at most 30 drawn frames a second (the 1 ms
+  // slack is for a 60 Hz display's second frame). A dot's place is a function
+  // of the frame's timestamp, so a skipped frame is skipped, not slowed. It
+  // asks for a frame only to draw one, on a timer between slots, and runs while
+  // cometsMayRun; startComets re-arms it once, from sync or wirePause.
+  // PIN: TestJSUnits (Core's dashboard-map.render.test.js, askForAFrameOnlyToDrawOne, aSkippedFrameIsSkippedNotSlowed, noCometWorkWhileHidden)
   var cometDrawnAt = -Infinity; // timestamp of the last drawn frame
   var mapOnScreen = true;       // until the IntersectionObserver says otherwise
   var cometTimer = 0;           // the timer the loop waits on between slots
@@ -233,15 +202,10 @@ export function createCometLayer(host) {
     }
   }
 
-  // ── persistent comet overlay ───────────────────────────────────────
-  // The comets live on their own <svg> layered over the map — a sibling of
-  // host inside host's parent (on the robot map, #map-svg-wrap inside the
-  // position:relative .map-region), with the same viewBox and
-  // pointer-events:none (.map-comet-layer) so robot clicks fall through to the
-  // scene. The scene view never touches it; the layer is cleared and rebuilt
-  // only when the comet SET changes (route added/removed,
-  // status/focus/scale/frame change), detected by a signature, and otherwise
-  // its dots only move.
+  // ensureCometLayer is the comets' own <svg>, made on first need: a sibling
+  // of host in host's parent (on Core's robot map, #map-svg-wrap in the
+  // position:relative .map-region), with the scene's viewBox and pointer
+  // events off (.map-comet-layer) so a click reaches the scene.
   function ensureCometLayer() {
     if (cometLayer && cometLayer.parentNode) return cometLayer;
     var parent = host && host.parentNode;
@@ -260,30 +224,25 @@ export function createCometLayer(host) {
     lastCometSig = '';
   }
 
+  // syncCometLayer shows cometRoutes at view. The dots are rebuilt when the
+  // set changes, by its signature (the view, the scale, each comet's sig and
+  // color, not its geometry); otherwise each comet's polyline is refreshed by
+  // index, so the caller's sort keeps cometRoutes[i] the same comet.
   function syncCometLayer(cometRoutes, robotR, view) {
     var layer = ensureCometLayer();
     if (!layer) return;
     if (view) layer.setAttribute('viewBox', view.minX + ' ' + view.minY + ' ' + view.w + ' ' + view.h);
     var vbKey = view ? (Math.round(view.minX) + ',' + Math.round(view.minY) + ',' +
       Math.round(view.w) + ',' + Math.round(view.h)) : 'none';
-    // SET signature = which comets exist (identity + color + frame + scale), NOT
-    // the path geometry. Robot movement only refreshes geometry (below); the dot
-    // elements are rebuilt solely when the SET changes.
     var sig = vbKey + '|' + Math.round(robotR * 100) + '|' +
       cometRoutes.map(function (c) { return c.sig + ':' + c.color; }).join(';');
     if (sig !== lastCometSig) {
-      // SET changed (route added/removed, focus, status, scale, frame) — rebuild
-      // the dot elements. Brief and infrequent.
       lastCometSig = sig;
       while (layer.firstChild) layer.removeChild(layer.firstChild);
       cometState = cometRoutes.map(function (c) {
         return { pts: c.pts, meas: measurePolyline(c.pts), dots: buildCometDots(layer, c.color, robotR, c.leg) };
       });
     } else {
-      // Same SET — just refresh each comet's live geometry (robot moved). The rAF
-      // positioner reads it next frame, so the streak tracks the robot with no
-      // teardown and no restart. The caller's deterministic sort keeps index →
-      // comet stable, so cometState[i] always matches cometRoutes[i].
       for (var i = 0; i < cometState.length && i < cometRoutes.length; i++) {
         cometState[i].pts = cometRoutes[i].pts;
         cometState[i].meas = measurePolyline(cometRoutes[i].pts);

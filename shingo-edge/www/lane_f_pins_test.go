@@ -11,16 +11,13 @@ import (
 	"shingo/protocol"
 )
 
-// lane_f_pins_test.go — P0 pins for lane F's Edge Logs (diagnostics) Replay,
-// taken at 5c0beb74 and moved by lane F (Edge Replay swallows failures).
-//
-// Before lane F a replay that did nothing answered 200 ok, and the page's
-// replayDeadLetter dropped any non-409 failure without a word. AFTER: a
-// missing row is a 404 and a delivered row a 409, each with the reason, and
-// the page writes any failure beside the row.
+// lane_f_pins_test.go — the Edge Logs (diagnostics) page's Replay: a replay
+// that would do nothing is refused with its reason (a missing row 404, a
+// delivered row 409), and the page's replayDeadLetter writes any failure
+// beside the row.
 
-// TestPinEdgeLogs_ReplayUnknownRowAnswersNotFound: an id that matches no row.
-// AFTER: 404 {"error":"no outbox message N"}.
+// TestPinEdgeLogs_ReplayUnknownRowAnswersNotFound: an id that matches no row
+// answers 404 {"error":"no outbox message N"}.
 func TestPinEdgeLogs_ReplayUnknownRowAnswersNotFound(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHandlers(t)
@@ -31,8 +28,8 @@ func TestPinEdgeLogs_ReplayUnknownRowAnswersNotFound(t *testing.T) {
 	}
 }
 
-// TestPinEdgeLogs_ReplaySentRowAnswersConflict: a row already delivered.
-// AFTER: 409 "already sent at … — nothing to replay"; retries unchanged.
+// TestPinEdgeLogs_ReplaySentRowAnswersConflict: a row already delivered
+// answers 409 "already sent at … — nothing to replay", its retries unchanged.
 func TestPinEdgeLogs_ReplaySentRowAnswersConflict(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHandlers(t)

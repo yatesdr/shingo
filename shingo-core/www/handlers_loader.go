@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"shingo/protocol"
+	"shingocore/engine"
 	"shingocore/service"
 )
 
@@ -19,7 +20,7 @@ func loaderWriteStatus(err error) int {
 		errors.Is(err, service.ErrAcceptPartialsPartialHome) ||
 		errors.Is(err, service.ErrAutoPushProduce) || errors.Is(err, service.ErrWindowInAnotherGroup) ||
 		errors.Is(err, service.ErrQuotaBare) || errors.Is(err, service.ErrInboundSourceUnresolved) ||
-		errors.Is(err, service.ErrUnknownEdge) || drainRefusal(err) {
+		errors.Is(err, service.ErrUnknownEdge) || errors.Is(err, service.ErrNotAWindowOf) || drainRefusal(err) {
 		return http.StatusBadRequest
 	}
 	return http.StatusInternalServerError
@@ -145,6 +146,13 @@ func (h *Handlers) apiUpdateLoader(w http.ResponseWriter, r *http.Request) {
 		// off its windows by the process; the outbound is stored blank. Refused
 		// on a stage 1 only.
 		PulledDirectly bool `json:"pulled_directly"`
+		// HoldLoaded: a stage-2 loader's toggle - a bin loaded onto a carrier
+		// at one of its windows holds until the operator pushes it (or the
+		// dwell expires). Produce only; refused on a consume loader.
+		HoldLoaded bool `json:"hold_loaded"`
+		// DwellMinutes is HoldLoaded's safety net, in minutes. Zero reads as
+		// the default (5).
+		DwellMinutes int `json:"dwell_minutes"`
 		// BoardHidesIdle / BoardShowsAllParts: how the station's Edge board
 		// draws. A full-row write like the rest: absent reads as false.
 		BoardHidesIdle     bool `json:"board_hides_idle"`
@@ -152,10 +160,10 @@ func (h *Handlers) apiUpdateLoader(w http.ResponseWriter, r *http.Request) {
 		// NoClearPartials: the Clear partials switch, off. Absent reads as
 		// false, which keeps the clear on.
 		NoClearPartials bool `json:"no_clear_partials"`
-		// EdgeStationUID: the Edge that works the station, by its station uid.
+		// StationUID: the Edge that works the station, by its station uid.
 		// A full-row write like the rest: absent picks no Edge, so the page
 		// sends the stored uid back with every other setting.
-		EdgeStationUID string `json:"edge_station_uid"`
+		StationUID string `json:"station_uid"`
 		// DrainStates: the drain boxes, as the set of carrier states ticked.
 		// A full-row write like the rest: absent drains nothing, so the page
 		// sends the stored set back with every other setting.
@@ -173,9 +181,10 @@ func (h *Handlers) apiUpdateLoader(w http.ResponseWriter, r *http.Request) {
 		OutboundDest: req.OutboundDest, InboundSource: req.InboundSource,
 		FunnelWindows:  req.FunnelWindows,
 		AcceptPartials: req.AcceptPartials, AutoPush: req.AutoPush, FedDirectly: req.FedDirectly, PulledDirectly: req.PulledDirectly,
+		HoldLoaded: req.HoldLoaded, DwellMinutes: req.DwellMinutes,
 		BoardHidesIdle: req.BoardHidesIdle, BoardShowsAllParts: req.BoardShowsAllParts,
 		NoClearPartials: req.NoClearPartials,
-		EdgeStationUID:  req.EdgeStationUID,
+		StationUID:      req.StationUID,
 		Drains:          req.DrainStates,
 	}); err != nil {
 		h.jsonError(w, "update loader: "+err.Error(), loaderWriteStatus(err))
@@ -215,7 +224,7 @@ func (h *Handlers) apiSetLoaderPayload(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiListBinTypes returns the carrier-type catalog, for the pickers that let an
-// operator declare a loader's mix and a window's capability. Read-only.
+// operator declare a loader's mix and a window's Allowed Bin Types. Read-only.
 func (h *Handlers) apiListBinTypes(w http.ResponseWriter, r *http.Request) {
 	types, err := h.engine.BinService().ListBinTypes()
 	if err != nil {
@@ -274,8 +283,11 @@ func (h *Handlers) apiRemoveLoaderQuota(w http.ResponseWriter, r *http.Request) 
 	h.jsonSuccess(w)
 }
 
-// apiSetWindowBinTypes replaces what one window can physically take. An empty
-// list means it takes anything.
+// apiSetWindowBinTypes replaces what one window can physically take: its node's
+// Allowed Bin Types, the window's one carrier list
+// (LoaderService.SetWindowBinTypes). An empty list means it takes anything (or
+// its group's list). Audited as the nodes page's save audits the same two
+// values, and announced as that save announces a node change.
 func (h *Handlers) apiSetWindowBinTypes(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		LoaderID       int64   `json:"loader_id"`
@@ -289,9 +301,16 @@ func (h *Handlers) apiSetWindowBinTypes(w http.ResponseWriter, r *http.Request) 
 		h.jsonError(w, "loader_id and position_node_id are required", http.StatusBadRequest)
 		return
 	}
+	before := h.nodeAssignmentSnapshot(req.PositionNodeID)
 	if err := h.engine.LoaderService().SetWindowBinTypes(req.LoaderID, req.PositionNodeID, req.BinTypeIDs); err != nil {
-		h.jsonError(w, "set window bin types: "+err.Error(), http.StatusInternalServerError)
+		h.jsonError(w, "set window bin types: "+err.Error(), loaderWriteStatus(err))
 		return
+	}
+	h.auditNodeAssignments(req.PositionNodeID, before)
+	if n, err := h.engine.NodeService().GetNode(req.PositionNodeID); err == nil && n != nil {
+		h.engine.EventBus().Emit(engine.Event{Type: engine.EventNodeUpdated, Payload: engine.NodeUpdatedEvent{
+			NodeID: n.ID, NodeName: n.Name, Action: "updated",
+		}})
 	}
 	h.jsonSuccess(w)
 }
@@ -388,7 +407,11 @@ func (h *Handlers) apiRemoveLoaderPayload(w http.ResponseWriter, r *http.Request
 	h.jsonSuccess(w)
 }
 
-// apiDeleteLoader removes a loader and its bindings.
+// apiDeleteLoader archives a loader (LoaderService.Delete; a two-stage pair as
+// one), releases what it held, its positions, part rows and carrier mix
+// (loaders.DeleteLoader), and drops the groups Core kept for it. The loader's
+// row stays, archived, for its history. A group a claim or another live loader
+// names keeps its loader: 409, naming them, and nothing written.
 func (h *Handlers) apiDeleteLoader(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID int64 `json:"id"`
@@ -401,7 +424,9 @@ func (h *Handlers) apiDeleteLoader(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.engine.LoaderService().Delete(req.ID); err != nil {
-		h.jsonError(w, "delete loader: "+err.Error(), http.StatusInternalServerError)
+		// A group a claim or another loader names keeps its loader: a refusal
+		// the plant acts on, as at the group delete's doors.
+		h.jsonError(w, "delete loader: "+err.Error(), groupDeleteRefusalStatus(err))
 		return
 	}
 	h.jsonSuccess(w)
@@ -421,7 +446,7 @@ func (h *Handlers) apiListLoaders(w http.ResponseWriter, _ *http.Request) {
 	// whole list, and none when no loader names an Edge.
 	var edgeNames map[string]string
 	for _, l := range ls {
-		if l.EdgeStationUID != "" {
+		if l.StationUID != "" {
 			edgeNames = h.edgeDisplayNames("loader list")
 			break
 		}
@@ -430,30 +455,53 @@ func (h *Handlers) apiListLoaders(w http.ResponseWriter, _ *http.Request) {
 	for _, l := range ls {
 		payloads, _ := svc.Payloads(l.ID)
 		homes, _ := svc.Homes(l.ID)
-		// The carrier mix and the per-window capability are configuration like
-		// everything else here, and the screen that edits them reads this list.
-		// They were writable before they were readable: the mix editor asked for
-		// a `quota` field the response had never carried, so a saved mix came
-		// back empty and looked like it had not saved.
-		//
-		// Both encode as null when empty rather than as [] / {}; the caller
-		// treats null and empty the same, and naming the store type here to
-		// build an empty one would import the store into a handler.
+		// The carrier mix (`quota`) and each window's Allowed Bin Types: the
+		// screen that edits them reads this list. Both encode as null when
+		// empty; the caller treats null and empty the same, and building an
+		// empty one would import the store type into a handler.
 		quota, _ := svc.Quotas(l.ID)
 		windowBinTypes, _ := svc.WindowBinTypes(l.ID)
 		out = append(out, map[string]any{
 			"loader": l, "payloads": payloads, "homes": homes,
 			"quota": quota, "window_bin_types": windowBinTypes,
+			// The positions the loader's group leaves out, each standing in
+			// another group, with what to do next: the page says
+			// each under the station's name until the plant has moved it.
+			"left_out": leftOutRows(svc.LeftOut(l)),
 			// Whether a drain box may be ticked here, as the save would answer
 			// (LoaderService.DrainAllowed): the page draws the boxes from it.
 			"drain_allowed": svc.DrainAllowed(l),
 			// The display name of the Edge the loader names (its
-			// edge_station_uid); blank when it names none, or the registry
+			// station_uid); blank when it names none, or the registry
 			// has no name for it.
-			"edge_display_name": edgeNames[l.EdgeStationUID],
+			"edge_display_name": edgeNames[l.StationUID],
 		})
 	}
 	h.jsonOK(w, map[string]any{"loaders": out})
+}
+
+// leftOutRow is one position the loader's group leaves out, as the loaders
+// page says it: the node, the group it stands in, and the sentence that says
+// what to do next (service.LeftOut.Message).
+type leftOutRow struct {
+	Node    string `json:"node"`
+	Group   string `json:"group"`
+	Message string `json:"message"`
+}
+
+// leftOutRows is a loader's positions its group leaves out
+// (LoaderService.LeftOut) as the page draws them; none (an empty list) for a
+// loader with none. A failed read is logged and lists none, so the rest of the
+// list still answers.
+func leftOutRows(out []service.LeftOut, err error) []leftOutRow {
+	if err != nil {
+		log.Printf("loader list: %v", err)
+	}
+	rows := make([]leftOutRow, 0, len(out))
+	for _, o := range out {
+		rows = append(rows, leftOutRow{Node: o.Node, Group: o.Group, Message: o.Message()})
+	}
+	return rows
 }
 
 // edgeDisplayNames maps each enrolled Edge's station uid to its display name,
@@ -501,10 +549,10 @@ func (h *Handlers) apiCalculateThreshold(w http.ResponseWriter, r *http.Request)
 }
 
 // thresholdRefusal is the refill threshold's own refusal at both doors that
-// set one (set-payload, set-home): a count, 0 or more (owner, 2026-11-19: a
-// person can never type a negative). "" when n is 0 or more. Inventory's box
-// refuses a negative before it posts; this is the door's own check, which had
-// none. Pinned by TestThresholdRefusal.
+// set one (set-payload, set-home): a count, 0 or more. "" when n is 0 or more.
+// Inventory's box refuses a negative before it posts; this is the door's own
+// check.
+// PIN: TestThresholdRefusal
 func thresholdRefusal(n int) string {
 	if n >= 0 {
 		return ""

@@ -12,7 +12,6 @@ import (
 // draws a schematic, not the scene); the desktop composer's Map, the key-route
 // walk's network, is built from it; and the operator station's robot panel
 // draws it, points, segments and handles, from its own door (service.SceneMap).
-//
 // Delivered by Core on the node-list sync when the Edge's revision is stale,
 // held durably (scene_geometry_* tables) and hot (the engine), and replaced
 // ONLY by a complete response — see NewSceneGeometry. Revision is the value
@@ -25,7 +24,7 @@ type SceneGeometry struct {
 
 // ScenePointGeom is one placed scene point. ClassName is kept because the
 // node→map join is on instance_name WHERE class_name = 'GeneralLocation' —
-// the bin location — and never on label, which is blank at Springfield.
+// the bin location — and not on label, which a map may leave blank.
 type ScenePointGeom struct {
 	InstanceName string  `json:"instance_name"`
 	ClassName    string  `json:"class_name"`
@@ -50,19 +49,13 @@ type SceneEdgeGeom struct {
 // NewSceneGeometry builds the cache shape from one node-list response, or
 // says why the response is not one the cache may take.
 //
-// COMPLETE OR NOTHING. The cache is replaced wholesale, so a response that
-// would leave it holding less than the whole map is refused: no revision (Core
-// could not read the scene in full), no points or no edges, any point without
-// both coordinates, any edge without all four endpoint coordinates. A
-// name-only response — the ordinary case, when the revision matched — fails
-// the coordinate check and leaves the cache untouched, which is the point.
-// This mirrors ReplaceCoreLoaders' all-or-nothing posture with the check
-// moved in front of the write.
-//
-// nil IS ABSENCE, NEVER ZERO. The wire carries pointers precisely so that a
-// point at (0,0) and a point whose geometry was left off can be told apart;
-// this is the one place that distinction is consumed, and it must not be
-// collapsed with a "missing means 0" default.
+// Complete or nothing: the cache is replaced wholesale, so a response that
+// would leave it holding less than the whole map is refused: no revision,
+// no points or no edges, a point without both coordinates, an edge without
+// all four endpoint coordinates. A name-only response (the ordinary case,
+// the revision matched) fails the coordinate check and leaves the cache
+// alone. nil is absence, not zero: the wire's pointers tell a point at
+// (0,0) from one whose geometry was left off, and this is where that is read.
 func NewSceneGeometry(revision string, points []protocol.ScenePointInfo, edges []protocol.SceneEdgeInfo) (*SceneGeometry, error) {
 	if revision == "" {
 		return nil, fmt.Errorf("scene geometry: response carries no revision")

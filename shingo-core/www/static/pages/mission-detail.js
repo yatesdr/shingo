@@ -4,27 +4,23 @@ import { onSSE } from '/static/shared/bus.js';
 import { formatClockSeconds } from '/static/components/plantclock.js';
 import { relevantNotices } from '/static/pages/fleet-notices.js';
 
-// Mission detail: the order's life as STAGES, one row per status span.
-//
-// The source of truth is order_history (served as `history`): every status the
-// order held, with the instant it entered it. One row per span — stage, where,
-// started, took, share — and one bar on a true time scale in four classes.
-// The spans tile the order's life by construction: each ends where the next
-// begins, the last ends at the terminal row (or now, in flight). There is no
-// "unaccounted" remainder because nothing is reconciled against a second clock.
-//
-// Robot actions (the fleet's per-block legs and vendor transitions, from
-// mission_events) are still recorded — engine/stranded_transit.go reads the
-// BLOCK_FINISHED rows — and render once, inside a closed disclosure, grouped by
-// the stage they happened in.
+// Mission detail: the order's life as STAGES, from order_history (served as
+// `history`), every status the order held with the instant it entered it. One
+// row per span (stage, where, started, took, share) and one bar on a true time
+// scale in four classes. The spans tile the life by construction: each ends
+// where the next begins, the last at the terminal row (or now, in flight), so
+// nothing is "unaccounted". Robot actions (the fleet's per-block legs and
+// vendor transitions, from mission_events; engine/stranded_transit.go reads the
+// BLOCK_FINISHED rows) render once, in a closed disclosure, grouped by stage.
+// PIN: TestJSUnits/mission-detail.stages.test.js
 (function() {
   var orderID = document.getElementById('mission-order-id').textContent;
 
   // STAGE_CLASS sorts every non-terminal order status into one of the bar's
-  // four classes. Keyed on protocol statuses (pinned by
-  // mission_state_vocabulary_drift_test.go: every key is a real status and every
-  // non-terminal status has a key). Terminal statuses are absent on purpose:
-  // they end the order's life rather than occupy any of it.
+  // four classes, keyed on protocol statuses: every key is a real status and
+  // every non-terminal status has a key. Terminal statuses are absent: they end
+  // the order's life rather than occupy any of it.
+  // PIN: TestMissionDetailStageClassIsTheStatusSet
   //
   //   waiting — the order exists and no robot has been asked for yet.
   //   moving  — handed to the fleet: dispatched, acknowledged, in transit.
@@ -34,7 +30,7 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
   //             the order any more, so it is not held; it draws neutral.
   var STAGE_CLASS = {
     'pending': 'waiting',
-    // sourcing is history rows only since C1 (the .badge-sourcing alias)
+    // sourcing names history rows alone (the .badge-sourcing alias)
     'sourcing': 'waiting',
     'queued': 'waiting',
     'submitted': 'waiting',
@@ -57,8 +53,8 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
 
   function ms(ts) { return Date.parse(ts); }
 
-  // A muted em dash with a title saying which absence it is (guide rule 4: no
-  // data, zero and not applicable look different).
+  // A muted em dash with a title saying which absence it is: no data, zero and
+  // not applicable look different (docs/ui-style-guide/06-data-visualization.md, rule 4).
   function noData(why) {
     return '<span class="text-muted" title="' + escapeHtml(why) + '">—</span>';
   }
@@ -77,15 +73,11 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
     return !Object.prototype.hasOwnProperty.call(STAGE_CLASS, status);
   }
 
-  // buildStages folds order_history into status spans.
-  //
-  // Consecutive rows with the same status are one span (a re-queue with a new
-  // reason is still the same wait). A faulted row folds into the span it
-  // interrupted — its time counts there, and is counted as `faults` / `lostMs` —
-  // and when the fleet recovers back into that same status the continuation
-  // folds in too, so nine replans are one row saying so, not eighteen. A fault
-  // with nothing before it stands as its own held span.
-  //
+  // buildStages folds order_history into status spans. Consecutive rows with
+  // the same status are one span (a re-queue is still the same wait). A
+  // faulted row folds into the span it interrupted (its time counted there as
+  // `faults` / `lostMs`), and so does the recovery into that status, so nine
+  // replans are one row; a fault with nothing before it is its own held span.
   // Returns { spans, end, lifeMs }: `end` is the terminal row, or null while in
   // flight, when the last span is open (ongoing) and runs to nowMs.
   function buildStages(history, nowMs) {
@@ -149,7 +141,7 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
   }
 
   // A leg is labelled by what its block did, as the server answers it (the
-  // event's actions): Core's own record, never the block's binTask name.
+  // event's actions): Core's own record, not the block's binTask name.
   var LEG_VERBS = { pickup: 'load', dropoff: 'unload', wait: 'wait' };
 
   function legLabel(leg) {
@@ -239,7 +231,7 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
 
   // The stage table's clock shows seconds on every row: spans routinely start
   // within the same minute (dispatch, acknowledge and depart are seconds apart),
-  // and minute resolution made their order unreadable. The full plant-local
+  // and at minute resolution their order is unreadable. The full plant-local
   // datetime rides on the title.
   function clockCell(ts) {
     return '<td class="tnum" title="' + escapeHtml(formatTime(ts)) + '">' + formatClockSeconds(ts) + '</td>';
@@ -346,7 +338,7 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
     var html = '<div class="mission-summary-grid">';
     html += field('Order ID', 'Shingo order ID', '<a href="/orders?open=' + o.id + '">' + o.id + '</a>');
     html += field('Type', 'Transport order type', escapeHtml(o.order_type || ''));
-    html += field('Station', 'Edge station that requested this order', escapeHtml(o.station_id || ''));
+    html += field('Station', 'Edge station that requested this order', escapeHtml(o.station_uid || o.requested_by || ''));
     html += field('Robot', 'Robot vehicle ID assigned by the fleet',
       robot ? escapeHtml(robot) : '<span class="text-muted">not assigned</span>');
     html += field('Route', 'The order\'s planned steps, source to delivery', formatRoute(o));
@@ -354,13 +346,11 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
     html += field('Created', 'When Shingo created this order', formatTime(startedAt));
     html += field('Ended', 'When the order reached a terminal status',
       st.end ? formatTime(st.end.at) : '<span class="text-muted">in flight</span>');
-    // Duration is the Missions list's figure under the Missions list's name:
-    // created to the fleet's terminal report (telemetry.duration_ms). Order life
-    // runs on to the terminal history row, so the two differ by the wait for
-    // confirmation; each is named for what it measures. No telemetry row until
-    // a terminal state, so in flight it is the list's in-flight figure too:
-    // ticking from the order's created_at, "so far" (missions.js refreshList).
-    // A finished order the fleet never summarised is a titled absence.
+    // Duration is the Missions list's figure and name (telemetry.duration_ms,
+    // created to the fleet's terminal report); Order life runs on to the
+    // terminal history row. In flight it ticks from created_at, "so far", as
+    // missions.js refreshList does; a finished order the fleet never
+    // summarised is a titled absence.
     var duration;
     if (t && t.duration_ms > 0) {
       duration = '<span class="tnum">' + formatDuration(t.duration_ms) + '</span>';
@@ -397,7 +387,7 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
   // position renders the robot's map coordinates, or nothing. The robot-status
   // cache the event snapshot is taken from holds 0/0 when the fleet supplies no
   // position (the simulator never does), so the exact origin reads as absence,
-  // not as a place (guide rule 4: no data is not zero).
+  // not as a place (docs/ui-style-guide/06-data-visualization.md, rule 4).
   function position(ev) {
     if (ev.robot_x == null || ev.robot_y == null) return '';
     if (ev.robot_x === 0 && ev.robot_y === 0) return '';
@@ -413,8 +403,8 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
   }
 
   // renderActions fills the closed disclosure: every recorded robot action,
-  // grouped under the stage it happened in. This is the only place mission
-  // events render; the old timeline and event log printed each one twice.
+  // grouped under the stage it happened in: where the page draws mission
+  // events.
   function renderActions(groups, total) {
     document.getElementById('mission-actions-count').textContent = String(total);
     var host = document.getElementById('mission-actions');
@@ -439,7 +429,7 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
           + clockCell(ev.created_at)
           + '<td>' + what + '</td>'
           + '<td>' + escapeHtml(ev.robot_id || '') + '</td>'
-          + '<td>' + escapeHtml(ev.robot_station || '') + '</td>'
+          + '<td>' + escapeHtml(ev.rds_station || '') + '</td>'
           + '<td class="tnum">' + position(ev) + '</td>'
           + '<td class="col-num tnum">' + (ev.robot_battery != null ? Math.round(ev.robot_battery) + '%' : '') + '</td>'
           + '</tr>';
@@ -475,9 +465,9 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
       html += '<div style="margin-bottom:.5rem;padding:.5rem;border:1px solid var(--border);border-radius:4px">';
       html += '<span class="badge ' + badgeClass + '">' + item.type + '</span> ';
       html += '<strong>Code ' + item.msg.code + '</strong>: ' + escapeHtml(item.msg.desc || '');
-      // RDS stamps these in epoch SECONDS (HK 2026-11-04: 1793802602) and
-      // new Date wants milliseconds, so they rendered in January 1970. A value
-      // already in milliseconds is left alone.
+      // RDS stamps these in epoch SECONDS and new Date wants milliseconds, so a
+      // seconds stamp would render in January 1970. A value already in
+      // milliseconds is left alone.
       if (item.msg.timestamp) {
         var ts = item.msg.timestamp < 1e12 ? item.msg.timestamp * 1000 : item.msg.timestamp;
         html += ' <span style="color:var(--text-muted);font-size:.85em">' + formatTime(new Date(ts)) + '</span>';

@@ -16,28 +16,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// rule1_invariant_docker_test.go — the pending/queued hard-claim invariant, as
-// a CI fence. The forbidigo lint guard is selector-match only and blind to raw
-// SQL (a bare `UPDATE bins SET claimed_by` writer would slip past it), so this
-// sweep is the real fence: NO order still acquiring (pending/queued) holds a
-// HARD bin or slot claim. Under Rule 1 an order soft-holds its bin and slot
-// (pending reservations) while it waits and hard-claims both only in its hand,
-// at dispatch.
-//
-// THE SWEEP DRIVES THE REAL SCANNER. It used to build a dispatcher, throw it
-// away, and sweep an order nothing had acted on, which proved nothing: the
-// order held no claim because no code had run. Here a pass of the engine's
-// scanner sources the order's bin, its hand is refused at the slot and rolls
-// back, the order parks holding its bin softly, and a dig is under way with
-// legs waiting their turn; only then is every acquiring order swept.
-//
-// NO EXEMPTION. A compound child (parent_order_id IS NOT NULL) was exempted
-// while its legs were written outside the issue. A dig's leg is issued holding
-// no bin row, its blocker the dig's by the parent's lane, and takes its claim
-// in its hand (store.ClaimCompoundLegBinTx), as every order does; a home
-// clear's leg holds its cart by a pending row. The sweep holds with the dig's
-// waiting legs in it, so it asks every order.
-// is the one issue's to judge when the legs are issued through it.
+// The pending/queued hard-claim invariant as a CI fence: no order still
+// acquiring (pending/queued) holds a HARD bin or slot claim. An order soft-holds
+// its bin and slot (pending reservations) while it waits and hard-claims both
+// only in its hand, at dispatch. The forbidigo guard matches selectors and is
+// blind to raw SQL, so this sweep is the fence. It drives the real scanner: a
+// pass sources the order's bin, its hand is refused at the slot and rolls back,
+// the order parks holding its bin softly, and a dig is under way with legs
+// waiting; only then is every acquiring order swept, compound children too (a
+// dig's leg takes its claim in its hand, store.ClaimCompoundLegBinTx).
 
 // acquiringHardClaims returns the orders still acquiring that
 // hold a HARD claim on a row of table (bins or nodes, by claimed_by).
@@ -86,7 +73,7 @@ func TestRule1_NoHardClaimWhileSourcing_Sweep(t *testing.T) {
 	testdb.ClaimSlotForTest(t, db, slot.ID, other.ID)
 
 	order := &orders.Order{
-		EdgeUUID: "r1inv-simple", StationID: "edge.r1", OrderType: dispatch.OrderTypeRetrieve,
+		EdgeUUID: "r1inv-simple", StationUID: "edge.r1", OrderType: dispatch.OrderTypeRetrieve,
 		Status: protocol.StatusPending, Quantity: 1, PayloadCode: sd.Payload.Code,
 		SourceNode: src.Name, DeliveryNode: slot.Name,
 	}
@@ -157,13 +144,13 @@ func TestRule1_ACompoundChildIsBornHoldingNothing(t *testing.T) {
 	childBin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, src.ID, "R1EXM-BIN")
 
 	parent := &orders.Order{
-		EdgeUUID: "r1exm-parent", StationID: "edge.r1", OrderType: dispatch.OrderTypeComplex,
+		EdgeUUID: "r1exm-parent", StationUID: "edge.r1", OrderType: dispatch.OrderTypeComplex,
 		Status: protocol.StatusReshuffling, Quantity: 1, PayloadCode: sd.Payload.Code,
 		SourceNode: src.Name, DeliveryNode: sd.LineNode.Name, Coordinated: true,
 	}
 	testutil.MustNoErr(t, db.CreateOrder(parent), "create parent")
 	child := &orders.Order{
-		EdgeUUID: "r1exm-child", StationID: "edge.r1", OrderType: dispatch.OrderTypeMove,
+		EdgeUUID: "r1exm-child", StationUID: "edge.r1", OrderType: dispatch.OrderTypeMove,
 		Status: protocol.StatusQueued, Quantity: 1,
 		SourceNode: src.Name, DeliveryNode: sd.LineNode.Name,
 		ParentOrderID: &parent.ID, Sequence: 1,

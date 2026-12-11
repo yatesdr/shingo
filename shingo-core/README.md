@@ -1,6 +1,6 @@
 # Shingo Core
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 Central server for the Shingo material tracking system. Receives transport orders from edge stations, resolves source and destination nodes, dispatches to the robot fleet, and tracks fulfillment through delivery.
 
@@ -86,6 +86,7 @@ Shingo Core provides a management interface for fleet operations, inventory, and
 | `/inventory` | `inventory.html` | Inventory | public |
 | `/inventory/count-history` | `count-history.html` |  | public |
 | `/login` | `login.html` | Login | public |
+| `/maintenance-kiosk` | `kiosk-maintenance.html` | Maintenance | public |
 | `/material-flags` | `material-flags.html` | Material flags | public |
 | `/missions` | `missions.html` | Mission Telemetry | public |
 | `/missions/{orderID}` | `mission-detail.html` |  | public |
@@ -98,6 +99,9 @@ Shingo Core provides a management interface for fleet operations, inventory, and
 | `/sourcing` | `sourcing.html` | Sourcing | login |
 | `/test-orders` | `test-orders.html` | Test Orders | login |
 | `/wall-display/{id}` | `dashboard-display.html`, `dashboard-frame.html`, `dashboard-map.html`, `dashboard-node-report.html`, `heartbeat.html` |  | public |
+| `/wiki` | `wiki.html` | Wiki | public |
+| `/wiki/*` | `wiki.html` |  | public |
+| `/wiki/all` | `wiki.html` |  | public |
 
 <!-- /generated -->
 

@@ -1,12 +1,7 @@
 package store
 
-// Phase 5b delegate file: payload-catalog CRUD lives in
-// store/catalog/. (Phase 6.0c renamed the sub-package from payloads/
-// to catalog/ — the package holds the catalog synced from core, not
-// payload definitions themselves; the rename disambiguates from
-// core's payloads/. The on-disk table name `payload_catalog` is
-// unchanged.) This file preserves the *store.DB method surface so
-// external callers do not need to change.
+// payload_catalog.go: the *DB doors onto store/catalog, the payload catalog
+// synced from Core (table payload_catalog).
 
 import (
 	"shingoedge/store/catalog"
@@ -19,7 +14,8 @@ func (db *DB) UpsertPayloadCatalog(entry *catalog.CatalogEntry) error {
 }
 
 // SyncPayloadCatalog upserts the full Core catalog and prunes stale entries
-// in one transaction — the 2-minute sync path. See catalog.SyncCatalog.
+// in one transaction, for the catalog feed (Engine.HandlePayloadCatalog). See
+// catalog.SyncCatalog.
 func (db *DB) SyncPayloadCatalog(entries []*catalog.CatalogEntry) error {
 	return catalog.SyncCatalog(db.DB, entries)
 }

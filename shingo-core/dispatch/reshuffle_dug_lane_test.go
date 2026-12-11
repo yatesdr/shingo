@@ -15,19 +15,15 @@ import (
 	"shingocore/store/reservations"
 )
 
-// dugLaneFixture builds the geometry that exposes D3:
+// dugLaneFixture builds a dug lane whose own mouth is free:
 //
 //	GRP-<p>
 //	└── LANE-<p>: S1 (depth 1, EMPTY) · S2 (depth 2, BLOCKER) · S3 (depth 3, TARGET)
 //
-// The dig wants S3 and must lift the blocker out of S2. S1 is empty AND
-// reachable — nothing occupied sits shallower than it — so Pass 2 will happily
-// offer it as a shuffle slot. It is the one slot in the plant that must not be
-// offered: parking the blocker there moves it from depth 2 to depth 1, leaving
-// it in front of the very target the dig is uncovering.
-//
-// The group has no direct children, so Pass 1 finds nothing and Pass 2 is
-// reached — which is the pressure the brief asks for.
+// The dig wants S3 and lifts the blocker out of S2. S1 is empty and reachable,
+// so Pass 2 would offer it, and it is the one slot that must not be offered:
+// the blocker would move to depth 1, in front of the target. The group has no
+// direct children, so Pass 1 finds nothing and Pass 2 is reached.
 func dugLaneFixture(t *testing.T, db *store.DB, prefix string, extraLanes int) (grp, lane *nodes.Node, slots []*nodes.Node, bp *payloads.Payload) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")
@@ -68,20 +64,11 @@ func dugLaneFixture(t *testing.T, db *store.DB, prefix string, extraLanes int) (
 	return
 }
 
-// TestFindShuffleSlots_MustNotParkInTheDugLane pins D3.
-//
-// findShuffleSlots takes laneID — the lane being dug — but Pass 2 never compared
-// it against anything. The parameter was read once, at the top, to look up the
-// per-lane property override it used to carry, and then the loop iterated EVERY
-// LANE child of the group including the one the dig is emptying. So a blocker
-// lifted out of lane L could be parked back into another slot of lane L.
-//
-// It survived because the dig holds the lane exclusively, so nothing else
-// competes for those slots and the plan "works" in the sense that no two orders
-// collide. It is still wrong on its own terms — here the blocker would move from
-// depth 2 to depth 1, ending up in front of the target the dig exists to reach —
-// and it stops being survivable at all when lane concurrency is relaxed, which
-// is why it lands now rather than then.
+// TestFindShuffleSlots_MustNotParkInTheDugLane: findShuffleSlots's Pass 2
+// skips the lane being dug (laneID), so a blocker lifted out of a lane is never
+// parked back into it. The dig's exclusive hold would keep orders from
+// colliding there, but the blocker would end up in front of the target the dig
+// exists to reach.
 func TestFindShuffleSlots_MustNotParkInTheDugLane(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -108,9 +95,9 @@ func TestFindShuffleSlots_MustNotParkInTheDugLane(t *testing.T) {
 	}
 }
 
-// TestFindShuffleSlots_StillParksInAnotherLane is the control. The dug-lane
-// guard must exclude one lane, not disable Pass 2 — a blocker still parks in a
-// sibling lane, which is the whole point of the pass.
+// TestFindShuffleSlots_StillParksInAnotherLane is the control: the dug-lane
+// guard excludes one lane and does not disable Pass 2; a blocker still parks in
+// a sibling lane.
 func TestFindShuffleSlots_StillParksInAnotherLane(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

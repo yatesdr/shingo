@@ -20,7 +20,7 @@ var escapeLeftToPage = map[string]string{
 }
 
 // TestCorePagesLeaveEscapeToTheLayer: on a Core page Escape belongs to the one
-// overlay stack (shared/layer.js, style guide §10). It closes the innermost
+// overlay stack (shared/layer.js, docs/ui-style-guide/10-modals.md). It closes the innermost
 // entry first, and asks before it discards typed work. A page's own document
 // Escape handler ran before the layer's and closed the page's modals as a
 // deliberate close. One Escape then shut a pop-up and the confirm opened over

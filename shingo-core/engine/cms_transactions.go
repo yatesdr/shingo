@@ -13,26 +13,15 @@ import (
 	"shingocore/store/cms"
 )
 
-// cms_transactions.go — thin engine wrappers around shingocore/material.
-//
-// The pure boundary walk and transaction builders live in
-// shingocore/material and can be exercised without an engine or a
-// database. This file is the persistence-and-emission boundary: it
-// calls into material, writes any returned rows via
-// e.db.CreateCMSTransactions, and emits EventCMSTransaction on the
-// engine event bus.
-//
-// Call sites:
-//   - wiring.go "CMS transaction logging" subscription -> RecordMovementTransactions
-//   - www/handlers_telemetry.go binClear (the bin.clear ask) -> ClearForReuseAndBookDeparture
-//   - www/handlers_telemetry.go binLoad, expect=replace (the bin.load ask) -> ReplaceAndBookDeparture
-//
-// There is deliberately no *Engine method wrapping
-// material.FindCMSBoundary. The one that used to live here collapsed
-// every store error to a nil node, which downstream reads as "no
-// boundary here" — a transient DB failure emitted zero transactions
-// with only a log line as evidence. Its only callers were tests.
-// Call material.FindCMSBoundary directly and handle the error.
+// cms_transactions.go: thin engine wrappers around shingocore/material, whose
+// boundary walk and transaction builders are pure. This file persists what they
+// return (e.db.CreateCMSTransactions) and emits EventCMSTransaction. Callers:
+// wiring.go's CMS transaction logging subscription (RecordMovementTransactions);
+// www/handlers_telemetry.go's binClear, the bin.clear ask
+// (ClearForReuseStampAndBookDeparture); its binLoad with expect=replace
+// (ReplaceAndBookDeparture). There is no Engine wrapper for
+// material.FindCMSBoundary: one that turned a store error into "no boundary"
+// emitted zero transactions on a transient failure. Call it and handle the error.
 
 // RecordMovementTransactions logs CMS transactions when a bin moves
 // between different CMS boundaries. The build itself is pure; this
@@ -63,20 +52,11 @@ func (e *Engine) RecordMovementTransactions(ev BinUpdatedEvent) {
 		return
 	}
 	if uncounted != nil {
-		// THE SAME LOSS BY A THIRD DOOR, and the quietest one. The build
-		// succeeded; part of what crossed the boundary just has no ratio to
-		// count it by, so those parts are booked nowhere. It reached production
-		// as a manifest that named payload codes where the template keys on
-		// part numbers — every partial-release bin resolving to zero, producing
-		// no rows, and looking exactly like a bin that had not moved.
-		//
-		// IT IS ALSO THE IDENTITY CORRECTION'S OWN WINDOW. v108 rewrites what a
-		// TEMPLATE line names; a bin already standing on the floor still carries
-		// the value its manifest was written with, and no migration rewrites a
-		// bin's jsonb under a running plant. Those bins are uncountable until
-		// they next cycle — every load and every partial release re-derives the
-		// manifest from the template — and this line is what makes that window
-		// a number on the health page instead of a silence.
+		// The same loss by a third door: the build succeeded, but parts with no
+		// ratio to count them by are booked nowhere (a manifest naming payload
+		// codes where the template keys on part numbers). A bin loaded before the
+		// identity correction (v108) stays uncountable until it next cycles, and
+		// this count makes that window a number on the health page.
 		e.cmsBuildFailures.Add(1)
 		e.logFn("engine: cms movement for bin %d (payload %q): the template counts none of "+
 			"%s — %s NOT reach the CMS ledger. A manifest line has to name a part the "+
@@ -99,27 +79,17 @@ func (e *Engine) RecordMovementTransactions(ev BinUpdatedEvent) {
 	e.Events.Emit(Event{Type: EventCMSTransaction, Payload: CMSTransactionEvent{Transactions: txns}})
 }
 
-// ClearForReuseAndBookDeparture clears a bin's manifest and, when the node it
-// stands on resolves to a CMS boundary, books the departure of its contents in
-// the SAME database transaction. Returns the new delta_epoch, as
-// BinManifestService.ClearForReuse does.
-//
-// THIS IS THE UNLOADER'S DOOR. At Hopkinsville the unloader takes bins out of
-// the AMR supermarket by clearing them and moving the material to another CMS
-// zone, so the clear IS the departure. Before this, the arrival posted and the
-// departure did not, and the storeroom climbed forever.
-//
-// ONE TRANSACTION, AND THE ORDER INSIDE IT IS THE POINT. The clear destroys the
-// uop_remaining and the manifest the quantities are derived from. Rows written
-// after it cannot be reconstructed if their write fails; rows committed before
-// it become a departure the plant never made if the clear then fails. Committing
-// both together is the only arrangement with neither failure — and a clear the
-// unloader retries is recoverable, while a clear that silently drops inventory
-// is not.
-//
-// NOT the UI's binClear (www/bin_actions.go). That is the admin door an operator
-// reaches for to REPAIR a wrong record, and booking a repair as an inventory
-// movement writes fiction into a ledger. It stays silent, deliberately.
+// ClearForReuseAndBookDeparture clears a bin's manifest and, when its node
+// resolves to a CMS boundary, books the departure of its contents in the same
+// database transaction; it returns the new delta_epoch, as
+// BinManifestService.ClearForReuse does. It is the unloader's door: the clear
+// is the departure, so without it the storeroom climbs forever. One
+// transaction because the clear destroys the quantities the rows derive from:
+// rows written after it cannot be rebuilt, rows committed before it become a
+// departure the plant never made if the clear fails. Not the UI's binClear
+// (www/bin_actions.go), the admin repair door, which books nothing.
+// PIN: TestCMSClearEndToEnd_AFailedBookingRefusesTheClear
+// PIN: TestCMSClearEndToEnd_TheServiceClearStaysSilent
 func (e *Engine) ClearForReuseAndBookDeparture(binID, nodeID int64, binTypeID *int64) (int64, error) {
 	return e.ClearForReuseStampAndBookDeparture(binID, nodeID, binTypeID, bins.StampNone, nil)
 }
@@ -143,12 +113,10 @@ func (e *Engine) ClearForReuseStampAndBookDeparture(binID, nodeID int64, binType
 	}
 	txns := e.buildClearDeparture(binID, nodeID)
 	if len(txns) == 0 {
-		// THREE DIFFERENT REASONS ARRIVE HERE and all three mean the same thing
-		// about the clear: nothing is owed to CMS, so it owns its own
-		// transaction exactly as before. The node resolves to no boundary (an
-		// untagged clear is invisible to CMS and that is correct); the bin is
-		// drained or bare; or the build FAILED, which buildClearDeparture has
-		// already counted and named.
+		// Nothing is owed to CMS, so the clear owns its own transaction: the
+		// node resolves to no boundary (an untagged clear is invisible to CMS),
+		// the bin is drained or bare, or the build failed, which
+		// buildClearDeparture has already counted and named.
 		epoch, err := e.binManifest.ClearForReuseResolved(binID, resolve, protocol.DeclaredByLifecycle, layers)
 		if err == nil {
 			e.notifyBinChanged(binID)
@@ -223,25 +191,13 @@ func (e *Engine) ReplaceAndBookDeparture(binID, nodeID int64, manifestJSON, payl
 }
 
 // buildClearDeparture returns the rows a clear owes CMS, and is the loud half:
-// nothing here refuses the clear, and everything it drops is counted and named.
-//
-// WHY A BUILD FAILURE DOES NOT BLOCK THE DOOR. The tempting reading is that a
-// clear whose quantities could not be computed should be refused, since the
-// clear destroys the evidence. It must not be, and the reason is which failures
-// actually reach here: an unparseable manifest, a payload template whose lines
-// name no part, a cycle in the node tree. Each of those makes the bin
-// PERMANENTLY unclearable, which takes the operator's repair path away — the
-// same trap as HK 2026-07-28, where the instinctive fix was the one action that
-// guaranteed no recovery. A broken inventory feed must not become a brake on the
-// plant; the docs' own rule is that the backlog is a number on the diagnostics
-// page. So the loss is counted into cmsBuildFailures, which RANKS FIRST on the
-// health verdict, above every other count.
-//
-// AND THE LOG LINE CARRIES THE QUANTITY'S INPUTS, which the movement path does
-// not need to. There, the bin still stands with its contents and can be
-// re-counted; here the clear is about to destroy them, so the payload and
-// uop_remaining are named while they still exist and the loss stays
-// reconstructable by a person.
+// it refuses nothing, and counts and names everything it drops. A build
+// failure (an unparseable manifest, a template line naming no part, a cycle
+// in the node tree) does not block the clear, or the bin would become
+// permanently unclearable and the operator's repair path would go: a broken
+// inventory feed must not brake the plant. The loss is counted into
+// cmsBuildFailures, which ranks first on the health verdict, and the log line
+// names the payload and uop_remaining while the clear is about to destroy them.
 func (e *Engine) buildClearDeparture(binID, nodeID int64) []*cms.Transaction {
 	txns, uncounted, err := material.BuildClearTransactions(e.db, material.ClearEvent{
 		BinID:  binID,
@@ -256,13 +212,9 @@ func (e *Engine) buildClearDeparture(binID, nodeID int64) []*cms.Transaction {
 		return nil
 	}
 	if uncounted != nil {
-		// THE SAME LOSS BY THE QUIETEST DOOR. The build succeeded; part of what
-		// left the storeroom has no ratio to count it by, so those parts are
-		// booked nowhere. A manifest line has to name a part the payload's
-		// template lists — a bin loaded before the identity correction names
-		// what the template used to say, and is counted again on its next load,
-		// except that a clear is the end of this bin's load and there is no next
-		// one for what was in it.
+		// The same loss by the quietest door: parts with no ratio are booked
+		// nowhere. A manifest line must name a part the template lists, and a
+		// clear ends the bin's load, so there is no next load to count it on.
 		e.cmsBuildFailures.Add(1)
 		e.logFn("engine: cms clear for bin %d (payload %q): the template counts none of "+
 			"%s — %s NOT reach the CMS ledger. The clear destroys the count, so this "+

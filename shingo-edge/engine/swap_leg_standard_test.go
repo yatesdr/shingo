@@ -1,95 +1,80 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
+	"shingoedge/engine/changeover"
 	"shingoedge/store/processes"
 )
 
-// TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement IS THE STANDARD.
+// TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement is the standard: a cell
+// is done when every bin it needs is on its nodes, whatever mode built the leg.
+// Both consequences come from a leg's steps against the claim's cell set, never
+// from claim.SwapMode:
+//   - departure is provable: every leg's last cell step is a pickup (the fleet
+//     confirms it via BinPickedUp) or the leg's own final step (terminal covers it);
+//   - confirm belongs to the leg that placed on the press: exactly the legs that
+//     leave a bin on claim.CoreNodeName are confirm-required, one per cycle, in
+//     every mode and both flip states.
 //
-// ── THE RULE IT ENFORCES ──────────────────────────────────────────────────
-//
-// A cell is done when every bin it needs is on its nodes. Done = confirmable =
-// ready to order. A robot carrying a bin AWAY from the cell is not the cell's
-// business, whatever mode built the leg.
-//
-// Two consequences, and BOTH are derived from a leg's steps against the claim's
-// cell set — never from claim.SwapMode:
-//
-//  1. DEPARTURE IS PROVABLE. Every leg's last cell step is either a PICKUP (the
-//     fleet confirms it via BinPickedUp) or the leg's own final step (terminal
-//     covers it). Those are the only two proof events there are.
-//  2. CONFIRM BELONGS TO THE LEG THAT PLACED ON THE PRESS. Exactly the legs that
-//     leave a bin on claim.CoreNodeName are confirm-required — and there is
-//     EXACTLY ONE of them per cycle, in every mode and both flip states.
-//
-// ── WHY A WALKER AND NOT A TABLE ──────────────────────────────────────────
-//
-// A table asserts what its author already believed. This walks
-// ConfigurableSwapModes × both flip states × 2- and 3-position, so a swap mode
-// added to that list is a mode this test covers on the day it is added — which
-// is the only way "every mode must work" can be a property rather than a
-// promise. The positional confirm literals this replaces were correct for
-// two_robot and wrong for press-index, and nothing was watching.
+// It walks ConfigurableSwapModes × both flip states (and Sequential A/B with no
+// partner, standardPartners), so a mode added to that list is covered the day it
+// is added.
 func TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range withManualSwap(protocol.ConfigurableSwapModes()) {
+	// manual_swap has no swap to walk: REQUEST refuses it by name
+	// (TestTheStandardCoversEveryConfigurableMode).
+	for _, mode := range protocol.ConfigurableSwapModes() {
 		for _, flipped := range []bool{false, true} {
-			for _, second := range []string{"", "STANDARD-C"} {
-				for _, keep := range []bool{false, true} {
+			for _, keep := range []bool{false, true} {
+				for _, partner := range standardPartners(mode) {
 					// Keep-staged is a dimension of every swap mode: its swap is the
 					// same cell's choreography fetching from the spot, and it is held
-					// to the same standard. A loader card has no swap to fetch for.
-					if keep && mode == protocol.SwapModeManualSwap {
-						continue
-					}
+					// to the same standard.
 					name := string(mode)
 					if flipped {
 						name += "/flipped"
 					}
-					if second != "" {
-						name += "/3pos"
-					}
 					if keep {
 						name += "/keep_staged"
 					}
+					if partner == "" {
+						name += "/no_partner"
+					}
 					t.Run(name, func(t *testing.T) {
 						t.Parallel()
-						claim := standardClaim(mode, second, flipped)
+						claim := standardClaim(mode, flipped)
+						claim.PairedCoreNode = partner
 						if keep {
 							claim.KeepStagedNode = "STANDARD-SPOT"
 						}
 						disp, err := BuildSwapDispatch(&processes.Node{ID: 1, Name: claim.CoreNodeName}, claim)
-						if err != nil {
-							t.Fatalf("BuildSwapDispatch: %v", err)
-						}
+						testutil.MustNoErr(t, err, "BuildSwapDispatch")
 						if disp == nil {
-							// manual_swap issues no complex orders — it uses a
-							// multi-order queue and has no swap choreography to
-							// depart from. Nothing to walk.
-							return
+							t.Fatalf("%s built no swap to walk", name)
 						}
 
 						cell := cellSetFor(claim)
+						// An order the swap does not make has no receipt to read
+						// (its steps are nil and the walk skips it).
+						autoConfirm := func(i int) bool { return i < len(disp.Orders) && disp.Orders[i].AutoConfirm }
 						legs := []struct {
 							label string
 							steps []protocol.ComplexOrderStep
 							auto  bool
 						}{
-							{"leg A", disp.StepsA, disp.AutoConfirmA},
-							{"leg B", disp.StepsB, disp.AutoConfirmB},
+							{"leg A", disp.steps(0), autoConfirm(0)},
+							{"leg B", disp.steps(1), autoConfirm(1)},
 						}
 						if mode == protocol.SwapModeSequential {
-							// SEQUENTIAL'S OTHER HALF IS NOT IN THE DISPATCH. Its
-							// backfill leg is minted later by ensureSequentialBackfill
-							// when the removal is released at the line, and it never passes
-							// through BuildSwapDispatch — so a walker that only read
-							// the dispatch would certify half a cycle. It runs at the
-							// cell like any other leg and is held to the same standard.
-							// createComplexOrder gives it autoConfirm=false.
+							// Sequential's other half is not in the dispatch: ensureSequentialBackfill
+							// mints its backfill leg when the removal is released at the line, outside
+							// BuildSwapDispatch. It is held to the same standard (createComplexOrder
+							// gives it autoConfirm=false).
 							legs = append(legs, struct {
 								label string
 								steps []protocol.ComplexOrderStep
@@ -116,7 +101,7 @@ func TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement(t *testing.T) {
 							t.Errorf("this cycle asks for %d operator receipts; exactly one leg must leave a bin "+
 								"on %s. Zero means nothing lands on the machine; more than one means the operator "+
 								"signs twice for one swap.\nA: %v\nB: %v",
-								receipts, claim.CoreNodeName, disp.StepsA, disp.StepsB)
+								receipts, claim.CoreNodeName, disp.steps(0), disp.steps(1))
 						}
 					})
 				}
@@ -194,19 +179,12 @@ func assertConfirmFollowsPlacement(t *testing.T, label string,
 	}
 }
 
-// TestEveryChangeoverLegDepartsProvably extends consequence 1 over the OTHER
-// two builders that emit cell legs.
-//
-// The departure stamp fires in HandleBinPickedUp on any order with a process
-// node and a claim — it has no idea whether the leg came from a steady-state
-// swap or a changeover. Today a changeover leg is additionally held by the
-// changeover participant guard, so an unprovable one would not wedge a cell;
-// but "a new builder inherits departure for free" is only true if the standard
-// covers every builder that emits a cell leg, and these two do.
-//
-// Confirm is NOT asserted here: the changeover builders still carry positional
-// AutoConfirmA/B literals (material_orders.go), which is a boarded item and not
-// this test's subject.
+// TestEveryChangeoverLegDepartsProvably extends consequence 1 over the two
+// other builders that emit cell legs. The departure stamp fires in
+// HandleBinPickedUp on any order with a process node and a claim, steady-state
+// or changeover, so "a new builder inherits departure" holds only if the
+// standard covers every builder that emits a cell leg. Confirm is not asserted:
+// every changeover order auto-confirms (assignSwap), its receipt the cutover.
 func TestEveryChangeoverLegDepartsProvably(t *testing.T) {
 	t.Parallel()
 
@@ -215,12 +193,12 @@ func TestEveryChangeoverLegDepartsProvably(t *testing.T) {
 	// the press-index different-bin-type fan-out and UpsertClaim rejects it, so
 	// no configured claim ever carries it. It still emits a cell leg the stamp
 	// fires on, which is the only thing that decides whether it belongs here.
-	modes := withManualSwap(append(protocol.ConfigurableSwapModes(), pressPositionSwapMode))
+	modes := changeoverSwapModes()
 	for _, mode := range modes {
-		for _, second := range []string{"", "STANDARD-C"} {
+		for _, partner := range standardPartners(mode) {
 			name := string(mode)
-			if second != "" {
-				name += "/3pos"
+			if partner == "" {
+				name += "/no_partner"
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -229,25 +207,28 @@ func TestEveryChangeoverLegDepartsProvably(t *testing.T) {
 				// so cellSetFor is the same set either way, which is what makes
 				// the question well-posed: the stamp resolves the claim through
 				// requestedClaimAtNode and does not know which of the two it got.
-				from := standardClaim(mode, second, false)
-				to := standardClaim(mode, second, false)
+				from := standardClaim(mode, false)
+				to := standardClaim(mode, false)
+				from.PairedCoreNode, to.PairedCoreNode = partner, partner
 				to.PayloadCode = "WIDGET-B"
 				cell := cellSetFor(from)
 
 				for _, situation := range []struct {
 					label string
-					disp  ChangeoverDispatch
+					disp  changeoverOrders
 				}{
 					{"swap", BuildSwapChangeoverSteps(from, to, from.PairedCoreNode, from.CoreNodeName)},
-					{"tool change", ChangeoverDispatch{StepsA: toolChangeLeg(from, to)}},
+					{"tool change", toolChangeOrders(from, to)},
 				} {
-					legs := map[string][]protocol.ComplexOrderStep{
-						situation.label + " A": situation.disp.StepsA,
-						situation.label + " B": situation.disp.StepsB,
-					}
-					if r := situation.disp.Roles; r != nil {
-						legs[situation.label+" supply"] = r.supply.steps
-						legs[situation.label+" evac"] = r.evac.steps
+					// A two-order swap is named by role; a one-order shape by its
+					// pointer (A the supply, B the evac).
+					legs := map[string][]protocol.ComplexOrderStep{}
+					if d := situation.disp; d.supply != nil && d.evac != nil {
+						legs[situation.label+" supply"] = d.SupplySteps()
+						legs[situation.label+" evac"] = d.EvacSteps()
+					} else {
+						legs[situation.label+" A"] = d.SupplySteps()
+						legs[situation.label+" B"] = d.EvacSteps()
 					}
 					walked := 0
 					for label, steps := range legs {
@@ -268,24 +249,29 @@ func TestEveryChangeoverLegDepartsProvably(t *testing.T) {
 	}
 }
 
+// toolChangeOrders is a tool change's one leg as a changeover's orders: the
+// supply (toolChangeLeg), and no evac.
+func toolChangeOrders(from, to *processes.NodeClaim) changeoverOrders {
+	return changeoverOrders{supply: &changeover.OrderSpec{Complex: &changeover.ComplexOrderSpec{Steps: toolChangeLeg(from, to)}}}
+}
+
 // standardClaim is one cell configured for whichever mode is being walked. All
 // six position/endpoint fields are always set: a builder that needs one and
 // finds it blank returns no steps, and a walker that silently skipped such a
 // mode would be a walker that covers nothing.
-func standardClaim(mode protocol.SwapMode, secondPaired string, flipped bool) *processes.NodeClaim {
+func standardClaim(mode protocol.SwapMode, flipped bool) *processes.NodeClaim {
 	return &processes.NodeClaim{
-		Role:                 protocol.ClaimRoleProduce,
-		SwapMode:             mode,
-		PayloadCode:          "WIDGET-A",
-		UOPCapacity:          100,
-		CoreNodeName:         "STANDARD-A",
-		PairedCoreNode:       "STANDARD-B",
-		SecondPairedCoreNode: secondPaired,
-		InboundSource:        "STANDARD-MARKET-IN",
-		InboundStaging:       "STANDARD-IN-STAGE",
-		OutboundStaging:      "STANDARD-OUT-STAGE",
-		OutboundDestination:  "STANDARD-MARKET-OUT",
-		RefillBy:             refillFor(flipped),
+		Role:                protocol.ClaimRoleProduce,
+		SwapMode:            mode,
+		PayloadCode:         "WIDGET-A",
+		UOPCapacity:         100,
+		CoreNodeName:        "STANDARD-A",
+		PairedCoreNode:      "STANDARD-B",
+		InboundSource:       "STANDARD-MARKET-IN",
+		InboundStaging:      "STANDARD-IN-STAGE",
+		OutboundStaging:     "STANDARD-OUT-STAGE",
+		OutboundDestination: "STANDARD-MARKET-OUT",
+		RefillBy:            refillFor(flipped),
 	}
 }
 
@@ -297,70 +283,74 @@ func TestTheStandardCoversEveryConfigurableMode(t *testing.T) {
 	t.Parallel()
 	for _, mode := range withManualSwap(protocol.ConfigurableSwapModes()) {
 		if mode == protocol.SwapModeManualSwap {
-			// The one deliberate exemption: manual_swap issues no complex
-			// orders at all (multi-order queue, no swap choreography), so
-			// BuildSwapDispatch returns nil for it by design.
-			d, err := BuildSwapDispatch(&processes.Node{ID: 1, Name: "STANDARD-A"}, standardClaim(mode, "", false))
-			if err != nil || d != nil {
-				t.Errorf("manual_swap is exempt because it produces NO dispatch; it produced %+v (err %v). "+
-					"If that changed, remove the exemption rather than the coverage", d, err)
+			// The one deliberate exemption: manual_swap issues no complex orders
+			// (multi-order queue, no swap choreography), so BuildSwapDispatch refuses
+			// it by name.
+			d, err := BuildSwapDispatch(&processes.Node{ID: 1, Name: "STANDARD-A"}, standardClaim(mode, false))
+			if err == nil || !strings.Contains(err.Error(), "has no swap of its own") || d != nil {
+				t.Errorf("manual_swap is exempt because it produces NO dispatch, refused by name; it produced %+v "+
+					"(err %v). If that changed, remove the exemption rather than the coverage", d, err)
 			}
 			continue
 		}
 		for _, flipped := range []bool{false, true} {
-			for _, second := range []string{"", "STANDARD-C"} {
-				d, err := BuildSwapDispatch(&processes.Node{ID: 1, Name: "STANDARD-A"},
-					standardClaim(mode, second, flipped))
+			for _, partner := range standardPartners(mode) {
+				claim := standardClaim(mode, flipped)
+				claim.PairedCoreNode = partner
+				d, err := BuildSwapDispatch(&processes.Node{ID: 1, Name: "STANDARD-A"}, claim)
 				if err != nil {
-					t.Errorf("mode %s (flipped=%v, second=%q) fails to build: %v — the standard walks it "+
-						"vacuously", mode, flipped, second, err)
+					t.Errorf("mode %s (flipped=%v, partner=%q) fails to build: %v — the standard "+
+						"walks it vacuously", mode, flipped, partner, err)
 					continue
 				}
-				if d == nil || len(d.StepsA) == 0 {
-					t.Errorf("mode %s (flipped=%v, second=%q) produces no leg A, so the standard walks it "+
-						"vacuously. Either the claim fixture is missing a field this builder needs, or the "+
-						"builder has an arm that returns nothing", mode, flipped, second)
+				if d == nil || len(d.steps(0)) == 0 {
+					t.Errorf("mode %s (flipped=%v, partner=%q) produces no leg A, so the standard "+
+						"walks it vacuously. Either the claim fixture is missing a field this builder needs, "+
+						"or the builder has an arm that returns nothing", mode, flipped, partner)
 				}
 			}
 		}
 	}
 }
 
-// TestOnlySingleRobotDepartsWhileItStillOwesAPlacement is consequence 3, and it
-// is the pin that stops a future builder growing this shape silently.
-//
-// THE HAZARD SHAPE: a leg that leaves a bin on claim.CoreNodeName AND departs by
-// PICKUP. Such a leg stamps its departure at a step that comes AFTER its own
-// placement, so between the two there is an interval in which the cell reads
-// empty to every position question while the leg that just filled it has already
-// been filtered out of the admission readers. That interval is the double-supply
-// race, and the departure conjunction (leg_departure.go) is what closes it.
-//
-// The conjunction is geometry-wide and costs these legs nothing when the record
-// is timely, so this test does not forbid the shape. What it forbids is growing
-// the shape WITHOUT NOTICING: a new builder that lands in this set has to come
-// here and say so, and whoever adds it has to have read why the set is small.
-//
-// Both populations are walked, because the stamp fires in HandleBinPickedUp on
-// any order with a process node and a claim and has no idea which builder made
-// the leg.
+// standardPartners is the partner the walkers give a mode's claim: the one
+// standardClaim names, and for Sequential A/B also none, a one-node line,
+// whose legs are held to the same standard.
+func standardPartners(mode protocol.SwapMode) []string {
+	if mode == protocol.SwapModeSequential {
+		return []string{"STANDARD-B", ""}
+	}
+	return []string{"STANDARD-B"}
+}
+
+// TestOnlySingleRobotDepartsWhileItStillOwesAPlacement is consequence 3: it
+// pins the set of legs that leave a bin on claim.CoreNodeName and depart by a
+// pickup, steady state and changeover. Such a leg stamps its departure after its
+// own placement, so the cell can read empty while the leg that filled it is
+// already out of the admission readers: the double-supply race, closed by the
+// departure conjunction (leg_departure.go). The shape is not forbidden; a new
+// builder that joins the set has to come here and say so. Both populations are
+// walked, because the stamp fires in HandleBinPickedUp on any order with a
+// process node and a claim.
 func TestOnlySingleRobotDepartsWhileItStillOwesAPlacement(t *testing.T) {
 	t.Parallel()
 
-	// Steady state: ConfigurableSwapModes × both flip states × 2- and 3-position.
+	// Steady state: ConfigurableSwapModes × both flip states,
+	// and Sequential A/B with no partner as well (standardPartners).
 	steady := map[string]bool{}
 	for _, mode := range withManualSwap(protocol.ConfigurableSwapModes()) {
 		for _, flipped := range []bool{false, true} {
-			for _, second := range []string{"", "STANDARD-C"} {
-				claim := standardClaim(mode, second, flipped)
+			for _, partner := range standardPartners(mode) {
+				claim := standardClaim(mode, flipped)
+				claim.PairedCoreNode = partner
 				disp, err := BuildSwapDispatch(&processes.Node{ID: 1, Name: claim.CoreNodeName}, claim)
 				if err != nil || disp == nil {
 					continue
 				}
 				cell := cellSetFor(claim)
 				legs := map[string][]protocol.ComplexOrderStep{
-					"leg A": disp.StepsA,
-					"leg B": disp.StepsB,
+					"leg A": disp.steps(0),
+					"leg B": disp.steps(1),
 				}
 				if mode == protocol.SwapModeSequential {
 					legs["backfill leg"] = BuildSequentialBackfillSteps(claim)
@@ -377,33 +367,32 @@ func TestOnlySingleRobotDepartsWhileItStillOwesAPlacement(t *testing.T) {
 		"single_robot leg A": true,
 	})
 
-	// Changeover: the same walk over the two changeover builders. Every mode the
-	// switch does not name falls through to buildSingleRobotChangeoverSwap, so
-	// manual_swap arrives at the same stepsB shape single_robot does — latent
-	// today (guardStyleTransition refuses a material request while a changeover is
-	// armed, so the downgrade is never reached during one) and fixed anyway,
-	// because the conjunction is at the stamp and knows nothing about builders.
+	// Changeover: the same walk over every type with a changeover trip of its own
+	// (changeoverSwapModes) and the tool change's leg; a type with none is
+	// refused by name, never planned as another type's trip. The conjunction is
+	// at the stamp and knows nothing about builders.
 	changeover := map[string]bool{}
-	for _, mode := range withManualSwap(append(protocol.ConfigurableSwapModes(), pressPositionSwapMode)) {
-		for _, second := range []string{"", "STANDARD-C"} {
-			from := standardClaim(mode, second, false)
-			to := standardClaim(mode, second, false)
+	for _, mode := range changeoverSwapModes() {
+		for _, partner := range standardPartners(mode) {
+			from := standardClaim(mode, false)
+			to := standardClaim(mode, false)
+			from.PairedCoreNode, to.PairedCoreNode = partner, partner
 			to.PayloadCode = "WIDGET-B"
 			cell := cellSetFor(from)
 			for _, situation := range []struct {
 				label string
-				disp  ChangeoverDispatch
+				disp  changeoverOrders
 			}{
 				{"swap", BuildSwapChangeoverSteps(from, to, from.PairedCoreNode, from.CoreNodeName)},
-				{"tool change", ChangeoverDispatch{StepsA: toolChangeLeg(from, to)}},
+				{"tool change", toolChangeOrders(from, to)},
 			} {
-				legs := map[string][]protocol.ComplexOrderStep{
-					"A": situation.disp.StepsA,
-					"B": situation.disp.StepsB,
-				}
-				if r := situation.disp.Roles; r != nil {
-					legs["supply"] = r.supply.steps
-					legs["evac"] = r.evac.steps
+				legs := map[string][]protocol.ComplexOrderStep{}
+				if d := situation.disp; d.supply != nil && d.evac != nil {
+					legs["supply"] = d.SupplySteps()
+					legs["evac"] = d.EvacSteps()
+				} else {
+					legs["A"] = d.SupplySteps()
+					legs["B"] = d.EvacSteps()
 				}
 				for label, steps := range legs {
 					if departsWhileOwingAPlacement(steps, cell, from.CoreNodeName) {
@@ -413,13 +402,11 @@ func TestOnlySingleRobotDepartsWhileItStillOwesAPlacement(t *testing.T) {
 			}
 		}
 	}
-	// Two entries, one builder: buildSingleRobotChangeoverSwap's stepsB, reached
-	// by single_robot directly and by manual_swap through the default arm. A tool
-	// change's leg is not one: its last cell step is its own final set-down, so
-	// it departs at its finish (legDepartsAt's final kind).
+	// One entry: the 1-Robot swap's one order (swap.singleRobot, stepsB). A tool change's leg is
+	// not one: its last cell step is its own final set-down, so it departs at
+	// its finish (legDepartsAt's final kind).
 	assertHazardSet(t, "changeover", changeover, map[string]bool{
 		"single_robot swap B": true,
-		"manual_swap swap B":  true,
 	})
 }
 

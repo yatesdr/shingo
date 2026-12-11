@@ -1,36 +1,13 @@
-// set-pick.js — one list, several boxes (style guide §34): a process's
-// positions and its routing set picked off one node list. Each box is one
-// selection in its own colour, showing what is in it; click a box, then tick
-// nodes into it in the list below. Moved out of the Processes page, where it
-// was setInit (2026-11-12, from HOP's round and the owner's sketch: "click the
-// bucket above, use the same picker, and see what is selected under each
-// bucket"), so the Add process sheet and Settings draw the one piece.
-//
-// THE BOXES SHOW THEIR PICKS. Each is its name, its count and its picks as
-// chips (× takes one out); one the host says is still needed has a dashed
-// outline in its colour and says "needed", an optional empty one says
-// "optional". The colour is the box's data-role (shared/components.css, the
-// --role-* tokens): its dot, and the dashed outline of a box still needed,
-// always with the box's name.
-//
-// THE LIST IS THE PICKER'S SHELL over the page's node list (node-picker.js),
-// always open, with the field the host gives for the box that is open: its
-// rule, notes, which rows wait under a group's "show" and which go behind
-// "In use by other processes". A row in another box carries that box's name
-// as a tag, in that box's colour.
-//
-// THE LIST IS ONE LIST, rows of one height, nothing to open before a tick
-// (owner, 2026-11-15, after a fold by name prefix: "the old way was better
-// just keep the group sorting thing"). All · Groups only · Free only sit
-// beside the name filter, before the host's prefix filters: Groups only is
-// the group rows, already listed; Free only is what the open box may take
-// now. Nodes other processes hold stay under one line at the foot. How long
-// the list may be is the page's to say: it scrolls with the page around it
-// (shared/components.css, THE SET PICK HAS ONE SCROLL).
-//
-// IT HOLDS A DRAFT. Nothing here writes: the host reads value(box) on its own
-// Save, and onChange tells it a box moved (a host may move names between
-// boxes then: a node made a position leaves the roles).
+// set-pick.js is one list, several boxes (docs/ui-style-guide/34-picker.md):
+// a process's positions and its routing set picked off one node list, on the
+// Edge's Processes page. Each box is one selection in its own colour (its
+// data-role, the --role-* tokens), showing its name, its count and its picks
+// as chips; a box the host says is still needed has a dashed outline. Click a
+// box, then tick nodes into it in the list below: the picker's shell over the
+// page's node list, always open, a row a line, with the field the host gives
+// for the open box; the list scrolls with its page (components.css). It holds
+// a draft: nothing here writes, the host reads value(box) on its own Save.
+// PIN: TestSharedComponentSpecs (testdata/components/set-pick.test.js)
 
 import { el } from '/static/shared/dom.js';
 import { mountPicker, nodeRows } from '/static/shared/node-picker.js';
@@ -83,11 +60,10 @@ export function createSetPick(host, opts) {
     const root = el('div', { className: 'setpick' });
     const row = el('div', { className: 'setpick-boxes' });
     const pane = el('div', { className: 'setpick-list' });
-    // THE HEAD IS ONE STICKY BAND: which box a tick goes in (headText, drawn
+    // The head is one sticky band: which box a tick goes in (headText, drawn
     // again on every box switch), and under it the list's name filter, views
-    // and prefixes (tools, the picker's own, drawn there by its `top`). Over
-    // the list they scrolled up under the stuck head, and at one scroll only
-    // a strip of the filter's border showed below it.
+    // and prefixes (tools, drawn there by the picker's `top`).
+    // PIN: TestSharedComponentSpecs (set-pick.test.js, "the name filter and the views are in the sticky head")
     const head = el('div', { className: 'setpick-head' });
     const headText = el('div', { className: 'setpick-headt' });
     const tools = el('div', { className: 'setpick-tools' });
@@ -194,13 +170,11 @@ export function createSetPick(host, opts) {
         dirtyMark();
     }
 
-    // THE BOXES' HEIGHT, the head's sticky offset (THE SET PICK HAS ONE
-    // SCROLL, shared/components.css): the head says which box a tick goes in,
-    // and it slid half under the stuck boxes as the list scrolled. Set as the
-    // boxes draw, and again whenever they change size with no draw: a window
-    // resize that wraps the four onto another line left it stale until the
-    // next pick (round 10). One observer, here, so every page with the pick
-    // has it.
+    // boxesHeight sets the head's sticky offset (--setpick-boxes-h) to the
+    // boxes' height, as they draw and whenever they change size with no draw
+    // (a window resize that wraps them), from one observer here, so every
+    // page with the pick has it.
+    // PIN: TestSharedComponentSpecs (set-pick.test.js, "the head's offset is the boxes' height")
     function boxesHeight() {
         if (root.style && root.style.setProperty && typeof row.offsetHeight === 'number') {
             root.style.setProperty('--setpick-boxes-h', row.offsetHeight + 'px');

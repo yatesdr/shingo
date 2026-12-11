@@ -1,20 +1,14 @@
-// Unit tests for waitingLabel (operator-modal.js) — the label on the disabled
-// two-robot "waiting" button.
+// operator-modal-waiting.test.js, a case of TestJSUnits: the label on the
+// disabled two-robot "waiting" button (waitingLabel, operator-modal.js). The
+// waiting arm sits above the inFlight arm in renderModal's chain, and
+// inFlight is the only other place that renders queue_reason /
+// ACKNOWLEDGED / IN QUEUE / ROBOT IN TRANSIT, so the label carries them where
+// the operator cannot act and most needs to know why. The real formatETA
+// (operator-util.js) and waitingLabel run in a vm.
 //
-// WHY THIS IS PINNED. The two-robot waiting arm sits ABOVE the inFlight arm in
-// renderModal's if/else chain, and inFlight is the only other place that renders
-// queue_reason / ACKNOWLEDGED / IN QUEUE / ROBOT IN TRANSIT. Before this label
-// existed the chain terminated on a bare "WAITING FOR OTHER ROBOT" for exactly
-// the case where the operator cannot act and most needs to know why. Springfield
-// ALN_003 2026-07-31: 32 minutes of that bare label while the supply leg fought
-// three navigation faults the Edge had already recorded, then the abandon sweep
-// cancelled both legs. Same day, next pair: 38 minutes reading "acknowledged"
-// while Core held it queued on waiting_for_material.
-//
-// Runs under plain Node (no npm): loads the real formatETA out of
-// operator-util.js and the real waitingLabel out of operator-modal.js, both in a
-// vm. Exit 0 = pass, 1 = any failure. Run via the Go wrapper
-// operator_modal_waiting_test.go.
+// Scar: a Springfield cell showed a bare "WAITING FOR OTHER ROBOT" for 32
+// minutes while the supply leg faulted three times, and the abandon sweep then
+// cancelled both legs.
 
 'use strict';
 
@@ -89,7 +83,7 @@ eq(waitingLabel(null), BASE, 'null blocker → bare base');
 eq(waitingLabel(undefined), BASE, 'undefined blocker → bare base');
 
 // queue_reason is Core's whole sentence and always wins over the status word.
-// These two are the literal strings observed on SPR ALN_003 2026-07-31.
+// These two are literal strings a plant's board showed.
 eq(waitingLabel({ status: 'acknowledged', queue_reason: 'Waiting for material: SYN-PART07A.06' }),
     BASE + ' — Waiting for material: SYN-PART07A.06',
     'queue_reason wins over status (SPR waiting_for_material)');

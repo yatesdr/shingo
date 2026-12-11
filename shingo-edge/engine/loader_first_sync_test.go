@@ -9,21 +9,16 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestFirstLoaderSync_MovesTheStoredClaim is census 15: the deploy shape — a
-// stored manual_swap claim, then the first node-list sync — with the node (a)
-// inside Core's loader set and (b) outside it. Springfield's SMN_001 is (b): its
-// Core loader was archived 2026-07-30 and its stored claims remain.
+// TestFirstLoaderSync_MovesTheStoredClaim: the deploy shape, a stored
+// manual_swap claim and then the first node-list sync, with the node (a) inside
+// Core's loader set and (b) outside it (a loader archived at Core with its
+// stored claims left). In both the row moves to style_node_claims_quarantine and
+// the claim-id pointers into it (the runtime's active_claim_id, a changeover
+// task's from/to) are NULL, the Edge's SQLite running with foreign keys off;
+// then (a)'s loader operations go through the synthesized claim and (b)'s are
+// refused "has no active claim".
 //
-// In both cases the row moves to style_node_claims_quarantine and the three
-// claim-id pointers into it — the runtime's active_claim_id and a changeover
-// task's from/to — are NULL. The Edge runs SQLite with foreign keys off, so a
-// pointer the move does not clear names a row that is gone. What differs is the
-// board afterwards: in (a) the loader operations are admitted through the
-// synthesized claim; in (b) they are refused "has no active claim".
-//
-// COVERAGE PIN. The sim never binds it: no plant file seeds a stored manual_swap
-// claim. MUTATION: drop the runtime UPDATE from QuarantineLoaderClaims — both
-// cases then fail on active_claim_id.
+// MUTATION: drop the runtime UPDATE from QuarantineLoaderClaims; both fail.
 func TestFirstLoaderSync_MovesTheStoredClaim(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

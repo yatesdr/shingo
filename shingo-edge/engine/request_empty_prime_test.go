@@ -14,24 +14,15 @@ import (
 	"shingoedge/store/processes"
 )
 
-// request_empty_prime_test.go — the partial-empty prime, reached through
-// REQUEST EMPTY BIN.
-//
-// The prime shipped in BuildProducePlan, which is REQUEST SWAP's planner.
-// RequestEmptyBin is a second door onto the same choreography and it called
-// BuildSwapDispatch directly, so a press-index cell with a bare on-deck
-// position minted the full two-leg swap with no guard: the index leg opens with
-// a pickup at a position holding nothing, Core cannot reserve a bin that is not
-// there, and the leg sits in `sourcing` until somebody cancels the pair. Its
-// sibling evac is cancelled with it, so the cycle never completes and the press
-// stays down.
-//
-// Springfield PLN_004, 2026-08-26: eight cancelled pairs, zero completed
-// cycles, while the identical cell one claim over ran fine because its operator
-// happened to use the OTHER button.
-//
-// This is also the button an operator reaches for while LOOKING at an empty
-// position — so of the two doors, this is the one that most needed the guard.
+// request_empty_prime_test.go: the partial-empty prime, reached through REQUEST
+// EMPTY BIN, a second door onto REQUEST SWAP's choreography. A press-index cell
+// with a bare on-deck position must not mint the full two-leg swap: its index
+// leg opens with a pickup at a position holding nothing, Core cannot reserve a
+// bin that is not there, and the leg sits in sourcing until somebody cancels
+// the pair, the press down. This is the button an operator reaches for while
+// looking at an empty position. At Springfield PLN_004 the door called
+// BuildSwapDispatch directly: eight cancelled pairs, no completed cycle, while
+// the cell one claim over ran fine on the other button.
 
 // pressIndexBinsStub serves /api/telemetry/node-bins, reporting Occupied=true
 // for exactly the named nodes. Occupancy is the whole input to the guard, so

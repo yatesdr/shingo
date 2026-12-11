@@ -26,25 +26,15 @@ func episodeCodes(t *testing.T, db *sql.DB, orderID int64) [][2]string {
 	return out
 }
 
-// TestSetQueueDetail_StampsTheEpisodeTheOrderIsRestingIn is the mis-attribution
-// case, and it is the worse of the two the stamp had.
+// TestSetQueueDetail_StampsTheEpisodeTheOrderIsRestingIn pins that two waits,
+// with a fleet refusal between them, each land on a row of their own at the
+// status the order rests in, and the second does not rewrite the first. The
+// refusal writes no status (Core's ask writes none and the refusal closes it),
+// so the order stays `queued` and the refusal's cause is a park of its own.
 //
-// The write targeted the order's last `'queued'` row. An order parked in
-// `sourcing` — which is most parks, since the requeue arms all target sourcing
-// and sourcing→sourcing self-skips — therefore had its cause stamped onto an
-// EARLIER, DIFFERENT episode: the queued row it left minutes ago. The queue-code
-// time series is the instrument the starvation work measures by, and it was
-// being written against the wrong wait in both directions.
-//
-// So: two waits, two causes. Each lands on a row of its own, at the status the
-// order was resting in, and the first wait's row is not rewritten by the second.
-// (C1: sourcing is no longer a status. The second wait follows a fleet
-// refusal: Core's ask writes no status and the refusal closes it, so the order
-// never leaves `queued`, and the refusal's cause is a park of its own like any
-// other; `dispatched → queued` is no longer an edge.)
-// Since the orc's Stop 3 ruling (2026-09-26) a park INSERTS its row rather than
-// stamping the row the transition wrote, so the transition rows stay blank and
-// each cause is its own dated row.
+// Scar: the stamp once wrote onto the order's last `queued` row, so an order
+// parked in another status had its cause written onto an earlier, different
+// episode, in the time series the starvation work measured by.
 func TestSetQueueDetail_StampsTheEpisodeTheOrderIsRestingIn(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -89,19 +79,20 @@ func TestSetQueueDetail_StampsTheEpisodeTheOrderIsRestingIn(t *testing.T) {
 	}
 }
 
-// TestSetQueueDetail_EachCauseChangeIsItsOwnRow: two causes within one wait are
-// two rows (the orc's Stop 3 ruling, 2026-09-26). This used to overwrite the
-// wait's one row, so the first cause left no record; now each is dated where it
-// was written. The same cause written again writes nothing: dispatch's
-// WriteQueueDetail returns before the store call when nothing changed, so a park
-// re-asserted every pass does not append.
+// TestSetQueueDetail_EachCauseChangeIsItsOwnRow pins that two causes within one
+// wait are two dated rows. The same cause written again writes nothing:
+// dispatch's WriteQueueDetail returns before the store call when nothing
+// changed, so a park re-asserted every pass does not append.
+//
+// Scar: the write once updated the wait's one row, so an order whose cause
+// changed within one wait kept no record of the first.
 func TestSetQueueDetail_EachCauseChangeIsItsOwnRow(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
 	db := d.DB
 
 	o := newPendingOrder("uuid-episode-repeat")
-	o.Status = protocol.StatusQueued // (C1: was sourcing, no longer a status)
+	o.Status = protocol.StatusQueued
 	testutil.MustNoErr(t, orders.Create(db, o), "create")
 
 	testutil.MustNoErr(t, orders.SetQueueDetail(db, o.ID,
@@ -125,18 +116,11 @@ func TestSetQueueDetail_EachCauseChangeIsItsOwnRow(t *testing.T) {
 	}
 }
 
-// TestSetQueueDetail_ALegacyEpisodeWithNoRowGetsOne is the never-dropped half.
-//
-// After the birth row lands, an order always has a row for the episode it is
-// resting in. An order created BEFORE it does not, and a plant upgrades with
-// live orders on the board. Rather than let those causes go the way the old
-// stamp sent every complex order's — silently nowhere — the write inserts the
-// missing row and the cause is recorded.
-//
-// The trade is stated: the inserted row's created_at is the moment the cause was
-// written, not the moment the episode began, so a duration measured from it
-// under-reads for exactly those orders. A cause on a slightly late row beats no
-// cause at all, and the population empties itself within one order lifetime.
+// TestSetQueueDetail_ALegacyEpisodeWithNoRowGetsOne pins that a wait on an
+// order with no history row, as one created before birth rows has, is recorded
+// on a row of its own rather than dropped. The row is dated when the cause was
+// written, not when the episode began, so a duration measured from it
+// under-reads for those orders.
 func TestSetQueueDetail_ALegacyEpisodeWithNoRowGetsOne(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -159,12 +143,12 @@ func TestSetQueueDetail_ALegacyEpisodeWithNoRowGetsOne(t *testing.T) {
 	}
 }
 
-// TestSetQueueDetail_LeavesATerminalRowAlone guards the one row the stamp must
-// never touch. `code` on a terminal row is a protocol.TermCode; overwriting it
-// with a QueueCode would replace the record of how an order ENDED with a record
-// of what it was waiting for. The old spelling could not reach a terminal row
-// because it named 'queued'; re-aiming at the current episode can, so the guard
-// becomes explicit.
+// TestSetQueueDetail_LeavesATerminalRowAlone pins that a wait written to a
+// terminal order touches neither its history (a terminal row's code is a
+// protocol.TermCode, the record of how it ended) nor its live queue columns.
+//
+// Scar: the live columns once had no terminal guard, so a wait written after
+// the order ended left it reading "waiting for material" on every board.
 func TestSetQueueDetail_LeavesATerminalRowAlone(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -196,10 +180,7 @@ func TestSetQueueDetail_LeavesATerminalRowAlone(t *testing.T) {
 		}
 	}
 
-	// AND THE LIVE COLUMNS TOO, which is the half that had no guard. The history
-	// stamp refused, and the row itself still went on to read "waiting for
-	// material" on every board that shows queue_reason — a finished order wearing
-	// a wait. Both halves of one write answer the same question now.
+	// And the live columns: a finished order reads no wait.
 	var reason, code, cause sql.NullString
 	testutil.MustNoErr(t, db.QueryRow(
 		`SELECT queue_reason, queue_code, queue_cause FROM orders WHERE id=$1`, o.ID).

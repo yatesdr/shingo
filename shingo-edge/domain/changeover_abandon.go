@@ -10,8 +10,7 @@ import (
 // ErrPartnerInFlight rejects a plain abandon while the partner evacuation is
 // with the fleet. Cancelling the supply would cascade a cancel onto an evac a
 // robot is moving, or one that faulted mid-move with its robot's state
-// unknown — the divergence family the faulted-release fix closed. The
-// operator's ways out are to wait, or to accept the half-swap (evac completes,
+// unknown. The operator's ways out are to wait, or to accept the half-swap (evac completes,
 // supply alone is cancelled).
 var ErrPartnerInFlight = errors.New("partner evacuation is already executing on the fleet; wait for it to finish or accept the half-swap")
 

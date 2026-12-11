@@ -1,11 +1,11 @@
 // Package deviceconfigstore persists the Device Config tab's pulls
-// (migration v184, pruned to latest-only by v186): ONE row per robot — the
-// LATEST pull.
+// (robot_deviceconfig_pulls, born on the baseline's v184 and pruned to
+// latest-only by migration v198): ONE row per robot — the LATEST pull.
 //
 // GRAIN: robot, latest pull only (owner ruling 2026-12-11: the tab is a
 // verification tool and keeps no pull history — a new pull replaces the
 // robot's row; "it is the practice of storing unneeded data that I don't
-// want"; v186 pruned the rows the live period had accumulated). params is
+// want"; v198 pruned the rows the live period had accumulated). params is
 // the flattened leaf set the matrix reads — a tab open never re-parses
 // 14 × 330 KB — and config is the SANITIZED whole model (credential values
 // are fingerprints before either column is written; the pull handler runs
@@ -26,9 +26,8 @@ import (
 	"time"
 )
 
-// Pull is one stored pull. Params is the JSONB leaf set verbatim; Config is
-// deliberately NOT loaded by LatestPulls — the matrix never needs the whole
-// model, and not selecting it keeps a tab open off the big column.
+// Pull is one stored pull. Params is the JSONB leaf set verbatim. Pull has no
+// config field, so LatestPulls cannot drag the whole model into a tab open.
 type Pull struct {
 	Vehicle  string
 	PulledAt time.Time
@@ -38,7 +37,7 @@ type Pull struct {
 
 // SavePull replaces this robot's pull — the latest only, by the owner's
 // 2026-12-11 no-history ruling. The upsert targets the unique index on
-// vehicle_id (migration v186), so the one-row-per-robot invariant is held
+// vehicle_id (migration v198), so the one-row-per-robot invariant is held
 // by the database, not by caller discipline. PulledAt is the caller's stamp
 // verbatim (both callers set it; a default here would silently date a pull
 // at the store's clock instead of the pull's).
@@ -59,10 +58,11 @@ func SavePull(ctx context.Context, db *sql.DB, p Pull, config json.RawMessage) e
 }
 
 // LatestPulls reads every robot's row, ordered by vehicle. With one row per
-// robot (the v186 unique index — this package's own writes cannot add a
+// robot (the v198 unique index — this package's own writes cannot add a
 // second) the DISTINCT ON is belt, kept because the statement stays one
 // index-backed query rather than N; the id tiebreak documents that "latest"
 // is the newest INSERT, never the wall clock.
+// PIN: TestSavePullKeepsLatestOnly
 func LatestPulls(ctx context.Context, db *sql.DB) ([]Pull, error) {
 	rows, err := db.QueryContext(ctx, `SELECT DISTINCT ON (vehicle_id)
 			vehicle_id, pulled_at, model_md5, params

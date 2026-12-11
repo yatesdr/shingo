@@ -9,10 +9,10 @@ import (
 	"shingoedge/domain"
 )
 
-// door_walk_fixtures_test.go — one fixture per door the walk runs
-// (door_walk_test.go). A fixture reaches its write where the walk's plant
-// lets it: Core is unreachable on purpose (core.invalid), so a door that must
-// ask Core first answers its refusal, and is pinned at that status.
+// One fixture per door the walk runs (door_walk_test.go). A fixture reaches its
+// write where the walk's plant lets it: Core is unreachable on purpose
+// (core.invalid), so a door that must ask Core first answers its refusal, and
+// its fixture expects that status.
 
 // at is a fixed request.
 func at(path string, body any) func(*walk) (string, any) {
@@ -77,6 +77,12 @@ func routeFixtures() map[string]routeFixture {
 		"POST /api/process-nodes/{id}/push-empty": {want: 400, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/push-empty", map[string]any{}
 		})},
+		// The bin hold's release: with no Core behind the walk, the ask
+		// bridge answers 400 (Core does not answer the bin.push ask) having
+		// changed nothing.
+		"POST /api/process-nodes/{id}/push-bin": {want: 400, req: on(func(w *walk) (string, any) {
+			return "/api/process-nodes/" + id(w.loaderNode) + "/push-bin", map[string]any{"bin_id": 1}
+		})},
 		"POST /api/process-nodes/{id}/request-empty": {want: 400, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/request-empty", map[string]any{}
 		})},
@@ -128,7 +134,9 @@ func routeFixtures() map[string]routeFixture {
 			return pr(w) + "/parts", map[string]any{"station_id": w.pressStation, "part_number": "SYN-WALK-1",
 				"standard_pack": 10, "bin_type_code": "SYN-CART"}
 		})},
-		"POST /api/processes/{id}/changeover/cutover": {want: 200, req: on(func(w *walk) (string, any) {
+		// The walk's press has no changeover open: refused, nothing to cut
+		// over. It answered 200 "ok" and announced a cutover nobody made.
+		"POST /api/processes/{id}/changeover/cutover": {want: 400, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/changeover/cutover", map[string]any{}
 		})},
 		"POST /api/processes/{id}/changeover/cancel": {want: 400, req: on(func(w *walk) (string, any) {
@@ -140,17 +148,11 @@ func routeFixtures() map[string]routeFixture {
 		"POST /api/processes/{id}/post-cutover-flag/dismiss": {want: 200, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/post-cutover-flag/dismiss", map[string]any{}
 		})},
-		"POST /api/processes/{id}/changeover/stage-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
-			return pr(w) + "/changeover/stage-node/" + id(w.pressNode), map[string]any{}
-		})},
-		"POST /api/processes/{id}/changeover/evacuate-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
-			return pr(w) + "/changeover/evacuate-node/" + id(w.pressNode), map[string]any{}
-		})},
-		"POST /api/processes/{id}/changeover/deliver-material/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
-			return pr(w) + "/changeover/deliver-material/" + id(w.pressNode), map[string]any{}
-		})},
 		"POST /api/processes/{id}/changeover/switch-station/{stationID}": {want: 200, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/changeover/switch-station/" + id(w.pressStation), map[string]any{}
+		})},
+		"POST /api/processes/{id}/changeover/replan-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
+			return pr(w) + "/changeover/replan-node/" + id(w.pressNode), map[string]any{}
 		})},
 		"POST /api/processes/{id}/changeover/switch-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/changeover/switch-node/" + id(w.pressNode), map[string]any{}
@@ -165,7 +167,16 @@ func routeFixtures() map[string]routeFixture {
 		// ── order lifecycle ──
 		"POST /api/orders/{orderID}/release": {want: 200, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/release", map[string]any{} })},
 		"POST /api/orders/{orderID}/submit":  {want: 200, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/submit", map[string]any{} })},
-		"POST /api/orders/{orderID}/abort":   {want: 200, moves: true, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/abort", map[string]any{} })},
+		"POST /api/orders/{orderID}/cancel":  {want: 200, moves: true, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/cancel", map[string]any{} })},
+		// The cancel's old route, kept one release (router.go): a live order of
+		// its own, since the walk's order is the cancel route's.
+		"POST /api/orders/{orderID}/abort": {want: 200, moves: true, req: on(func(w *walk) (string, any) {
+			o, err := w.db.GetOrderByUUID(w.freshOrder("acknowledged"))
+			if err != nil {
+				w.t.Fatalf("read the fresh order: %v", err)
+			}
+			return "/api/orders/" + id(o.ID) + "/abort", map[string]any{}
+		})},
 
 		// ── lineside ──
 		"POST /api/lineside/buckets/{id}/clear": {want: 400, req: on(func(w *walk) (string, any) {
@@ -451,7 +462,7 @@ func subjectFixtures() map[string]subjectFixture {
 		}},
 		"data:" + protocol.SubjectOrderStatusResponse: {moves: true, env: func(w *walk) *protocol.Envelope {
 			// A live order of its own, like the order doors above. The walk's
-			// order is cancelled by the abort route before the inbound doors
+			// order is cancelled by the cancel route before the inbound doors
 			// run, and the reconcile leaves an ended row as it ended, so a
 			// snapshot naming it moves nothing.
 			o := w.freshOrder("acknowledged")
@@ -482,7 +493,7 @@ func subjectFixtures() map[string]subjectFixture {
 		}},
 		"data:" + protocol.SubjectUOPAdjustment: {env: func(w *walk) *protocol.Envelope {
 			return w.dataEnv(protocol.SubjectUOPAdjustment, protocol.UOPAdjustment{BinID: 42, CoreNodeName: "PLN_04", NewRemaining: 7 + w.seq,
-				Actor: "walk", AdjustedAt: time.Now().UTC(), Epoch: 1})
+				Actor: "walk", Epoch: 1})
 		}},
 		"data:" + protocol.SubjectBinEpochRefresh: {env: func(w *walk) *protocol.Envelope {
 			return w.dataEnv(protocol.SubjectBinEpochRefresh, protocol.BinEpochRefresh{BinID: 42, CoreNodeName: "PLN_04", Epoch: 2})
@@ -496,11 +507,11 @@ func subjectFixtures() map[string]subjectFixture {
 				LoaderNode: "SMN_W1", PayloadCode: "PART-W", RefusedAt: time.Now().UTC(), RefusedBy: "Another Edge"})
 		}},
 		"data:" + protocol.SubjectSupplyRefusalSnapshot: {env: func(w *walk) *protocol.Envelope {
-			return w.dataEnv(protocol.SubjectSupplyRefusalSnapshot, protocol.SupplyRefusalSnapshot{Digest: w.uniq("ref")})
+			return w.dataEnv(protocol.SubjectSupplyRefusalSnapshot, protocol.SupplyRefusalSnapshot{})
 		}},
 		"data:" + protocol.SubjectOrderProjected: {moves: true, env: func(w *walk) *protocol.Envelope {
 			return w.dataEnv(protocol.SubjectOrderProjected, protocol.OrderProjection{OrderUUID: w.uniq("projected"),
-				OrderType: protocol.OrderTypeMove, Status: string(protocol.StatusQueued), StationID: "walk.edge", Quantity: 1,
+				OrderType: protocol.OrderTypeMove, Status: string(protocol.StatusQueued), Quantity: 1,
 				SourceNode: "SMN_01", DeliveryNode: "PLN_06"})
 		}},
 		"data:" + protocol.SubjectContainmentSnapshot: {env: func(w *walk) *protocol.Envelope {

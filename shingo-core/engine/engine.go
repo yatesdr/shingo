@@ -1,22 +1,18 @@
-// engine.go — ShinGo Core engine struct + construction.
+// Package engine is Core's orchestrator: the Engine (engine.go: New, dbg and
+// the robot status cache getters) holds the dispatcher, the fleet, the
+// messaging client and the event bus, and runs their loops. By concern:
 //
-// Stage 7 split the former 682-LOC file by concern; only the struct,
-// New(), dbg(), and the robot status cache getters remain here.
-// Sibling files:
+//	engine_lifecycle.go   Start, Stop, loadActiveOrders
+//	engine_accessors.go   one-liner subsystem getters
+//	engine_messaging.go   SendDataToEdge, RunFulfillmentScan
+//	engine_connection.go  checkConnectionStatus, connectionHealthLoop
+//	engine_reconfigure.go ReconfigureFleet/Messaging/Notifications
+//	engine_scene_sync.go  SyncScenePoints, SyncFleetNodes, UpdateNodeZones, SceneSync
+//	engine_background.go  robotRefreshLoop, laneLivenessFloorLoop, claimSweepLoop
 //
-//   engine_lifecycle.go   Start, Stop, loadActiveOrders
-//   engine_accessors.go   one-liner subsystem getters
-//   engine_messaging.go   SendDataToEdge, RunFulfillmentScan
-//   engine_connection.go  checkConnectionStatus, connectionHealthLoop
-//   engine_reconfigure.go ReconfigureFleet/Messaging/Notifications
-//   engine_scene_sync.go  SyncScenePoints, SyncFleetNodes, UpdateNodeZones, SceneSync
-//   engine_background.go  robotRefreshLoop, claimSweepLoop
-//
-// The fulfillment scanner lives in the shingocore/fulfillment
-// sub-package (Stage 7 extraction); the engine holds a pointer to
-// *fulfillment.Scanner and the call sites in wiring.go use its
-// Trigger / RunOnce methods directly.
-
+// The fulfillment scanner is shingocore/fulfillment's *fulfillment.Scanner;
+// the engine calls its Trigger (wiring.go, bin_move.go) and RunOnce
+// (RunFulfillmentScan).
 package engine
 
 import (
@@ -73,21 +69,13 @@ type Engine struct {
 	// pruned on placement.
 	strandedNotes   map[int64]string
 	strandedNotesMu lockcheck.Mutex[lockorder.StrandedNotes]
-	// dropObs is the FIRST at-rest, empty-deck sample per carried bin — the
-	// one reading that describes where the bin was actually set down.
-	// Everything after it describes where the robot went NEXT: on 2026-08-24
-	// the correct reading (AP102 -> SMN_007) was present on tick 1 and gone by
-	// tick 20, after which 50 more ticks reported a park point 12.3 m away.
-	//
-	// deckSeenLoaded is the other half: it records WHEN this process last
-	// watched the deck loaded. An empty deck with no such record is a Core
-	// that restarted after the unload; one whose record is older than
-	// deckWitnessRecency is a Core that was up but heard nothing about this
-	// robot in between. Neither is an observation of anything — see freezeDrop.
-	//
-	// Both are bounded by the bins on carrier nodes and pruned against that
-	// list on every sweep. Neither is persisted: they describe what this
-	// process witnessed, and a restart genuinely did not witness it.
+	// dropObs is the first at-rest, empty-deck sample per carried bin, the one
+	// reading that describes where the bin was set down (stranded_drop.go).
+	// deckSeenLoaded records when this process last watched the deck loaded:
+	// an empty deck with no record is a Core that restarted after the unload,
+	// one with a record older than deckWitnessRecency a Core that heard nothing
+	// in between (freezeDrop). Both are pruned against the watched bins on
+	// every sweep and not persisted: they describe what this process witnessed.
 	dropObs        map[int64]dropObservation
 	deckSeenLoaded map[int64]time.Time
 	// returnAttempted is the cancel-return policy's one-attempt-per-episode
@@ -127,18 +115,10 @@ type Engine struct {
 	heartbeatService      *service.HeartbeatService
 	thresholdMonitor      *ThresholdMonitor
 	sourceabilityMonitor  *SourceabilityMonitor
-	// cmsPoster is nil unless cms.base_url is configured. Configuration is the
-	// gate: a site with no cms: block has no poster, and the subscriber that
-	// would feed it checks for nil rather than consulting a flag.
-	//
-	// WRITTEN ONCE, IN New, AND NEVER AGAIN — which is what makes it safe to
-	// read from the event subscriber's goroutine and from an HTTP handler with
-	// no lock. It used to be assigned at the end of Start(), after those
-	// readers existed, and every neighbouring cross-goroutine field on this
-	// struct is an atomic or mutex-guarded for exactly that reason. Fixing it
-	// by construction rather than by adding a fifth synchronised field is the
-	// cheaper answer: a value that never changes needs no synchronisation.
-	// Start() only launches its loop.
+	// cmsPoster is nil unless cms.base_url is configured; the subscriber that
+	// would feed it checks for nil. Written once, in New, before any reader
+	// exists, so the event subscriber and the HTTP handlers read it with no
+	// lock; Start only launches its loop.
 	cmsPoster *poster.Poster
 	// edgeFeedFlags reads the messaging layer's per-station feed flags for the
 	// Edges page (SetEdgeFeedFlagsFunc). Atomic because the composition root
@@ -150,6 +130,10 @@ type Engine struct {
 	// binChanged pushes the bins feed after a station door's CLEAR
 	// (SetBinChangedFunc). Atomic for the same reason as edgeFeedFlags.
 	binChanged atomic.Pointer[func(binID int64)]
+	// feedDoors are the change doors of the engine's own writers of the node
+	// list and the scene: the scene sync and the robot carrier nodes
+	// (SetFeedsChangedFunc).
+	feedDoors service.FeedDoors
 	// cmsBuildFailures counts movements whose CMS rows could not be built.
 	//
 	// A COUNTER rather than only a log line, because the loss is otherwise
@@ -166,6 +150,9 @@ type Engine struct {
 	notifier         *notify.Notifier
 	stopChan         chan struct{}
 	stopOnce         sync.Once
+	// stopWait bounds each join of Stop; 0 is fulfillment.StopJoinLimit. A test
+	// shortens it.
+	stopWait time.Duration
 	// after runs what a synchronous subscriber must not do on the emitter's
 	// goroutine: acquire an order, or create one that is then acquired
 	// (after.go). Built in New; its goroutine starts in Start.
@@ -178,6 +165,16 @@ type Engine struct {
 	// stage2 serializes the two-stage pull per pair and tracks its trigger
 	// goroutines (window_pulls.go).
 	stage2 stage2Puller
+	// loops tracks the engine's own loops and hand-offs, so Stop waits for them
+	// up to its deadline: one still running after Stop would read a closed
+	// database. The untracked goroutines in engine and dispatch (the e-mail
+	// sends, the fault e-mail's timer) are listed, each with why, in
+	// shared/scripts/repolint/bare-goroutines.txt, and the repolint fails a new
+	// one until it is listed. Outside them: the simulator's driver lives as long
+	// as the process, and other packages' subscribers (www's EventHub,
+	// messaging's bins feed) start work Stop does not know of.
+	// PIN: TestEngineStop_WaitsForItsGoroutines
+	loops goGroup[lockorder.EngineLoops]
 	// carriersClear is true when the last carrier-node sweep left no
 	// `_ROBOT:` node at all, so the 2 s robot tick has nothing to retire or
 	// walk. False at start (a restart cannot know what the table holds), set
@@ -191,17 +188,12 @@ type Engine struct {
 	robotsMu       lockcheck.RWMutex[lockorder.Robots]
 	robotsCache    map[string]fleet.RobotStatus
 
-	// preDisconnectAvailability captures per-robot Available state at the
-	// moment a fleet disconnect is detected. autoResumeAfterFleetReconnect
-	// consumes it on the next reconnect to resume only robots we last saw
-	// running (operator-paused robots stay paused). Single-shot: cleared
-	// when consumed; nil between cycles.
-	//
-	// Single-writer: written and read only by checkConnectionStatus, which
-	// runs from connectionHealthLoop's single goroutine. The auto-resume
-	// goroutine receives a copy as a function argument and never touches
-	// this field directly — so no lock is needed here. robotsCache reads
-	// during the capture still take robotsMu in the usual way.
+	// preDisconnectAvailability is each robot's Available state when a fleet
+	// disconnect is detected; autoResumeAfterFleetReconnect consumes it on the
+	// next reconnect to resume only robots last seen running (operator-paused
+	// robots stay paused), and it is nil between cycles. Single writer: only
+	// checkConnectionStatus, on connectionHealthLoop's goroutine, touches it;
+	// the auto-resume goroutine gets a copy, so no lock is needed.
 	preDisconnectAvailability map[string]bool
 
 	// confidence carries the localization-confidence write rule's memory of
@@ -219,8 +211,8 @@ type Engine struct {
 	// latestPoll is the robots of the most recent successful poll and when it
 	// landed. robotsCache is never pruned, so a robot RDS stopped listing stays
 	// in it forever; the loops that act on "the fleet now" (the hourly record,
-	// cleaning, lidar hours) read this instead. Guarded by robotsMu, written
-	// only by robotRefreshLoop.
+	// lidar hours) and the maintenance call-over read this instead. Guarded by
+	// robotsMu, written only by robotRefreshLoop.
 	latestPoll   []fleet.RobotStatus
 	latestPollAt time.Time
 
@@ -253,29 +245,14 @@ type Engine struct {
 	robotWatchAsked chan struct{}
 
 	// lastSceneSync is when the previous scene observation landed, so a diff
-	// row can record the WINDOW an edit happened in rather than only the
-	// moment it was noticed. A diff row is one observed edit, and two edits
-	// between syncs are one row — without the lower bound, "when" is
-	// unbounded on the early side.
-	//
-	// Nil until the first sync, which is a real state: the first diff has no
-	// window and must not claim one.
-	//
-	// GUARDED BY sceneGateMu, AND e.sceneSyncing IS NOT THAT GUARD. This
-	// comment used to claim the field was "touched only from the scene-sync
-	// path, which is serialised by e.sceneSyncing", and the call graph does not
-	// provide that on either half of the sentence:
-	//
-	//   - SceneSync computes the gate BEFORE handing the atomic to
-	//     scenesync.Sync, so the CompareAndSwap that serialises syncs happens
-	//     after both callers have already read and written this field.
-	//   - SyncScenePoints reaches sceneGate without touching sceneSyncing at
-	//     all, and is reachable straight from an HTTP handler.
-	//
-	// Three goroutines can arrive together: handleNodeSyncFleet,
-	// handleSceneSync, and the reconnect goroutine in checkConnectionStatus. A
-	// comment promising a guarantee the code does not make is worse than no
-	// comment, because it is the reason nobody looked.
+	// row records the window an edit happened in, not only when it was
+	// noticed; nil until the first sync, whose diff claims no window. Guarded
+	// by sceneGateMu, not by e.sceneSyncing: SceneSync reads the gate before
+	// scenesync.Sync's CompareAndSwap, and SyncScenePoints reaches sceneGate
+	// from an HTTP handler without it, so three goroutines can arrive together
+	// (handleNodeSyncFleet, handleSceneSync, the reconnect in
+	// checkConnectionStatus).
+	// PIN: TestRace_SceneGate_EveryCallerGetsADistinctPredecessor
 	sceneGateMu   lockcheck.Mutex[lockorder.SceneGate]
 	lastSceneSync *time.Time
 	// lastSceneHash is the RDS scene hash the most recent sync was taken
@@ -323,15 +300,12 @@ func New(c Config) *Engine {
 	}
 	e.robotWatchAsked = make(chan struct{}, 1)
 	e.reconciliation = newReconciliationService(e.db, e.logFn)
-	// confirmDelivered late-binds to e.dispatcher. Engine.New leaves
-	// dispatcher nil; Start() constructs it (engine_lifecycle.go) and the
-	// reconciliation Loop also starts from Start(), after dispatcher is
-	// non-nil. Routing through ConfirmReceipt drives the (Delivered →
-	// Confirmed) actionMap, which fires fireCompleted → EmitOrderCompleted
-	// so Edge actually sees the transition (pre-fix the direct DB write
-	// stranded Edge at delivered indefinitely).
+	// confirmDelivered late-binds to e.dispatcher, which New leaves nil and
+	// Start constructs before the reconciliation Loop starts. Routing through
+	// ConfirmReceipt drives (Delivered → Confirmed), which fires fireCompleted
+	// and EmitOrderCompleted, so the Edge sees the transition.
 	e.reconciliation.confirmDelivered = func(order *orders.Order) error {
-		_, err := e.dispatcher.Lifecycle().ConfirmReceipt(order, order.StationID, "auto_confirm_timeout", 0)
+		_, err := e.dispatcher.Lifecycle().ConfirmReceipt(order, order.Requester(), "auto_confirm_timeout", 0)
 		return err
 	}
 	// advanceCompound re-drives a compound (reshuffle) parent stranded in

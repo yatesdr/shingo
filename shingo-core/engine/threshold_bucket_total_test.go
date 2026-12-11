@@ -27,7 +27,7 @@ var rtBucketDoors = []struct {
 	drive func(r *rtRig)
 }{
 	{"delta", true, func(r *rtRig) { r.delta() }},
-	{"bucket", true, func(r *rtRig) { r.m.OnBucketApplied(r.b.payloadCode) }},
+	{"bucket", true, func(r *rtRig) { r.m.OnBucketApplied(r.b.payloadCode); r.eng.after.settle() }},
 	{"manual_swap", true, func(r *rtRig) { r.m.NoteSwapRequestContradiction(r.b.payloadCode) }},
 	{"startup_sweep", false, func(r *rtRig) { r.boot() }},
 	{"resync", false, func(r *rtRig) { r.m.Resync(r.b.stationID) }},
@@ -36,7 +36,7 @@ var rtBucketDoors = []struct {
 // plantBucket writes one lineside_buckets row for the rig's payload at node.
 func (r *rtRig) plantBucket(node string, state protocol.LinesideBucketState, qty int) {
 	r.t.Helper()
-	_, err := r.eng.db.Exec(`INSERT INTO lineside_buckets (station, core_node_name, payload_code, state, qty)
+	_, err := r.eng.db.Exec(`INSERT INTO lineside_buckets (station_uid, core_node_name, payload_code, state, qty)
 		VALUES ('PLANT.RT', $1, $2, $3, $4)`, node, r.b.payloadCode, string(state), qty)
 	testutil.MustNoErr(r.t, err, "plant bucket")
 }

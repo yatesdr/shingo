@@ -18,6 +18,7 @@ import (
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/plantclaims"
 	"shingocore/store/reservations"
 )
 
@@ -173,6 +174,60 @@ func TestStage2Pull_MovesOldestOwnCartIntoFreeWindow(t *testing.T) {
 	}
 }
 
+// TestStage2Pull_TheMoveBelongsToTheStationTheLandingAddresses: a window
+// pull's move, so its delivered notice, belongs to the
+// station that publishes the window, the one the window's landing is
+// addressed to (plantclaims.ClaimingStationsSQL, read by
+// ResolveLandingAddress), whatever the window's node assignment says. Two
+// Edges are registered, so the plant's-one-Edge arm cannot answer: the
+// assignment names the other Edge, or nobody.
+func TestStage2Pull_TheMoveBelongsToTheStationTheLandingAddresses(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, prefix string
+		assigned     bool
+	}{
+		{"the window's assignment names the other Edge", "S2N", true},
+		{"the window has no assignment", "S2U", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			publisher, other := "edge-"+c.prefix+"-a.line", "edge-"+c.prefix+"-b.line"
+			for _, uid := range []string{publisher, other} {
+				_, err := db.EnrollEdge(uid, uid)
+				testutil.MustNoErr(t, err, "enroll "+uid)
+			}
+			f := newS2Fixture(t, db, c.prefix, 1)
+			p := f.pair(t, c.prefix, 1)
+			w := p.windows[0]
+			_, err := db.ReplacePlantClaimsFromStation(c.prefix+"-UNLOADER", publisher,
+				[]plantclaims.StyleRow{{ProcessID: c.prefix + "-UNLOADER", StyleID: "RUN", IsActive: true}},
+				nil, []string{w.Name}, 0)
+			testutil.MustNoErr(t, err, "mirror: the publisher publishes the window as a position")
+			if c.assigned {
+				testutil.MustNoErr(t, db.AssignNodeToStation(w.ID, other), "the window's node assignment")
+			}
+			landing, err := db.StationsClaimingNode(w.Name)
+			testutil.MustNoErr(t, err, "the landing's claimants")
+			if len(landing) != 1 || landing[0] != publisher {
+				t.Fatalf("setup: the window's landing is addressed to %q, want %q", landing, publisher)
+			}
+			f.cart(t, f.slots[0].ID, f.marker, time.Hour)
+			newTestEngine(t, db, simulator.New()) // its start-up pull is the door (engine/window_pulls.go)
+
+			moves := awaitMoves(t, db, 1)
+			if len(moves) != 1 {
+				t.Fatalf("the engine's pull made %d moves, want 1", len(moves))
+			}
+			if m := moves[0]; m.StationUID != publisher || m.ProjectsToStationUID != publisher {
+				t.Errorf("the pull's move belongs to %q and projects to %q, want %q for both: the station the "+
+					"window's landing is addressed to", m.StationUID, m.ProjectsToStationUID, publisher)
+			}
+		})
+	}
+}
+
 func TestStage2Pull_IgnoresOtherGroups(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -209,7 +264,7 @@ func TestStage2Pull_WindowWithInboundOrBinIsNotFree(t *testing.T) {
 	// dispatched, not pending; a pending order is the scanner's, and this one,
 	// with no payload, fails on the first pass and frees the window.)
 	testdb.CreateOrder(t, db, func(o *orders.Order) {
-		o.EdgeUUID, o.StationID, o.OrderType = "s2f-inbound", "test-station", dispatch.OrderTypeMove
+		o.EdgeUUID, o.StationUID, o.OrderType = "s2f-inbound", "test-station", dispatch.OrderTypeMove
 		o.Quantity, o.DeliveryNode = 1, p.windows[1].Name
 	}, testdb.FleetHas("sg-s2f-inbound"))
 	eng := newTestEngine(t, db, simulator.New())
@@ -268,12 +323,12 @@ func TestStage2Pull_FiresOnPickupOnArrivalAndAtStartup(t *testing.T) {
 		time.Sleep(300 * time.Millisecond) // the startup sweep finds no cart
 		f.cart(t, f.slots[0].ID, f.marker, 0)
 		arrived := &orders.Order{
-			EdgeUUID: "s2t3-u2", StationID: "test-station", OrderType: dispatch.OrderTypeMove,
+			EdgeUUID: "s2t3-u2", StationUID: "test-station", OrderType: dispatch.OrderTypeMove,
 			Status: dispatch.StatusConfirmed, Quantity: 1, DeliveryNode: f.slots[0].Name,
 		}
 		testutil.MustNoErr(t, db.CreateOrder(arrived), "stage 1's U2")
 		eng.Events.Emit(Event{Type: EventOrderCompleted, Payload: OrderCompletedEvent{
-			OrderID: arrived.ID, EdgeUUID: arrived.EdgeUUID, StationID: arrived.StationID,
+			OrderID: arrived.ID, EdgeUUID: arrived.EdgeUUID, StationID: arrived.StationUID,
 		}})
 		if got := awaitMoves(t, db, 1); len(got) != 1 {
 			t.Errorf("a cart arriving in the wait group made %d moves, want 1", len(got))
@@ -494,7 +549,7 @@ func TestStage2Pull_NeverTakesAStrangersHold(t *testing.T) {
 	f := newS2Fixture(t, db, "S2T", 1)
 	p := f.pair(t, "S2T", 1)
 	cart := f.cart(t, f.slots[0].ID, f.marker, time.Hour)
-	stranger := testdb.Holding(&orders.Order{EdgeUUID: "s2t-stranger", StationID: "test", OrderType: "retrieve",
+	stranger := testdb.Holding(&orders.Order{EdgeUUID: "s2t-stranger", StationUID: "test", OrderType: "retrieve",
 		Status: "queued", Quantity: 1}, cart.ID)
 	testutil.MustNoErr(t, db.CreateOrder(stranger), "the stranger")
 	_, err := db.Exec(fmt.Sprintf(`

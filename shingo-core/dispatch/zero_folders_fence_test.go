@@ -7,49 +7,21 @@ import (
 	"testing"
 )
 
-// bannedFolderSymbolsDigest pins the ban list below.
-//
-// Two of the banned symbols contain the substring "ServiceDig", so a tree-wide
-// substring rename of serviceDig rewrites the list to ban names that never
-// existed. The fence then passes on every run while the machinery it guards is
-// free to come back — it fails green, which is the one way a guard must not
-// fail. That has nearly happened twice.
-//
-// The digest covers the symbols only, so reformatting and comment edits are
-// free. Changing what is banned is legitimate: update this constant in the same
-// commit. What this stops is the list changing as a side effect.
+// bannedFolderSymbolsDigest pins the ban list below. Two banned symbols
+// contain "ServiceDig", so a tree-wide substring rename of serviceDig would
+// rewrite the list to ban names that never existed, and the fence would pass
+// while the machinery it guards came back. The digest covers the symbols
+// only (reformatting and comment edits are free); change it in the same
+// commit that changes what is banned.
 const bannedFolderSymbolsDigest = "88ccd92518fd3467e9a4ed3472880d8c541c3a76aad1765340fb8b2379ee1575"
 
-// THE FENCE — zero folders, no exceptions clause (§R.104).
-//
-// A FOLDER is an order minted to OWN an excavation on somebody else's behalf: no
-// bin, no payload, no demand, no destination once its plan is gone. It existed
-// for one reason — {staged → reshuffling} is not a legal transition, so a robot
-// dwelling at a mark was held to be incapable of owning the dig it needed.
-//
-// §R.104 reversed that in writing: the rounds conflated re-planning with
-// resuming. A staged order owns its dig without moving at all, because its resume
-// is the splice-append rather than the queue round-trip that would have needed
-// the transition. With that, the last folder in the system had no reason left to
-// exist, and the whole minting path is deleted.
-//
-// ── WHY A FENCE AND NOT A COMMENT ─────────────────────────────────────────
-//
-// The recognition predicate ("a parent is anything with children") was built to
-// TELL a folder from a demand, because both wore the same status and nothing
-// could distinguish them. Inverted, it becomes the statement that there is
-// nothing to distinguish: no folder can be created, so no reader ever has to ask.
-//
-// This is the arm-2 lesson applied to a deletion. A subsystem removed on the
-// strength of "nothing calls it any more" comes back the first time somebody
-// needs the shape it had; a subsystem removed with a fence in front of it comes
-// back only through an argument, which is the point.
-//
-// NO EXCEPTIONS CLAUSE, deliberately. The previous version of this rule had one —
-// the gate-dweller carve-out, justified on physics, endorsed 5/5 by two review
-// rounds — and it was wrong. A rule with a carve-out is a rule whose carve-out
-// grows; the honest form of "this shape is gone" has no room in it for the shape
-// coming back quietly.
+// The fence: zero folders, with no exceptions clause. A folder is an order
+// minted to own an excavation on somebody else's behalf (no bin, no payload,
+// no demand, no destination once its plan is gone). A staged order owns its
+// own dig without moving, its resume being the splice-append, so nothing needs
+// one, and the minting path is deleted. The ban list makes the shape's return
+// a test failure rather than a quiet reintroduction; a carve-out would be a
+// rule whose carve-out grows.
 func TestFence_NoFolderCanEverBeMinted(t *testing.T) {
 	t.Parallel()
 
@@ -103,11 +75,9 @@ func TestFence_NoFolderCanEverBeMinted(t *testing.T) {
 			strings.ToUpper(stem[:1])+stem[1:], stem)
 	}
 
-	// CODE, NOT PROSE. Every one of these names survives in a TOMBSTONE — the
-	// comment explaining what used to be here and why it is not — and that is the
-	// record working, not the shape returning. So comment lines are skipped and
-	// only live source is read. A fence that fired on its own epitaph would be
-	// deleted inside a week, which is the cry-wolf failure this house names.
+	// Code, not prose: the names survive in tombstone comments, which are the
+	// record, not the shape returning, so comment lines are skipped and only
+	// live source is read.
 	for _, b := range banned {
 		for path, src := range sources {
 			for i, line := range strings.Split(src, "\n") {

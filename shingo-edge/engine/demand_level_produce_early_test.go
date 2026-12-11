@@ -7,27 +7,14 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// demand_level_produce_early_test.go — A PRESS MUST BE ABLE TO ASK FOR ITS
-// EMPTY BEFORE THE BIN IS FULL.
-//
-// A produce cell is judged at capacity and nowhere else: evaluateProduceLevel
-// reads UOPCapacity and ignores reorder_point entirely. So the earliest moment
-// a press can ask for its empty carrier is the moment the bin it is filling has
-// no room left — and then it waits out the whole delivery leg holding a full
-// bin it cannot add to. Hopkinsville totes to a press run a p50 of 1135 s on
-// that leg.
-//
-// reorder_point is the field that says "ask this early", it is already on the
-// claim, it is already offered by the claim editor on a produce row, and the
-// produce path never read it. openCellEpisode meanwhile stamped it as the
-// episode's threshold for BOTH roles, so the record already named a number the
-// decision had never looked at.
-//
-// These tests state the behaviour the level ought to have. They are RED on the
-// tree as written; the commit after this one is what makes them green. Their
-// consume siblings and the produce-with-no-reorder-point case are in
-// demand_level_role_test.go and are green throughout — nothing here asks for a
-// change to a claim configured the way every deployed one is.
+// demand_level_produce_early_test.go: a press can ask for its empty before the
+// bin is full. A produce cell's reorder_point says how early to ask
+// (evaluateProduceLevel, NodeClaim.DemandLevel), so the press does not wait out
+// the whole delivery leg holding a full bin it cannot add to; Hopkinsville
+// totes to a press run a p50 of 1135 s on that leg. openCellEpisode stamps the
+// same number as the episode's threshold for both roles. The consume siblings
+// and the produce case with no reorder point (judged at capacity) are in
+// demand_level_role_test.go.
 
 // THE DECISION EDGE. Capacity 100, reorder point 80: the press asks at 80.
 func TestProduceEarlyAsk_BreachesAtTheReorderPointNotAtCapacity(t *testing.T) {

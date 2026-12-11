@@ -5,7 +5,7 @@ import "testing"
 // TestReleaseFamilyOps_CoversQ036Ops pins the unloaded op set the footprint
 // velocity chart counts: the live ops the old hardcoded 3-op filter missed
 // (released_capture_empty / released_underpack) must be present, alongside the
-// originals and fallbacks. This is the drift guard the Q-036 fix promised.
+// originals and fallbacks.
 func TestReleaseFamilyOps_CoversQ036Ops(t *testing.T) {
 	have := map[string]bool{}
 	for _, op := range ReleaseFamilyOps {
@@ -17,8 +17,8 @@ func TestReleaseFamilyOps_CoversQ036Ops(t *testing.T) {
 		OpReleasedPartial,
 		OpReleasedEmptyFallback,
 		OpReleasedPartialFallback,
-		OpReleasedCaptureEmpty, // missed by the old filter — Q-036
-		OpReleasedUnderpack,    // missed by the old filter — Q-036
+		OpReleasedCaptureEmpty, // missed by the old filter
+		OpReleasedUnderpack,    // missed by the old filter
 	} {
 		if !have[want] {
 			t.Errorf("ReleaseFamilyOps missing %q", want)

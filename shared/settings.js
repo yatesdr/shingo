@@ -49,7 +49,7 @@ function durationMs(text) {
 // notice off, because the page draws a refusal in its own box and under its
 // fields. It answers as settingsPage reads an answer, {ok, status, body}; a
 // failure that carried no JSON body (a lapsed session, a proxy's page, no
-// answer) is {error: <the door's sentence>}, as apiResult's {error: text} was.
+// answer) is {error: <the door's sentence>}.
 // A lapsed session's 401 is on the notice whatever this asks (only the notice
 // has Sign in), and shown says so: the box then adds nothing to "Not saved."
 async function saveThrough(method, url, body) {
@@ -107,9 +107,10 @@ export function durationToText(goStr) {
 }
 
 // collectList reads a list section from the rows that are on the page, in
-// order, NOT by index: removing row 0 must never lose the rows after it (an
-// index walk stops at the first missing index). read(row) returns the
-// row's value; null, undefined and '' are left out (a blank new row).
+// order, not by index: removing row 0 keeps the rows after it, where an index
+// walk stops at the first missing index. read(row) returns the row's value;
+// null, undefined and '' are left out (a blank new row).
+// PIN: TestJSUnits (utils.settings.test.js, "remove-first keeps the rest")
 export function collectList(container, rowSelector, read) {
     if (!container) return [];
     const rows = container.querySelectorAll(rowSelector);
@@ -122,7 +123,10 @@ export function collectList(container, rowSelector, read) {
     return out;
 }
 
-// settingsPage binds a settings page's draft, save bar and answers.
+// settingsPage binds a settings page's draft, save bar and answers. Its rules
+// (dirty per section, one shared request per save, a section's own save,
+// field errors, restart and failed, the bar) are the "The behaviour:
+// settingsPage" section of docs/ui-style-guide/33-settings-pages.md. opts:
 //
 //   const page = settingsPage(root, {
 //       url: '/api/config',            // the shared save door (PUT unless opts.method)
@@ -154,27 +158,7 @@ export function collectList(container, rowSelector, read) {
 //                         back once here, then calls page.rebase(names) for the
 //                         sections that saved (out.own[n].ok)
 //   });
-//
-// Dirty is decided per section by comparing read() with what the page last
-// loaded or saved, after every input, change and click inside root, and on
-// page.update() (call it after changing the draft from code).
-//
-// A save validates every dirty section first; any error and nothing is sent.
-// Then it sends ONE shared request, {section: body(d)} for the dirty sections
-// without their own save, through saveThrough (http.js), and reads the answer:
-// {ok, errors{field: msg}, error} on a refusal, {ok, applied, restart, failed}
-// on a save. Then each dirty section with its own save(d) is saved, in order.
-// Each part stands alone: a section is clean again only if its own part saved,
-// and a partial outcome is said plainly ("Settings saved; shifts failed: …").
-//
-// A field error is drawn under the row holding [data-field="<field>"]; one with
-// no such field goes in the refusal box above the bar. `restart` lists the
-// fields waiting on a restart, shown in the notice above the bar; `failed`
-// names what was saved but did not apply.
-//
-// The bar is root's .set-savebar if the page drew one (with a .prov and two
-// buttons [data-set="discard"] / [data-set="save"]); otherwise it is built at
-// the end of root. The notice and refusal boxes go directly above it.
+// PIN: TestJSUnits (utils.settings.test.js)
 export function settingsPage(root, opts) {
     opts = opts || {};
     const sections = opts.sections || {};

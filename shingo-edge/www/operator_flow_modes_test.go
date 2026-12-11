@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
@@ -20,29 +21,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestOperatorFlowPerModeCharacterisation characterises the cell picture per
-// swap mode at the PRE-CHANGE tree, so the picture rewrite starts from a
-// record of what every mode draws today: each position's moves (which robot,
-// which direction, what the line says), each card's lines, the dock notes,
-// the staging captions and whether a route strip is drawn.
-//
-// GREEN BEFORE THE REWRITE, and it must stay green through it: the words on
-// these cards change only where the design's owner rulings say they change,
-// and every other diff this test turns up afterwards is a ruling to cite or
-// a bug to name.
-//
-// Fixtures. Plant A's Press A1 provides the two index styles the whole-plant
-// test already seeds: style "PART SYN-A-S003" is a two-row press-index cell
-// (two produce positions, each with its paired back position), "PART
-// SYN-A-S007" is the two-robot staging pair. single_robot and sequential are
-// not in either fixture, so they are SYNTHETIC STYLES seeded through the
-// store's own UpsertClaim — the same write path the fixtures' claims arrive
-// through, so the view shape is the server's — on the same seeded cell's
-// spare positions. The synthetic single_robot style mirrors the shape the
-// lane-stress sim plant gives WELD-2: a consume and a produce position, each
-// parking the new bin and clearing the old, sharing one inbound and one
-// outbound lane. WELD-2 itself is covered at the sim gate, not here: the Edge
-// module does not depend on the core plantspec that loads that yaml.
+// TestOperatorFlowPerModeCharacterisation records what the cell picture draws
+// for every swap mode (operator-flow.modes.test.js checks it): each position's
+// moves (which robot, which direction, what the line says), each card's lines,
+// the dock notes, the staging captions and whether a route strip is drawn.
+// Plant A's Press A1 seeds two styles: S003, a two-row press-index cell, and
+// S007, the two-robot staging pair. Five synthetic styles (single_robot,
+// sequential, two_robot at lanes, a mixed flow, a staged press index) are
+// written through processes.UpsertClaim, the fixtures' own write path, on the
+// same cell; the single_robot one has the lane-stress sim plant's weld cell's
+// shape (consume and produce sharing one inbound and one outbound lane).
 func TestOperatorFlowPerModeCharacterisation(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")
@@ -58,35 +46,21 @@ func TestOperatorFlowPerModeCharacterisation(t *testing.T) {
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 	geom := testdb.SceneGeometryOf(fx)
 
-	// ── two synthetic styles on the cell's own positions ────────────────────
-	//
-	// PLN_01/PLN_04 are the station-bound front positions (they carry the
-	// press-index styles' claims when those styles run); PLN_02/PLN_05 are
-	// their stationless back positions; PLN_03/PLN_06 are the spare
-	// station-bound front positions the whole-plant test captions "front
-	// position". Each synthetic style claims only the positions its
-	// choreography needs, so every one of these views draws the same six cards
-	// and the styles differ only in what is running.
+	// The synthetic styles on the cell's own positions: PLN_01/PLN_04 the
+	// station-bound fronts, PLN_02/PLN_05 their stationless backs, PLN_03/PLN_06
+	// the spare station-bound fronts. Each style claims only the positions its
+	// choreography needs, so every view draws the same six cards and the styles
+	// differ only in what is running.
 	singleStyleID, err := db.CreateStyle("PART SYN-A-SINGLE", "", seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("create single_robot style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create single_robot style")
 	seqStyleID, err := db.CreateStyle("PART SYN-A-SEQ", "", seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("create sequential style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create sequential style")
 	twoLanesStyleID, err := db.CreateStyle("PART SYN-A-TWO-LANES", "", seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("create two_robot lanes style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create two_robot lanes style")
 	mixedStyleID, err := db.CreateStyle("PART SYN-A-MIXED", "", seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("create mixed style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create mixed style")
 	indexStagedStyleID, err := db.CreateStyle("PART SYN-A-INDEX-STAGED", "", seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("create staged press index style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create staged press index style")
 	claims := []processes.NodeClaimInput{
 		// single_robot, WELD-2's shape: consume in, produce out, both parking
 		// the new bin and clearing the old to the same two lanes.
@@ -203,17 +177,10 @@ var updateFlowPictureGolden = flag.Bool("update-flow-picture-golden", false,
 
 // TestFlowPicture_PlantAGolden pins the markup renderFlowPicture draws for
 // every station of plant A, two ways: the board's flow panel (read-only, the
-// running style, 1280 wide — syncFlowPanel's options) and the desktop's
-// picture of the running style (editable, the desktop's 1084 frame, the
-// model the desktop's initModel builds over the composer read).
-//
-// A WHOLE-MARKUP PIN, and its job is to say what moved. The recipe-groups
-// tranche draws a changeover cell by relation and leaves every other cell on
-// the module picture, so this golden changes where that tranche says it does
-// and nowhere else; the order fix on the module picture changes it again,
-// named in its own commit.
-//
-// Regenerate with
+// running style, 1280 wide) and the desktop's picture of the running style
+// (editable, the desktop's 1084 frame, over the model initModel builds from
+// the composer read). The whole markup is pinned, to say what moved, so a
+// change to the picture names the golden diff it makes. Regenerate with
 //
 //	go test ./www -run TestFlowPicture_PlantAGolden -update-flow-picture-golden
 //
@@ -282,13 +249,9 @@ func TestFlowPicture_PlantAGolden(t *testing.T) {
 		}
 	}
 	list, err := json.Marshal(inputs)
-	if err != nil {
-		t.Fatalf("marshal inputs: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal inputs")
 	listPath := filepath.Join(dir, "inputs.json")
-	if err := os.WriteFile(listPath, list, 0o644); err != nil {
-		t.Fatalf("write inputs: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(listPath, list, 0o644), "write inputs")
 	abs := func(parts ...string) string {
 		p, err := filepath.Abs(filepath.Join(parts...))
 		if err != nil {
@@ -338,9 +301,7 @@ process.stdout.write(JSON.stringify(out));
 `, st+"/flowspec-data.js", st+"/composer-model.js",
 		st+"/operator-flow.js", filepath.ToSlash(listPath))
 	harnessPath := filepath.Join(dir, "golden.js")
-	if err := os.WriteFile(harnessPath, []byte(harness), 0o644); err != nil {
-		t.Fatalf("write harness: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(harnessPath, []byte(harness), 0o644), "write harness")
 	raw, err := exec.Command(nodePath, harnessPath).Output()
 	if err != nil {
 		var stderr []byte
@@ -350,9 +311,7 @@ process.stdout.write(JSON.stringify(out));
 		t.Fatalf("render the goldens: %v\n%s", err, stderr)
 	}
 	var got map[string]string
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("decode the renders: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &got), "decode the renders")
 	if len(got) == 0 {
 		t.Fatal("rendered no picture; the harness has drifted")
 	}

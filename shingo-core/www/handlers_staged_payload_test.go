@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
@@ -35,15 +36,12 @@ func submitStaged(t *testing.T, h *Handlers, source, staging, delivery, payloadC
 }
 
 // TestStagedOrder_TakesThePayloadFromTheBinNotTheOperator pins that a staged
-// order created from a named source node carries what is actually in the bin
-// there.
+// order from a named source node carries what is in the bin there: the payload
+// picks the robot group and load sequence at dispatch.
 //
-// The screen used to ask for the payload beside the source node, which is the
-// same question twice — the source names the place, the place holds the bin,
-// and the bin knows what it is. Two answers to one question can disagree, and
-// the order used to carry the operator's. That answer is not decoration: it
-// picks the robot group and the load sequence at dispatch, so a mis-click sent
-// the wrong robot to a real bin.
+// Scar: the screen once asked for the payload beside the source node, and the
+// order carried the operator's answer, so a mis-click sent the wrong robot to
+// a real bin.
 func TestStagedOrder_TakesThePayloadFromTheBinNotTheOperator(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()
@@ -53,18 +51,12 @@ func TestStagedOrder_TakesThePayloadFromTheBinNotTheOperator(t *testing.T) {
 	// A second real payload, so the operator's wrong answer is a valid code and
 	// gets past the references check rather than being refused for not existing.
 	other := &payloads.Payload{Code: "PART-B", Description: "The other part", UOPCapacity: 1000}
-	if err := db.CreatePayload(other); err != nil {
-		t.Fatalf("create second payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(other), "create second payload")
 
 	staging := &nodes.Node{Name: "STAGE-FOR-PAYLOAD-TEST", Enabled: true}
-	if err := db.CreateNode(staging); err != nil {
-		t.Fatalf("create staging node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(staging), "create staging node")
 	delivery := &nodes.Node{Name: "DELIV-FOR-PAYLOAD-TEST", Enabled: true}
-	if err := db.CreateNode(delivery); err != nil {
-		t.Fatalf("create delivery node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(delivery), "create delivery node")
 
 	// The bin actually sitting at the source holds PART-A.
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-STAGED-PAYLOAD")
@@ -85,32 +77,16 @@ func TestStagedOrder_TakesThePayloadFromTheBinNotTheOperator(t *testing.T) {
 	}
 }
 
-// TestStagedOrder_DeclaresTheStagingDropoffExclusive covers the operator door,
-// which the first pass at this fix missed entirely.
+// TestStagedOrder_DeclaresTheStagingDropoffExclusive pins the operator door's
+// staged order: its persisted steps declare the staging dropoff exclusive and
+// leave the delivery dropoff undeclared. Core cannot recognise a staging node
+// (a station with no parent fails storageDropoffOf), so undeclared it is
+// reserved by nothing; here the request names it (staging_node, required), so
+// declaring it is reading the request.
 //
-// ── WHY IT WAS MISSED, RECORDED SO THE NEXT CENSUS IS DONE FIRST ──────────
-//
-// The defect is that Core cannot recognise a staging node — it is a station with
-// no parent, so the storage rule (storageDropoffOf) rejects it and both destination gates
-// stand down. The fix is for the author of the plan to declare it, and the fix
-// was written against the EDGE builders because that is where the investigation
-// had been reading.
-//
-// This handler is the other author, and it emits the identical five-step shape:
-// pickup source, dropoff staging, wait, pickup staging, dropoff delivery. Left
-// undeclared it kept the whole bug, on the path an operator drives by hand. The
-// tree has exactly two sites that author complex steps and only one of them had
-// been fixed.
-//
-// ── AND CORE GENUINELY KNOWS, HERE ────────────────────────────────────────
-//
-// Everywhere else Core has to be told, because the staging designation lives in
-// the Edge cell config. Not on this path: the operator typed the node into a
-// field named staging_node, and the handler refuses the request without one.
-// Declaring it here is reading the request, not inferring from the plant.
-//
-// MUTATION (verified): drop ExclusiveSlot from the staging dropoff in
-// apiManualOrderSubmit's staged branch.
+// Scar: the fix was first written against the Edge's builders only; this
+// handler, the other author of the same five-step shape, kept the bug.
+// MUTATION: drop ExclusiveSlot from apiManualOrderSubmit's staging dropoff.
 func TestStagedOrder_DeclaresTheStagingDropoffExclusive(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()
@@ -121,13 +97,9 @@ func TestStagedOrder_DeclaresTheStagingDropoffExclusive(t *testing.T) {
 	// That nil parent is the defect — the role test bails on it before it ever
 	// asks about LANE/NGRP.
 	staging := &nodes.Node{Name: "STAGE-EXCLUSIVE-TEST", Enabled: true}
-	if err := db.CreateNode(staging); err != nil {
-		t.Fatalf("create staging node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(staging), "create staging node")
 	delivery := &nodes.Node{Name: "DELIV-EXCLUSIVE-TEST", Enabled: true}
-	if err := db.CreateNode(delivery); err != nil {
-		t.Fatalf("create delivery node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(delivery), "create delivery node")
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-STAGED-EXCLUSIVE")
 
 	resp, status := submitStaged(t, h, sd.StorageNode.Name, staging.Name, delivery.Name, sd.Payload.Code)
@@ -195,41 +167,27 @@ func TestStagedOrder_KeepsTheOperatorsPayloadWhenTheSourceIsAGroup(t *testing.T)
 	sd := testdb.SetupStandardData(t, db)
 
 	other := &payloads.Payload{Code: "PART-B", Description: "The other part", UOPCapacity: 1000}
-	if err := db.CreatePayload(other); err != nil {
-		t.Fatalf("create second payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreatePayload(other), "create second payload")
 
 	svc := h.engine.NodeService()
 	groupID, err := svc.CreateNodeGroup("SUPERMARKET-FOR-PAYLOAD-TEST")
-	if err != nil {
-		t.Fatalf("create node group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node group")
 	testdb.MarkGroup(t, db, groupID)
 	group, err := db.GetNode(groupID)
-	if err != nil {
-		t.Fatalf("reload node group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload node group")
 	laneID, err := svc.AddLane(groupID, "SUPERMARKET-FOR-PAYLOAD-TEST-L1")
-	if err != nil {
-		t.Fatalf("add lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "add lane")
 
 	// One PART-B bin parked inside the group, so the selector has something to
 	// select. The bin's own node is a slot in a lane, not the group itself.
 	slot := &nodes.Node{Name: "SUPERMARKET-FOR-PAYLOAD-TEST-L1-S1", Enabled: true, ParentID: &laneID}
-	if err := db.CreateNode(slot); err != nil {
-		t.Fatalf("create group slot: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(slot), "create group slot")
 	testdb.CreateBinAtNode(t, db, other.Code, slot.ID, "BIN-STAGED-GROUP")
 
 	staging := &nodes.Node{Name: "STAGE-FOR-GROUP-TEST", Enabled: true}
-	if err := db.CreateNode(staging); err != nil {
-		t.Fatalf("create staging node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(staging), "create staging node")
 	delivery := &nodes.Node{Name: "DELIV-FOR-GROUP-TEST", Enabled: true}
-	if err := db.CreateNode(delivery); err != nil {
-		t.Fatalf("create delivery node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(delivery), "create delivery node")
 	_ = sd
 
 	resp, status := submitStaged(t, h, group.Name, staging.Name, delivery.Name, other.Code)

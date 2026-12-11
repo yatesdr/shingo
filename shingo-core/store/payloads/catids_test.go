@@ -10,18 +10,12 @@ import (
 	"shingocore/store/payloads"
 )
 
-// TestPayloadCATIDs pins the catalog's part-identity feed: per payload, the
-// DISTINCT cat ids its manifest lines resolve to, comma-joined in order. A
-// single-part payload yields that one value; a kit yields its full list, which
-// the edge splits into the style's part-identity SET (membership semantics, so
-// a kit contributes every part instead of nothing). Payloads whose lines
-// resolve to no cat id are omitted, so the edge derives nothing from them.
-//
-// IT READS THE PART'S CAT ID, not the manifest line's own value. The DISTINCT
-// still does work after v109's unique index made a payload's lines unique by
-// part: two different PARTS can carry the same controls identity, which is a
-// data error worth seeing rather than a schema violation, and the guard's set
-// must not double-count it.
+// TestPayloadCATIDs pins the catalog's part-identity feed (PayloadCATIDs): a
+// single-part payload yields its one cat id, a kit every part's, and a payload
+// with no manifest is left out. The shared payload is why the DISTINCT stays
+// although a payload's lines are unique by part: two different parts can carry
+// one controls identity, a data error worth seeing rather than a schema
+// violation, and the guard's set counts it once.
 func TestPayloadCATIDs(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -71,15 +65,11 @@ func TestPayloadCATIDs(t *testing.T) {
 	}
 }
 
-// TestPayloadCATIDs_ReadsAnUnrepointedLine is the correction window, and it is
-// the property v108's own predicate refuses to ship without.
-//
-// A kit's lines are not re-pointed by the migration — a kit's payload code is
-// nobody's component part number — so until a person types those components the
-// line still carries the cat id it always did. If this read saw only
-// parts.catid, every such cell's derived set would empty on the deploy, and an
-// empty set is INERT rather than loud: the wrong-part guard would stop guarding
-// with nothing in any log.
+// TestPayloadCATIDs_ReadsAnUnrepointedLine: a manifest line with no part linked
+// (a kit line nobody has typed its components for) carries its cat id in
+// part_number, and the feed reads it there. Read from parts.catid alone, such a
+// cell's derived set would be empty, and an empty set leaves the wrong-part
+// guard inert with nothing in any log.
 func TestPayloadCATIDs_ReadsAnUnrepointedLine(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)
@@ -87,7 +77,7 @@ func TestPayloadCATIDs_ReadsAnUnrepointedLine(t *testing.T) {
 
 	p := &payloads.Payload{Code: "CID-WINDOW", UOPCapacity: 1}
 	testutil.MustNoErr(t, payloads.Create(db, p), "create payload")
-	// The pre-v108 shape: a line holding a cat id, pointing at no part.
+	// A line holding a cat id, pointing at no part.
 	if _, err := db.Exec(
 		`INSERT INTO payload_manifest (payload_id, part_number, parts_per_cycle) VALUES ($1, '33142', 1)`,
 		p.ID); err != nil {
@@ -104,11 +94,12 @@ func TestPayloadCATIDs_ReadsAnUnrepointedLine(t *testing.T) {
 }
 
 // TestPayloadCATIDs_LinkedPartWithNoCATIDContributesNothing: a line whose part
-// is linked but carries no cat id is "not configured", not "the part number".
-// Read as its part number, the Edge armed the wrong-part guard with a value the
-// process could never report, refused every request on it, and flagged every
-// changeover as a mismatch (SPR SNF3, 2026-10-14). Omitted, the set is empty
-// and the guard stands down.
+// is linked but carries no cat id is "not configured", not "the part number":
+// it is left out, and a payload with nothing else is omitted.
+//
+// Scar: at Springfield (SNF3) such a line was read as its part number. The
+// Edge armed the wrong-part guard with a value the process could never report,
+// refused every request on it, and flagged every changeover as a mismatch.
 func TestPayloadCATIDs_LinkedPartWithNoCATIDContributesNothing(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)

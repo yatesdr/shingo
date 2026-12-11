@@ -10,14 +10,15 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 )
 
 // station_scene_test.go — GET /api/operator-stations/{id}/scene, the robot
-// panel's map (apiStationScene, LEAD-NOTES D7, D11, D12): the geometry cache
-// whole, in the shared scene shape, ETag = the cache's revision.
+// panel's map (apiStationScene): the geometry cache whole, in the shared scene
+// shape (domain.ComposerMap), ETag = the cache's revision.
 
 // sceneRouter is the operator-station router with a station and, when g is not
 // nil, the cache holding g.
@@ -75,12 +76,12 @@ func syntheticScene(revision string, n int) *domain.SceneGeometry {
 }
 
 // TestStationScene_TheSharedShapeWholeAndNoLength: the door serves the cache
-// whole in D11's shape: every point with its class and place, every segment in
-// the cache's order with its two names and, on a curved one, all four handles,
-// every endpoint placed (one the point list left out, from the segment), and no
-// length or coordinate copy on a segment (no shared module reads one). The ETag
-// is the cache's revision. Sizes are logged for the S0 fixture (plant A), plant
-// B and a 22-point synthetic map.
+// whole in the shared shape: every point with its class and place, every
+// segment in the cache's order with its two names and, on a curved one, all
+// four handles, every endpoint placed (one the point list left out, from the
+// segment), and no length or coordinate copy on a segment (no shared module
+// reads one). The ETag is the cache's revision. Sizes are logged for plant A,
+// plant B and a 22-point synthetic map.
 func TestStationScene_TheSharedShapeWholeAndNoLength(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -130,7 +131,8 @@ func TestStationScene_TheSharedShapeWholeAndNoLength(t *testing.T) {
 	}
 }
 
-// assertSceneKeys fails on any key a segment or point carries beyond D11's.
+// assertSceneKeys fails on any key beyond the shared shape's: a point is
+// class, x and y; a segment is from, to and h.
 func assertSceneKeys(t *testing.T, name string, body []byte) {
 	t.Helper()
 	var raw struct {
@@ -161,15 +163,11 @@ func gzipLen(t *testing.T, body []byte) int {
 	t.Helper()
 	var buf bytes.Buffer
 	zw, err := gzip.NewWriterLevel(&buf, 5)
-	if err != nil {
-		t.Fatalf("gzip: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gzip")
 	if _, err := zw.Write(body); err != nil {
 		t.Fatalf("gzip: %v", err)
 	}
-	if err := zw.Close(); err != nil {
-		t.Fatalf("gzip: %v", err)
-	}
+	testutil.MustNoErr(t, zw.Close(), "gzip")
 	return buf.Len()
 }
 
@@ -193,9 +191,7 @@ func TestStationScene_AnswersAConditionalGetOnTheRevision(t *testing.T) {
 	moved, body := getScene(t, router, path, etag)
 	assertStatus(t, moved, http.StatusOK)
 	var m domain.ComposerMap
-	if err := json.Unmarshal(body, &m); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(body, &m), "decode")
 	if moved.Header.Get("ETag") != `W/"rev-2"` || m.Revision != "rev-2" || len(m.Points) != 8 {
 		t.Fatalf("after the scene moved: ETag %q, revision %q, %d points; want rev-2's map (7 points and SP999)",
 			moved.Header.Get("ETag"), m.Revision, len(m.Points))

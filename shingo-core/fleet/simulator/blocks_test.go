@@ -15,8 +15,8 @@ type capturedBlock struct {
 	binTask       string
 }
 
-// captureEmitter records EmitBlockCompleted calls (and order status changes,
-// used by the driver determinism test) for assertions.
+// captureEmitter records block completions and order status changes for
+// assertions.
 type captureEmitter struct {
 	mu       sync.Mutex
 	blocks   []capturedBlock
@@ -46,8 +46,9 @@ type fixedResolver struct{ id int64 }
 
 func (r fixedResolver) ResolveVendorOrderID(string) (int64, error) { return r.id, nil }
 
-// T2.2: CompleteBlock emits a routable EmitBlockCompleted per block, carrying
-// the binTask the engine classifier keys on and the resolved ShinGo order ID.
+// TestCompleteBlockEmitsRoutableEvents: CompleteBlock emits one
+// EmitBlockCompleted per block, carrying its binTask and location verbatim and
+// the resolved Core order ID.
 func TestCompleteBlockEmitsRoutableEvents(t *testing.T) {
 	s := New()
 	emitter := &captureEmitter{}
@@ -76,14 +77,15 @@ func TestCompleteBlockEmitsRoutableEvents(t *testing.T) {
 	if emitter.blocks[0].orderID != 42 {
 		t.Fatalf("order ID not resolved: got %d", emitter.blocks[0].orderID)
 	}
-	// Sanity: the engine's classifiers would route these as pickup then dropoff.
+	// Sanity: read by binTask, as the engine reads an order with no block
+	// record, these are a pickup then a dropoff.
 	if !looksPickup(emitter.blocks[0].binTask) || looksPickup(emitter.blocks[1].binTask) {
 		t.Fatalf("binTask shapes wrong for routing: %+v", emitter.blocks)
 	}
 }
 
-// looksPickup mirrors the engine's isPickupBlock just enough for the routing
-// sanity check above (JackLoad → pickup, JackUnload → not).
+// looksPickup is the engine's legacyBlockAction reduced to the two binTasks
+// these tests send (JackLoad → pickup, JackUnload → not).
 func looksPickup(binTask string) bool {
 	return binTask == "JackLoad"
 }

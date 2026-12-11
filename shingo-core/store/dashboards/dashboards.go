@@ -1,14 +1,10 @@
-// Package dashboards is the persistence layer for the floor display
-// platform. A dashboard row is a saved, named, station-scoped view of
-// Core's live data (the AMR task board today; other kinds later). It is
-// pure presentation config — it owns no operational state, so this package
-// is plain CRUD with no cross-aggregate orchestration.
-//
-// Convention (see store/store.go): persistence logic lives here as
-// functions on *sql.DB; service/dashboard_service.go wraps these for the
-// www handlers. JSON-backed columns (stations_json, config_json) keep the
-// schema flat — the station filter is an opaque list of station IDs, not a
-// child table, because stations are strings here, not first-class entities.
+// Package dashboards holds the floor displays' saved views: a dashboard row is
+// a named, station-scoped view of Core's live data, of one kind (the kinds and
+// their seeds are service/dashboard_service.go's). It is presentation config
+// and owns no operational state, so this is plain CRUD; DashboardService wraps
+// it for the www handlers. The JSON columns (stations_json, config_json) keep
+// the schema flat: the station filter is an opaque list of station ids, not a
+// child table, because a station is a string here, not an entity.
 package dashboards
 
 import (

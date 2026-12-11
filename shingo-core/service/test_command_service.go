@@ -6,12 +6,8 @@ import (
 )
 
 // TestCommandService centralizes test-command row CRUD for the
-// simulated-order workflow (handlers_test_orders.go). Handlers call
-// TestCommandService instead of reaching through engine passthroughs
-// to *store.DB.
-//
-// Absorbed from engine_db_methods.go as part of the Phase 3a closeout
-// (PR 3a.6). Methods are thin delegates today.
+// simulated-order workflow (handlers_test_orders.go), so handlers do not
+// reach *store.DB.
 type TestCommandService struct {
 	db *store.DB
 }

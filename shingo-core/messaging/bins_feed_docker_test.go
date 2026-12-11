@@ -272,7 +272,7 @@ func TestHandleBinWatch_AnswersEveryListWithItsSnapshot(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	f := newBinsFixture(t, db)
-	_, err := db.EnrollEdge("edge.a", "", "edge.a")
+	_, err := db.EnrollEdge("edge.a", "")
 	testutil.MustNoErr(t, err, "enroll")
 	resp := &feedsPinResponder{}
 	svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
@@ -296,8 +296,8 @@ func TestHandleBinWatch_AnswersEveryListWithItsSnapshot(t *testing.T) {
 	}
 
 	ack := heartbeatAck(t, svc, resp, map[string]string{protocol.FeedBins: first.Digest})
-	if ack.BinWatch == nil || *ack.BinWatch != list.Digest {
-		t.Errorf("ack bin_watch = %v, want %s", ack.BinWatch, list.Digest)
+	if got := ack.Owned[protocol.OwnedBinWatch].Members[protocol.SingletonMember]; got != list.Digest {
+		t.Errorf("ack owned bins.watch = %q, want %s", got, list.Digest)
 	}
 	if ack.Feeds[protocol.FeedBins] != first.Digest {
 		t.Errorf("ack feeds[bins] = %q, want %s", ack.Feeds[protocol.FeedBins], first.Digest)
@@ -317,7 +317,8 @@ func TestHandleBinWatch_AnswersEveryListWithItsSnapshot(t *testing.T) {
 // heartbeatAck runs one heartbeat with this Feeds map and returns its ack.
 func heartbeatAck(t *testing.T, svc *CoreDataService, resp *feedsPinResponder, feeds map[string]string) *protocol.EdgeHeartbeatAck {
 	t.Helper()
-	svc.HandleEdgeHeartbeat(feedsPinEnv("edge.a"), &protocol.EdgeHeartbeat{StationID: "edge.a", Feeds: feeds})
+	svc.HandleEdgeHeartbeat(feedsPinEnv("edge.a"), &protocol.EdgeHeartbeat{Feeds: feeds,
+		Owned: map[string]string{protocol.OwnedBinWatch: "not-the-digest"}})
 	for i := len(resp.events) - 1; i >= 0; i-- {
 		if a, ok := resp.events[i].payload.(*protocol.EdgeHeartbeatAck); ok {
 			return a
@@ -327,24 +328,23 @@ func heartbeatAck(t *testing.T, svc *CoreDataService, resp *feedsPinResponder, f
 	return nil
 }
 
-// The mixed versions Core can see. An old Edge (no Feeds) is answered as it
-// always was: no bin_watch, nothing built, nothing sent. An Edge that speaks
-// feeds and has published no list is told "" and nothing more: the bins key
-// is unknown to the compare, so it is not answered and not sent. An Edge that
-// stops quoting the bins key loses its list.
+// An Edge that has published no list, quoting no feed or the bins feed, is
+// answered no list and nothing more: the bins key is unknown to the compare,
+// so it is not answered and not sent. A list it has published stays, whatever
+// its next heartbeat quotes (the floor's Edge always quotes the bins key).
 func TestBinsFeed_EdgesWithoutAListGetNothing(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	newBinsFixture(t, db)
-	_, err := db.EnrollEdge("edge.a", "", "edge.a")
+	_, err := db.EnrollEdge("edge.a", "")
 	testutil.MustNoErr(t, err, "enroll")
 	resp := &feedsPinResponder{}
 	svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
 	ackOnly := []string{"reply " + protocol.SubjectEdgeHeartbeatAck}
 
 	old := heartbeatAck(t, svc, resp, nil)
-	if old.BinWatch != nil {
-		t.Errorf("old Edge: bin_watch = %q, want absent", *old.BinWatch)
+	if got := old.Owned[protocol.OwnedBinWatch].Members; len(got) != 0 {
+		t.Errorf("no feeds: owned bins.watch = %v, want no list", got)
 	}
 	if got := resp.trace(); !reflect.DeepEqual(got, ackOnly) {
 		t.Errorf("old Edge: trace = %v, want the ack alone", got)
@@ -352,8 +352,8 @@ func TestBinsFeed_EdgesWithoutAListGetNothing(t *testing.T) {
 
 	resp.events = nil
 	fresh := heartbeatAck(t, svc, resp, map[string]string{protocol.FeedBins: ""})
-	if fresh.BinWatch == nil || *fresh.BinWatch != "" {
-		t.Errorf("no list held: bin_watch = %v, want \"\"", fresh.BinWatch)
+	if answer, ok := fresh.Owned[protocol.OwnedBinWatch]; !ok || len(answer.Members) != 0 {
+		t.Errorf("no list held: owned bins.watch = %+v (answered %v), want no member", answer, ok)
 	}
 	if _, answered := fresh.Feeds[protocol.FeedBins]; answered {
 		t.Errorf("no list held: feeds = %v, want no bins key", fresh.Feeds)
@@ -364,12 +364,12 @@ func TestBinsFeed_EdgesWithoutAListGetNothing(t *testing.T) {
 
 	svc.HandleBinWatch(feedsPinEnv("edge.a"), binsWatchList(t, binsFixtureNames...))
 	resp.events = nil
-	rolledBack := heartbeatAck(t, svc, resp, map[string]string{protocol.FeedCatalog: ""})
-	if rolledBack.BinWatch == nil || *rolledBack.BinWatch != "" {
-		t.Errorf("an Edge that stopped quoting bins: bin_watch = %v, want \"\" (its list dropped)", rolledBack.BinWatch)
+	kept := heartbeatAck(t, svc, resp, map[string]string{protocol.FeedCatalog: ""})
+	if len(kept.Owned[protocol.OwnedBinWatch].Members) != 1 {
+		t.Errorf("a heartbeat not naming bins: owned bins.watch = %+v, want the list held", kept.Owned[protocol.OwnedBinWatch])
 	}
-	if _, held := svc.bins.lists["edge.a"]; held {
-		t.Error("an Edge that stopped quoting bins still has its list")
+	if _, held := svc.bins.lists["edge.a"]; !held {
+		t.Error("a heartbeat not naming bins dropped the list")
 	}
 }
 
@@ -380,7 +380,7 @@ func TestBinsFeed_ALostSnapshotIsResentByTheHeartbeat(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	newBinsFixture(t, db)
-	_, err := db.EnrollEdge("edge.a", "", "edge.a")
+	_, err := db.EnrollEdge("edge.a", "")
 	testutil.MustNoErr(t, err, "enroll")
 	resp := &feedsPinResponder{}
 	svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
@@ -418,13 +418,10 @@ func (r *syncSends) count(station string) int {
 	return r.sends[station]
 }
 
-// settle waits out every armed push: well past the delay, and until no Edge is
-// pending.
 // settle waits until no push is armed and none is running: every push a change
-// armed has built its snapshot and sent it (or found it unchanged). It used to
-// sleep 4x the delay once nothing was pending, on the belief that a push that
-// had started was done by then; under a loaded run (coverage, -p 4 beside
-// integration) the build outlasted it and a count read 0 sends.
+// armed has built its snapshot and sent it (or found it unchanged). It reads
+// the pushes' own book rather than sleeping: under load a build outlasts any
+// fixed sleep, and a count read then is 0 sends.
 func settle(t *testing.T, svc *CoreDataService) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -500,6 +497,176 @@ func TestBinsPush_AfterAChangeAtAWatchedBin(t *testing.T) {
 	settle(t, svc)
 	if a := resp.count("edge.a"); a != 3 {
 		t.Errorf("a bin moved between watched nodes: a=%d, want 3", a)
+	}
+}
+
+// FlushPushes runs what is armed, now, on the caller's goroutine. The delays
+// here outlive any test, so every send below is the flush's: a burst for one
+// Edge is one push, a push whose snapshot is the one last sent sends nothing,
+// and a change door's pushes run with the bins pushes.
+func TestFlushPushes_RunsWhatIsArmedNow(t *testing.T) {
+	t.Parallel()
+	svc, resp, f, _ := pushFixture(t)
+	svc.bins.delay, svc.feeds.pushDelay = time.Hour, time.Hour
+	if n := svc.FlushPushes(); n != 0 {
+		t.Fatalf("nothing armed: the flush ran %d pushes, want 0", n)
+	}
+
+	_, err := svc.db.DB.Exec(`UPDATE bins SET uop_remaining = 0 WHERE id = $1`, f.full) // emptied
+	testutil.MustNoErr(t, err, "empty the bin")
+	for i := 0; i < 5; i++ { // one delivery emits several events
+		svc.BinsChanged(f.full, f.a1)
+	}
+	if n := svc.FlushPushes(); n != 1 {
+		t.Errorf("a burst for one Edge: the flush ran %d pushes, want 1", n)
+	}
+	if a, b := resp.count("edge.a"), resp.count("edge.b"); a != 2 || b != 1 {
+		t.Errorf("after the flush: sends a=%d b=%d, want one more to a only, sent by the flush", a, b)
+	}
+
+	svc.BinsChanged(f.full) // nothing edge.a draws has moved since that send
+	if n, a := svc.FlushPushes(), resp.count("edge.a"); n != 1 || a != 2 {
+		t.Errorf("an unchanged snapshot: the flush ran %d pushes and a has %d sends, want 1 and still 2", n, a)
+	}
+
+	svc.FeedsChanged(nil) // the plant-wide door: a push for each station Core has sent to
+	if n := svc.FlushPushes(); n != 2 {
+		t.Errorf("the plant-wide door: the flush ran %d pushes, want edge.a's and edge.b's", n)
+	}
+	if !svc.bins.settled() || !svc.feeds.pushesSettled() {
+		t.Error("a push is armed or running after the flush returned")
+	}
+}
+
+// heldSends records the bins snapshots sent, in the order they are enqueued,
+// and holds the next one on its way when asked (holdNext): after its build has
+// read and before it is enqueued, where a push's goroutine can be descheduled.
+type heldSends struct {
+	mu      sync.Mutex
+	hold    chan struct{} // the held send waits for it to close
+	holding chan struct{} // closed once a send is held
+	sent    []*protocol.NodeBinsSnapshot
+}
+
+func (r *heldSends) dbg(string, ...any)                        {}
+func (r *heldSends) replyData(*protocol.Envelope, string, any) {}
+func (r *heldSends) sendData(subject, _ string, v any) {
+	if subject != protocol.SubjectBinsSnapshot {
+		return
+	}
+	r.mu.Lock()
+	hold, holding := r.hold, r.holding
+	r.hold, r.holding = nil, nil
+	r.mu.Unlock()
+	if hold != nil {
+		close(holding)
+		<-hold
+	}
+	r.mu.Lock()
+	r.sent = append(r.sent, v.(*protocol.NodeBinsSnapshot))
+	r.mu.Unlock()
+}
+
+// holdNext holds the next bins send on its way: holding closes once it is held,
+// and release lets it go.
+func (r *heldSends) holdNext() (holding <-chan struct{}, release func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hold := make(chan struct{})
+	r.hold, r.holding = hold, make(chan struct{})
+	return r.holding, func() { close(hold) }
+}
+
+func (r *heldSends) sends() []*protocol.NodeBinsSnapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]*protocol.NodeBinsSnapshot(nil), r.sent...)
+}
+
+// TestBinsPush_AnEdgeIsSentItsSnapshotsInTheOrderTheyWereRead pins that an Edge
+// is sent its bins snapshots in the order Core read them, so the copy it keeps
+// is the newest (sendBins: one send per Edge at a time). The second send here
+// is each one that can come while a push is on its way: the push a change
+// armed, the watch list, and the heartbeat's compare.
+//
+// Scar: two sends to one Edge built and enqueued at once, and the older read
+// went last. In TestScenario_KeepStagedRecovery_AfterCancelledChangeover the
+// keep-staged spot's copy lost the refill the newer snapshot listed inbound,
+// and the keeper, reading the spot bare with nothing coming, ordered a second
+// refill, which waited on the occupied spot.
+func TestBinsPush_AnEdgeIsSentItsSnapshotsInTheOrderTheyWereRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// second is the second send, made while the first push is held. It
+		// returns once that send is enqueued or has been put behind the first.
+		second func(t *testing.T, svc *CoreDataService, resp *heldSends, f binsFixture)
+	}{
+		{"the push a change armed", func(t *testing.T, svc *CoreDataService, resp *heldSends, f binsFixture) {
+			svc.BinsChanged(f.full, f.a1, f.slot)
+			svc.bins.mu.Lock()
+			armed := len(svc.bins.pending) > 0
+			svc.bins.mu.Unlock()
+			if !armed {
+				return // put behind the push on its way
+			}
+			go svc.FlushPushes() // the rig's flush, beside the first push's own timer
+			deadline := time.Now().Add(10 * time.Second)
+			for len(resp.sends()) < 2 {
+				if time.Now().After(deadline) {
+					t.Fatal("the push the change armed was taken by the flush and sent nothing in 10 s")
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}},
+		{"the watch list", func(t *testing.T, svc *CoreDataService, _ *heldSends, _ binsFixture) {
+			svc.HandleBinWatch(feedsPinEnv("edge.a"), binsWatchList(t, binsFixtureNames...))
+		}},
+		{"the heartbeat's compare", func(t *testing.T, svc *CoreDataService, _ *heldSends, _ binsFixture) {
+			svc.HandleEdgeHeartbeat(feedsPinEnv("edge.a"), &protocol.EdgeHeartbeat{
+				Feeds: map[string]string{protocol.FeedBins: "a copy Core no longer holds"}})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			f := newBinsFixture(t, db)
+			_, err := db.EnrollEdge("edge.a", "")
+			testutil.MustNoErr(t, err, "enroll")
+			resp := &heldSends{}
+			svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
+			svc.bins.delay = time.Hour // no timer fires: every push here is one the test starts
+			svc.HandleBinWatch(feedsPinEnv("edge.a"), binsWatchList(t, binsFixtureNames...))
+			exec := func(sql string, args ...any) {
+				t.Helper()
+				_, err := db.DB.Exec(sql, args...)
+				testutil.MustNoErr(t, err, sql)
+			}
+
+			exec(`UPDATE bins SET uop_remaining = 0 WHERE id = $1`, f.full) // the first change: emptied
+			holding, release := resp.holdNext()
+			first := make(chan struct{})
+			go func() { defer close(first); svc.pushBins("edge.a") }() // as its timer runs it
+			<-holding
+			exec(`UPDATE bins SET node_id = $1 WHERE id = $2`, f.slot, f.full) // the second, after the first read
+			tc.second(t, svc, resp, f)
+			release()
+			<-first
+			svc.FlushPushes()
+
+			want, _, err := svc.buildNodeBins("edge.a")
+			testutil.MustNoErr(t, err, "Core's snapshot now")
+			sent := resp.sends()
+			order := make([]string, len(sent))
+			for i, s := range sent {
+				order[i] = s.Digest[:10]
+			}
+			if last := sent[len(sent)-1]; last.Digest != want.Digest {
+				t.Errorf("edge.a was last sent snapshot %s, read before the bin moved; Core's now is %s (sent, in "+
+					"order: %v): a send that read first went last, and the Edge keeps it", last.Digest[:10],
+					want.Digest[:10], order)
+			}
+		})
 	}
 }
 
@@ -648,8 +815,7 @@ func TestBuildNodeBins_AWatchedGroupsMembers(t *testing.T) {
 // A row carries the live orders the dropoff gate counts as on their way to its
 // node, whichever name the order gives it (bare or "parent.child"), in order
 // id order; an order holding no claimed bin is not on its way. Such an order
-// starting moves the digest, so its push goes out (before the row carried
-// orders the digest stayed and the push was suppressed).
+// starting moves the digest, so its push goes out.
 func TestBuildNodeBins_InboundOrders(t *testing.T) {
 	t.Parallel()
 	svc, resp, _, _ := pushFixture(t)
@@ -660,7 +826,7 @@ func TestBuildNodeBins_InboundOrders(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateNode(src), "source")
 	order := func(uuid, dest string, claimed bool) int64 {
 		t.Helper()
-		o := &domain.Order{EdgeUUID: uuid, StationID: "edge.a", OrderType: "retrieve", Status: "pending",
+		o := &domain.Order{EdgeUUID: uuid, StationUID: "edge.a", OrderType: "retrieve", Status: "pending",
 			Quantity: 1, SourceNode: "STORE-1", DeliveryNode: dest, PayloadCode: "PART-A"}
 		testutil.MustNoErr(t, orders.Create(db.DB, o), "order "+uuid)
 		// The fleet has it: `dispatched` names its job in one write (the INSERT
@@ -691,9 +857,7 @@ func TestBuildNodeBins_InboundOrders(t *testing.T) {
 			got[r.Node] = r.Inbound
 		}
 	}
-	in := func(uuid string) protocol.NodeBinsInbound {
-		return protocol.NodeBinsInbound{OrderUUID: uuid, BinType: "TOTE", Payload: "PART-A", From: "STORE-1"}
-	}
+	in := func(uuid string) protocol.NodeBinsInbound { return protocol.NodeBinsInbound{OrderUUID: uuid} }
 	want := map[string][]protocol.NodeBinsInbound{
 		"SMN_A2":        {in("ord-a2")},
 		"LANE-1.SLOT-1": {in("ord-bare"), in("ord-dotted")},

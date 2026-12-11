@@ -15,7 +15,7 @@ import (
 )
 
 // TestSavePullKeepsLatestOnly pins the owner's 2026-12-11 retention ruling,
-// applied to v184's deployed table by v186: the tab is a verification tool,
+// applied to v184's deployed table by v198: the tab is a verification tool,
 // so the store keeps ONE row per robot — the latest pull. Two saves for the
 // same vehicle (the second with a LATER stamp) must leave one row carrying
 // the second's values; a regression back to append-only would add rows and

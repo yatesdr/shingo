@@ -1,16 +1,12 @@
-// count.js — the arithmetic of a bin's count, the browser's twin of
-// protocol/count.go, served to both UIs from /static/shared/.
-//
-// THE RULE (owner, 2026-11-19). A UOP is one assembly cycle's worth. A bin's
-// count is what is physically in the carrier: parts for a payload of one
-// manifest line, kits for a payload of several. UOP is never stored; it is
-// worked out wherever it is shown, count ÷ ratio, the whole part, with the
-// parts left over shown beside it.
-//
-// Pinned to the Go copy by one file of worked examples,
-// protocol/testdata/count-examples.json (testdata/js/count.test.js here,
-// TestCountExamples there). A line is a payload manifest line as both servers
-// send it: {part_number, parts_per_cycle}. No imports, no DOM.
+// count.js is the arithmetic of a bin's count, the browser's twin of
+// protocol/count.go, served to both UIs from /static/shared/. A UOP is one
+// assembly cycle's worth, and a bin's count is what is physically in the
+// carrier: parts for a payload of one manifest line, kits for one of several.
+// UOP is not stored but worked out where it is shown, count ÷ ratio, the whole
+// part, with the parts left over beside it (docs/uop-architecture.md, "Process
+// semantics"). A line is a payload manifest line as both servers send it,
+// {part_number, parts_per_cycle}. No imports, no DOM.
+// PIN: TestCountJS, TestCountExamples (both over protocol/testdata/count-examples.json)
 
 // uopRatio is a payload's UOP ratio: how many of a bin's counted things one
 // assembly cycle takes. One line: its parts_per_cycle, at least 1. A kit

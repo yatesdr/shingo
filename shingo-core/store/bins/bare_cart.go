@@ -54,8 +54,8 @@ func ResolveBareStampTx(tx *sql.Tx, binID int64, stamp BareStamp) (*int64, error
 }
 
 // RealTypeCode is the code of the bin's cart type as an operator knows it: the
-// carrier's code when the bin is bare, its own code otherwise. A marker code
-// never reaches a screen.
+// carrier's code when the bin is bare, its own code otherwise, so a screen
+// that shows it should show no marker code.
 func RealTypeCode(db *sql.DB, binID int64) (string, error) {
 	var code string
 	err := db.QueryRow(`SELECT COALESCE(c.code, bt.code) FROM bins b
@@ -75,9 +75,9 @@ func RealTypeCode(db *sql.DB, binID int64) (string, error) {
 // write a waiting cart gets, since nothing else touches a bare cart parked
 // there — then id.
 //
-// It is NOT an empty finder and composes none of EmptyCarrierWhere: that
-// predicate says a bare cart is nobody's empty, and it stays absolute. This
-// list is read only by the pull, which names the cart it moves.
+// It is NOT an empty finder and composes none of EmptyCarrierWhere, which says
+// a bare cart is nobody's empty; its reader, the stage-2 pull
+// (dispatch.Dispatcher.PullStage2), names the cart it moves.
 func ListBareInGroup(db *sql.DB, groupNodeID int64) ([]*Bin, error) {
 	q := nodetree.DescendantsOf(1) + " " + BinJoinQuery + `
 	WHERE bt.bare

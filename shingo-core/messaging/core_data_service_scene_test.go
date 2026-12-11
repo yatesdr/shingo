@@ -14,14 +14,8 @@ import (
 	"shingocore/store/scene"
 )
 
-// core_data_service_scene_test.go — the geometry half of the scene slices on
-// the node list, and the revision that lets Core leave it off.
-//
-// Names go every time: the key-route validator and the "absence is never a
-// finding" guards read the full name set on every sync. Geometry goes when the
-// Edge's revision does not match — which covers an Edge that has never held
-// one, an Edge whose copy is stale, and an older binary that sends no
-// revision at all, because all three look identical on the wire.
+// The geometry half of the scene slices on the node list, and the revision
+// that lets Core leave it off (sceneSlices states the rule).
 
 func f(v float64) *float64 { return &v }
 
@@ -39,8 +33,8 @@ func sceneRequest(t *testing.T, db interface {
 		AreaName: "AREA-G", InstanceName: "LM9", ClassName: "LocationMark",
 		PosX: -0.604, PosY: 22.449, Dir: 1.5708, PropertiesJSON: "{}",
 	}), "upsert waypoint")
-	// One bowed segment with all four handles (Springfield's LM9-PP224, the
-	// only BezierPath the plant has) and one StraightPath with NULL handles.
+	// One bowed segment with all four handles and one StraightPath with NULL
+	// handles.
 	testutil.MustNoErr(t, db.UpsertSceneEdge(&scene.Edge{
 		AreaName: "AREA-G", InstanceName: "LM9-PP224", ClassName: "BezierPath", FromName: "LM9", ToName: "PP224",
 		FromX: -0.604, FromY: 22.449, ToX: 0.986, ToY: 22.169,
@@ -235,11 +229,10 @@ func TestNodeListResponse_SceneReadFailureKeepsTheNodeList(t *testing.T) {
 	}
 }
 
-// TestNodeListResponse_SceneBytesAtPlantScale measures what the revision
-// buys: the node list with and without geometry at a whole plant's
-// 350 points / 588 edges. Reported in the log for the build report; the
-// assertion is only that the geometry is the bulk of the message, which is
-// the premise the revision short-circuit rests on.
+// TestNodeListResponse_SceneBytesAtPlantScale measures what the revision buys:
+// the node list with and without geometry over a plant-sized scene
+// (scenefixtures.B). The sizes go to the log; the assertion is only that the
+// geometry is the bulk of the message, the premise the revision rests on.
 func TestNodeListResponse_SceneBytesAtPlantScale(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

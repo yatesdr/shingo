@@ -1,8 +1,10 @@
 # UI Guide
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
-Shingo Edge serves its browser interface at `http://<host>:8081` (`web.port`). The navigation bar carries
+Shingo Edge serves its browser interface at `http://<host>:8081` (`web.port`). The navigation bar names the
+station after the brand: its name as Core sends it, with the uid beside it (the uid alone until Core has answered a
+heartbeat with a name; the name is set on Core's Stations page). It carries
 **Production**, an **Operations** menu (Orders, Changeover, Processes, Quality Containment) and,
 once logged in, an **Admin** menu (Kafka Direct, Config, Logs). Every page but the operator station display has
 a light/dark theme toggle in the bar; the station display is a fixed dark kiosk screen.
@@ -60,7 +62,9 @@ Operator actions, by status:
   it empty (manifest cleared), a number releases it partial with that count. Parts pulled to lineside are
   recorded at the operator station, not here. A countdown shows when the staging hold expires.
 - **Submit** (`pending`): send an order that has not gone to Core.
-- **Abort**: cancel any order not yet `confirmed`, `cancelled`, `failed` or `skipped`, after a confirm.
+- **Cancel**: cancel an order whose cart is not yet set down, after a confirm: any status but `delivered` and the
+  ended ones (`confirmed`, `cancelled`, `failed`, `skipped`). A delivered order offers only its Confirm, and a
+  cancel pressed on a page drawn before the delivery is refused with the reason.
 
 Statuses and transitions are in [order-lifecycle.md](../../docs/order-lifecycle.md).
 
@@ -76,24 +80,19 @@ Manages the production line changeover workflow when switching from one job styl
 
 **The changeover itself has three states, not a step sequence.** The `process_changeovers` row is `active` from the moment it is created (`(*ChangeoverService).Create`), and moves once, to either `completed` or `cancelled` (`domain.ChangeoverState`). `completed` is written by the cutover door, `(*Engine).completeCutover`, and `cancelled` by "Cancel Changeover" (`(*Engine).CancelProcessChangeover`). Both are terminal (`ChangeoverState.IsTerminal`). The state appears on the page as a plain badge next to `From Style → To Style`; there is no "Advance" button anywhere on this page.
 
-The work the operator does is **per node**, not per changeover. While the changeover is `active` the page shows one table per operator station (plus a table of central nodes), each row a node with its From payload, its To payload, and a Progress column carrying a three-step ladder:
-
-**1. Stage → 2. Evacuate → 3. Deliver.**
-
-Step 2 reads **2. Evacuate** while it is the live button and **2. Release** otherwise. Which button is live is decided by that node's `changeover_node_tasks` state (`domain.NodeTaskState`); the rendering is `shingo-edge/www/templates/partials/node-actions.html`:
+The work is **per node**, not per changeover. START orders every robot for every node; the page shows one table per operator station (plus a table of central nodes), each row a node with its From payload, its To payload, and a Progress column that says in words where the node's orders stand. Two acts are on a row where a person decides: **Retry**, which plans that one node again the way START does (`(*Engine).ReplanChangeoverNode`), and **Skip**, which marks the node handled by hand (switch-node). The state is that node's `changeover_node_tasks` state (`domain.NodeTaskState`); the rendering is `shingo-edge/www/templates/partials/node-actions.html`:
 
 | Node task state | What the operator sees |
 |-----------------|------------------------|
-| `swap_required` | **1. Stage** live; **Skip** |
-| `staging_requested` | "1. Stage…" — the staging order is out |
-| `staged` | Stage ✓, **2. Evacuate** live; **Skip** |
-| `empty_requested` | "2. Release…" — the evacuation order is out |
-| `line_cleared` | Stage ✓, Release ✓, **3. Deliver** live; **Skip** |
-| `release_requested` | "3. Deliver…" — the delivery order is out |
-| `released` / `switched` / `verified` | all three ✓, "Complete" |
-| `unchanged` | all three disabled, "No change needed" |
-| `error` | **Retry** (for a drop situation, **Retry Evac** — a drop has no staging leg); **Skip** |
-| `capacity_blocked` | "Waiting for downstream capacity…", **Retry Evac**, **Skip**. Core's fulfillment scanner replays this on its own when capacity opens |
+| `swap_required` | "Not ordered yet"; **Skip**. A Sequential A/B side waiting for its partner's cart reads so until its own order is made |
+| `staging_requested` | "Robots ordered: in progress" |
+| `empty_requested` | "Old cart being taken away" (a drop marked for a tool change) |
+| `line_cleared` | a drop: "Line cleared"; otherwise "Line cleared: new cart to come", **Skip** |
+| `staged`, `release_requested` | "New cart staged" (**Skip**) / "New cart on its way": rows from before the hand-walked buttons went |
+| `released` / `switched` / `verified` | "Complete" |
+| `unchanged` | "No change needed" |
+| `error` | the reason START gave (the task's note), **Retry**, **Skip**. Retry is refused, saying why, while one of the node's orders is still live, and on a Sequential A/B side that waits for its partner |
+| `capacity_blocked` | the reason, "Waiting for downstream capacity", **Retry**, **Skip** |
 | `awaiting_material` | "Waiting for material at the line…", **Abandon**, **Accept Half-Swap**. Core parked the supply order because the pool at the node is dry; it un-parks itself when material arrives |
 | `abandoned` | "Supply abandoned" |
 | `cancelled` | "Cancelled" |
@@ -177,7 +176,9 @@ These pages require login.
 
 The station's settings, in sections:
 
-- **Station**: Station UID, plant timezone (blank takes the plant's zone from Core), and whether deliveries
+- **Station**: the station's name, as Core sends it (it is set on Core's Stations page; shown once Core has
+  answered a heartbeat), the Station UID, shown as text (it is set on the box, not on this page: see the
+  [README](../README.md)), plant timezone (blank takes the plant's zone from Core), and whether deliveries
   confirm themselves.
 - **Core connection**: the link's state, and **Refresh nodes** / **Refresh catalog** to pull Core's node list
   and payload catalog now (both refresh on their own about every two minutes).
@@ -190,7 +191,7 @@ The station's settings, in sections:
 
 The page has one save bar (**Save** / **Discard**). Settings kept in `shingoedge.yaml` save in one
 `PUT /api/config`; shifts live in the database and save with the same click. A setting marked "applies after a
-restart" (Station UID, timezone) takes effect at the next start. The keys themselves are in the
+restart" (the timezone) takes effect at the next start. The keys themselves are in the
 [README](../README.md).
 
 ### Processes
@@ -229,9 +230,10 @@ Opening a process gives two tabs, Styles and Settings, with Setup before them un
   orders.
 - **Settings**: one page with one Save, the full width, its sections down the left (a dot on one that needs
   attention), each a card, grouped by what it is about. Health first, while it has items. **The line**: Line
-  (name, description, group), Parts, Positions and routing (the same set pick as Add process, each screen
-  under it with Edit and Open and a chip for each position it holds, the positions on no screen with Put them on
-  <screen> for each screen, and its loader windows; it says in one line that
+  (name, description, group), Parts, Positions and routing (each screen first, as an **Operator screen** row:
+  its name with **Rename** (its name and note) and **Open the screen** beside it and a chip for each position
+  it holds; then the positions on no screen with Put them on <screen> for each screen; then the same set pick
+  as Add process, and its loader windows; it says in one line that
   operators are offered these names, never the plant). A name in Inbound, Staging or Outbound is a place this
   process may route material through; there is nothing to switch on, since a name in the list is set up. A recipe
   follows the one name in a role; with several, it keeps the one it was saved with. Taking one out warns what it
@@ -244,7 +246,8 @@ Opening a process gives two tabs, Styles and Settings, with Setup before them un
   switched it; whether the station shows it), Quality hold (the containment destination), Light curtain
   (positions where a release waits for the curtain). **Danger**: delete the process. On/off settings are switches with what they mean beside them. A line has one screen: **+ Add a
   screen** shows only on a line with none, and takes its positions. A loader's or unloader's process, whose
-  board Core runs, has Settings only: Line, Screens and positions, a pointer to Core, and Danger. Its screens' positions and
+  board Core runs, has Settings only: Line, Screens and positions, a pointer to Core, and Danger. Each screen is
+  the same **Operator screen** row a line draws (**Rename**, **Open the screen**, its positions as chips). Its screens' positions and
   any on no screen are listed, not picked; positions on no screen go onto a screen with **Put them on <screen>**, or with
   **+ Add a screen** when it has none. Its board draws the screen's positions, not the loader's windows. The Edge keeps
   them itself, by the Edge Core names for the loader under Loaders: one line per loader says **Core's pick: this Edge**,
@@ -290,6 +293,9 @@ Node lists come from Core; **Sync Nodes** re-fetches them. The Production page c
 
 Send one protocol message to Core by hand: `edge.register`, `edge.heartbeat`, `node.list_request`,
 `order.request`, `order.cancel`, `order.receipt` or `order.redirect`, built from a form with a payload preview.
+Core takes an `edge.register` or `edge.heartbeat` from here as the station's own and answers this Edge, so the
+register carries this Edge's schema version and the heartbeat is the one its heartbeater would send now: either
+leaves the station as its own register and heartbeats left it.
 For testing and troubleshooting only.
 
 ## Authentication

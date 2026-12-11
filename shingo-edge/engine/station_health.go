@@ -306,7 +306,7 @@ func (e *Engine) boundPositions(proc *processes.Process, nodes []processes.Node,
 			if err != nil || c == nil {
 				continue
 			}
-			if c.PairedCoreNode != "" && !c.IsPressIndex() {
+			if c.ABPartner() != "" {
 				paired = append(paired, pairedBinding{node: n.Name, style: s.Name})
 				continue
 			}

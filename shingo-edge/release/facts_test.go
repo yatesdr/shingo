@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 func wait(node, kind string) protocol.ComplexOrderStep {
@@ -35,11 +36,10 @@ func renderFacts(f Facts) string {
 }
 
 // TestFactsFromSteps pins the facts for the shapes the step builders produce
-// (material_orders.go): the answers the release questions read. Places is
-// protocol.PlacesBinAt by construction; Departs is "the segment after the first station
-// wait lifts a bin at the node"; Touches is "every pickup and dropoff after the
-// first station wait" — the definitions the doors used before the facts were
-// stored (segmentAfterFirstStationWaitLifts, binTouchesAfterFirstStationWait).
+// (engine/material_orders.go): the answers the release questions read. Places
+// is protocol.PlacesBinAt by construction; Departs is "the segment after the
+// first station wait lifts a bin at the node"; Touches is "every pickup and
+// dropoff after the first station wait".
 func TestFactsFromSteps(t *testing.T) {
 	t.Parallel()
 	S := protocol.WaitKindStation
@@ -52,10 +52,10 @@ func TestFactsFromSteps(t *testing.T) {
 			"places=[PRESS] departs=[] touches=[PRESS] role=placing step=-"},
 		{"two_robot B (evac)", []protocol.ComplexOrderStep{wait("PRESS", S), pick("PRESS"), drop("OUT")},
 			"places=[OUT] departs=[PRESS@1] touches=[PRESS,OUT] role=departing step=1"},
-		{"press-index R1, 3-pos unflipped", []protocol.ComplexOrderStep{wait("PRESS", S), pick("PRESS"), drop("OUT"), pick("IN"), drop("C")},
-			"places=[OUT,C] departs=[PRESS@1,IN@3] touches=[PRESS,OUT,IN,C] role=departing step=1"},
-		{"press-index R2, 3-pos", []protocol.ComplexOrderStep{wait("B", S), pick("B"), drop("PRESS"), pick("C"), drop("B")},
-			"places=[PRESS,B] departs=[B@1,C@3] touches=[B,PRESS,C,B] role=placing step=-"},
+		{"press-index R1 unflipped", []protocol.ComplexOrderStep{wait("PRESS", S), pick("PRESS"), drop("OUT"), pick("IN"), drop("B")},
+			"places=[OUT,B] departs=[PRESS@1,IN@3] touches=[PRESS,OUT,IN,B] role=departing step=1"},
+		{"press-index R2 flipped", []protocol.ComplexOrderStep{wait("B", S), pick("B"), drop("PRESS"), pick("IN"), drop("B")},
+			"places=[PRESS,B] departs=[B@1,IN@3] touches=[B,PRESS,IN,B] role=placing step=-"},
 		{"changeover R1 with a tooling wait", []protocol.ComplexOrderStep{wait("PRESS", S), pick("PRESS"), drop("OUT"), wait("STAGE", "tooling"), pick("IN"), drop("PRESS")},
 			"places=[OUT,PRESS] departs=[PRESS@1] touches=[PRESS,OUT,IN,PRESS] role=departing step=1"},
 		{"untagged wait is a station wait", []protocol.ComplexOrderStep{wait("PRESS", ""), pick("PRESS"), drop("OUT")},
@@ -88,13 +88,9 @@ func TestFactsRoundTrip(t *testing.T) {
 	t.Parallel()
 	f := FactsFromSteps([]protocol.ComplexOrderStep{wait("PRESS", protocol.WaitKindStation), pick("PRESS"), drop("OUT")}, "PRESS")
 	raw, err := f.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	back, err := DecodeFacts(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if renderFacts(back) != renderFacts(f) {
 		t.Errorf("round trip changed the facts: %s -> %s", renderFacts(f), renderFacts(back))
 	}

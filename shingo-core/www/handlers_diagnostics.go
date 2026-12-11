@@ -48,7 +48,7 @@ func (h *Handlers) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "diagnostics.html", data)
 }
 
-// logPageSize is how many log rows the Logs page shows at a time (R25).
+// logPageSize is how many log rows the Logs page shows at a time.
 const logPageSize = 100
 
 // logPage says which rows of the log a page shows. Rows are counted from the
@@ -219,24 +219,20 @@ func (h *Handlers) apiRepairAnomaly(w http.ResponseWriter, r *http.Request) {
 		}
 	case "recover_carried_bin":
 		// The bins page's Return button: send the bin on this robot back to
-		// where a claim declares it is used from — the same chooser the
-		// cancel-return watch uses. The only recovery action here that
-		// DISPATCHES rather than repairing a record — every other case above
-		// rewrites Core's bookkeeping, this one puts a robot on the floor in
-		// motion, which is why the refusals are surfaced verbatim rather than
-		// flattened to "could not repair".
+		// where a claim declares it is used from (the cancel-return watch's
+		// chooser). The one case here that DISPATCHES rather than rewriting
+		// Core's bookkeeping: it puts a robot in motion, so its refusals are
+		// surfaced verbatim rather than flattened to "could not repair".
 		if req.BinID == 0 {
 			h.jsonError(w, "bin_id is required", http.StatusBadRequest)
 			return
 		}
 		order, detail, err := h.engine.Recovery().RecoverCarriedBin(req.BinID, actor)
 		if err != nil {
-			// THE REASON, VERBATIM. Every refusal from this door is a sentence
-			// somebody wrote for a person — "AMR-09 is not dispatchable, the
-			// plant has taken it out of the pool" — and the caller is a button
-			// on the bins page that shows what it is given. Error() would wrap
-			// it in "bin 5 cannot be recovered by order right now:", which the
-			// row the operator is looking at already says.
+			// The reason, verbatim: each refusal is a sentence written for a
+			// person, and the bins page's button shows what it is given.
+			// Error() would wrap it in "bin 5 cannot be recovered by order
+			// right now:", which the operator's row already says.
 			var refused *engine.CarriedBinNotRecoverable
 			if errors.As(err, &refused) {
 				h.jsonError(w, refused.Reason, http.StatusBadRequest)

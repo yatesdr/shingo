@@ -12,23 +12,17 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/internal/testdb"
 	"shingoedge/service"
 	"shingoedge/store"
 )
 
-// handlers_flow_mint_test.go — the gate, pinned from the station's own bodies.
-//
-// WHY THE BODY COMES FROM composer-model.js. The R3 carve-out (09-17) was
-// pinned only by Go tests that hand-built the request, and the station's save
-// never carried the field the carve-out needs — so the one door the floor had
-// on a gated-off cell refused every request it was ever sent, for a month, with
-// every test green. A hand-written body is the correct body by construction;
-// the station's is the one that ships. So these run the station's builders
-// under node and post what they return (pick-a-part brief §8, rows 11 and 12).
-//
-// Skipped without node, like every other JS-backed pin in this package.
+// handlers_flow_mint_test.go — the HMI setup gate, pinned from the station's
+// own bodies: these run composer-model.js's builders under node and post what
+// they return. A hand-written body is the correct body by construction; the
+// station's is the one that ships. Skipped without node.
 
 // stationBodies runs composer-model.js's body builders over a fixture written
 // from Go and returns what they built, keyed by name.
@@ -39,18 +33,12 @@ func stationBodies(t *testing.T, fixture map[string]any) map[string]map[string]a
 		t.Skipf("node not on PATH; skipping the station body pins")
 	}
 	blob, err := json.Marshal(fixture)
-	if err != nil {
-		t.Fatalf("marshal fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal fixture")
 	dir := t.TempDir()
 	fixturePath := filepath.Join(dir, "fixture.json")
-	if err := os.WriteFile(fixturePath, blob, 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(fixturePath, blob, 0o644), "write fixture")
 	modulePath, err := filepath.Abs(filepath.Join("static", "operator-station", "composer-model.js"))
-	if err != nil {
-		t.Fatalf("resolve composer-model.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve composer-model.js")
 	harness := fmt.Sprintf(`
 'use strict';
 const M = require(%q);
@@ -60,13 +48,9 @@ process.stdout.write(JSON.stringify({
 }));
 `, filepath.ToSlash(modulePath), filepath.ToSlash(fixturePath))
 	harnessPath := filepath.Join(dir, "emit.js")
-	if err := os.WriteFile(harnessPath, []byte(harness), 0o644); err != nil {
-		t.Fatalf("write harness: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(harnessPath, []byte(harness), 0o644), "write harness")
 	raw, err := exec.Command(nodePath, harnessPath).Output()
-	if err != nil {
-		t.Fatalf("run composer-model.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "run composer-model.js")
 	var out map[string]map[string]any
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("decode bodies (%s): %v", raw, err)
@@ -75,15 +59,13 @@ process.stdout.write(JSON.stringify({
 }
 
 // gatedOffPlant seeds plant A's press with its routing set and the gate SHUT,
-// which is what every process Add-process makes now looks like (brief U0).
+// as a process Add process makes starts.
 func gatedOffPlant(t *testing.T) (*store.DB, testdb.SeededPlant) {
 	t.Helper()
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, scenefixtures.A(), "Press A1")
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, false); err != nil {
-		t.Fatalf("shut the gate: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, false), "shut the gate")
 	return db, seeded
 }
 
@@ -92,7 +74,13 @@ func gatedOffPlant(t *testing.T) (*store.DB, testdb.SeededPlant) {
 // setup is off, and mints once it is on. With setup off the station offers
 // only styles, so a mint from it is a station setting up a cell nobody
 // opened to the floor.
+//
+// Scar: an earlier exception to the gate was pinned only by Go tests that
+// hand-built the request; the station's body never carried the field it
+// needed, so the floor's one door on a gated-off cell refused every request
+// for a month with every test green.
 func TestFlowMint_SetupGatesTheStationsMint(t *testing.T) {
+	t.Parallel()
 	db, seeded := gatedOffPlant(t)
 	_, router := realFlowRouter(t, db)
 	presetID, codes := recipeAndNewPair(t, db, seeded)
@@ -105,9 +93,7 @@ func TestFlowMint_SetupGatesTheStationsMint(t *testing.T) {
 	}
 	resp := doRequest(t, router, "POST", "/api/processes/"+pid+"/flow/mint", bodies["mint"], nil)
 	assertStatus(t, resp, http.StatusForbidden)
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, true); err != nil {
-		t.Fatalf("turn HMI setup on: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, true), "turn HMI setup on")
 
 	resp = doRequest(t, router, "POST", "/api/processes/"+pid+"/flow/mint", bodies["mint"], nil)
 	assertStatus(t, resp, http.StatusOK)
@@ -115,7 +101,7 @@ func TestFlowMint_SetupGatesTheStationsMint(t *testing.T) {
 	if got["minted"] != true || got["fingerprint"] == "" {
 		t.Fatalf("mint answer = %v, want a minted style with a fingerprint", got)
 	}
-	// The R-D name: two parts, shared prefix collapsed.
+	// The minted name: two parts, shared prefix collapsed.
 	if name, _ := got["style_name"].(string); !strings.Contains(name, "/") {
 		t.Errorf("minted style name %q, want the two codes collapsed (R-D)", name)
 	}
@@ -137,22 +123,16 @@ func recipeAndNewPair(t *testing.T, db *store.DB, seeded testdb.SeededPlant) (in
 	t.Helper()
 	svc := service.NewProcessService(db)
 	offer, err := svc.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	for _, c := range offer.Candidates {
 		if c.Mode != string(protocol.SwapModeTwoRobotPressIndex) || len(c.Members) < 2 {
 			continue
 		}
 		id, err := svc.CreateFromCandidate(seeded.ProcessID, "Standard", c.ShapeKey, "test")
-		if err != nil {
-			t.Fatalf("name the recipe: %v", err)
-		}
+		testutil.MustNoErr(t, err, "name the recipe")
 		partsOf := func(styleID int64) []string {
 			claims, err := db.ListStyleNodeClaims(styleID)
-			if err != nil {
-				t.Fatalf("claims: %v", err)
-			}
+			testutil.MustNoErr(t, err, "claims")
 			sort.Slice(claims, func(i, j int) bool { return claims[i].CoreNodeName < claims[j].CoreNodeName })
 			var out []string
 			for _, cl := range claims {

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"testing"
 
@@ -118,10 +119,10 @@ func TestMintStyle_PlacesByEvidenceThenPictureOrder(t *testing.T) {
 	}
 }
 
-// R-H / R-L: a minted style has no auto-reorder, a zero reorder point and the
-// 'unset' source the engineer can find; the recipe is its provenance; the
-// process's containment route rides its produce claims and a curtained node
-// stays curtained (cell facts, not policy — see DECISIONS).
+// TestMintStyle_StampsTheMintedPolicyAndTheCellFacts: a minted style has no
+// auto-reorder, a zero reorder point and the 'unset' source the engineer can
+// find; the recipe is its provenance; the process's containment route rides its
+// produce claims and a curtained node stays curtained (cell facts, not policy).
 func TestMintStyle_StampsTheMintedPolicyAndTheCellFacts(t *testing.T) {
 	t.Parallel()
 	f := newMintFixture(t)
@@ -282,6 +283,25 @@ func TestMintStyle_OnePartTwoSpotsFillsBothSlotsAndResolvesBySpots(t *testing.T)
 		Parts: []PartPick{{Code: "X"}, {Code: "Y"}}, Source: domain.ClaimSourceHMI}); err == nil {
 		t.Error("a split of two parts was accepted")
 	}
+	// A two-slot recipe that makes parts into one slot only is refused by
+	// name, in the line's words: the same recipe with its last cell consuming,
+	// asked as Set up new (the part's two-spot style above would resolve).
+	named, err := f.db.GetFlowPreset(f.preset)
+	testutil.MustNoErr(t, err, "the recipe")
+	cells, _, err := domain.ParseRecipe(named.FlowJSON)
+	testutil.MustNoErr(t, err, "its cells")
+	cells[len(cells)-1].Role = protocol.ClaimRoleConsume
+	flow, err := domain.RecipeShapeJSON(cells, nil)
+	testutil.MustNoErr(t, err, "the one-produce recipe")
+	oneProduce, err := f.db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: f.plant.ProcessID,
+		Name: "One produce slot", FlowJSON: flow, CreatedBy: "test"})
+	testutil.MustNoErr(t, err, "name the one-produce recipe")
+	_, err = f.eng.MintStyle(f.plant.ProcessID, MintRequest{PresetID: oneProduce, Parts: []PartPick{{Code: "SYN-A-SPLIT"}},
+		Split: true, New: true, Source: domain.ClaimSourceHMI, CalledBy: "Screen A4"})
+	var refused *MintRefusal
+	if want := "recipe One produce slot has no two spots the line makes parts into"; !errors.As(err, &refused) || refused.Reason != want {
+		t.Errorf("split on one produce slot: %v, want refused: %q", err, want)
+	}
 }
 
 // A style tapped in the list is that style: nothing resolved or
@@ -300,14 +320,14 @@ func TestMintStyle_ASavedRecipeByIDIsThatStyle(t *testing.T) {
 	}
 }
 
-// The Spots step does not swap (spots v0, 2026-10-22). Two moves naming each
-// other's spot are refused: each spot's deck would then feed the other side.
+// TestApplyMoves_ASwapIsRefused: the Spots step does not swap. Two moves
+// naming each other's spot are refused: each spot's deck would then feed the
+// other side. An on-deck spot does not feed the other side, and the floor
+// picks only pairings the engineer set up in a recipe.
 //
-// A NAMED BEHAVIOUR CHANGE. This test was "a swap trades two spots" and
-// pinned the swap as correct: (06·05),(07·08) became (07·05),(06·08), the
-// decks crossed, and the picture drew it as normal. The owner ruled the
-// other way: an on-deck spot never feeds the other side, and the floor picks
-// only pairings the engineer set up in a recipe.
+// Scar: as "a swap trades two spots" this test held the swap as correct:
+// (06·05),(07·08) became (07·05),(06·08), the decks crossed, and the picture
+// drew it as normal.
 func TestApplyMoves_ASwapIsRefused(t *testing.T) {
 	t.Parallel()
 	cell := func(head, deck, part string) domain.FlowCell {
@@ -323,8 +343,48 @@ func TestApplyMoves_ASwapIsRefused(t *testing.T) {
 	rules := domain.SpotRules{Enabled: [][]domain.FlowCell{cells}, Positions: positions}
 	_, err := applyMoves(cells, nil, map[string]string{"PLN_06": "PLN_07", "PLN_07": "PLN_06"}, nil, rules)
 	var refused *MintRefusal
-	want := "PLN_07 is not a press spot your recipes set up with PLN_05 on deck — an engineer adds one on the desktop"
+	want := "PLN_07 is not a line spot your recipes set up with PLN_05 on deck — an engineer adds one on the desktop"
 	if !errors.As(err, &refused) || refused.Reason != want {
 		t.Errorf("swap: %v, want refused: %q", err, want)
+	}
+}
+
+// TestApplyMoves_AMovedPositionKeepsItsToolChangeMark: the marks name nodes,
+// so the move renames them as it renames the stagings and the paired pick.
+//
+// Scar: the mark kept the recipe's node, and the save refused the moved claim
+// ("is marked for changeover clearance but is not one of this claim's nodes",
+// ValidateNodeClaim), so a marked recipe could not be moved at all.
+func TestApplyMoves_AMovedPositionKeepsItsToolChangeMark(t *testing.T) {
+	t.Parallel()
+	index := domain.FlowCell{CoreNodeName: "SYN-06", PairedCoreNode: "SYN-05", PayloadCode: "SYN-A",
+		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobotPressIndex,
+		ChangeoverEvacNodes: []string{"SYN-06", "SYN-05"}}
+	single := domain.FlowCell{CoreNodeName: "SYN-10", PayloadCode: "SYN-B",
+		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
+		ChangeoverEvacNodes: []string{"SYN-10"}}
+	cells := []domain.FlowCell{index, single}
+	// Another enabled recipe pairs SYN-07 with SYN-05, so the Index move is a
+	// known pairing.
+	other := []domain.FlowCell{{CoreNodeName: "SYN-07", PairedCoreNode: "SYN-05",
+		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobotPressIndex}}
+	station := int64(1)
+	var positions []domain.Node
+	for _, n := range []string{"SYN-05", "SYN-06", "SYN-07", "SYN-10", "SYN-11"} {
+		positions = append(positions, domain.Node{CoreNodeName: n, OperatorStationID: &station})
+	}
+	rules := domain.SpotRules{Enabled: [][]domain.FlowCell{cells, other}, Positions: positions}
+	moved, err := applyMoves(cells, nil, map[string]string{"SYN-06": "SYN-07", "SYN-10": "SYN-11"}, nil, rules)
+	testutil.MustNoErr(t, err, "apply the moves")
+	want := map[string][]string{"SYN-07": {"SYN-07", "SYN-05"}, "SYN-11": {"SYN-11"}}
+	for _, c := range moved {
+		if !slices.Equal(c.ChangeoverEvacNodes, want[c.CoreNodeName]) {
+			t.Errorf("%s: marks = %v, want %v", c.CoreNodeName, c.ChangeoverEvacNodes, want[c.CoreNodeName])
+		}
+		for _, fe := range domain.ValidateNodeClaim(domain.Expand(c, nil, domain.ClaimSourceHMI, "test"), domain.ClaimNodeContext{}) {
+			if fe.Field == "changeover_evac_nodes" {
+				t.Errorf("%s: the save refuses the moved claim: %s", c.CoreNodeName, fe.Message)
+			}
+		}
 	}
 }

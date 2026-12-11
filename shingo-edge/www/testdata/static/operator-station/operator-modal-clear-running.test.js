@@ -1,18 +1,14 @@
-// Unit tests for the node modal's header status line in renderModal
-// (operator-modal.js) while a loader home's clear runs.
+// operator-modal-clear-running.test.js, a case of TestJSUnits: the node
+// modal's header status line (renderModal, operator-modal.js) while a loader
+// home's clear runs. Core authors the clear: the Edge writes no runtime order
+// pointer (engine/operator_home_clear.go), and the board draws the clear's
+// moves from the order rows Core pushes onto the tile (entry.orders), so the
+// header reads those live orders as well as the pointer (isReplenishing). The
+// real renderModal runs in a vm, its collaborators stubbed as the other
+// operator-modal tests stub them.
 //
-// WHY THIS IS PINNED. A home's clear is authored by Core: the Edge sends one
-// request and writes no runtime order pointer (engine/operator_home_clear.go),
-// and the board draws the clear's moves from the order rows Core pushes onto the
-// tile (entry.orders). The header read only the runtime pointer
-// (isReplenishing), so with the clear's move driving off the home it said "No
-// active orders" over a queue that listed that move. The header now reads the
-// tile's own live orders as well.
-//
-// Runs under plain Node (no npm): extracts the real renderModal out of
-// operator-modal.js in a vm, with its collaborators stubbed as the other
-// operator-modal tests stub them. Exit 0 = pass, 1 = any failure. Run via the
-// Go wrapper operator_modal_clear_running_test.go.
+// Scar: the header read only the pointer and said "No active orders" over a
+// queue that listed the clear's move driving off the home.
 
 'use strict';
 

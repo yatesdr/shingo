@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestCoreLoaderCache_ReplaceAndRead pins the Edge persistent cache: the
@@ -27,9 +28,7 @@ func TestCoreLoaderCache_ReplaceAndRead(t *testing.T) {
 			Payloads: []protocol.LoaderPayloadInfo{{PayloadCode: "PART-B"}},
 		},
 	}
-	if err := db.ReplaceCoreLoaders(loaders); err != nil {
-		t.Fatalf("ReplaceCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders(loaders), "ReplaceCoreLoaders")
 
 	got, err := db.ListCoreLoaders()
 	if err != nil || len(got) != 2 {
@@ -48,16 +47,12 @@ func TestCoreLoaderCache_ReplaceAndRead(t *testing.T) {
 	}
 
 	// Full-state replace: a later sync with fewer loaders wipes the rest.
-	if err := db.ReplaceCoreLoaders(loaders[:1]); err != nil {
-		t.Fatalf("re-replace: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders(loaders[:1]), "re-replace")
 	if got, _ = db.ListCoreLoaders(); len(got) != 1 {
 		t.Errorf("after re-replace = %d, want 1 (full-state replace)", len(got))
 	}
 	// Empty replace clears the cache.
-	if err := db.ReplaceCoreLoaders(nil); err != nil {
-		t.Fatalf("empty replace: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders(nil), "empty replace")
 	if got, _ = db.ListCoreLoaders(); len(got) != 0 {
 		t.Errorf("after empty replace = %d, want 0", len(got))
 	}

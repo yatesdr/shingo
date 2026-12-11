@@ -49,9 +49,9 @@ func junctionRows(t *testing.T, db *store.DB, orderID int64) int {
 	return n
 }
 
-// armedOrderAwaitingFleet builds the state an order is in the instant before the
-// fleet is asked: pending (its first hand, C1), its bin pointed at and
-// hard-claimed, its bin reservation confirmed. That is what a fleet refusal has to undo.
+// armedOrderAwaitingFleet builds the state an order is in the instant before
+// the fleet is asked: pending (its first hand), its bin pointed at and
+// hard-claimed, its bin reservation confirmed: what a fleet refusal undoes.
 func armedOrderAwaitingFleet(t *testing.T, db *store.DB, d *Dispatcher, uuid string) (*orders.Order, int64) {
 	t.Helper()
 	srcNode, lineNode, bp := testdb.SetupTestData(t, db)
@@ -77,20 +77,15 @@ func armedOrderAwaitingFleet(t *testing.T, db *store.DB, d *Dispatcher, uuid str
 	return order, bin.ID
 }
 
-// TestFleetRefusal_TheOrderKeepsItsPaperAndRetries is the blip, and it is ruling
-// §8 in one test: "this is a blip failure — everything fired, it got all its
-// claims, the failure just landed with RDS."
+// TestFleetRefusal_TheOrderKeepsItsPaperAndRetries: a refusal is a blip. The
+// undo removes only what claimed a robot that never came: the paper is demoted
+// confirmed to pending, never deleted; the pointer and the junction rows stay;
+// and the order re-wins its own uncontested bin on the next attempt.
 //
-// The rollback this replaced released the armor AND DELETED the reservation
-// while leaving orders.bin_id stamped. That is the pointer wedge: the order
-// re-enters through dispatchHeldBin, which confirms by id and never re-acquires,
-// and the confirm underneath requires the pending reservation that was just
-// deleted. It parked under claim-failed and retried forever, alive so no sweep
-// touched it.
-//
-// The undo removes only what claimed a robot that never came. The paper is
-// DEMOTED confirmed→pending, never deleted; the pointer and the junction rows
-// stay; and on a blip the order re-wins its own uncontested bin seconds later.
+// Scar: the rollback once released the armor and deleted the reservation while
+// orders.bin_id stayed stamped; the order re-entered through dispatchHeldBin,
+// which confirms by id against the deleted reservation, and parked under
+// claim-failed forever, alive, so no sweep touched it.
 func TestFleetRefusal_TheOrderKeepsItsPaperAndRetries(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -111,9 +106,9 @@ func TestFleetRefusal_TheOrderKeepsItsPaperAndRetries(t *testing.T) {
 	if derr == nil {
 		t.Fatal("the fleet refused the create; DispatchDirect must report it")
 	}
-	// The plain path in full: DispatchDirect leaves the hand's `dispatched` (C1),
-	// and the caller — which is what knows whether this is a wait or the end of a
-	// request — names it and parks it. This is the scanner's half.
+	// The plain path in full: DispatchDirect leaves the hand's `dispatched`, and
+	// the caller, which knows whether this is a wait or the end of a request,
+	// names it and parks it. This is the scanner's half.
 	orderRaw, err := db.GetOrder(order.ID)
 	order = testutil.Must(t, orderRaw, err, "db.GetOrder(order.ID)")
 	code, cause, params := FleetRefusalCause(derr, order.DeliveryNode)
@@ -160,10 +155,9 @@ func TestFleetRefusal_TheOrderKeepsItsPaperAndRetries(t *testing.T) {
 	}
 }
 
-// TestFleetRefusal_TheJunctionRowsSurvive pins the fourth book the enumeration
-// missed. The release this replaced deleted order_bins; the re-dispatch reads
-// those rows to answer which bin a STEP is about (dispatch/bin_for_step.go), and
-// bin_id cannot answer it for a multi-bin order.
+// TestFleetRefusal_TheJunctionRowsSurvive: a refusal keeps order_bins, which
+// the re-dispatch reads to answer which bin a step is about
+// (dispatch/bin_for_step.go); bin_id cannot answer it for a multi-bin order.
 func TestFleetRefusal_TheJunctionRowsSurvive(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -183,22 +177,12 @@ func TestFleetRefusal_TheJunctionRowsSurvive(t *testing.T) {
 	}
 }
 
-// TestFleetRefusal_ACompoundLegLeavesItsParentsCorridorAlone is the ownership
-// clause, and it is the one that can hurt somebody else.
-//
-// Lane mouth rows for a compound child belong to its PARENT (laneOwnerFor, §2) —
-// one dig chapter, one corridor, held for the whole excavation. A blind
-// release-my-lanes on a leg's fleet refusal tears that corridor out from under a
-// live dig: the parent's other legs lose their admission and another order walks
-// into the lane the dig is working.
-//
-// THE LEG HOLDS A ROW OF ITS OWN, and without it this test cannot fail. The
-// door's DELETE is order-keyed — `WHERE order_id = <the refused order>` — so a
-// leg with no mouth row of its own deletes nothing whatever the clause answers,
-// and the parent's corridor survives a release the clause never refused. The
-// leg's own inbound hold is the row the clause actually protects, and a leg does
-// hold one: lane_gate's acquire writes order_id = the LEG's id and carries the
-// parent only as the admission asker.
+// TestFleetRefusal_ACompoundLegLeavesItsParentsCorridorAlone: lane mouth rows
+// for a compound child belong to its parent (laneOwnerFor): one dig chapter,
+// one corridor. A leg's fleet refusal releases the leg's own rows only, so the
+// parent's other legs keep their admission. The leg holds an inbound row of its
+// own (lane_gate's acquire writes order_id = the leg, the parent only as the
+// asker), without which the order-keyed DELETE could not fail this test.
 func TestFleetRefusal_ACompoundLegLeavesItsParentsCorridorAlone(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -216,8 +200,8 @@ func TestFleetRefusal_ACompoundLegLeavesItsParentsCorridorAlone(t *testing.T) {
 		reservations.AcquireLanes(db.DB, leg.ID, reservations.ModeInbound, "test-leg", dropLane),
 		"the leg takes its own dropoff lane")
 
-	// The leg reaches the refusal door resting `pending`, its ask already closed
-	// by the refusal (refuseAsk): the hand writes no status.
+	// The leg reaches the refusal door resting `pending`, its ask already
+	// closed by the refusal (refuseAsk): the hand writes no status.
 	legRow, gerr := db.GetOrder(leg.ID)
 	testutil.MustNoErr(t, gerr, "read the leg")
 
@@ -280,15 +264,11 @@ func TestFleetRefusal_ASecondRefusalStillNamesItsWait(t *testing.T) {
 	}
 }
 
-// TestFleetRefusal_TheDoubleInvocationIsANoOp pins clause 6.
-//
-// The plain path used to invoke the rollback TWICE per refusal: DispatchDirect's
-// own undo of the CAS it made, and then the caller's park. DispatchDirect no
-// longer undoes (C1), so the second invocation here is the caller's park asked
-// again of an order already parked. At SPR fleet failures
-// arrive in bursts of 23-41, so a second call that logged an illegal transition
-// would print that burst twice over — and worse, a second call that wrote the
-// cause again would put two waits in the record where one happened.
+// TestFleetRefusal_TheDoubleInvocationIsANoOp: the caller's park asked again
+// of an order already parked writes nothing: one refusal is one wait, one
+// `queued` row carrying the fleet cause, and no illegal-transition log line.
+// Fleet failures arrive in bursts, so a second call that logged or wrote
+// would double the record.
 func TestFleetRefusal_TheDoubleInvocationIsANoOp(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -309,10 +289,9 @@ func TestFleetRefusal_TheDoubleInvocationIsANoOp(t *testing.T) {
 	order = testutil.Must(t, orderRaw, err, "db.GetOrder(order.ID) after the park")
 	d.DemoteAfterFleetRefusal(order, errDoorRefusal, protocol.QueueFleetUnavailable, CauseFleetRefusedCreate, QueueParams{})
 
-	// One refusal is one WAIT, so one `queued` row carrying the fleet cause. It
+	// One refusal is one wait, so one `queued` row carrying the fleet cause. It
 	// counts the waiting rows only: the cause is written while the order is
-	// still `dispatched`, so the hand's `dispatched` row carries the code too, as
-	// an annotation of that episode rather than a wait.
+	// still `dispatched`, so the hand's `dispatched` row carries the code too.
 	rows, err := db.ListOrderHistory(order.ID)
 	testutil.MustNoErr(t, err, "list order history")
 	parks := 0

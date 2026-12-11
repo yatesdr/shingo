@@ -34,6 +34,7 @@ type Ingestor struct {
 	// and logged: it is never dispatched. Core sets it to answer an expired
 	// ask ("expired — nothing was done", ask.go), so the tile waiting on it
 	// ends; nil keeps the plain drop.
+	// PIN: TestIngestor_OnExpiredHearsTheLateMessage
 	OnExpired func(env *Envelope)
 }
 
@@ -54,12 +55,10 @@ func (ing *Ingestor) dbg(format string, args ...any) {
 
 // HandleRaw is the entry point for raw message bytes from the messaging layer.
 func (ing *Ingestor) HandleRaw(data []byte) {
-	// rawPreviewBytes, not 1 KB. This fires for EVERY inbound message, and on the
-	// edge that log lands on the Pi's SD card. Node-list and plant-claims payloads
-	// run to several KB each, so a handful of them dominated the edge debug log
-	// (measured ~22.7 MB/day at Springfield). A short prefix is enough to identify
-	// a message and correlate it — size= already gives the true length, and the
-	// decoded envelope is logged by the handlers below when it matters.
+	// rawPreviewBytes, not 1 KB: this fires for each inbound message, and on the
+	// Edge the log lands on the Pi's SD card, which several-KB node-list and
+	// plant-claims payloads would dominate. A short prefix identifies a message;
+	// size= gives its true length.
 	ing.dbg("raw: size=%d data=%s", len(data), truncateBytes(data, rawPreviewBytes))
 
 	// Verify signature if signing is enabled
@@ -111,10 +110,7 @@ func (ing *Ingestor) HandleRaw(data []byte) {
 		return
 	}
 
-	// Dispatch via the router hook (set by composition roots in
-	// cmd/*/main.go). When the hook isn't wired the envelope is decoded
-	// but not dispatched — useful for tests that only exercise the
-	// decode/filter/expiry/signing paths.
+	// A nil Dispatch decodes and drops (Ingestor.Dispatch).
 	if ing.Dispatch != nil {
 		ing.Dispatch(&env)
 	}
@@ -135,18 +131,13 @@ func truncateBytes(data []byte, maxLen int) string {
 }
 
 // expiredDrops counts envelopes discarded for expiry, for the lifetime of the
-// process.
-//
-// Package-level rather than a field on Ingestor because there is exactly one
-// ingestor per process and the health strip needs to read it without a new
-// accessor chain through the engine. It is a total, not a rate: the caller
-// windows it (see waitsSinceBaseline in shingo-core/www/core_health.go), so a
-// long-running Core does not latch a green strip red on history.
-//
-// It exists because this drop was the larger of the two silent loss channels
-// and nothing counted it. Springfield discarded 797 envelopes on 2026-08-20 and
-// 544 on 2026-08-21 with no signal anywhere; a number on /status would have
-// pointed at the failing WiFi weeks before anyone went looking.
+// process. It is package-level because a process runs one ingestor and the
+// health strips read it without an accessor chain through the engine. It is a
+// total, not a rate: Core windows it (expiredDropsSinceBaseline in
+// shingo-core/www/core_health.go), so a long-running Core does not latch a
+// green strip red on history. Without it an expiry drop leaves one log line
+// and no number on /status.
+// PIN: TestIngestor_ExpiredDropIsCounted
 var expiredDrops atomic.Int64
 
 // ExpiredDrops reports how many envelopes this process has dropped for expiry.
@@ -171,18 +162,13 @@ func ParseHeader(raw []byte, signingKey []byte) (*RawHeader, error) {
 	return &hdr, nil
 }
 
-// subjectOf digs the data-channel subject out of a raw envelope.
-//
-// The subject is the only field that says whether a dropped message mattered —
-// a lineside snapshot is superseded in 60s, a bin_uop_delta is a permanently
-// wrong count — and it is NOT on RawHeader: it lives inside the payload, which
-// the two-phase decode deliberately does not touch until after the expiry and
-// filter checks.
-//
-// So this is a second unmarshal, and it runs ONLY on the drop branch. Adding
-// the payload to RawHeader would have put a json.RawMessage allocation on every
-// message to serve a path that fires a few hundred times a day. Returns "" for
-// a non-data envelope or an undecodable payload; the caller logs it either way.
+// subjectOf digs the data-channel subject out of a raw envelope, "" for a
+// non-data envelope or an undecodable payload. The subject says whether a
+// dropped message mattered (a lineside snapshot is superseded in 60 s, a lost
+// bin_uop_delta is a permanently wrong count), and it lives inside the
+// payload, not on RawHeader, which the two-phase decode leaves alone until
+// after the expiry and filter checks. So it is a second unmarshal on the drop
+// branch, rather than a json.RawMessage on RawHeader for each message.
 func subjectOf(raw []byte) string {
 	var probe struct {
 		P struct {

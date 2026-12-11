@@ -16,12 +16,6 @@ import (
 // TestStation_SetNodes covers the four-branch contract of
 // StationService.SetNodes: create-on-first-set, update-existing,
 // dedupe+trim input, and disable-vs-delete based on active orders.
-//
-// Phase 6.4a moved the orchestration body in from
-// store/station_nodes.go's deleted (db *DB).SetStationNodes; this
-// test was previously TestOperatorStations_SetStationNodes in
-// store/store_coverage_test.go and exercised the *store.DB shim
-// directly. Now it exercises the service.
 
 func TestStation_SetNodes(t *testing.T) {
 	t.Parallel()
@@ -34,9 +28,7 @@ func TestStation_SetNodes(t *testing.T) {
 	// Initial set.
 	testutil.MustNoErr(t, setNodesErr(svc, id, []string{"N1", "N2"}), "set 1")
 	names, err := svc.GetNodeNames(id)
-	if err != nil {
-		t.Fatalf("get names: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get names")
 	if len(names) != 2 {
 		t.Fatalf("names len = %d", len(names))
 	}
@@ -96,9 +88,7 @@ func TestStation_SetNodesDisablesRatherThanDeletesWhenOrdersActive(t *testing.T)
 	}
 	// Attach an active order to the node we're about to drop.
 	_, err := db.CreateOrder("keep-me", "retrieve", &nodeID, false, 1, "", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 
 	// Drop N-KEEP. Node should be disabled, not deleted.
 	testutil.MustNoErr(t, setNodesErr(svc, id, []string{"N-NEW"}), "set")
@@ -137,9 +127,7 @@ func TestStation_SetNodesNamesThePositionsItCouldOnlyDisable(t *testing.T) {
 	}
 
 	kept, err := svc.SetNodes(id, nil)
-	if err != nil {
-		t.Fatalf("SetNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SetNodes")
 	if len(kept) != 1 || kept[0] != "N-BUSY" {
 		t.Errorf("kept = %v, want [N-BUSY]", kept)
 	}
@@ -154,14 +142,13 @@ func TestStation_SetNodesNamesThePositionsItCouldOnlyDisable(t *testing.T) {
 	}
 }
 
-// TestStation_SetNodes_AdoptsOrphanInsteadOfDuplicating pins the fix for the
-// duplicate-process_nodes bug (HK 2026-07-14: PLN_01 → three rows).
+// TestStation_SetNodes_AdoptsOrphanInsteadOfDuplicating: reuse-or-create is
+// decided process-wide, so a node of the process not on this station is
+// adopted, never made again.
 //
-// SetNodes used to decide "reuse or create?" from the STATION-local node set, so
-// a Core node that existed under the process but was not currently on THIS
-// station was invisible to it and got minted afresh. The node's runtime state
-// (and its share of every PLC tick) then split across the copies. Reuse must be
-// decided process-globally: the existing row is adopted, never re-created.
+// Scar: SetNodes once decided from the station's own nodes, so at Hopkinsville
+// one Core node became three process_nodes rows, each with its own runtime row
+// drawing its own copy of every PLC tick (claims resolve by core node name).
 func TestStation_SetNodes_AdoptsOrphanInsteadOfDuplicating(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -170,8 +157,8 @@ func TestStation_SetNodes_AdoptsOrphanInsteadOfDuplicating(t *testing.T) {
 	pid, _ := db.CreateProcess("P400", "", "", "", false)
 	stationA, _ := db.CreateOperatorStation(stations.Input{ProcessID: pid, Name: "A"})
 
-	// Station A claims PLN_01, then drops it. The row survives, orphaned — this is
-	// the state that used to be invisible to the next rebind.
+	// Station A claims PLN_01, then drops it. The row survives, orphaned: the
+	// state the next rebind must see.
 	testutil.MustNoErr(t, setNodesErr(svc, stationA, []string{"PLN_01"}), "claim PLN_01")
 	nodes, _ := db.ListProcessNodesByStation(stationA)
 	if len(nodes) != 1 {
@@ -186,15 +173,13 @@ func TestStation_SetNodes_AdoptsOrphanInsteadOfDuplicating(t *testing.T) {
 	}
 	testutil.MustNoErr(t, setNodesErr(svc, stationA, []string{}), "un-claim PLN_01")
 
-	// A second station now claims the same Core node. Pre-fix this minted a
-	// duplicate row (code pln-01-2) with its own runtime; post-fix it adopts.
+	// A second station now claims the same Core node, and adopts the row
+	// rather than make a second one with its own runtime.
 	stationB, _ := db.CreateOperatorStation(stations.Input{ProcessID: pid, Name: "B"})
 	testutil.MustNoErr(t, setNodesErr(svc, stationB, []string{"PLN_01"}), "station B claims PLN_01")
 
 	all, err := db.ListProcessNodesByProcess(pid)
-	if err != nil {
-		t.Fatalf("list by process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list by process")
 	var pln int
 	for _, n := range all {
 		if n.CoreNodeName == "PLN_01" {
@@ -218,17 +203,11 @@ func TestStation_SetNodes_AdoptsOrphanInsteadOfDuplicating(t *testing.T) {
 	}
 }
 
-// TestStation_SetNodes_LeavesRoutingRowsUntouched pins the boundary the
-// routing set was put in its own table for. SetNodes re-points, re-sequences,
-// disables and deletes process_nodes rows with no role concept; a routing
-// row that lived on process_nodes would die on an unrelated board edit. So
-// the routing set survives every SetNodes pass byte-for-byte — EXCEPT the
-// pass that makes one of its names a station position, which drops that one
-// row (a name in both halves is offered twice). That exception is new on
-// 2026-10-18 (pick-a-part unit A): it used to be "a cleanup the engineer
-// makes, never a side effect", and the boot-time backfill made it anyway for
-// every gated-off process on every boot. The backfill is gone; the drop moved
-// here, where the collision is born.
+// TestStation_SetNodes_LeavesRoutingRowsUntouched pins the boundary the routing
+// set has its own table for: SetNodes re-points, re-sequences, disables and
+// deletes process_nodes rows, and the routing set survives every pass
+// byte-for-byte, except that a pass making one of its names a station position
+// drops that one row (a name in both halves is offered twice).
 func TestStation_SetNodes_LeavesRoutingRowsUntouched(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -248,9 +227,7 @@ func TestStation_SetNodes_LeavesRoutingRowsUntouched(t *testing.T) {
 		}
 	}
 	before, err := db.ListRoutingNodes(pid)
-	if err != nil {
-		t.Fatalf("list routing before: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list routing before")
 
 	testutil.MustNoErr(t, setNodesErr(svc, stID, []string{"N1", "N2"}), "set 1")
 	testutil.MustNoErr(t, setNodesErr(svc, stID, []string{"N2"}), "set 2 (deletes N1)")
@@ -260,9 +237,7 @@ func TestStation_SetNodes_LeavesRoutingRowsUntouched(t *testing.T) {
 	testutil.MustNoErr(t, setNodesErr(svc, stID, nil), "set 4 (clears the station)")
 
 	after, err := db.ListRoutingNodes(pid)
-	if err != nil {
-		t.Fatalf("list routing after: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list routing after")
 	var kept []domain.RoutingNode
 	for _, r := range before {
 		if r.CoreNodeName != "STG_01" {

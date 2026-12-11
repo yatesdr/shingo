@@ -52,12 +52,11 @@ func TestHandleOrderIngest_RecordsManifestNoOrder(t *testing.T) {
 	}
 }
 
-// TestHandleOrderIngest_BinIDPinsExactBin — Fix D: the release-time produce
-// manifest pins the departing bin by id. By the time Core processes a deferred
-// ingest, a press-index R2 may have indexed the fresh tote onto the manifest
-// tote's position, and node-based resolution (which prefers a payload match)
-// would credit the wrong bin. An explicit BinID must win over every node-based
-// choice.
+// TestHandleOrderIngest_BinIDPinsExactBin: the release-time produce manifest
+// pins the departing bin by id. By the time Core processes a deferred ingest, a
+// press-index R2 may have indexed the fresh tote onto the manifest tote's
+// position, and node-based resolution (which prefers a payload match) would
+// credit the wrong bin; an explicit BinID wins over every node-based choice.
 func TestHandleOrderIngest_BinIDPinsExactBin(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

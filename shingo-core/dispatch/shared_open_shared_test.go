@@ -9,26 +9,13 @@ import (
 	"testing"
 )
 
-// TestSharedFilesCarryNoSchemaMutation is the OpenShared lint guard.
-//
-// Files converted to testDBShared(t) share ONE database per file: every test
-// in the file operates on the same rows. Two shapes break that contract and
-// are easy to reintroduce by accident:
-//
-//   - DDL mutation (ALTER TABLE / RENAME / DROP COLUMN): renames leak to
-//     sibling tests, and a heal that doesn't run on failure leaves the file's
-//     database broken for every later test.
-//   - Closing the DB mid-test (db.Close / db.DB.Close): the shared handle is
-//     file-wide; one close kills every sibling's connection.
-//
-// This test fails the package loudly when either appears in a file that calls
-// testDBShared. It runs under the docker tag with the rest of the package —
-// the same place a sibling would fail, but with a message that names the
-// contract instead of a duplicate-key error three tests later.
-//
-// The do-not-share list itself (FIFO-order files, global-unscoped asserts,
-// fixed-world fixtures) is a REVIEW concern, not lintable shape: those files
-// simply keep calling testDB(t), and nothing here distinguishes them.
+// TestSharedFilesCarryNoSchemaMutation is the OpenShared lint guard. Files
+// that share one database per file (testDBShared) break the contract with DDL
+// mutation (ALTER TABLE / RENAME / DROP COLUMN in a Go string), which leaks to
+// sibling tests, or by closing the shared handle (db.Close / db.DB.Close),
+// which kills every sibling's connection; this fails the package naming the
+// contract. Which files may share at all (FIFO-order files, global-unscoped
+// asserts, fixed-world fixtures) is a review question, not a lintable shape.
 func TestSharedFilesCarryNoSchemaMutation(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("*_test.go")

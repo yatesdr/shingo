@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/store"
 )
@@ -32,16 +33,14 @@ func TestDemandReconciler_ChildlessChangeoverEpisodeCloses(t *testing.T) {
 	registerActiveEdge(t, db, station)
 
 	originID := uuid.NewString()
-	if err := db.UpsertDemandOrigin(store.DemandOrigin{
+	testutil.MustNoErr(t, db.UpsertDemandOrigin(store.DemandOrigin{
 		OriginID:   originID,
 		Revision:   1,
 		EpisodeKey: protocol.ChangeoverEpisodeKey(station, 42),
 		Kind:       protocol.EpisodeKindChangeover,
-		StationID:  station,
+		StationUID: station,
 		OpenedAt:   time.Now().UTC().Add(-time.Hour),
-	}); err != nil {
-		t.Fatalf("upsert changeover episode: %v", err)
-	}
+	}), "upsert changeover episode")
 
 	eng.reconcileDemandEpisodes()
 
@@ -52,17 +51,16 @@ func TestDemandReconciler_ChildlessChangeoverEpisodeCloses(t *testing.T) {
 	}
 }
 
-// A THRESHOLD EPISODE IS CORE-AUTHORED, SO THE PASS LEAVES IT ALONE.
+// TestDemandReconciler_LeavesThresholdEpisodesToTheMonitor pins that the
+// childless pass leaves a threshold episode alone: fireSignalCached creates its
+// orders in this process with the origin stamped, so no children means none
+// were wanted yet (debounce held the fire, the windows were full, the config
+// refused). The monitor's own edges end it.
 //
-// fireSignalCached creates the orders in this process and stamps the open
-// origin on them, so a threshold episode with no children is a demand whose
-// orders were not wanted yet: debounce held the fire, the loader's windows
-// were full, or its config refused. That is the kanban exemption's
-// reasoning word for word. Closing it wrote an `unattributed` row the monitor
-// never heard about. The monitor then kept stamping the closed origin on new
-// orders, and never minted a replacement while the level stayed below.
-// Springfield: 865 threshold episodes closed this way, 30% of all of them, and
-// 195 orders stamped with an origin that was already closed.
+// Scar: closing them wrote unattributed rows the monitor never heard of, so it
+// kept stamping a closed origin and minted no replacement: at Springfield 865
+// threshold episodes closed that way, 30% of all of them, with 195 orders
+// stamped with an origin already closed.
 func TestDemandReconciler_LeavesThresholdEpisodesToTheMonitor(t *testing.T) {
 	t.Parallel()
 

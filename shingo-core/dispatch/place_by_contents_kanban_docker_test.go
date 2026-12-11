@@ -189,9 +189,7 @@ func TestKanbanArm_AKnockdownOffALinePosition(t *testing.T) {
 		t.Parallel()
 		c := newMTCell(t, "MTK2", protocol.ClaimRoleConsume)
 		c.keep(c.kd, 2, nil)
-		if err := c.db.SetKanbanSupports(c.grp, []int64{c.press.ID, c.deck.ID, c.away.ID}); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, c.db.SetKanbanSupports(c.grp, []int64{c.press.ID, c.deck.ID, c.away.ID}), "")
 		if got := c.moveOff("mtk2", c.away, c.cart(c.away, c.kd, "MTK2-KD", nil)); got != c.out.Name {
 			t.Errorf("went to %s, want the planned drop %s", got, c.out.Name)
 		}
@@ -215,7 +213,7 @@ func (c mtCell) mtLeg(uuid string, b *bins.Bin) *orders.Order {
 	c.t.Helper()
 	steps := []resolvedStep{rlWait(c.press.Name, WaitKindStation), vsPick(c.press.Name), vsDrop(c.out.Name)}
 	o := testdb.CreateOrder(c.t, c.db, func(o *orders.Order) {
-		o.EdgeUUID, o.StationID, o.OrderType, o.Status = uuid, "line-1", OrderTypeComplex, StatusStaged
+		o.EdgeUUID, o.StationUID, o.OrderType, o.Status = uuid, "line-1", OrderTypeComplex, StatusStaged
 		o.ProcessNode, o.DeliveryNode, o.StepsJSON = c.press.Name, c.out.Name, string(mustJSON(c.t, steps))
 	})
 	testutil.MustNoErr(c.t, c.db.UpdateOrderVendor(o.ID, "V-"+uuid, "WAITING", ""), "vendor")
@@ -283,7 +281,7 @@ func TestKanbanArm_AtTheReserve(t *testing.T) {
 	}
 
 	// The reserve alone: no hand, no confirm.
-	if _, _, st := c.d.reserveComplexSources(o, steps); st.done {
+	if _, _, st := c.d.reserveComplexSources(o, steps, c.d.db); st.done {
 		t.Fatalf("the reserve stopped: %v", st.err)
 	}
 	pre := prReload(t, c.db, o.ID)

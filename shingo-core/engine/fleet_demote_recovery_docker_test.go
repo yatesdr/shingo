@@ -12,29 +12,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes pins what keeps a fleet
-// outage from double-booking a delivery node, now that the dropoff count reads
-// holders rather than statuses.
+// TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes: a fleet outage does
+// not double-book a delivery node. A demoted order (DemoteAfterFleetRefusal:
+// claim cleared, bin pointer kept, parked under the fleet cause) counts for
+// nothing at the dropoff gate (orders.InFlightForDropoffSQL), so a second order
+// to the line is admitted. On recovery the scanner's tryFulfill runs the gate
+// before dispatchHeldBin, whose hand takes the hard claim before the fleet
+// call, so the second order's gate counts the first's claim and parks it.
 //
-// A fleet refusal demotes an order: its armor comes off (claimed_by cleared), its
-// paper is demoted to pending, it keeps its bin pointer and parks in `queued`
-// under the fleet cause (DemoteAfterFleetRefusal). A demoted order therefore holds no claimed bin and
-// counts for nothing at the dropoff gate (orders.InFlightForDropoffSQL), so a
-// second order to the same line is admitted while the first is parked — both
-// re-compete when the fleet comes back.
-//
-// What stops them both going is not the count at demotion time; it is the gate
-// re-run. fulfillment.Scanner.tryFulfill runs the dropoff gate before it routes a
-// held-bin order to dispatchHeldBin, and dispatchHeldBin takes the hard claim at
-// ConfirmForDispatch before the fleet call. So on the recovery pass the first
-// order to re-dispatch claims its bin, and the second order's gate counts that
-// claim and parks it under a dropoff cause, whose releaser is the first order's
-// bin arriving and then leaving.
-//
-// Driven through the real engine, because the gate re-run lives in the
-// fulfillment scanner and the dispatch package cannot host it.
-//
-// MUTATIONS, both run before this landed:
+// MUTATIONS (each fires):
 //   - make the count read status again (InFlightForDropoffSQL back to "not
 //     terminal and not queued"). The demoted order counts, the second order is
 //     refused at the gate while the fleet is down, and the "admitted while the

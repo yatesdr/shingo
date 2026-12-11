@@ -2,8 +2,12 @@ package protocol
 
 import (
 	"encoding/json"
+	"sort"
+	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // expiry_noexpiry_test.go — subjects marked NoExpiry must carry no `exp`.
@@ -11,8 +15,18 @@ import (
 // The trap this guards is arithmetic, not policy: a zero TTL run through
 // now.Add(ttl) stamps exp = now, and IsExpiredHeader then reports the envelope
 // expired on the very next clock tick — the exact inverse of "never expires".
-// Every assertion here fails if someone reintroduces the bare Add.
+// The tests below of a message that carries no exp fail if the bare Add comes
+// back.
 
+// TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry: the inventory deltas, the
+// lineside level and a dropped hold are built with no exp, and a zero exp
+// survives the wire and reads as never expired, so the ingestor delivers them
+// however late.
+//
+// Scar: at Springfield, before the Edge was hardwired, about 17 bin_uop_delta
+// a day arrived past the 5-minute default and the ingestor discarded them
+// before any handler ran, 142 minutes late on average and up to 23 hours; the
+// Edge had marked every one sent.
 func TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry(t *testing.T) {
 	t.Parallel()
 	src := Address{Role: RoleEdge, Station: "plant-a.line-1"}
@@ -50,9 +64,9 @@ func TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry(t *testing.T) {
 	}
 }
 
-// TestNoExpiry_SurvivesAnyAge is the one that would have caught the Springfield
-// loss: those deltas sat in the outbox for a mean of 142 minutes and a peak of
-// 23 hours before publishing, and Core's ingestor discarded every one.
+// TestNoExpiry_SurvivesAnyAge holds the reader's half: a header with a zero
+// exp reads as never expired however old the message is. Which subjects carry
+// no exp is TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry's.
 //
 // Age is expressed on the header rather than by moving a clock, because the
 // SimClock advances with real time and cannot be stepped. The control arm is the
@@ -65,9 +79,7 @@ func TestNoExpiry_SurvivesAnyAge(t *testing.T) {
 		Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		Address{Role: RoleCore},
 		map[string]any{"bin_id": 27})
-	if err != nil {
-		t.Fatalf("NewDataEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataEnvelope")
 
 	aged := RawHeader{
 		Version:   env.Version,
@@ -91,9 +103,9 @@ func TestNoExpiry_SurvivesAnyAge(t *testing.T) {
 	}
 }
 
-// TestNewDataEnvelope_SnapshotSubjectsStillExpire pins the other half. Only the
-// two sequenced deltas are exempt; a snapshot subject that stopped expiring
-// would publish an hour of superseded history after every outage.
+// TestNewDataEnvelope_SnapshotSubjectsStillExpire pins the other half: a
+// snapshot subject that stopped expiring would publish an hour of superseded
+// history after every outage. The exempt subjects are noExpiryWant's.
 func TestNewDataEnvelope_SnapshotSubjectsStillExpire(t *testing.T) {
 	t.Parallel()
 	before := time.Now().UTC()
@@ -101,11 +113,9 @@ func TestNewDataEnvelope_SnapshotSubjectsStillExpire(t *testing.T) {
 		Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		Address{Role: RoleCore},
 		map[string]any{"process_id": "SNF2"})
-	if err != nil {
-		t.Fatalf("NewDataEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataEnvelope")
 	if env.ExpiresAt.IsZero() {
-		t.Fatal("plant.claims has no expiry — only the sequenced deltas are exempt")
+		t.Fatal("plant.claims has no expiry — it is a snapshot and must keep the data channel's TTL")
 	}
 	want := 5 * time.Minute
 	if got := env.ExpiresAt.Sub(before); got < want-time.Minute || got > want+time.Minute {
@@ -133,10 +143,10 @@ func TestZeroOrDeadline(t *testing.T) {
 
 // TestNewEnvelope_OrderIngestCarriesNoExpiry: a produce ingest is a full bin's
 // count, and Core fences a late one by its bin_epoch, so an ingest drained
-// minutes or hours late must still apply (S1b; it used to expire at 10 min).
+// minutes or hours late must still apply.
 func TestNewEnvelope_OrderIngestCarriesNoExpiry(t *testing.T) {
 	t.Parallel()
-	// The release is durable for the same reason (R4-8).
+	// The release is durable too: a dropped one leaves a robot nobody can release.
 	if rel, err := NewEnvelope(TypeOrderRelease, Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		Address{Role: RoleCore}, &OrderRelease{OrderUUID: "u"}); err != nil || !rel.ExpiresAt.IsZero() {
 		t.Fatalf("order.release ExpiresAt = %v (err %v), want zero (never expires)", rel.ExpiresAt, err)
@@ -149,9 +159,7 @@ func TestNewEnvelope_OrderIngestCarriesNoExpiry(t *testing.T) {
 	}
 	env, err := NewEnvelope(TypeOrderIngest, Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		Address{Role: RoleCore}, &OrderIngestRequest{OrderUUID: "u", PayloadCode: "PART-X", Quantity: 47})
-	if err != nil {
-		t.Fatalf("NewEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewEnvelope")
 	if !env.ExpiresAt.IsZero() {
 		t.Fatalf("order.ingest ExpiresAt = %v, want zero (never expires)", env.ExpiresAt)
 	}
@@ -162,32 +170,144 @@ func TestNewEnvelope_OrderIngestCarriesNoExpiry(t *testing.T) {
 	}
 }
 
-// TestNewDataEnvelope_BinPickedUpCarriesNoExpiry: a bin's lift is durable
-// (R4-7): a copy dropped after an outage strands the slot's clear and a
-// changeover supply deferred to it.
+// TestNewDataEnvelope_BinPickedUpCarriesNoExpiry: a bin's lift is durable: a
+// copy dropped after an outage strands the slot's clear and a changeover
+// supply deferred to it.
 func TestNewDataEnvelope_BinPickedUpCarriesNoExpiry(t *testing.T) {
 	t.Parallel()
 	env, err := NewDataEnvelope(SubjectBinPickedUp, Address{Role: RoleCore}, Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		&BinPickedUp{OrderUUID: "u", BinID: 9, Location: "SYN-PRESS"})
-	if err != nil {
-		t.Fatalf("NewDataEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataEnvelope")
 	if !env.ExpiresAt.IsZero() || IsExpired(env) {
 		t.Fatalf("transit.bin_picked_up ExpiresAt = %v, want zero (never expires)", env.ExpiresAt)
 	}
 }
 
-// TestNewDataEnvelope_BinLandedCarriesNoExpiry: a carrier's drop is durable
-// (Lane H, H.6): a copy dropped after an outage leaves a seat empty while a
-// carrier stands on it. A late copy is refused by the seat's placement stamp.
+// TestNewDataEnvelope_BinLandedCarriesNoExpiry: a carrier's drop is durable: a
+// copy dropped after an outage leaves a seat empty while a carrier stands on
+// it. A late copy is refused by the seat's placement stamp.
 func TestNewDataEnvelope_BinLandedCarriesNoExpiry(t *testing.T) {
 	t.Parallel()
 	env, err := NewDataEnvelope(SubjectBinLanded, Address{Role: RoleCore}, Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		&BinLanded{BinID: 9, CoreNodeName: "SYN-PRESS", Count: 40, Epoch: 2, PlacedSeq: 7})
-	if err != nil {
-		t.Fatalf("NewDataEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataEnvelope")
 	if !env.ExpiresAt.IsZero() || IsExpired(env) {
 		t.Fatalf("transit.bin_landed ExpiresAt = %v, want zero (never expires)", env.ExpiresAt)
+	}
+}
+
+// noExpiryWant is the never-expire set: the data subjects and the envelope
+// types whose envelopes carry no `exp`. These keys are wire names, the same on
+// both sides; the outbox's spellings are the drainer's pin's
+// (outbox.TestNeverDeadLetter_ExactMembership). Literal strings, so a
+// respelled subject fails here too.
+var noExpiryWant = struct{ subjects, types []string }{
+	subjects: []string{
+		"demand.origin",
+		"edge.answer",
+		"inventory.bin_epoch_refresh",
+		"inventory.bin_uop_delta",
+		"inventory.hold_dropped",
+		"inventory.lineside_bucket_level",
+		"inventory.uop_adjustment",
+		"production.ticks",
+		"transit.bin_landed",
+		"transit.bin_picked_up",
+	},
+	types: []string{
+		"order.cancel",
+		"order.ingest",
+		"order.receipt",
+		"order.release",
+	},
+}
+
+// TestNoExpiry_ExactMembership pins which messages carry no `exp`, by building
+// each one: every subject in AllSubjects through NewDataEnvelope, every type in
+// AllTypes and EphemeralTypes through NewEnvelope. The ones stamped with no
+// expiry must be exactly noExpiryWant, no more and no fewer. A change of
+// membership changes noExpiryWant in the same commit and says why.
+func TestNoExpiry_ExactMembership(t *testing.T) {
+	t.Parallel()
+	src := Address{Role: RoleEdge, Station: "plant-a.line-1"}
+	dst := Address{Role: RoleCore}
+	var subjects, types []string
+	for _, s := range AllSubjects() {
+		env, err := NewDataEnvelope(s, src, dst, map[string]any{"bin_id": 27})
+		if err != nil {
+			t.Fatalf("NewDataEnvelope(%s): %v", s, err)
+		}
+		if env.ExpiresAt.IsZero() {
+			subjects = append(subjects, s)
+		}
+	}
+	for _, ty := range append(AllTypes(), EphemeralTypes()...) {
+		env, err := NewEnvelope(ty, src, dst, map[string]any{"order_uuid": "u"})
+		if err != nil {
+			t.Fatalf("NewEnvelope(%s): %v", ty, err)
+		}
+		if env.ExpiresAt.IsZero() {
+			types = append(types, ty)
+		}
+	}
+	if len(subjects) == len(AllSubjects()) || len(types) == len(AllTypes())+len(EphemeralTypes()) {
+		t.Fatal("every message read as never expiring: the stamp is not being read, so this pin has no input")
+	}
+	sort.Strings(subjects)
+	sort.Strings(types)
+	if got, want := strings.Join(subjects, " "), strings.Join(noExpiryWant.subjects, " "); got != want {
+		t.Errorf("never-expire data subjects = [%s], want [%s]. If the change is meant, change "+
+			"noExpiryWant in the same commit and say why in the body", got, want)
+	}
+	if got, want := strings.Join(types, " "), strings.Join(noExpiryWant.types, " "); got != want {
+		t.Errorf("never-expire envelope types = [%s], want [%s]. If the change is meant, change "+
+			"noExpiryWant in the same commit and say why in the body", got, want)
+	}
+}
+
+// TestMustArrive_EveryRowIsAMessageAndSaysWhy holds the must-arrive table's
+// rows to what the two derived lists rely on: each names a real subject or
+// type, once; it takes at least one of the two mechanisms; it says what a
+// lost copy costs and what makes a late one safe; and a data subject's sender
+// is the side its direction says (a subject Core handles is the Edge's, one the
+// Edge handles is Core's), which is what makes its outbox key the spelling that
+// side's row carries. Envelope types are keyed bare on either side, so their
+// sender decides nothing and is not checked here.
+func TestMustArrive_EveryRowIsAMessageAndSaysWhy(t *testing.T) {
+	t.Parallel()
+	in := func(list []string, s string) bool {
+		for _, x := range list {
+			if x == s {
+				return true
+			}
+		}
+		return false
+	}
+	rows := MustArriveTable()
+	if len(rows) == 0 {
+		t.Fatal("the must-arrive table is empty: nothing below was checked")
+	}
+	seen := map[string]bool{}
+	for _, m := range rows {
+		if seen[m.Name] {
+			t.Errorf("%s has two rows", m.Name)
+		}
+		seen[m.Name] = true
+		switch {
+		case m.Type && !in(AllTypes(), m.Name):
+			t.Errorf("%s is marked a type but is not in AllTypes", m.Name)
+		case !m.Type && !in(AllSubjects(), m.Name):
+			t.Errorf("%s is marked a data subject but is not in AllSubjects", m.Name)
+		case !m.Type && in(CoreInboundSubjects(), m.Name) && m.Sender != SentByEdge:
+			t.Errorf("%s is a subject Core handles, so the Edge sends it; its row says sender %d", m.Name, m.Sender)
+		case !m.Type && in(EdgeInboundSubjects(), m.Name) && m.Sender == SentByEdge:
+			t.Errorf("%s is a subject the Edge handles, so Core sends it; its row says the Edge", m.Name)
+		}
+		if !m.NeverExpires && !m.NeverDeadLetters {
+			t.Errorf("%s takes neither mechanism: it is not must-arrive, so it has no row", m.Name)
+		}
+		if strings.TrimSpace(m.Lost) == "" || strings.TrimSpace(m.Late) == "" {
+			t.Errorf("%s does not say what a lost copy costs (%q) and what makes a late one safe (%q)", m.Name, m.Lost, m.Late)
+		}
 	}
 }

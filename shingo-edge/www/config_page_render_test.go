@@ -32,6 +32,13 @@ func renderConfigPage(t *testing.T, seed func(c *config.Config), boot bool, afte
 		f(stub.cfg)
 		stub.cfg.Unlock()
 	}
+	return renderConfig(t, h, stub)
+}
+
+// renderConfig renders GET /config through handleConfig over h, whose engine
+// is stub, with the real templates.
+func renderConfig(t *testing.T, h *Handlers, stub *stubEngine) string {
+	t.Helper()
 	stub.plcMgr = plc.NewManager(nil, stub.cfg.WarLink, stub.cfg.PollRate, stub.cfg.Counter.JumpThreshold, nil, nil)
 	h.tmpl = template.Must(template.New("").Funcs(templateFuncs()).
 		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
@@ -57,7 +64,7 @@ func configPageBody(t *testing.T, html string) string {
 	return html[i:j]
 }
 
-// TestConfigPage_Shape: the house settings shape (U3): H1 Configuration, the
+// TestConfigPage_Shape: the house settings shape: H1 Configuration, the
 // header's <title> untouched, the seven sections in order, the neutral .set-
 // classes only, no inline style, no native <select>, no hex colour.
 func TestConfigPage_Shape(t *testing.T) {
@@ -100,8 +107,8 @@ func TestConfigPage_Shape(t *testing.T) {
 	}
 }
 
-// TestConfigPage_SecretNeverRendered: E8, R3 — the saved secret is not in the
-// page; the box says "saved".
+// TestConfigPage_SecretNeverRendered: the saved secret is not in the page; the
+// box says "saved".
 func TestConfigPage_SecretNeverRendered(t *testing.T) {
 	t.Parallel()
 	html := renderConfigPage(t, func(c *config.Config) {
@@ -116,7 +123,7 @@ func TestConfigPage_SecretNeverRendered(t *testing.T) {
 }
 
 // TestConfigPage_LiveWords: the warning when this Edge's own zone is blank,
-// and E4's "simulated" PLC title in sim.
+// and the "simulated" PLC title in sim.
 func TestConfigPage_LiveWords(t *testing.T) {
 	t.Parallel()
 	html := renderConfigPage(t, func(c *config.Config) { c.Timezone = ""; c.Sim.Enabled = true }, false)
@@ -147,20 +154,57 @@ func TestConfigPage_RestartNoticeRendered(t *testing.T) {
 	}
 }
 
-// TestConfigPage_LegacyStationIDCarried: a legacy-only Edge's station_id is in
-// the page's data (not a field), for the station body to carry; an Edge with
-// a UID has none.
-func TestConfigPage_LegacyStationIDCarried(t *testing.T) {
+// TestConfigPage_ShowsTheNameFromCore: the page header and the Station
+// section show the station's name from Core with the uid beside it, and the
+// uid alone while no name is held (before Core's first ack, or Core holding
+// none). No control carries the name: it is set on Core.
+func TestConfigPage_ShowsTheNameFromCore(t *testing.T) {
 	t.Parallel()
-	html := renderConfigPage(t, func(c *config.Config) { c.StationUID = ""; c.Messaging.StationID = "plant-a.line-1" }, false)
-	if !strings.Contains(html, `data-legacy-station-id="plant-a.line-1"`) {
-		t.Error("legacy-only: the legacy station_id is not in the page data")
+	const uid = "stn-0123456789abcdef"
+	render := func(name string) string {
+		h, _ := newTestHandlers(t)
+		stub := h.engine.(*stubEngine)
+		stub.cfg.Lock()
+		stub.cfg.StationUID = uid
+		stub.cfg.Unlock()
+		stub.stationName = name
+		return renderConfig(t, h, stub)
 	}
-	if strings.Contains(html, `value="plant-a.line-1"`) {
-		t.Error("legacy-only: the legacy id is rendered as an editable field")
+
+	unnamed := render("")
+	if !strings.Contains(unnamed, `<span class="nav-station"><span class="nav-station-uid">`+uid+`</span></span>`) {
+		t.Error("no name held: the header does not show the uid alone")
 	}
-	html = renderConfigPage(t, func(c *config.Config) { c.StationUID = "stn-1"; c.Messaging.StationID = "plant-a.line-1" }, false)
-	if strings.Contains(html, "data-legacy-station-id") {
-		t.Error("UID Edge: legacy id carried though a UID is set")
+	if strings.Contains(unnamed, "nav-station-name") || strings.Contains(unnamed, `id="cf-name"`) {
+		t.Error("no name held: a name is shown")
+	}
+
+	named := render("EDGE 7")
+	if !strings.Contains(named, `<span class="nav-station"><span class="nav-station-name">EDGE 7</span><span class="nav-station-uid">`+uid+`</span></span>`) {
+		t.Error("named: the header does not show the name with the uid beside it")
+	}
+	body := configPageBody(t, named)
+	if !strings.Contains(body, `<span id="cf-name">EDGE 7</span>`) || !strings.Contains(body, `<span id="cf-uid">`+uid+`</span>`) {
+		t.Error("named: the Station section does not show the name and the uid as text")
+	}
+	if strings.Contains(body, `value="EDGE 7"`) || regexp.MustCompile(`data-field="(station_name|display_name)"`).MatchString(body) {
+		t.Error("named: the name is rendered as a field the page could post")
+	}
+}
+
+// TestConfigPage_StationUIDIsText: the Station UID is shown as text, not as a
+// field the page could post: no input carries it, and no "replacing a box?"
+// hint (the uid is set on the box, not on this page).
+func TestConfigPage_StationUIDIsText(t *testing.T) {
+	t.Parallel()
+	body := configPageBody(t, renderConfigPage(t, func(c *config.Config) { c.StationUID = "stn-0123456789abcdef" }, false))
+	if !strings.Contains(body, `<span id="cf-uid">stn-0123456789abcdef</span>`) {
+		t.Error("the uid is not shown as text in the Station section")
+	}
+	if strings.Contains(body, `data-field="station_uid"`) || strings.Contains(body, `value="stn-0123456789abcdef"`) {
+		t.Error("the uid is rendered as a field the page could post")
+	}
+	if strings.Contains(body, "replacing a box") {
+		t.Error("the replacing-a-box hint is still on the page")
 	}
 }

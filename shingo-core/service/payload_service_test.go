@@ -38,9 +38,7 @@ func TestPayloadService_Create_PersistsRow(t *testing.T) {
 	}
 
 	got, err := db.GetPayload(p.ID)
-	if err != nil {
-		t.Fatalf("GetPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetPayload")
 	if got.Code != "PL-CR-1" || got.UOPCapacity != 50 {
 		t.Errorf("row = %+v, want PL-CR-1/50", got)
 	}
@@ -53,9 +51,7 @@ func TestPayloadService_GetByCode_ReturnsRow(t *testing.T) {
 	p := makePayload(t, svc, "PL-GBC", "by code", 10)
 
 	got, err := svc.GetByCode("PL-GBC")
-	if err != nil {
-		t.Fatalf("GetByCode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByCode")
 	if got.ID != p.ID {
 		t.Errorf("GetByCode ID = %d, want %d", got.ID, p.ID)
 	}
@@ -98,9 +94,7 @@ func TestPayloadService_List_ReturnsAll(t *testing.T) {
 	makePayload(t, svc, "PL-L-C", "", 1)
 
 	rows, err := svc.List()
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "List")
 	if len(rows) < 3 {
 		t.Errorf("len(rows) = %d, want >= 3", len(rows))
 	}
@@ -129,9 +123,7 @@ func TestPayloadService_CreateAndListManifest(t *testing.T) {
 	}
 
 	items, err := svc.ListManifest(p.ID)
-	if err != nil {
-		t.Fatalf("ListManifest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListManifest")
 	if len(items) != 1 || items[0].PartNumber != "PART-1" || items[0].PartsPerCycle != 3 {
 		t.Errorf("items = %+v, want one PART-1/3", items)
 	}
@@ -205,9 +197,7 @@ func TestPayloadService_SetAndListBinTypes(t *testing.T) {
 
 	testutil.MustNoErr(t, svc.SetBinTypes(p.ID, []int64{bt1.ID, bt2.ID}), "SetBinTypes")
 	got, err := svc.ListBinTypes(p.ID)
-	if err != nil {
-		t.Fatalf("ListBinTypes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListBinTypes")
 	if len(got) != 2 {
 		t.Errorf("len(got) = %d, want 2", len(got))
 	}
@@ -227,29 +217,30 @@ func TestPayloadService_CompatibleNodeNamesByPayload_EmptyByDefault(t *testing.T
 	p := makePayload(t, svc, "PL-CNODES", "", 10)
 
 	byPayload, err := svc.CompatibleNodeNamesByPayload()
-	if err != nil {
-		t.Fatalf("CompatibleNodeNamesByPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CompatibleNodeNamesByPayload")
 	// Sanity: matches the per-payload store read.
 	dbRows, err := db.ListNodesForPayload(p.ID)
-	if err != nil {
-		t.Fatalf("ListNodesForPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListNodesForPayload")
 	if len(dbRows) != len(byPayload[p.ID]) {
 		t.Errorf("db rows = %d, svc names = %d, should match", len(dbRows), len(byPayload[p.ID]))
 	}
 }
 
-// TestPayloadService_PayloadsChangedHook: every payload write the service
-// makes calls the payloads hook once, after it succeeded, so the feeds drop
-// their memos for a desktop edit as for a floor create; a refused write calls
-// nothing.
-func TestPayloadService_PayloadsChangedHook(t *testing.T) {
+// TestPayloadService_EveryPayloadWriteGoesThroughTheDoor: every payload write
+// the service makes goes through the plant-wide change door once, after it
+// succeeded, so the Edges are pushed the catalog and node lists for a desktop
+// edit as for a floor create; a refused write calls nothing.
+func TestPayloadService_EveryPayloadWriteGoesThroughTheDoor(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	svc := NewPayloadService(db)
 	calls := 0
-	svc.SetPayloadsChangedFunc(func() { calls++ })
+	svc.SetFeedsChangedFunc(func(stations []string) {
+		calls++
+		if stations != nil {
+			t.Errorf("a payload write went through the per-station door for %v, want the plant-wide one", stations)
+		}
+	})
 
 	bt := &bins.BinType{Code: "SYN-HOOK-BT"}
 	testutil.MustNoErr(t, db.CreateBinType(bt), "create bin type")
@@ -355,7 +346,7 @@ func TestPayloadService_FloorCreate_OneCommit(t *testing.T) {
 	}
 	var made map[string]any
 	testutil.MustNoErr(t, json.Unmarshal([]byte(entries[0].NewValue), &made), "decode the record")
-	want := map[string]any{"station": "edge.a", "process_id": float64(17), "part_number": "SYN-FL-1",
+	want := map[string]any{"station_uid": "edge.a", "process_id": float64(17), "part_number": "SYN-FL-1",
 		"standard_pack": float64(800), "bin_type_code": "SYN-FL-BT", "catid": "SYN-C1"}
 	if !reflect.DeepEqual(made, want) {
 		t.Errorf("recorded submit = %v, want %v", made, want)
@@ -478,7 +469,7 @@ func TestPayloadService_FloorCreate_ConcurrentSubmitIsARepeat(t *testing.T) {
 	}{{"edge.a", "SYN-FL-RACE-1", true}, {"edge.b", "SYN-FL-RACE-2", false}} {
 		r := req
 		r.PartNumber, r.CATID = c.code, ""
-		record, err := json.Marshal(floorSubmit{Station: "edge.a", PartCreateRequest: protocol.PartCreateRequest{
+		record, err := json.Marshal(floorSubmit{StationUID: "edge.a", PartCreateRequest: protocol.PartCreateRequest{
 			ProcessID: r.ProcessID, PartNumber: c.code, StandardPack: r.StandardPack, BinTypeCode: r.BinTypeCode}})
 		testutil.MustNoErr(t, err, "record")
 		tx, err := db.Begin()
@@ -520,5 +511,63 @@ func TestPayloadService_FloorCreate_ConcurrentSubmitIsARepeat(t *testing.T) {
 		case !c.repeat && !errors.As(got.err, &exists):
 			t.Errorf("%s from another station: %+v err=%v, want PartExistsError", c.code, got.p, got.err)
 		}
+	}
+}
+
+// TestPayloadService_FloorCreate_PinRepeatIsTheAskingStations pins what
+// floorRepeat returns on a retried floor create, and the station the payloads
+// page names as the part's maker (FloorMade), both read back from the audit
+// row the create wrote (its {"station_uid": ...} record). The station is the
+// asking Edge's (www Doors.partCreate passes the ask's station): a retry from
+// it is a repeat and writes nothing, before and after another station's
+// identical submit is refused. Floor creates come only from an Edge's ask, so
+// no Core actor makes a floor part. Red when a retry from the maker is
+// refused, another station's submit counts as a repeat, or the page names
+// another maker.
+func TestPayloadService_FloorCreate_PinRepeatIsTheAskingStations(t *testing.T) {
+	t.Parallel()
+	db, svc, req, _, _ := floorFix(t)
+	const maker, other = "stn-aaaa1111", "stn-bbbb2222"
+
+	p, repeat, err := svc.CreateFromFloor(maker, req)
+	testutil.MustNoErr(t, err, "floor create")
+	if repeat {
+		t.Fatal("the first submit is marked a repeat")
+	}
+	retry := func(station string) (bool, error) {
+		t.Helper()
+		before := rowCounts(t, db)
+		got, repeat, err := svc.CreateFromFloor(station, req)
+		if after := rowCounts(t, db); after != before {
+			t.Errorf("a retry from %s wrote rows: %v -> %v", station, before, after)
+		}
+		if err == nil && got.ID != p.ID {
+			t.Errorf("a retry from %s answered part %d, want %d", station, got.ID, p.ID)
+		}
+		return repeat, err
+	}
+	if repeat, err := retry(maker); err != nil || !repeat {
+		t.Errorf("the maker's retry: repeat=%v err=%v, want the part marked a repeat", repeat, err)
+	}
+	var exists *PartExistsError
+	if _, err := retry(other); !errors.As(err, &exists) || exists.Code != req.PartNumber {
+		t.Errorf("another station's identical submit: err=%v, want PartExistsError for %s", err, req.PartNumber)
+	}
+	if repeat, err := retry(maker); err != nil || !repeat {
+		t.Errorf("the maker's retry after the refusal: repeat=%v err=%v, want a repeat", repeat, err)
+	}
+
+	second := req
+	second.PartNumber, second.CATID = "SYN-FL-PIN-2", ""
+	q, _, err := svc.CreateFromFloor(other, second)
+	testutil.MustNoErr(t, err, "the other station's own part")
+	made, err := svc.FloorMade()
+	testutil.MustNoErr(t, err, "floor made")
+	got := map[int64]string{}
+	for id, m := range made {
+		got[id] = m.Station
+	}
+	if want := map[int64]string{p.ID: maker, q.ID: other}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the payloads page's makers = %v, want %v", got, want)
 	}
 }

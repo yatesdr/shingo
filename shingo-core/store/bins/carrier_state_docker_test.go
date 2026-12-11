@@ -88,16 +88,15 @@ func TestCarrierState_GoSQLAgree(t *testing.T) {
 }
 
 // TestDrainableInGroup_EachBoxPullsItsStateOnly runs the agreement table's rows
-// through an unloader's drain population (bins.ListDrainableInGroup, W14): each
-// row a cart on its own slot of one group, and each of the four boxes ticked
-// alone must list exactly the rows of its state — the leftover box the 13 row
-// and nothing else — while all four list every row but the loaded cart and the
-// bare marker, which no box ever drains (the marker is stage 2's).
+// through an unloader's drain population (bins.ListDrainableInGroup): each row
+// a cart on its own slot of one group, and each of the four boxes ticked alone
+// must list exactly the rows of its state (the leftover box the 13 row and
+// nothing else), while all four list every row but the loaded cart and the
+// bare marker, which no box drains (the marker is stage 2's).
 //
 // MUTATION: drop the state arm, or compare with <> ALL, and every one-box row
-// lists the wrong carts. The marker is left out twice, by the empty finders'
-// `AND NOT bt.bare` and by its state (bare, which no box ticks), so dropping
-// either alone keeps the four-box row green.
+// lists the wrong carts. The marker is out twice (`AND NOT bt.bare` and its
+// bare state, which no box ticks): dropping either alone leaves the test green.
 func TestDrainableInGroup_EachBoxPullsItsStateOnly(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

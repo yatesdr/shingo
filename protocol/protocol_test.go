@@ -17,9 +17,7 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 		OrderType: "retrieve",
 		Quantity:  10,
 	})
-	if err != nil {
-		t.Fatalf("NewEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewEnvelope")
 
 	if env.Version != Version {
 		t.Errorf("version = %d, want %d", env.Version, Version)
@@ -36,9 +34,7 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 
 	// Encode
 	data, err := env.Encode()
-	if err != nil {
-		t.Fatalf("Encode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Encode")
 
 	// Decode back
 	var decoded Envelope
@@ -70,9 +66,7 @@ func TestNewReply(t *testing.T) {
 		"orig-msg-id",
 		&OrderAck{OrderUUID: "uuid-1", ShingoOrderID: 42},
 	)
-	if err != nil {
-		t.Fatalf("NewReply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewReply")
 	if reply.CorID != "orig-msg-id" {
 		t.Errorf("cor = %q, want %q", reply.CorID, "orig-msg-id")
 	}
@@ -129,17 +123,16 @@ func TestIngestorDispatch(t *testing.T) {
 	t.Parallel()
 	handler := &testHandler{}
 	ingestor := NewIngestor(nil)
-	// TypeData migrated off the legacy switch; dispatch lives in the
-	// router now. Wire the Dispatch hook to mimic what the
-	// production composition root does (cmd/*/main.go). Direct decode
-	// + handler call rather than importing protocol/router (cycle).
+	// TypeData dispatches through the router in production; the Dispatch
+	// hook mimics it here by direct decode (importing protocol/router from
+	// this package would be a cycle).
 	dispatchTypeDataViaHook(ingestor, handler)
 
 	// Build a valid data envelope with edge.register subject
 	env, _ := NewDataEnvelope(SubjectEdgeRegister,
 		Address{Role: RoleEdge, Station: "test-node"},
 		Address{Role: RoleCore},
-		&EdgeRegister{StationID: "test-node"},
+		&EdgeRegister{Hostname: "test-host"},
 	)
 	data, _ := env.Encode()
 
@@ -155,8 +148,8 @@ func TestIngestorDispatch(t *testing.T) {
 	// Verify two-level decode of the body
 	var reg EdgeRegister
 	testutil.MustNoErr(t, json.Unmarshal(handler.dataPayload.Body, &reg), "unmarshal body")
-	if reg.StationID != "test-node" {
-		t.Errorf("station_id = %q, want %q", reg.StationID, "test-node")
+	if reg.Hostname != "test-host" {
+		t.Errorf("hostname = %q, want %q", reg.Hostname, "test-host")
 	}
 }
 
@@ -170,7 +163,7 @@ func TestIngestorFilter(t *testing.T) {
 	env, _ := NewDataEnvelope(SubjectEdgeRegister,
 		Address{Role: RoleEdge, Station: "test-node"},
 		Address{Role: RoleCore},
-		&EdgeRegister{StationID: "test-node"},
+		&EdgeRegister{},
 	)
 	data, _ := env.Encode()
 
@@ -190,7 +183,7 @@ func TestIngestorDropsExpired(t *testing.T) {
 	env, _ := NewDataEnvelope(SubjectEdgeRegister,
 		Address{Role: RoleEdge, Station: "test-node"},
 		Address{Role: RoleCore},
-		&EdgeRegister{StationID: "test-node"},
+		&EdgeRegister{},
 	)
 	// Force expiry in the past
 	env.ExpiresAt = time.Now().UTC().Add(-1 * time.Minute)
@@ -228,7 +221,7 @@ func TestWireFormatKeys(t *testing.T) {
 	env, _ := NewDataEnvelope(SubjectEdgeHeartbeat,
 		Address{Role: RoleEdge, Station: "n1"},
 		Address{Role: RoleCore},
-		&EdgeHeartbeat{StationID: "n1", Timezone: "America/Chicago"},
+		&EdgeHeartbeat{Timezone: "America/Chicago"},
 	)
 	data, _ := env.Encode()
 
@@ -257,12 +250,9 @@ func TestDataEnvelopeRoundTrip(t *testing.T) {
 	dst := Address{Role: RoleCore}
 
 	env, err := NewDataEnvelope(SubjectEdgeRegister, src, dst, &EdgeRegister{
-		StationID: "plant-a.line-1",
-		Version:   "1.0.0",
+		Version: "1.0.0",
 	})
-	if err != nil {
-		t.Fatalf("NewDataEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataEnvelope")
 
 	if env.Type != TypeData {
 		t.Errorf("type = %q, want %q", env.Type, TypeData)
@@ -270,9 +260,7 @@ func TestDataEnvelopeRoundTrip(t *testing.T) {
 
 	// Encode and decode
 	raw, err := env.Encode()
-	if err != nil {
-		t.Fatalf("Encode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Encode")
 
 	var decoded Envelope
 	testutil.MustNoErr(t, json.Unmarshal(raw, &decoded), "Unmarshal")
@@ -287,14 +275,17 @@ func TestDataEnvelopeRoundTrip(t *testing.T) {
 	// Level 2: decode body
 	var reg EdgeRegister
 	testutil.MustNoErr(t, json.Unmarshal(d.Body, &reg), "unmarshal body")
-	if reg.StationID != "plant-a.line-1" {
-		t.Errorf("station_id = %q, want %q", reg.StationID, "plant-a.line-1")
+	if decoded.Src.Station != "plant-a.line-1" {
+		t.Errorf("src station = %q, want %q", decoded.Src.Station, "plant-a.line-1")
 	}
 	if reg.Version != "1.0.0" {
 		t.Errorf("version = %q, want %q", reg.Version, "1.0.0")
 	}
 }
 
+// TestDataTTLForSubjects pins each subject's data TTL, and NoExpiry on the
+// count subjects: a dropped count is a permanently wrong count (the loss
+// that taught it is TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry's Scar).
 func TestDataTTLForSubjects(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -311,7 +302,7 @@ func TestDataTTLForSubjects(t *testing.T) {
 		// wrong count. See NoExpiry.
 		{SubjectBinUOPDelta, NoExpiry},
 		{SubjectLinesideBucketLevel, NoExpiry},
-		// Nor do Core's count announcements (S5a): a dropped one leaves the
+		// Nor do Core's count announcements: a dropped one leaves the
 		// station counting under a generation that has ended.
 		{SubjectUOPAdjustment, NoExpiry},
 		{SubjectBinEpochRefresh, NoExpiry},
@@ -331,9 +322,7 @@ func TestNewDataReply(t *testing.T) {
 		"orig-msg-id",
 		&EdgeRegistered{StationID: "plant-a.line-1", Message: "registered"},
 	)
-	if err != nil {
-		t.Fatalf("NewDataReply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataReply")
 	if reply.Type != TypeData {
 		t.Errorf("type = %q, want %q", reply.Type, TypeData)
 	}
@@ -354,7 +343,7 @@ func TestDataWireFormat(t *testing.T) {
 	env, _ := NewDataEnvelope(SubjectEdgeHeartbeat,
 		Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		Address{Role: RoleCore},
-		&EdgeHeartbeat{StationID: "plant-a.line-1", Timezone: "America/Chicago"},
+		&EdgeHeartbeat{Timezone: "America/Chicago"},
 	)
 	raw, _ := env.Encode()
 
@@ -389,8 +378,10 @@ func TestDataWireFormat(t *testing.T) {
 	// Verify inner data can be decoded
 	var hb EdgeHeartbeat
 	testutil.MustNoErr(t, json.Unmarshal(payload["data"], &hb), "unmarshal heartbeat data")
-	if hb.StationID != "plant-a.line-1" || hb.Timezone != "America/Chicago" {
-		t.Errorf("heartbeat = %+v, want station plant-a.line-1, zone America/Chicago", hb)
+	var from Address
+	testutil.MustNoErr(t, json.Unmarshal(wire["src"], &from), "unmarshal src")
+	if from.Station != "plant-a.line-1" || hb.Timezone != "America/Chicago" {
+		t.Errorf("heartbeat from %q = %+v, want station plant-a.line-1, zone America/Chicago", from.Station, hb)
 	}
 }
 
@@ -407,15 +398,11 @@ func TestSignAndVerify(t *testing.T) {
 
 	// Sign
 	signed, err := Sign(data, key)
-	if err != nil {
-		t.Fatalf("Sign: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Sign")
 
 	// Verify with correct key
 	unwrapped, err := VerifyAndUnwrap(signed, key)
-	if err != nil {
-		t.Fatalf("VerifyAndUnwrap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "VerifyAndUnwrap")
 
 	// Should be identical to original
 	if string(unwrapped) != string(data) {
@@ -466,18 +453,14 @@ func TestVerifyPassthroughWhenNoKey(t *testing.T) {
 
 	// nil key = signing disabled, should pass through
 	out, err := VerifyAndUnwrap(data, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if string(out) != string(data) {
 		t.Error("data should pass through unchanged when key is nil")
 	}
 
 	// empty key = same behavior
 	out, err = VerifyAndUnwrap(data, []byte{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if string(out) != string(data) {
 		t.Error("data should pass through unchanged when key is empty")
 	}
@@ -495,7 +478,7 @@ func TestIngestorWithSigning(t *testing.T) {
 	env, _ := NewDataEnvelope(SubjectEdgeRegister,
 		Address{Role: RoleEdge, Station: "test-node"},
 		Address{Role: RoleCore},
-		&EdgeRegister{StationID: "test-node"},
+		&EdgeRegister{},
 	)
 	data, _ := env.Encode()
 	signed, _ := Sign(data, key)
@@ -517,7 +500,7 @@ func TestIngestorRejectsUnsignedWhenKeySet(t *testing.T) {
 	env, _ := NewDataEnvelope(SubjectEdgeRegister,
 		Address{Role: RoleEdge, Station: "test-node"},
 		Address{Role: RoleCore},
-		&EdgeRegister{StationID: "test-node"},
+		&EdgeRegister{},
 	)
 	data, _ := env.Encode()
 
@@ -527,9 +510,8 @@ func TestIngestorRejectsUnsignedWhenKeySet(t *testing.T) {
 	}
 }
 
-// testHandler tracks which methods were called. Pre-3.4h embedded
-// NoOpHandler; that scaffolding is gone now and the handler is
-// standalone — only HandleData is exercised here.
+// testHandler tracks which methods were called; only HandleData is exercised
+// here.
 type testHandler struct {
 	dataCalled  bool
 	dataPayload Data
@@ -592,6 +574,23 @@ func TestValidForwardTransitions(t *testing.T) {
 	for _, tt := range tests {
 		if !IsValidTransition(tt.from, tt.to) {
 			t.Errorf("IsValidTransition(%q, %q) = false, want true", tt.from, tt.to)
+		}
+	}
+}
+
+// TestTransitions_ARobotAlreadyOnItsWaitNodeStages pins the acknowledged and
+// dispatched → staged edges: a robot already standing on its wait node
+// finishes the Wait block within one poll, and the fleet reports CREATED →
+// WAITING with no RUNNING between.
+//
+// Scar: at Springfield the edge was refused, so the order stayed dispatched
+// while the station was told it was staged, and every release was rejected;
+// the supply robot had just dropped the spare it was sent to lift.
+func TestTransitions_ARobotAlreadyOnItsWaitNodeStages(t *testing.T) {
+	t.Parallel()
+	for _, from := range []Status{StatusAcknowledged, StatusDispatched} {
+		if !IsValidTransition(from, StatusStaged) {
+			t.Errorf("%s → staged is not an edge: a robot already on its wait node reports WAITING straight from CREATED", from)
 		}
 	}
 }
@@ -659,8 +658,8 @@ func TestUnknownStatusNotValidTransition(t *testing.T) {
 }
 
 // TestIsTerminalDerivedFromTable asserts that every key in validTransitions
-// is non-terminal — IsTerminal is now derived from "no key in the map" so
-// any status with at least one outgoing edge MUST report as non-terminal.
+// is non-terminal: IsTerminal is derived from "no key in the map", so a
+// status with an outgoing edge reports non-terminal.
 func TestIsTerminalDerivedFromTable(t *testing.T) {
 	t.Parallel()
 	for status := range validTransitions {
@@ -683,20 +682,11 @@ func TestEveryKeyHasOutgoingEdge(t *testing.T) {
 	}
 }
 
-// TestReshufflingTransitions verifies the StatusReshuffling lifecycle.
-// Per compound.go evidence: parent goes Pending → Reshuffling →
-// {Confirmed | Failed | Cancelled}; children go through their own
-// lifecycle and never hold Reshuffling.
-//
-// Complex-order buried-bin reshuffle scope (v6) adds two edges to
-// support the parent's queued-during-intake shape:
-//   - Queued → Reshuffling: complex parent created at Queued enters
-//     Reshuffling when intake plans a compound for a buried source.
-//   - Reshuffling → Queued: compound completion hands the parent back
-//     to the scanner so its original pickup step can re-resolve.
-//
-// In-flight statuses (Sourcing, InTransit, Delivered, Staged) remain
-// invalid from Reshuffling — the parent never owns a robot.
+// TestReshufflingTransitions pins the compound parent's lifecycle: it enters
+// Reshuffling from Pending or Queued (a buried source's dig), leaves to
+// Confirmed, Failed, Cancelled or back to Pending (a finished or dissolved
+// dig), and never to Queued or an in-flight status: the parent owns no robot.
+// Children go through their own lifecycle and never hold Reshuffling.
 func TestReshufflingTransitions(t *testing.T) {
 	t.Parallel()
 	if !IsValidTransition(StatusPending, StatusReshuffling) {

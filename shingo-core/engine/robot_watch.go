@@ -12,21 +12,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// robot_watch.go — Core's half of the live robot feed (protocol/ephemeral.go).
-//
-// An Edge that is showing robots sends robot.watch, naming the Core orders it
-// is showing, every protocol.RobotWatchInterval. Core keeps each station's
-// latest watch for protocol.RobotWatchLease (robotWatches) and, on every robot
-// poll while at least one is live, sends each watching station one
-// robot.positions built from that poll (publishRobotPositions). A watch that
-// is new, or names other orders than the station's last, is answered at once
-// from the latest poll instead of on the next (answerAskedRobotWatches): a
-// robot panel just opened shows its robots without waiting out a poll.
-//
-// NO LEASE, NO WORK. With no live watch the poll reads no database row, builds
-// no message and publishes nothing: one map length under a leaf lock is the
-// whole cost. Pinned by TestRobotPositions_NoLeaseNoWork (docker, statements
-// counted at pgx's tracer).
+// robot_watch.go: Core's half of the live robot feed (protocol/ephemeral.go).
+// An Edge showing robots sends robot.watch, naming the Core orders it shows,
+// every protocol.RobotWatchInterval. Core keeps each station's latest watch
+// for protocol.RobotWatchLease (robotWatches) and, on every robot poll while
+// one is live, sends each watching station one robot.positions
+// (publishRobotPositions). A new or changed watch is answered at once from the
+// latest poll (answerAskedRobotWatches). With no live watch the poll reads no
+// row, builds no message and publishes nothing.
+// PIN: TestRobotPositions_NoLeaseNoWork
 
 // robotWatches is every live watch, by the Edge station that sent it.
 type robotWatches struct {
@@ -109,15 +103,16 @@ func (w *robotWatches) live(now time.Time) []stationWatch {
 // HandleRobotWatch takes one Edge's robot.watch, read off the ephemeral topic.
 // Memory only: it reads no row and sends nothing. The station is the
 // envelope's, as every Edge-sent count's is (messaging.HandleProductionTicks);
-// a watch whose body names another station is dropped. Whether each order is
-// that station's is checked where the orders are read, on the poll
-// (buildRobotPositions), so a watch costs nothing but the map write. A watch
+// the body names none, and a watch with no envelope station is
+// dropped. Whether each order is that station's is checked where the orders
+// are read, on the poll (buildRobotPositions), so a watch costs nothing but
+// the map write. A watch
 // that asks for an answer (renew) wakes the poll's goroutine, which answers
 // it from the latest poll.
 func (e *Engine) HandleRobotWatch(env *protocol.Envelope, w *protocol.RobotWatch) {
 	station := env.Src.Station
-	if station == "" || w.StationID != station {
-		e.dbg("engine: robot watch from %q naming station %q: dropped", station, w.StationID)
+	if station == "" {
+		e.dbg("engine: robot watch with no envelope station: dropped")
 		return
 	}
 	uuids := slices.Clone(w.OrderUUIDs)
@@ -229,7 +224,7 @@ func buildRobotPositions(watches []stationWatch, rows []orders.OrderRobot, robot
 		}}
 		for _, u := range w.uuids {
 			o, ok := order[u]
-			if !ok || o.StationID != w.station {
+			if !ok || o.StationUID != w.station {
 				continue
 			}
 			r, ok := polled[o.RobotID]

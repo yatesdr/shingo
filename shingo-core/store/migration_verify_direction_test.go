@@ -4,35 +4,41 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers is the lint
-// behind the ColumnAbsent / TableAbsent / IndexAbsent family.
-//
-// A verify predicate answers "does this migration's post-condition hold". The
-// Exists helpers return false on a query error, which is the right direction
-// when false means "not applied, re-run an idempotent statement". NEGATED, that
-// direction inverts: a check that could not run reports the post-condition as
-// HOLDING, and the migration is recorded as applied without anything having
-// been checked. The absence helpers return false on error instead, so a failed
-// check re-runs an idempotent DROP and costs nothing.
-//
-// SCOPED TO VERIFY PREDICATES ON PURPOSE. The same `!schema.ColumnExists(...)`
-// spelling inside a migration BODY is a guard on whether to do the work, and
-// there the existing direction is the safe one — on error it attempts the
-// idempotent DDL rather than skipping it. Swapping those to the absence helpers
-// would invert a correct check. The lint keys on the parameter type, which is
-// what actually distinguishes the two.
+// behind the ColumnAbsent / TableAbsent / IndexAbsent family. The Exists helpers return false on a query error; negated in a verify, a
+// check that could not run reports the post-condition as holding, and the
+// migration is recorded applied unchecked. The absence helpers return false on
+// error, so a failed check re-runs an idempotent DROP. Scoped to verify
+// predicates (keyed on the schema.Querier parameter): in a migration body the
+// negated Exists is a guard on doing the work, where its direction is the safe
+// one. It reads migrations.go and every migration_v*.go, a verify declared as a
+// function (v185Verify) as well as a literal.
 func TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers(t *testing.T) {
 	t.Parallel()
 
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "migrations.go", nil, parser.ParseComments)
-	if err != nil {
-		t.Fatalf("parse migrations.go: %v", err)
+	paths, err := filepath.Glob("migration_v*.go")
+	testutil.MustNoErr(t, err, "")
+	paths = append([]string{"migrations.go"}, paths...)
+	var files []*ast.File
+	for _, p := range paths {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, p, nil, parser.ParseComments)
+		if err != nil {
+			t.Fatalf("parse %s: %v", p, err)
+		}
+		files = append(files, f)
 	}
+	predicates := 0
 
 	banned := map[string]string{
 		"ColumnExists": "schema.ColumnAbsent",
@@ -41,12 +47,9 @@ func TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers(t *testing.
 	}
 
 	var findings []string
-	ast.Inspect(file, func(n ast.Node) bool {
-		lit, ok := n.(*ast.FuncLit)
-		if !ok || !takesQuerier(lit.Type) {
-			return true
-		}
-		ast.Inspect(lit.Body, func(inner ast.Node) bool {
+	check := func(body *ast.BlockStmt) {
+		predicates++
+		ast.Inspect(body, func(inner ast.Node) bool {
 			unary, ok := inner.(*ast.UnaryExpr)
 			if !ok || unary.Op != token.NOT {
 				return true
@@ -64,13 +67,30 @@ func TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers(t *testing.
 				return true
 			}
 			if want, bad := banned[sel.Sel.Name]; bad {
-				findings = append(findings, "migrations.go:"+
-					ffPos(fset, unary.Pos())+" !schema."+sel.Sel.Name+"(...) — use "+want+"(...)")
+				findings = append(findings, fset.Position(unary.Pos()).String()+
+					" !schema."+sel.Sel.Name+"(...) — use "+want+"(...)")
 			}
 			return true
 		})
-		return true
-	})
+	}
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch fn := n.(type) {
+			case *ast.FuncLit:
+				if takesQuerier(fn.Type) {
+					check(fn.Body)
+				}
+			case *ast.FuncDecl:
+				if fn.Body != nil && takesQuerier(fn.Type) {
+					check(fn.Body)
+				}
+			}
+			return true
+		})
+	}
+	if predicates == 0 {
+		t.Fatalf("read no verify predicate in %v: the lint has nothing to check, so its silence would mean nothing", paths)
+	}
 
 	if len(findings) > 0 {
 		t.Errorf("%d verify predicate(s) assert an absence by negating an Exists helper. "+
@@ -92,8 +112,4 @@ func takesQuerier(ft *ast.FuncType) bool {
 	}
 	pkg, ok := sel.X.(*ast.Ident)
 	return ok && pkg.Name == "schema" && sel.Sel.Name == "Querier"
-}
-
-func ffPos(fset *token.FileSet, p token.Pos) string {
-	return strings.TrimPrefix(fset.Position(p).String(), "migrations.go:")
 }

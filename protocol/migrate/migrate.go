@@ -1,29 +1,13 @@
-// Package migrate is the shared, stdlib-only versioned-migration runner.
-//
-// One fact, one owner: applied-version bookkeeping for schema migrations is
-// computed here, once, for both Core (Postgres) and Edge (SQLite). Before
-// this package existed Core carried the only versioned runner and Edge had
-// none; two private implementations of apply-once semantics would be one
-// drift away from silent schema divergence on the plant floor, which is the
-// failure this promotion exists to make structurally impossible
-// (docs/shared-layer-promotion.md).
-//
-// The runner's two correctness layers, both extracted verbatim from Core's
-// original private runner (shingo-core/store/migrations.go):
-//
-//  1. Transactional invariant: each migration's DDL/DML AND its
-//     schema_migrations row insert commit in the same transaction
-//     (runOne). Either both land or neither does.
-//
-//  2. Self-heal on startup: for migrations with a non-nil Verify, the
-//     post-condition is checked before the schema_migrations gate is
-//     trusted. A row that says "applied" without the state present is
-//     deleted and the migration re-applied.
-//
-// Dialect differences are CONSTANT SQL ONLY — placeholder spelling
-// ($1 vs ?) and the applied_at column type. If a dialect ever needs logic
-// rather than a constant, that is the signal the abstraction is wrong, not
-// a reason to grow a switch.
+// Package migrate is the shared, stdlib-only versioned-migration runner, so
+// Core (Postgres) and the Edge (SQLite) keep applied-version bookkeeping one
+// way: two private copies would be one drift from silent schema divergence on
+// the plant floor (docs/shared-layer-promotion.md). Each migration's change and
+// its schema_migrations row commit in one transaction (runOne); at startup a
+// recorded migration whose Verify fails is re-applied (Run); and Down, the way
+// back, takes the newest recorded version only (`shingocore migrate down N`,
+// `shingoedge migrate down N`). Dialects differ in constant SQL only: the
+// placeholder ($1 vs ?) and the applied_at type. A dialect that needs logic
+// means the abstraction is wrong, not that it needs a switch.
 package migrate
 
 import (
@@ -42,8 +26,7 @@ type Querier interface {
 }
 
 // Dialect selects the constant SQL the runner uses. The zero value is
-// Postgres, matching the dialect of the runner this package was extracted
-// from.
+// Postgres.
 type Dialect int
 
 const (
@@ -51,9 +34,9 @@ const (
 	SQLite
 )
 
-// createTableSQL per dialect. The Postgres text is byte-identical to the
-// literal Core's private runner sent (pinned by TestDialectSQLMatchesTheExtraction),
-// because Core's docker snapshot gates diff DDL, not intent.
+// createTableSQL per dialect. Both modules' databases already carry the
+// table, which their generated baseline creates, so on them this is a no-op.
+// PIN: TestDialectSQLMatchesTheExtraction
 var createTableSQL = map[Dialect]string{
 	Postgres: `CREATE TABLE IF NOT EXISTS schema_migrations (
 	version INTEGER PRIMARY KEY,
@@ -82,26 +65,22 @@ var (
 	}
 )
 
-// Migration is one numbered, tracked schema change.
-//
-// Fn is the apply function — it runs inside a per-version transaction
-// alongside the schema_migrations row insert (see runOne) and must be
-// idempotent: the self-heal layer and any crash-retry can re-run it.
-//
-// Verify is the optional post-condition check — given a Querier, true iff
-// the schema state the migration is supposed to produce is actually
-// present. Run on startup BEFORE the schema_migrations gate: if a row says
-// "applied" but Verify returns false, the runner deletes the row and
-// re-applies. That catches prior deploys that recorded the version row
-// without committing the DDL, and operator-induced drift (a DROPped column,
-// a restored-from-backup schema_migrations ahead of actual schema). Nil
-// Verify means "trust schema_migrations". Verify must be cheap — it runs
-// on every startup for every applied migration.
+// Migration is one numbered, tracked schema change. Fn applies it inside a
+// per-version transaction with its schema_migrations row (runOne), and should
+// be idempotent: self-heal and a crash-retry can re-run it. Verify, optional and
+// cheap, is true iff the state the migration produces is present; it runs at
+// every startup for every recorded migration, so drift (a dropped column, a
+// schema_migrations restored ahead of its schema) re-runs the migration, its row
+// deleted inside the re-run's transaction so a failed re-run leaves it recorded.
+// Nil trusts schema_migrations. Down puts back the shape before the migration
+// (see Down); nil means it cannot be undone, and the way back is a backup.
+// PIN: TestRunVersioned_AFailedReRunKeepsTheVersionRecorded
 type Migration struct {
 	Version int
 	Name    string
 	Fn      func(tx *sql.Tx) error
 	Verify  func(Querier) bool
+	Down    func(tx *sql.Tx) error
 }
 
 // LatestVersion returns the highest version in the list (0 for an empty
@@ -119,9 +98,10 @@ func LatestVersion(migrations []Migration) int {
 }
 
 // CheckOrder reports the first entry whose version is not strictly greater
-// than the one before it — a duplicate or an out-of-order append. It is the
-// structural rule each module's list is pinned by, in place of a hard-coded
-// head number, which conflicts with every stream that adds a migration.
+// than the one before it — a duplicate or an out-of-order append. Each module
+// holds its list to it in place of a hard-coded head number, which conflicts
+// with every stream that adds a migration.
+// PIN: TestMigrationList_Shape (Core), TestEdgeMigrations_Shape (Edge)
 func CheckOrder(migrations []Migration) error {
 	for i := 1; i < len(migrations); i++ {
 		prev, cur := migrations[i-1], migrations[i]
@@ -137,49 +117,42 @@ func CheckOrder(migrations []Migration) error {
 // schema_migrations, creating the table first if it is absent.
 //
 // baseline seeds the adoption seam for chains adopted mid-life: when
-// baseline > 0 and the freshly-created table is EMPTY, one row for
-// baseline is inserted, declaring every migration up to and including
-// baseline already applied. Baseline 0 (Core) means the chain has owned
-// the table since v1 — nothing to seed. Apply-once and self-heal
-// behaviour is pinned by shingo-edge/store versioned_migration_test.go;
-// Edge's frozen pre-baseline chain being untouched by adoption is pinned
-// by shingo-edge/store frozen_chain_pin_test.go.
+// baseline > 0 and the table is EMPTY, one row for baseline is inserted,
+// declaring every migration up to and including baseline already applied.
+// Baseline 0 seeds nothing; it is what both modules pass.
+// PIN: TestRunVersionedAppliesExactlyOnce, TestRun_SeedsTheBaselineWithTheDialectsPlaceholder
 func Run(db *sql.DB, dialect Dialect, baseline int, migrations []Migration) error {
 	if _, err := db.Exec(createTableSQL[dialect]); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
 	if baseline > 0 {
-		if err := seedBaseline(db, baseline); err != nil {
+		if err := seedBaseline(db, dialect, baseline); err != nil {
 			return err
 		}
 	}
 
 	for _, m := range migrations {
 		var applied bool
-		// The Scan error is deliberately ignored, as it was in the runner
-		// this was extracted from: the EXISTS probe runs immediately after
-		// the CREATE above succeeded, so a failure here means the table
-		// vanished mid-boot — and treating that as "not applied" surfaces
-		// one step later as a loud INSERT failure rather than an opaque
-		// boot-time abort.
+		// The Scan error is deliberately ignored: the probe runs right after
+		// the CREATE above succeeded, so a failure means the table vanished
+		// mid-boot, and reading it as "not applied" fails loudly one step later
+		// at the INSERT rather than as an opaque boot-time abort.
 		db.QueryRow(existsSQL[dialect], m.Version).Scan(&applied)
 
 		// Self-heal check: if recorded as applied but the post-condition
-		// is missing, treat as not-applied so the transactional re-run
-		// below restores it.
-		if applied && m.Verify != nil && !m.Verify(db) {
+		// is missing, re-run it. The stale row is deleted inside the re-run's
+		// transaction, not before it: a re-run that fails rolls the delete
+		// back with it, so the version stays recorded (migrate check and
+		// migrate down still see it) and the next boot heals again.
+		rerun := applied && m.Verify != nil && !m.Verify(db)
+		if rerun {
 			log.Printf("migrations: v%d (%s) recorded as applied but post-condition fails — re-running",
 				m.Version, m.Name)
-			if _, err := db.Exec(deleteSQL[dialect], m.Version); err != nil {
-				return fmt.Errorf("clear stale schema_migrations row v%d: %w", m.Version, err)
-			}
-			applied = false
-		}
-		if applied {
+		} else if applied {
 			continue
 		}
-		if err := runOne(db, dialect, m); err != nil {
+		if err := runOne(db, dialect, m, rerun); err != nil {
 			return err
 		}
 	}
@@ -188,8 +161,10 @@ func Run(db *sql.DB, dialect Dialect, baseline int, migrations []Migration) erro
 
 // seedBaseline records the adoption baseline as applied when the table is
 // empty. Empty is the once-only trigger: every later call finds the seeded
-// row (or applied migrations) and leaves the table alone.
-func seedBaseline(db *sql.DB, baseline int) error {
+// row (or applied migrations) and leaves the table alone. The insert is the
+// dialect's own text: a literal `?` is a syntax error on Postgres.
+// PIN: TestRun_SeedsTheBaselineWithTheDialectsPlaceholder
+func seedBaseline(db *sql.DB, dialect Dialect, baseline int) error {
 	var rows int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&rows); err != nil {
 		return fmt.Errorf("count schema_migrations: %w", err)
@@ -197,7 +172,7 @@ func seedBaseline(db *sql.DB, baseline int) error {
 	if rows > 0 {
 		return nil
 	}
-	if _, err := db.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, baseline); err != nil {
+	if _, err := db.Exec(insertSQL[dialect], baseline); err != nil {
 		return fmt.Errorf("seed baseline v%d: %w", baseline, err)
 	}
 	log.Printf("migrations: seeded baseline v%d (chain adopted mid-life; earlier steps are self-probing)", baseline)
@@ -207,13 +182,20 @@ func seedBaseline(db *sql.DB, baseline int) error {
 // runOne wraps a single migration's DDL/DML and its schema_migrations row
 // insert in one transaction. On any error the transaction rolls back and
 // the migration is re-attempted on the next startup — which is why Fn must
-// be idempotent.
-func runOne(db *sql.DB, dialect Dialect, m Migration) error {
+// be idempotent. rerun is the self-heal re-run of a recorded version: its
+// row is deleted first, in the same transaction, so a failure leaves it.
+func runOne(db *sql.DB, dialect Dialect, m Migration, rerun bool) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("migration v%d (%s): begin tx: %w", m.Version, m.Name, err)
 	}
 	defer tx.Rollback() // no-op after Commit
+
+	if rerun {
+		if _, err := tx.Exec(deleteSQL[dialect], m.Version); err != nil {
+			return fmt.Errorf("migration v%d (%s): clear the stale version row: %w", m.Version, m.Name, err)
+		}
+	}
 
 	if err := m.Fn(tx); err != nil {
 		return fmt.Errorf("migration v%d (%s): %w", m.Version, m.Name, err)
@@ -227,9 +209,71 @@ func runOne(db *sql.DB, dialect Dialect, m Migration) error {
 	return nil
 }
 
+// Down runs the down step of migration version on db, which nothing has
+// migrated first: the rule both modules' `migrate down N` keep.
+//
+//   - Only the newest recorded version comes down: a down step undoes its own
+//     migration on the shape that migration left, so the ones above it come
+//     down first, one command each.
+//   - A version the list does not carry, or one with no Down, is refused
+//     before anything is read.
+//   - The step and the delete of the version's row are one transaction: a
+//     failure changes nothing.
+//
+// PIN: TestDown_TheNewestOnlyAndAFailureChangesNothing (SQLite, shingo-edge/store)
+// PIN: TestMigrateDown_RunsOnlyTheNewest (Postgres, shingo-core/cmd/shingocore)
+func Down(db *sql.DB, dialect Dialect, version int, migrations []Migration) error {
+	var m *Migration
+	for i := range migrations {
+		if migrations[i].Version == version {
+			m = &migrations[i]
+		}
+	}
+	if m == nil {
+		return fmt.Errorf("migrate down %d: this build carries no migration v%d (%s), so no down step for it",
+			version, version, carried(migrations))
+	}
+	if m.Down == nil {
+		return fmt.Errorf("migrate down %d: v%d (%s) has no down step: the way back across it is a backup "+
+			"of the database from before it ran; nothing was changed", version, version, m.Name)
+	}
+	latest, err := Latest(db, dialect)
+	if err != nil {
+		return fmt.Errorf("migrate down %d: %w", version, err)
+	}
+	if latest != version {
+		return fmt.Errorf("migrate down %d: the newest version recorded is v%d; down %d runs only on a database whose newest is v%d",
+			version, latest, version, version)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("migrate down %d: begin tx: %w", version, err)
+	}
+	defer tx.Rollback() // no-op after Commit
+	if err := m.Down(tx); err != nil {
+		return fmt.Errorf("migrate down %d: %w", version, err)
+	}
+	if _, err := tx.Exec(deleteSQL[dialect], version); err != nil {
+		return fmt.Errorf("migrate down %d: unrecord: %w", version, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("migrate down %d: commit: %w", version, err)
+	}
+	return nil
+}
+
+// carried names the versions a list holds, for Down's refusal.
+func carried(migrations []Migration) string {
+	if len(migrations) == 0 {
+		return "it carries none"
+	}
+	return fmt.Sprintf("it carries v%d–v%d", migrations[0].Version, LatestVersion(migrations))
+}
+
 // Latest returns the highest recorded version (0 when the table is empty).
-// The table is not created here — callers read it after Run has run, on a
-// database this build migrated.
+// The table is not created here, so a database no start has migrated is an
+// error: AppliedSchemaVersion reads it after the boot's Run, and Down without
+// migrating first.
 func Latest(db *sql.DB, dialect Dialect) (int, error) {
 	var v int
 	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v); err != nil {

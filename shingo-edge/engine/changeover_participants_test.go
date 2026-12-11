@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -16,12 +17,11 @@ import (
 // press-index extension position — traversed by the index motion, owning no task
 // and no order — is invisible to a task-keyed answer.
 
-func pressIndexClaim(front, paired, second string) *processes.NodeClaim {
+func pressIndexClaim(front, paired string) *processes.NodeClaim {
 	return &processes.NodeClaim{
-		CoreNodeName:         front,
-		SwapMode:             protocol.SwapModeTwoRobotPressIndex,
-		PairedCoreNode:       paired,
-		SecondPairedCoreNode: second,
+		CoreNodeName:   front,
+		SwapMode:       protocol.SwapModeTwoRobotPressIndex,
+		PairedCoreNode: paired,
 	}
 }
 
@@ -36,10 +36,10 @@ func pressIndexClaim(front, paired, second string) *processes.NodeClaim {
 func TestExtensionPositions_ScopeIsExtensionsOnly(t *testing.T) {
 	t.Parallel()
 
-	three := pressIndexClaim("PLN_01", "PLN_02", "PLN_03")
-	got := three.ExtensionPositions()
-	if len(got) != 2 || got[0] != "PLN_02" || got[1] != "PLN_03" {
-		t.Fatalf("3-position = %v, want [PLN_02 PLN_03]", got)
+	press := pressIndexClaim("PLN_01", "PLN_02")
+	got := press.ExtensionPositions()
+	if len(got) != 1 || got[0] != "PLN_02" {
+		t.Fatalf("a press = %v, want [PLN_02]", got)
 	}
 	for _, g := range got {
 		if g == "PLN_01" {
@@ -47,9 +47,9 @@ func TestExtensionPositions_ScopeIsExtensionsOnly(t *testing.T) {
 		}
 	}
 
-	two := pressIndexClaim("PLN_04", "PLN_05", "")
-	if got := two.ExtensionPositions(); len(got) != 1 || got[0] != "PLN_05" {
-		t.Errorf("2-position = %v, want [PLN_05] (empty second position dropped)", got)
+	unpaired := pressIndexClaim("PLN_04", "")
+	if got := unpaired.ExtensionPositions(); len(got) != 0 {
+		t.Errorf("no paired position = %v, want none (a blank name dropped)", got)
 	}
 
 	if got := (*processes.NodeClaim)(nil).ExtensionPositions(); got != nil {
@@ -100,21 +100,21 @@ func TestBuildParticipants_PressIndexPositionsBecomeIndexedOver(t *testing.T) {
 	diffs := []ChangeoverNodeDiff{{
 		CoreNodeName: "PLN_01",
 		Situation:    SituationSwap,
-		FromClaim:    pressIndexClaim("PLN_01", "PLN_02", "PLN_03"),
-		ToClaim:      pressIndexClaim("PLN_01", "PLN_02", "PLN_03"),
+		FromClaim:    pressIndexClaim("PLN_01", "PLN_02"),
+		ToClaim:      pressIndexClaim("PLN_01", "PLN_02"),
 	}}
 
 	byNode := map[string]domain.ParticipantInput{}
 	for _, p := range buildParticipants(diffs) {
 		byNode[p.CoreNodeName] = p
 	}
-	if len(byNode) != 3 {
-		t.Fatalf("participants = %v, want PLN_01 (task) + PLN_02/PLN_03 (indexed_over)", byNode)
+	if len(byNode) != 2 {
+		t.Fatalf("participants = %v, want PLN_01 (task) + PLN_02 (indexed_over)", byNode)
 	}
 	if byNode["PLN_01"].Role != domain.ParticipantRoleTask {
 		t.Errorf("PLN_01 role = %q, want task", byNode["PLN_01"].Role)
 	}
-	for _, position := range []string{"PLN_02", "PLN_03"} {
+	for _, position := range []string{"PLN_02"} {
 		if byNode[position].Role != domain.ParticipantRoleIndexedOver {
 			t.Errorf("%s role = %q, want indexed_over", position, byNode[position].Role)
 		}
@@ -130,7 +130,7 @@ func TestBuildParticipants_PressIndexPositionsBecomeIndexedOver(t *testing.T) {
 func TestBuildParticipants_FannedOutPositionsStayTaskRole(t *testing.T) {
 	t.Parallel()
 
-	claim := pressIndexClaim("PLN_01", "PLN_02", "")
+	claim := pressIndexClaim("PLN_01", "PLN_02")
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "PLN_01", Situation: SituationSwap, FromClaim: claim, ToClaim: claim},
 		{CoreNodeName: "PLN_02", Situation: SituationSwap}, // fan-out gave the position its own diff
@@ -156,13 +156,9 @@ func TestParticipants_WrittenInTheSameTransactionAsTasks(t *testing.T) {
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
 
 	tasks, err := db.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tasks")
 	parts, err := db.ListChangeoverParticipants(changeover.ID)
-	if err != nil {
-		t.Fatalf("list participants: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list participants")
 	if len(tasks) == 0 {
 		t.Fatal("scenario produced no tasks")
 	}
@@ -170,13 +166,10 @@ func TestParticipants_WrittenInTheSameTransactionAsTasks(t *testing.T) {
 		t.Fatal("tasks exist but no participants — the two must be written together")
 	}
 
-	// Every task node must have a participant row: participants are a superset.
-	//
-	// Join on process_node_id, NOT on name. NodeTask.NodeName is the DISPLAY
-	// name (process_nodes.name, e.g. "Phase3 Swap Node") while participants are
-	// keyed by core_node_name ("P3-NODE") — the cross-system identifier. Any
-	// consumer that joins tasks to participants by name silently matches
-	// nothing. Recorded here because Fix A has three such consumers.
+	// Every task node has a participant row: participants are a superset.
+	// Join on process_node_id, not on name: NodeTask.NodeName is the display
+	// name (process_nodes.name) while participants are keyed by core_node_name,
+	// the cross-system identifier, so a name join silently matches nothing.
 	partByNodeID := map[int64]domain.Participant{}
 	for _, p := range parts {
 		if p.ProcessNodeID != nil {
@@ -212,9 +205,7 @@ func TestIsChangeoverParticipant_PointQuery(t *testing.T) {
 
 	// No changeover yet — nothing is gated, and that is not an error.
 	found, role, err := db.IsChangeoverParticipant(processID, "P3-NODE")
-	if err != nil {
-		t.Fatalf("pre-changeover lookup errored: %v", err)
-	}
+	testutil.MustNoErr(t, err, "pre-changeover lookup errored")
 	if found {
 		t.Errorf("found=%v role=%q before any changeover; nothing should be gated", found, role)
 	}
@@ -223,9 +214,7 @@ func TestIsChangeoverParticipant_PointQuery(t *testing.T) {
 	_ = changeover
 
 	found, role, err = db.IsChangeoverParticipant(processID, "P3-NODE")
-	if err != nil {
-		t.Fatalf("participant lookup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "participant lookup")
 	if !found || role != domain.ParticipantRoleTask {
 		t.Errorf("P3-NODE found=%v role=%q, want true/task", found, role)
 	}
@@ -233,9 +222,7 @@ func TestIsChangeoverParticipant_PointQuery(t *testing.T) {
 	// A node that is not in the changeover stays ungated — this is the
 	// Springfield non-regression: an unrelated loader must keep working.
 	found, _, err = db.IsChangeoverParticipant(processID, "SOME-OTHER-LOADER")
-	if err != nil {
-		t.Fatalf("non-participant lookup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "non-participant lookup")
 	if found {
 		t.Error("a node with no diff became a participant; unrelated loaders must not be gated")
 	}
@@ -260,9 +247,7 @@ func TestListChangeoverParticipants_LegacyFallback(t *testing.T) {
 	}
 
 	parts, err := db.ListChangeoverParticipants(changeover.ID)
-	if err != nil {
-		t.Fatalf("legacy list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "legacy list")
 	if len(parts) == 0 {
 		t.Fatal("legacy fallback returned nothing; a pre-table changeover must still gate on its task nodes")
 	}
@@ -274,9 +259,7 @@ func TestListChangeoverParticipants_LegacyFallback(t *testing.T) {
 
 	// And the point query honours the same fallback.
 	found, role, err := db.IsChangeoverParticipant(processID, "P3-NODE")
-	if err != nil {
-		t.Fatalf("legacy point query: %v", err)
-	}
+	testutil.MustNoErr(t, err, "legacy point query")
 	if !found || role != domain.ParticipantRoleTask {
 		t.Errorf("legacy point query = %v/%q, want true/task", found, role)
 	}

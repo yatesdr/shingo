@@ -8,18 +8,13 @@ import (
 )
 
 // RobokitCodeLaser is robot_status_laser: one frame from every lidar on the
-// robot, on the STATUS port. It sits beside the Robokit codes in robokit.go;
-// it is declared here because this file is its only user.
-//
-// Verified 2026-10-15 at both plants (DATA-laser-frame-gauge.md §10, the
-// airknife working folder at the GitHub root): through /generalRobokitAPI it
-// returns the full ~37 KB frame in 44–81 ms, the same numbers as a direct call
-// within one beam. So it goes through RDS's relay like the map fetch, and Core
-// never opens a connection to a robot.
+// robot, on the status port, declared here beside its one user. Through
+// /generalRobokitAPI it returns the full frame (tens of kilobytes) as a
+// direct call would, so it goes through RDS's relay like the map fetch.
 const RobokitCodeLaser = 1009
 
-// LaserNearMetres is the distance under which a VALID beam counts as near:
-// something within 0.3 m of the window, as DATA §3 counted it.
+// LaserNearMetres is the distance under which a valid beam counts as near:
+// something within 0.3 m of the window.
 const LaserNearMetres = 0.3
 
 // LaserFrame is the part of a robot_status_laser response this package reads.

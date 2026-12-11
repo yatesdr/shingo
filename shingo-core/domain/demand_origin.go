@@ -13,74 +13,33 @@ import (
 )
 
 // DemandOrigin is one demand episode: a continuous period during which a
-// specific place needed material.
+// specific place needed material. It carries only what Edge authors: Core's own
+// signal_count is absent, and store.UpsertDemandOrigin does not write it (PIN:
+// TestUpsertDemandOrigin_DoesNotZeroCoreOwnedFields).
 //
-// It carries only what Edge authors. signal_count, uop_delivered and
-// parent_origin_id are CORE-OWNED columns and are
-// deliberately absent — see store.UpsertDemandOrigin, which must not zero them.
-//
-// ── uop_delivered HAS NO WRITER. READ THIS BEFORE BUILDING 5.3. ──────────────
-//
-// "Core-owned" above describes the DESIGN. As of 2026-07-28 it is not the
-// state of the code: `uop_delivered` has a migration, a NOT NULL DEFAULT 0, a
-// protective clause in the upsert's SET list and a test asserting an Edge
-// message cannot zero it — and NOTHING IN THIS REPOSITORY EVER WRITES IT, and
-// nothing reads it back. A whole-repo grep returns eight hits: two comments,
-// four lines of one test, the migration, and the schema snapshot.
-//
-// It is the failure ListOrphanFindings' own doc comment names — "a new column
-// is not done until something reads it back and asserts on the value" — caught
-// one stage earlier than closed_by was. closed_by shipped with every writer and
-// no reader. This shipped with a PROTECTOR and no writer, which is worse in one
-// specific way: the protecting test seeds the column with raw SQL and asserts
-// it survives, so the column looks exercised. It is not.
-//
-// WHY THAT BLOCKS STAGE 5.3 RATHER THAN MERELY COMPLICATING IT. 5.3 wants
-// "uop_delivered vs expected UOP" as a partial-delivery signal. The numerator is
-// structurally 0 on every real row, so the surface would report every episode as
-// having delivered none of its expected UOP — maximally partial, on every row,
-// on every plant, forever, with a green test suite. And because the column is
-// NOT NULL DEFAULT 0, the type cannot carry the difference between "measured
-// zero" and "never accumulated": the absence was destroyed at the column
-// definition, one layer below anything the renderer can fix. That is the
-// COALESCE(x, 0) defect the number doctrine is built around, already committed
-// in the schema.
-//
-// The denominator is a separate problem and would still be one after the
-// numerator is fixed: there is no expected_uop column, so expected UOP must be
-// RECONSTRUCTED as expected_orders x payloads.uop_capacity — where
-// expected_orders is nullable by design (below), uop_capacity is catalog-side
-// and joined by payload_code, and uop_capacity is itself NOT NULL DEFAULT 0, so
-// a payload with no recorded capacity is indistinguishable from one with a
-// capacity of zero. That is three more absence cases on a surface whose whole
-// discipline is not collapsing them.
-//
-// So 5.3 is not a scan change. In order: give uop_delivered a writer, decide
-// whether "never accumulated" needs to be representable (it does, and that is a
-// migration), then reconstruct the denominator. Until the first of those, the
-// honest rendering of a partial-bin ratio is no-data for every row, which is a
-// column nobody needs.
+// No column holds a partial-delivery signal: nothing counts the UOP delivered
+// to an episode, and the expected UOP would be ExpectedOrders (nullable, below)
+// times payloads.uop_capacity, which is NOT NULL DEFAULT 0 and reads an
+// unrecorded capacity as zero. A numerator would need a writer that tells
+// "never accumulated" from a measured zero, so a partial-delivery ratio should
+// render as no data for every row.
 type DemandOrigin struct {
 	OriginID   string
 	Revision   int64
 	EpisodeKey string
 	Kind       string
-	// Direction holds the cell's ROLE — produce or consume, the claim's own two
-	// values. It held "supply"/"evacuate", a second vocabulary for the same fact,
-	// and migration 87 rewrote the stored rows. Typed so a reader cannot compare
-	// it against a word that no longer exists. Empty for the kinds with no cell
-	// behind them. The COLUMN keeps the name `direction`; renaming it on both
-	// services is a cosmetic follow-on, deliberately not bundled here.
+	// Direction holds the cell's role, produce or consume, the claim's own two
+	// values, typed so a reader cannot compare it against another vocabulary.
+	// Empty for the kinds with no cell behind them. The column is named
+	// direction.
 	Direction  protocol.ClaimRole
 	Trigger    string
 	TriggerRef string
-	StationID  string
+	StationUID string
 
-	// ProcessID is the Edge process NAME ("SNF2"), the same value
-	// process_styles.process_id and style_claims.process_id carry — which is
-	// what makes those tables joinable with this one. It was an Edge SQLite row
-	// id (BIGINT), unjoinable with either. See migration v63 and
-	// protocol.CellEpisodeKey.
+	// ProcessID is the Edge process name ("SNF2"), the value
+	// process_styles.process_id and style_claims.process_id carry, which makes
+	// those tables joinable with this one (protocol.CellEpisodeKey).
 	ProcessID    string
 	CoreNodeName string
 	PayloadCode  string
@@ -90,15 +49,12 @@ type DemandOrigin struct {
 	OpenedTotal int
 	Threshold   int
 
-	// ExpectedOrders is NULLABLE BY DESIGN, and the nil is load-bearing.
-	//
-	// The threshold formula divides by the catalog's UOPCapacity and the
-	// sizing entry point (dispatch.BinsToReachThreshold) explicitly refuses
-	// capacity <= 0, so an unknowable denominator genuinely
-	// happens. NOT 0 and NOT 1 — both are lies that render as a real ratio, and
-	// a demand whose denominator is unknowable is a DIFFERENT STATE from one
-	// whose denominator is 1. The pointer is what carries that difference as far
-	// as the renderer; an int would have destroyed it at the scan.
+	// ExpectedOrders is nullable by design, and the nil is load-bearing. The
+	// sizing divides by the catalog's UOPCapacity and refuses capacity <= 0
+	// (dispatch.BinsToReachThreshold), so an unknowable denominator happens,
+	// and it is a different state from 0 or 1, both of which render as a real
+	// ratio. The pointer carries that difference to the renderer; an int
+	// would lose it at the scan.
 	ExpectedOrders        *int
 	ExpectedUnknownReason string
 
@@ -134,11 +90,10 @@ const (
 // DemandEpisode is an episode joined to its child-order count — the read model
 // the demand browser renders from.
 //
-// Children is COUNTED, never stored: cost is COUNT(children), duration is a
+// Children is counted, not stored: cost is COUNT(children), duration is a
 // subtraction, ratio is a division. Nothing computed is persisted, because a
-// stored rollup starts drifting from what it summarises — the uopCache lesson,
-// where a private incremental tally left Springfield reading 139 against a
-// truth of 31.
+// stored rollup drifts from what it summarises.
+// Scar: domain-demand-episode-stored-rollup
 type DemandEpisode struct {
 	DemandOrigin
 
@@ -148,8 +103,8 @@ type DemandEpisode struct {
 	Children int
 }
 
-// Close reasons only the forecaster writes (D2, DESIGN-D2 §4), on a forecast
-// that will not open. Core-only: they never cross the wire. A forecast that
+// Close reasons only the forecaster writes (engine's forecaster_close.go), on
+// a forecast that will not open. Core-only: they never cross the wire. A forecast that
 // opens is not closed at all; it changes tense and goes on to settle.
 const (
 	// CloseReasonExpired: the place's projected need passed, plus grace, and it
@@ -183,7 +138,7 @@ type ForecastBirth struct {
 	EpisodeKey   string
 	Kind         string
 	Direction    protocol.ClaimRole
-	StationID    string
+	StationUID   string
 	ProcessID    string
 	CoreNodeName string
 	PayloadCode  string
@@ -208,7 +163,7 @@ type ForecastView struct {
 	PredictedNeedAt *time.Time
 }
 
-// ForecastScore is the forecasts' record since a moment (D2.3): opened (a hit;
+// ForecastScore is the forecasts' record since a moment: opened (a hit;
 // OpenedProjected of them carried a projection, MedianLateness is opened −
 // predicted over those, positive = opened after the forecast said), expired
 // (a miss), recovered by another hand, and withdrawn (neither).

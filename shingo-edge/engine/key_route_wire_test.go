@@ -37,11 +37,11 @@ func setClaimRouting(t *testing.T, db *store.DB, claim *processes.NodeClaim, rou
 func producePlanFor(claim *processes.NodeClaim) *ProducePlan {
 	return &ProducePlan{
 		Dispatch: &SwapDispatch{
-			CycleMode:     protocol.SwapModeTwoRobotPressIndex,
-			ProcessNode:   claim.CoreNodeName,
-			StepsA:        []protocol.ComplexOrderStep{{Action: "pickup", Node: "MARKET"}, {Action: "dropoff", Node: "INDEX-B"}},
-			DeliveryNodeA: "INDEX-B",
-			StepsB:        []protocol.ComplexOrderStep{{Action: "pickup", Node: claim.CoreNodeName}, {Action: "dropoff", Node: "MARKET"}},
+			ProcessNode: claim.CoreNodeName,
+			Orders: []SwapOrder{
+				{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: "MARKET"}, {Action: "dropoff", Node: "INDEX-B"}}, DeliveryNode: "INDEX-B"},
+				{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: claim.CoreNodeName}, {Action: "dropoff", Node: "MARKET"}}},
+			},
 		},
 	}
 }
@@ -55,7 +55,7 @@ func producePlanFor(claim *processes.NodeClaim) *ProducePlan {
 func TestComplexOrder_CarriesTheClaimsKeyRoute(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	setClaimRouting(t, db, claim, []string{"AISLE_B", "AISLE_A"}, "load")
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
@@ -78,12 +78,10 @@ func TestComplexOrder_CarriesTheClaimsKeyRoute(t *testing.T) {
 		if len(r.KeyRoute) != 2 || r.KeyRoute[0] != "AISLE_B" || r.KeyRoute[1] != "AISLE_A" {
 			t.Errorf("leg %d KeyRoute = %v, want [AISLE_B AISLE_A] in that order", i, r.KeyRoute)
 		}
-		// AND KEY TASK IS NEVER SENT, whatever the claim holds. It is the
-		// sibling hint this Edge stopped forwarding (owner ruling 2026-09-10,
-		// "remove key task completely"): the claim column is dead, and a
-		// forward of a value nobody sets is a conduit with no source. The
-		// claim seeded above still sets it, deliberately — this asserts the
-		// forward is gone, not that the column is.
+		// And key task is not sent, whatever the claim holds: the claim column is
+		// dead, and forwarding a value nobody sets is a conduit with no source. The
+		// claim seeded above still sets it, so this asserts the forward is gone,
+		// not the column.
 		if r.KeyTask != "" {
 			t.Errorf("leg %d sent KeyTask %q; Edge no longer forwards the sibling hint", i, r.KeyTask)
 		}
@@ -97,7 +95,7 @@ func TestComplexOrder_CarriesTheClaimsKeyRoute(t *testing.T) {
 func TestComplexOrder_NoClaimRouteSendsNothing(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)

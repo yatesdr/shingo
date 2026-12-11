@@ -14,19 +14,14 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// The different-bin-type press-index changeover, driven to completion.
-//
-// The same-bin-type case rides the press's index motion: one claim, one node,
-// one pair of orders. When the bin geometry changes the index cannot shift the
-// bins, so PlanPressPositions rewrites the parent diff into one
-// diff PER POSITION — and the back positions have no style_node_claims row. They never
-// have: UpsertClaim refuses the press_position marker, the planner synthesizes
-// their claims in memory, and the position is a physical position of a press rather
-// than a cell anyone configures.
-//
-// Every one of those positions gets its own changeover_node_task in swap_required,
-// and the cutover gate blocks until every task is terminal. So the position tasks
-// have to be driveable, which is what this file pins.
+// The different-bin-type press-index changeover, driven to completion. When
+// the bin geometry changes the index cannot shift the bins, so
+// PlanPressPositions rewrites the parent diff into one diff per position, and
+// the back positions have no style_node_claims row (UpsertClaim refuses the
+// press_position marker; the planner synthesizes their claims in memory). Each
+// position gets its own changeover_node_task in swap_required, and the cutover
+// gate blocks until every task is terminal, so the position tasks have to be
+// driveable.
 // ---------------------------------------------------------------------------
 
 // seedDiffBinTypePressIndex builds a two-position press whose styles use different
@@ -179,9 +174,7 @@ func TestDiffBinTypePressIndex_BackPositionDrivesToCompletion(t *testing.T) {
 			"but the position has no style_node_claims row under its own name and the action resolves "+
 			"claims by node name only. Nothing can advance the task and cancel is the only exit.", err)
 	}
-	if err := eng.SwitchNodeToTarget(processID, frontID); err != nil {
-		t.Fatalf("front position PI-FRONT could not be switched to the target style: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SwitchNodeToTarget(processID, frontID), "front position PI-FRONT could not be switched to the target style")
 
 	// The supply legs the applier created at start still gate the cutover —
 	// correctly, they place bins at participant nodes. Land them, as the robots
@@ -201,20 +194,5 @@ func TestDiffBinTypePressIndex_BackPositionDrivesToCompletion(t *testing.T) {
 	testutil.MustNoErr(t, err, "canCompleteChangeover")
 	if !ok {
 		t.Fatalf("every position task is done, so cutover must be allowed; still blocked by: %v", blockers)
-	}
-}
-
-// TestDiffBinTypePressIndex_BackPositionEvacuates pins the evacuation leg of the
-// same seam. EvacuateNode resolves the FROM claim rather than the TO claim, so
-// it fails in its own way — the position is not claimed under its own name on
-// either side.
-func TestDiffBinTypePressIndex_BackPositionEvacuates(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	eng, processID, _, backID := startDiffBinTypeChangeover(t, db)
-
-	if _, err := eng.EvacuateNode(processID, backID, 0); err != nil {
-		t.Fatalf("back position PI-BACK could not be evacuated: %v\n"+
-			"An evac on a fanned-out position is the release leg the changeover planned for it.", err)
 	}
 }

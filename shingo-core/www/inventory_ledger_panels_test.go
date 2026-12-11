@@ -6,19 +6,15 @@ import (
 	"testing"
 )
 
-// NOTE ON THE FILENAME: this must not end in _js_test.go. Go reads a trailing
-// _js before _test.go as an implicit GOOS=js build constraint (the WASM
-// target), so the file would be silently excluded from every normal build.
-// Same trap documented on sourcing_reload_triggers_test.go.
-//
 // TestInventoryLedgerPanelsJS runs the Node-based render tests for the count
-// ledger lists on /inventory/count-history — the dropped holds, the
-// declared-full stamps and the bins below zero — and for the two sections
-// count history gave away, where they went: the keeper's levels on the Nodes
-// page, the lineside buckets on the Bins page
-// (testdata/static/pages/count-history.ledger.test.js). Skipped if `node` is not on
-// PATH, matching the other JS test wrappers. A kind is not done until the page
-// renders it; this is the pin that it does.
+// ledger lists on /inventory/count-history (the dropped holds, the
+// declared-full stamps, the bins below zero) and for the keeper's levels on
+// the Nodes page and the lineside buckets on the Bins page
+// (testdata/static/pages/count-history.ledger.test.js). Skipped if `node` is
+// not on PATH, as the other JS test wrappers are.
+//
+// This file's name must not end in _js_test.go: Go reads a trailing _js as a
+// GOOS=js build constraint and leaves the file out of every normal build.
 func TestInventoryLedgerPanelsJS(t *testing.T) {
 	runPageNodeTest(t, "count-history.ledger.test.js", "count history ledger lists")
 }

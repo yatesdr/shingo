@@ -5,6 +5,7 @@ package dispatch
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -16,13 +17,10 @@ import (
 	"shingocore/store/reservations"
 )
 
-// store_redirect_docker_test.go — a destination is a plan too.
-//
-// Selection already diverts off dig-locked lanes, so a store CHOOSING now never
-// picks one. The gap was the store that chose EARLIER: intake resolved a group to
-// a concrete slot, the order queued behind inventory, and a dig took that lane
-// while it waited. Nothing re-selected, admission refused it at dispatch, and it
-// sat out the whole excavation with a sibling lane standing empty.
+// A destination is a plan too: a store that chose a concrete slot at intake
+// and queued is re-aimed off a lane a dig took while it waited
+// (redirectStoreOffDugLane), rather than waiting out the excavation beside an
+// empty sibling lane.
 
 // twoLaneGroup builds an NGRP with two 2-deep lanes, both empty.
 func twoLaneGroup(t *testing.T, db *store.DB, prefix string) (grp *nodes.Node, laneA, laneB *nodes.Node, slotsA, slotsB []*nodes.Node, bp *payloads.Payload) {
@@ -103,13 +101,12 @@ func holdsBin(t *testing.T, db *store.DB, orderID, binID int64) bool {
 	return false
 }
 
-// TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects is the residual 3b left,
-// closed.
+// TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects: a dig takes the lane
+// after the destination was chosen, and the re-entry re-aims the store into
+// the free sibling.
 //
-// MUTATION (verified): delete the redirectStoreOffDugLane call from
-// ReserveStorageDropoff. The order keeps its destination in the dug lane, and the
-// assertion on the new delivery node fires — the store waits out the excavation
-// with a free sibling lane beside it.
+// MUTATION: delete the redirectStoreOffDugLane call from ReserveStorageDropoff;
+// the new-delivery-node assertion fires.
 func TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -133,11 +130,9 @@ func TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects(t *testing.T) {
 	after, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "reload order")
 
-	// THE RETURNED NODE IS THE RE-AIMED ONE. The row being right was never the
-	// whole job: the callers read the destination BEFORE this call and used to
-	// keep it, so a re-aimed order declared the old lane, confirmed the slot whose
-	// reservation this just released, and planned the robot into the dug lane the
-	// re-aim exists to avoid — with the record showing the new one throughout.
+	// The returned node is the re-aimed one: the callers read the destination
+	// from this call, so a re-aimed order declares the new lane and confirms the
+	// slot it now holds.
 	if settled == nil {
 		t.Fatal("re-entry returned no destination; a nil settle makes the caller keep its stale node")
 	}
@@ -156,16 +151,15 @@ func TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects(t *testing.T) {
 		t.Errorf("re-aimed to %s, which is not in the free sibling lane %s", after.DeliveryNode, laneB.Name)
 	}
 
-	// THE OLD SLOT IS GIVEN BACK. A hold on a slot the order is no longer going to
+	// The old slot is given back: a hold on a slot the order no longer goes to
 	// is a slot nobody else can use.
 	if holdsSlot(t, db, order.ID, slotsA[1].ID) {
 		t.Error("the order still holds its reservation on the abandoned slot")
 	}
 
-	// AND THE BIN HOLD IS UNTOUCHED — the scope guard. The keep-your-holds
-	// discipline exists because the finders exclude pending-reserved bins
+	// And the bin hold is untouched: the finders exclude pending-reserved bins
 	// owner-blind, so an order that dropped its bin hold to re-shop would
-	// double-source. Slots were never that hazard; bins still are.
+	// double-source.
 	if !holdsBin(t, db, order.ID, bin.ID) {
 		t.Error("the order's BIN hold was released by a DESTINATION re-selection — it will now " +
 			"re-shop for material it already had, and the finder cannot see the bin it just let go")
@@ -210,8 +204,8 @@ func TestStoreRedirect_EveryLaneDug_ParksUnderTheExistingShape(t *testing.T) {
 		t.Error("the bin hold was released")
 	}
 
-	// AND THE DIG COMPLETING RE-DRIVES IT. Releasing the lane is what the compound
-	// terminal does; the next re-entry then finds its own lane usable again.
+	// And the dig completing re-drives it: the compound terminal releases the
+	// lane, and the next re-entry finds its own lane usable.
 	d.laneLock.Unlock(laneA.ID, digA.ID)
 	clearedErr := d.ReserveStorageDropoff(order).Err
 	testutil.MustNoErr(t, clearedErr, "re-entry after the dig cleared")
@@ -223,12 +217,9 @@ func TestStoreRedirect_EveryLaneDug_ParksUnderTheExistingShape(t *testing.T) {
 	}
 }
 
-// TestStoreRedirect_LeavesAnOperatorsChoiceAlone is the narrowness assertion.
-//
-// An order stamped no-demand had its destination named by a human at a door — the
-// bin move, the spot order. Re-aiming that is not a recalculation, it is Core
-// overruling somebody who picked a node on purpose. Those wait, which is the
-// honest outcome for a destination Core did not choose.
+// TestStoreRedirect_LeavesAnOperatorsChoiceAlone: an order stamped no-demand
+// had its destination named by a person at a door (the bin move, the spot
+// order), and re-aiming it would overrule a deliberate choice, so it waits.
 func TestStoreRedirect_LeavesAnOperatorsChoiceAlone(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -262,17 +253,94 @@ func TestStoreRedirect_LeavesAnOperatorsChoiceAlone(t *testing.T) {
 	}
 }
 
-// TestSettle_ResolvesASyntheticDestinationToAChild is the scanner gap, closed.
+// TestBackToGroupOnSlotBlock_TheSlotCoreChoseGoesBackToItsGroup: a queued
+// move parked on a slot Core's picker chose (destination_resolved_at), now
+// holding another order's bin, goes back to the slot's group with its stamp
+// cleared; a person's drop (no stamp), another cause, a leg and a node with no
+// parent stay where they are; a redirect clears the stamp, so a person's new
+// drop is never re-aimed.
+func TestBackToGroupOnSlotBlock_TheSlotCoreChoseGoesBackToItsGroup(t *testing.T) {
+	t.Parallel()
+	db := testDBShared(t)
+	grp, _, _, slotsA, slotsB, bp := twoLaneGroup(t, db, "BTG")
+	d := window4Dispatcher(t, db)
+	createTestBinAtNode(t, db, bp.Code, slotsA[0].ID, "BTG-EMPTY") // the bin another order set down
+	parked := func(uuid string, stamped bool) *orders.Order {
+		o := testdb.CreateOrder(t, db, func(o *orders.Order) {
+			o.EdgeUUID, o.OrderType, o.PayloadCode = uuid, protocol.OrderTypeMove, bp.Code
+			o.SourceNode, o.DeliveryNode, o.Status = slotsB[1].Name, slotsA[0].Name, protocol.StatusQueued
+		})
+		if stamped {
+			testutil.MustNoErr(t, db.StampDestinationResolved(o.ID, time.Now()), "stamp the picker's choice")
+		}
+		return o
+	}
+	stampOf := func(id int64) bool {
+		_, ok, err := db.OrderDestinationResolvedAt(id)
+		testutil.MustNoErr(t, err, "read the stamp")
+		return ok
+	}
+	names := func(id int64) string {
+		o, err := db.GetOrder(id)
+		testutil.MustNoErr(t, err, "reload order")
+		return o.DeliveryNode
+	}
+
+	blockAt := func(cause QueueCause, node *nodes.Node) CapacityBlock {
+		return CapacityBlock{Cause: cause, Node: node}
+	}
+	chosen := parked("btg-chosen", true)
+	if got := d.BackToGroupOnSlotBlock(chosen, blockAt(CauseDropoffOccupied, slotsA[0])); got != grp.Name {
+		t.Fatalf("a slot Core chose, filled: re-aimed at %q, want the group %q", got, grp.Name)
+	}
+	if n := names(chosen.ID); n != grp.Name || chosen.DeliveryNode != grp.Name {
+		t.Errorf("row names %q and the order in hand %q, want the group %q", n, chosen.DeliveryNode, grp.Name)
+	}
+	if stampOf(chosen.ID) {
+		t.Error("the picker's stamp survived the re-aim: the next choice is the dispatch's")
+	}
+
+	person := parked("btg-person", false)
+	other := parked("btg-other", true)
+	leg := parked("btg-leg", true)
+	leg.ParentOrderID = &chosen.ID
+	unparented := parked("btg-line", true)
+	line := *slotsA[0]
+	line.ParentID = nil // as the gate reads a line
+	for _, c := range []struct {
+		name  string
+		o     *orders.Order
+		block CapacityBlock
+	}{
+		{"a person's drop (no stamp)", person, blockAt(CauseDropoffOccupied, slotsA[0])},
+		{"another cause", other, blockAt(CauseNGRPFull, slotsA[0])},
+		{"a dig's leg", leg, blockAt(CauseDropoffOccupied, slotsA[0])},
+		{"a node with no parent", unparented, blockAt(CauseDropoffOccupied, &line)},
+	} {
+		if got := d.BackToGroupOnSlotBlock(c.o, c.block); got != "" {
+			t.Errorf("%s: re-aimed at %q, want it left on %s", c.name, got, slotsA[0].Name)
+		}
+		if n := names(c.o.ID); n != slotsA[0].Name {
+			t.Errorf("%s: row names %q, want %s", c.name, n, slotsA[0].Name)
+		}
+	}
+
+	redirected := parked("btg-redirect", true)
+	_, _, err := d.lifecycle.PrepareRedirect(redirected, slotsB[0].Name)
+	testutil.MustNoErr(t, err, "redirect to a slot a person names")
+	if stampOf(redirected.ID) {
+		t.Error("a redirect kept the picker's stamp: the scanner would send a person's drop back to its group")
+	}
+}
+
+// TestSettle_ResolvesASyntheticDestinationToAChild: intake defers resolution
+// when a group is full and leaves the group's name on the order;
+// ReserveStorageDropoff narrows it to a child on the scanner's path
+// (resolveSyntheticDropoff), since GetNodeByDotName finds a group (it is a
+// real row) and a create naming it goes to a node no robot can drive to.
 //
-// Intake defers resolution when a group is full: it leaves the group name on the
-// order and queues it, on the promise dispatch narrows it to a child. That
-// promise was kept on the planning path and not on the scanner's, which has no
-// resolver — GetNodeByDotName FINDS a group, because it is a real row, so there
-// was no error to catch and the create went out naming a node no robot can drive
-// to. HK: 26 such orders since June, none completed.
-//
-// MUTATION: drop the resolveSyntheticDropoff call from ReserveStorageDropoff.
-// The row keeps the group name and both assertions below fire.
+// MUTATION: drop the resolveSyntheticDropoff call from ReserveStorageDropoff;
+// the row keeps the group name and both assertions fire.
 func TestSettle_ResolvesASyntheticDestinationToAChild(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

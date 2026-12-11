@@ -52,9 +52,7 @@ func TestRecordBinCount_DeclaresToCoreAndTakesTheAnswerBack(t *testing.T) {
 		t.Fatalf("ensure runtime: %v", err)
 	}
 	bin := binID
-	if err := db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, 4, 25); err != nil {
-		t.Fatalf("bind the carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, 4, 25), "bind the carrier")
 
 	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 200, "operator-under-test"), "RecordBinCount")
 
@@ -117,9 +115,7 @@ func TestRecordBinCount_WritesNothingLocallyWhenCoreRefuses(t *testing.T) {
 		t.Fatalf("ensure runtime: %v", err)
 	}
 	bin := int64(5555)
-	if err := db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, 4, 25); err != nil {
-		t.Fatalf("bind: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, 4, 25), "bind")
 
 	if err := eng.RecordBinCount(nodeID, 200, "operator"); err == nil {
 		t.Fatal("RecordBinCount returned nil when Core refused — the operator would think " +

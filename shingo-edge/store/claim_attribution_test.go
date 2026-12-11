@@ -11,32 +11,19 @@ import (
 	"shingoedge/store/processes"
 )
 
-// claim_attribution_test.go — who wrote each claim row, and what happens to a
-// row that changeover history still points at.
-//
-// The HMI flow composer makes style_node_claims fully open: an operator on
-// the floor writes the same rows an engineer writes on the desktop. The
-// owner's ruling is that every row says who wrote it and from where, stamped
-// by the server, never sent by a client. A new test file for a new concern:
-// nothing else in this package is about attribution or retirement.
-
+// seedClaimProcess is a process with one style and no claims.
 func seedClaimProcess(t *testing.T, db *DB, name string) (processID, styleID int64) {
 	t.Helper()
 	pid, err := db.CreateProcess(name, "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	sid, err := db.CreateStyle("S-"+name, "", pid)
-	if err != nil {
-		t.Fatalf("CreateStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle")
 	return pid, sid
 }
 
-// TestClaim_ExistingRowsReadAdmin: a row written before attribution existed —
-// no source, no called_by, no updated_at — reads as the desktop's, because
-// the desktop was the only writer there was. Inserted raw, the way a plant
-// database holds it, not through UpsertClaim.
+// TestClaim_ExistingRowsReadAdmin: a row from before attribution (no source,
+// called_by or updated_at) reads as the desktop's, admin. It is inserted raw,
+// the way an old database holds it, not through UpsertClaim.
 func TestClaim_ExistingRowsReadAdmin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -46,9 +33,7 @@ func TestClaim_ExistingRowsReadAdmin(t *testing.T) {
 		t.Fatalf("raw insert: %v", err)
 	}
 	claims, err := db.ListStyleNodeClaims(sid)
-	if err != nil {
-		t.Fatalf("ListStyleNodeClaims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStyleNodeClaims")
 	if len(claims) != 1 {
 		t.Fatalf("claims = %d, want 1", len(claims))
 	}
@@ -60,9 +45,11 @@ func TestClaim_ExistingRowsReadAdmin(t *testing.T) {
 	}
 }
 
-// TestClaim_UpsertStampsSourceCalledByAndUpdatedAt: what the writer says it
-// is, who it was, and when — on INSERT and again on UPDATE. A second writer
-// overwrites the first's attribution: the row now says who last wrote it.
+// TestClaim_UpsertStampsSourceCalledByAndUpdatedAt: an operator at the HMI
+// and an engineer at the desktop write the same claim rows, so each row says
+// which writer it was, who, and when, on INSERT and again on UPDATE. A second
+// writer overwrites the first's attribution; preset provenance a writer says
+// nothing about is kept; an unknown source is refused.
 func TestClaim_UpsertStampsSourceCalledByAndUpdatedAt(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -73,13 +60,9 @@ func TestClaim_UpsertStampsSourceCalledByAndUpdatedAt(t *testing.T) {
 		SourcePresetID: domain.Ptr(int64(7)), SourcePresetVersion: domain.Ptr(2),
 	}
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
-	if err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert")
 	c, err := db.GetStyleNodeClaim(id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get")
 	if c.Source != "admin" || c.CalledBy != "alice" || c.UpdatedAt == nil {
 		t.Fatalf("after insert: source %q called_by %q updated_at %v; want admin/alice/set", c.Source, c.CalledBy, c.UpdatedAt)
 	}
@@ -114,10 +97,10 @@ func TestClaim_UpsertStampsSourceCalledByAndUpdatedAt(t *testing.T) {
 	}
 }
 
-// TestClaim_CloneAndGenerateStampTheirOwnSource: a clone's rows say 'cloned'
-// and a generated family's rows say 'generated', by the caller who asked;
-// preset provenance carries across (the clone IS the same shape), the
-// source and called_by do not (the clone sets its own).
+// TestClaim_CloneAndGenerateStampTheirOwnSource: a clone's rows say 'cloned',
+// by the caller who asked; preset provenance carries across (the clone is the
+// same shape), the source and called_by do not. The generated source is not
+// exercised here.
 func TestClaim_CloneAndGenerateStampTheirOwnSource(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -131,13 +114,9 @@ func TestClaim_CloneAndGenerateStampTheirOwnSource(t *testing.T) {
 	}
 
 	cloneID, err := db.CloneStyle(domain.CoreNodeKinds{}, base, "CLONE", "", "alice")
-	if err != nil {
-		t.Fatalf("clone: %v", err)
-	}
+	testutil.MustNoErr(t, err, "clone")
 	cl, err := db.GetStyleNodeClaimByNode(cloneID, "PLN_01")
-	if err != nil {
-		t.Fatalf("get cloned claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get cloned claim")
 	if cl.Source != domain.ClaimSourceCloned || cl.CalledBy != "alice" || cl.UpdatedAt == nil {
 		t.Fatalf("clone = source %q called_by %q updated_at %v; want cloned/alice/set", cl.Source, cl.CalledBy, cl.UpdatedAt)
 	}
@@ -147,20 +126,17 @@ func TestClaim_CloneAndGenerateStampTheirOwnSource(t *testing.T) {
 
 }
 
-// TestClaim_DeleteRetiresWhenHistoryReferencesIt: a claim that a
-// changeover_node_tasks row points at is RETIRED, not deleted — the history
-// label resolves it by id and never renders blank — while every list read
-// skips it and the routing backfill ignores it. A claim nothing references is
-// deleted outright. Re-adding the same (style, node) claim revives the row
-// under the same id, so history keeps pointing at a real row.
+// TestClaim_DeleteRetiresWhenHistoryReferencesIt: a claim a
+// changeover_node_tasks row points at is retired, not deleted, so the history
+// label still resolves it by id, while every list read skips it and the
+// routing backfill ignores it. A claim nothing references is deleted outright.
+// Re-adding the same (style, node) claim revives the row under the same id.
 func TestClaim_DeleteRetiresWhenHistoryReferencesIt(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	pid, sid := seedClaimProcess(t, db, "P-Retire")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: "PLN_01", Name: "PLN_01", Enabled: true})
-	if err != nil {
-		t.Fatalf("CreateProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcessNode")
 	mk := func(node, payload, source string) int64 {
 		id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: sid, CoreNodeName: node, Role: "consume", SwapMode: "two_robot",
@@ -177,9 +153,7 @@ func TestClaim_DeleteRetiresWhenHistoryReferencesIt(t *testing.T) {
 
 	// History: one changeover whose node task came FROM the referenced claim.
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state) VALUES (?, ?, 'completed')`, pid, sid)
-	if err != nil {
-		t.Fatalf("insert changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert changeover")
 	coID, err := res.LastInsertId()
 	testutil.MustNoErr(t, err, "res.LastInsertId")
 	if _, err := db.Exec(`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id, from_claim_id, situation, state)
@@ -187,12 +161,8 @@ func TestClaim_DeleteRetiresWhenHistoryReferencesIt(t *testing.T) {
 		t.Fatalf("insert node task: %v", err)
 	}
 
-	if err := db.DeleteStyleNodeClaim(referenced); err != nil {
-		t.Fatalf("delete referenced: %v", err)
-	}
-	if err := db.DeleteStyleNodeClaim(unreferenced); err != nil {
-		t.Fatalf("delete unreferenced: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(referenced), "delete referenced")
+	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(unreferenced), "delete unreferenced")
 
 	// The referenced row is still there, retired; the label still renders.
 	c, err := db.GetStyleNodeClaim(referenced)
@@ -223,8 +193,7 @@ func TestClaim_DeleteRetiresWhenHistoryReferencesIt(t *testing.T) {
 		t.Fatalf("ListServedClaims read %d retired claim(s)", len(served))
 	}
 	testutil.MustNoErr(t, db.SetActiveStyle(pid, nil), "db.SetActiveStyle")
-	// The routing backfill ignores it, and the delete guard no longer holds
-	// its source.
+	// The routing backfill ignores it.
 	runBackfillOnce(t, db)
 	rows, err := db.ListRoutingNodes(pid)
 	testutil.MustNoErr(t, err, "db.ListRoutingNodes")

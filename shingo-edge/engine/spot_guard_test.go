@@ -10,17 +10,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// WHO KEEPS A CELL SHUT, BY THE DURABLE ROW.
-//
-// The bare-line gate's rows and the level sweep's dedup both read the
-// line's non-terminal orders through orderWorksTheCell. Every population below
-// leaves the line's runtime slots EMPTY — the moments arm 2 exists for, when
-// the pointer says nothing — and every one of them must keep the cell shut:
-// each either still holds or still owes the line a bin.
-//
-// The keep-staged exemption (a plain refill bound for the claim's spot) is the
-// ONLY row allowed to stop shutting the cell, and only for a keep-staged claim.
-// Every row here is a population that exemption must never admit.
+// WHO KEEPS A CELL SHUT, BY THE DURABLE ROW. The bare-line gate's rows and the
+// level sweep's dedup both read the line's non-terminal orders through
+// orderWorksTheCell. Every population below leaves the line's runtime slots
+// empty (the moments arm 2 exists for, when the pointer says nothing), and each
+// keeps the cell shut: it still holds or still owes the line a bin. The
+// keep-staged exemption (a plain refill bound for the claim's spot) is the one
+// row that stops shutting the cell, for a keep-staged claim; every row here is
+// a population it should not admit.
 
 type cellRow struct {
 	name string
@@ -42,8 +39,6 @@ var cellShuttingRows = []cellRow{
 		func(*processes.NodeClaim) string { return "" })},
 	{"release order", complexRow("pop-release",
 		BuildReleaseSteps, func(c *processes.NodeClaim) string { return c.OutboundDestination })},
-	{"fallback staging order (complex, delivery = InboundStaging)", complexRow("pop-stage",
-		BuildStageSteps, func(c *processes.NodeClaim) string { return c.InboundStaging })},
 	{"move off the line", func(t *testing.T, eng *Engine, _ *store.DB, nodeID int64, c *processes.NodeClaim) {
 		t.Helper()
 		_, err := eng.orderMgr.CreateMoveOrder(&nodeID, 1, c.CoreNodeName, c.OutboundDestination, true,
@@ -126,16 +121,16 @@ func TestSpotBoundRetrieve_ShutsTheCellForAnOrdinaryClaim(t *testing.T) {
 func TestTwoRobotSupply_WaitsAtInboundStaging(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
-		claim := goldenClaim(role, protocol.SwapModeTwoRobot, "P-FROM", "", false)
+		claim := goldenClaim(role, protocol.SwapModeTwoRobot, "P-FROM", false)
 		supply, _ := BuildTwoRobotSwapSteps(claim)
 		assertOneStationWait(t, supply, claim.InboundStaging, "swap", string(role)+" steady supply")
 
-		to := goldenClaim(role, protocol.SwapModeTwoRobot, "P-TO", "", false)
+		to := goldenClaim(role, protocol.SwapModeTwoRobot, "P-TO", false)
 		d := BuildSwapChangeoverSteps(claim, to, "", "")
-		if d.Roles == nil {
-			t.Fatalf("%s: two_robot changeover lost its role-declared legs", role)
+		if d.supply == nil || d.evac == nil {
+			t.Fatalf("%s: two_robot changeover lost one of its two orders (supply + evac)", role)
 		}
-		assertOneStationWait(t, d.Roles.supply.steps, to.InboundStaging, "ready", string(role)+" changeover supply")
+		assertOneStationWait(t, d.SupplySteps(), to.InboundStaging, "ready", string(role)+" changeover supply")
 	}
 }
 

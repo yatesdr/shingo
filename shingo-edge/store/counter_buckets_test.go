@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store/counters"
 )
 
@@ -31,12 +32,12 @@ func seedHourly(t *testing.T, db *DB, processID, styleID, bucket, delta int64) {
 
 // TestDayBounds_CoversTheWholePlantDay pins the one place the plant zone still
 // enters a read: a plant day is the half-open UTC range between its local
-// midnights, which is 23, 24 or 25 hours wide depending on the date.
+// midnights, 23, 24 or 25 hours wide by date; a fixed 24-hour window would drop
+// or double an hour twice a year.
 //
-// A fixed 24-hour window would drop or double an hour twice a year, and the old
-// plant-local schema could not express a 25-hour day at all — the repeated hour
-// collided on the unique key and the upsert summed two different real hours
-// into one row.
+// Scar: the plant-local hour schema could not hold a 25-hour day: the repeated
+// hour collided on the unique key and the upsert summed two real hours into one
+// row.
 func TestDayBounds_CoversTheWholePlantDay(t *testing.T) {
 	t.Parallel()
 	loc, err := time.LoadLocation("America/Chicago")
@@ -71,9 +72,7 @@ func TestDayBounds_CoversTheWholePlantDay(t *testing.T) {
 func TestHourBucket_IsTheUTCHourStart(t *testing.T) {
 	t.Parallel()
 	ts, err := time.Parse(time.RFC3339, "2026-05-04T07:41:37Z")
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse")
 	want := mustBucket(t, "2026-05-04T07:00:00Z")
 	if got := counters.HourBucket(ts); got != want {
 		t.Errorf("bucket = %d, want %d — an instant must land on its own UTC hour", got, want)
@@ -88,32 +87,27 @@ func TestHourBucket_IsTheUTCHourStart(t *testing.T) {
 	}
 }
 
-// TestDailyCounts_IsGone pins the removal. daily_counts cached
-// SUM(hourly_counts.delta) grouped by a PLANT-LOCAL day, which put a timezone
-// into stored data one table after the UTC move took it out of another. It was
-// dropped rather than frozen because it is pure redundancy — verified on
-// Hopkinsville, all 84 rows reproduced exactly from the hour rows, zero
-// exceptions — and those hours are now kept permanently, so the second copy
-// bought nothing. Pre-migration day totals are still a SUM ... GROUP BY
-// count_date away in hourly_counts_local_legacy.
+// TestDailyCounts_IsGone pins that a fresh database has no daily_counts. It
+// cached SUM(hourly_counts.delta) by a plant-local day, a timezone in stored
+// data, and went as pure redundancy: the hour rows reproduce it and are kept.
+// Day totals from before the UTC hours are a SUM ... GROUP BY count_date over
+// hourly_counts_local_legacy.
 func TestDailyCounts_IsGone(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 
 	var n int
-	if err := db.QueryRow(
-		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='daily_counts'`).Scan(&n); err != nil {
-		t.Fatalf("probe sqlite_master: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='daily_counts'`).Scan(&n), "probe sqlite_master")
 	if n != 0 {
 		t.Errorf("daily_counts still exists — a fresh database must not carry a table whose " +
 			"only job was surviving a purge that no longer happens")
 	}
 }
 
-// TestHourlyCounts_SurviveADanglingStyle is the live half of the same concern:
-// Springfield carries 457 hourly rows whose style is gone, so a read must not
-// fail on one. This is the style-32 row RUNBOOK-0.5 leaves behind, in miniature.
+// TestHourlyCounts_SurviveADanglingStyle pins that a read of an hour whose style
+// row is gone succeeds, with foreign keys enforced: no config delete reaches
+// hourly_counts (v64ColumnNote), so an hour can outlive its style's row.
 func TestHourlyCounts_SurviveADanglingStyle(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)

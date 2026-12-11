@@ -1,15 +1,11 @@
-// handlers_test_orders_kafka.go — synthetic order endpoints that
-// exercise the system via the real Kafka topic (envelope encode +
-// MsgClient publish). Used by the operator-facing /test-orders page
-// to drive simple orders, cancels, receipts, and complex orders
-// through the same wire path real Edge traffic uses.
-//
-// THESE DELIBERATELY CARRY NO ORIGIN and therefore land `orphan`, unlike the
-// /orders spot page (handlers_orders.go) whose six create sites all stamp
-// `no_demand`. The difference is what each page IS: a spot order is an operator
-// doing something, while these publish from station "core-test" as an EDGE, and
-// an Edge order with no origin is precisely what orphan means. Stamping them
-// no_demand would leave nothing able to reproduce the skew case on a dev box.
+// handlers_test_orders_kafka.go holds synthetic order endpoints that exercise
+// the system through the real Kafka topic (envelope encode, MsgClient
+// publish), so the /test-orders page drives simple orders, cancels, receipts
+// and complex orders through the wire path real Edge traffic uses. They carry
+// no origin and land `orphan`, unlike the /orders spot page
+// (handlers_orders.go), which stamps `no_demand`: these publish from station
+// "core-test" as an EDGE, and an Edge order with no origin is what orphan
+// means, so a dev box can reproduce the case.
 
 package www
 
@@ -21,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"shingo/protocol"
+	"shingocore/domain"
 )
 
 // --- Kafka Test Orders ---
@@ -52,7 +49,7 @@ func (h *Handlers) apiTestOrderSubmit(w http.ResponseWriter, r *http.Request) {
 	cfg := h.engine.AppConfig()
 	orderUUID := uuid.New().String()
 
-	src := protocol.Address{Role: protocol.RoleEdge, Station: "core-test"}
+	src := protocol.Address{Role: protocol.RoleEdge, Station: domain.RequesterTest}
 	dst := protocol.Address{Role: protocol.RoleCore, Station: cfg.Messaging.StationID}
 
 	orderReq := &protocol.OrderRequest{
@@ -109,7 +106,7 @@ func (h *Handlers) apiTestOrderCancel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cfg := h.engine.AppConfig()
-	src := protocol.Address{Role: protocol.RoleEdge, Station: "core-test"}
+	src := protocol.Address{Role: protocol.RoleEdge, Station: domain.RequesterTest}
 	dst := protocol.Address{Role: protocol.RoleCore, Station: cfg.Messaging.StationID}
 
 	cancelReq := &protocol.OrderCancel{
@@ -158,7 +155,7 @@ func (h *Handlers) apiTestOrderReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cfg := h.engine.AppConfig()
-	src := protocol.Address{Role: protocol.RoleEdge, Station: "core-test"}
+	src := protocol.Address{Role: protocol.RoleEdge, Station: domain.RequesterTest}
 	dst := protocol.Address{Role: protocol.RoleCore, Station: cfg.Messaging.StationID}
 
 	receiptReq := &protocol.OrderReceipt{
@@ -188,6 +185,50 @@ func (h *Handlers) apiTestOrderReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.jsonOK(w, map[string]string{"status": "receipt sent", "order_uuid": req.OrderUUID})
+}
+
+// apiTestOrderRelease publishes a release for a Kafka test order's station
+// wait, from core-test, as an Edge releases its own: Core owns an order by its
+// sender (Dispatcher.checkOwnership), so only core-test may release
+// core-test's: a release from core-direct is refused ("order not found or
+// access denied") and the swap stands at its first wait.
+func (h *Handlers) apiTestOrderRelease(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		OrderUUID string `json:"order_uuid"`
+	}
+	if !h.parseJSON(w, r, &req) {
+		return
+	}
+	if req.OrderUUID == "" {
+		h.jsonError(w, "order_uuid is required", http.StatusBadRequest)
+		return
+	}
+
+	cfg := h.engine.AppConfig()
+	src := protocol.Address{Role: protocol.RoleEdge, Station: domain.RequesterTest}
+	dst := protocol.Address{Role: protocol.RoleCore, Station: cfg.Messaging.StationID}
+
+	env, err := protocol.NewEnvelope(protocol.TypeOrderRelease, src, dst, &protocol.OrderRelease{OrderUUID: req.OrderUUID})
+	if err != nil {
+		h.jsonError(w, "build envelope: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	data, err := env.Encode()
+	if err != nil {
+		h.jsonError(w, "encode envelope: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	topic := cfg.Messaging.OrdersTopic
+	log.Printf("test-orders: publishing %s to %s: %s", env.Type, topic, string(data))
+
+	if err := h.engine.MsgClient().Publish(topic, data); err != nil {
+		h.jsonError(w, "publish failed: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	h.jsonOK(w, map[string]string{"status": "release sent", "order_uuid": req.OrderUUID})
 }
 
 // publishComplex builds a ComplexOrderRequest and publishes it over Kafka.
@@ -246,56 +287,22 @@ func (h *Handlers) apiKafkaComplexOrderSubmit(w http.ResponseWriter, r *http.Req
 	}
 
 	cfg := h.engine.AppConfig()
-	src := protocol.Address{Role: protocol.RoleEdge, Station: "core-test"}
+	src := protocol.Address{Role: protocol.RoleEdge, Station: domain.RequesterTest}
 	dst := protocol.Address{Role: protocol.RoleCore, Station: cfg.Messaging.StationID}
 
-	var results []map[string]any
-
-	switch req.CycleMode {
-	case protocol.SwapModeSequential:
-		uid, err := h.publishComplex(src, dst, req.PayloadCode, buildSwapSequentialSteps(req), req.Priority, "", "", "")
-		if err != nil {
-			h.jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		results = append(results, map[string]any{"role": string(protocol.SwapModeSequential), "order_uuid": uid})
-
-	case protocol.SwapModeTwoRobot:
-		if req.InboundStaging == "" {
-			h.jsonError(w, "inbound_staging is required for two robot", http.StatusBadRequest)
-			return
-		}
-		// Both uuids before either order — see apiDirectComplexOrderSubmit.
-		supplyUUID, removalUUID := uuid.New().String(), uuid.New().String()
-		uid1, err := h.publishComplex(src, dst, req.PayloadCode, buildSwapResupplySteps(req), req.Priority, req.Location, removalUUID, supplyUUID)
-		if err != nil {
-			h.jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		results = append(results, map[string]any{"role": "resupply", "order_uuid": uid1})
-
-		uid2, err := h.publishComplex(src, dst, req.PayloadCode, buildSwapRemovalSteps(req), req.Priority, req.Location, supplyUUID, removalUUID)
-		if err != nil {
-			h.jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		results = append(results, map[string]any{"role": "removal", "order_uuid": uid2})
-
-	case protocol.SwapModeSingleRobot:
-		if req.InboundStaging == "" || req.OutboundStaging == "" {
-			h.jsonError(w, "inbound_staging and outbound_staging required for single robot", http.StatusBadRequest)
-			return
-		}
-		uid, err := h.publishComplex(src, dst, req.PayloadCode, buildSwapSingleRobotSteps(req), req.Priority, "", "", "")
-		if err != nil {
-			h.jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		results = append(results, map[string]any{"role": string(protocol.SwapModeSingleRobot), "order_uuid": uid})
-
-	default:
-		h.jsonError(w, "invalid cycle_mode", http.StatusBadRequest)
+	legs, err := buildPageSwap(req)
+	if err != nil {
+		h.jsonError(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	var results []map[string]any
+	for _, l := range legs {
+		uid, err := h.publishComplex(src, dst, l.PayloadCode, l.Steps, req.Priority, l.ProcessNode, l.SiblingUUID, l.OrderUUID)
+		if err != nil {
+			h.jsonError(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		results = append(results, map[string]any{"role": l.Label, "order_uuid": uid})
 	}
 
 	h.jsonOK(w, map[string]any{"cycle_mode": req.CycleMode, "orders": results})

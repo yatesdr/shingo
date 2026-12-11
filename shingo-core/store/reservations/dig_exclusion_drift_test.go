@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // home is the one file allowed to spell the dig-exclusion comparison.
@@ -27,41 +29,24 @@ const home = "store/reservations/dig_exclusion.go"
 // dig hold except the asker's".
 var sqlOwnerExclusion = regexp.MustCompile(`order_id\s*(<>|!=)\s*\$`)
 
-// mouthContext narrows the guard to the DIG lock. Without it this test fires on
-// two other owner-exemptions, and both are correct where they are:
-//
-//   - nodes.FindStoreSlotInLaneExcluding — resource_kind='slot'. The precedent
-//     this whole change was modelled on, including the sentinel: its doc already
-//     records that "excludeOrderID = 0 disables the exemption and reproduces the
-//     blind behavior exactly", which is what reservations.Anyone is.
-//   - store.stealSoftHolds — resource_kind='bin', and a THREE-arm exemption
-//     (self, parent, and siblings via parent_order_id).
-//
-// So the ownership rule is written three times over three resource kinds, with
-// one, two and three arms respectively. That is a real observation and it is NOT
-// this test's business: they exclude different FACTS, and collapsing them would
-// mean deciding that a slot hold, a bin hold and a lane dig keep out the same
-// set — which is a design question with a plant behind it, not a refactor. This
-// guard keeps the dig question singular. Widening it to the others needs that
-// question answered first.
+// mouthContext narrows the guard to the dig lock. Two other owner exemptions
+// are correct where they are and exclude different facts:
+// nodes.FindStoreSlotInLaneExcluding (resource_kind='slot', one arm; its 0
+// sentinel is what reservations.Anyone is) and store.stealSoftHolds
+// (resource_kind='bin', three arms: self, parent, siblings). Collapsing the
+// three would decide that a slot hold, a bin hold and a dig keep out the same
+// set, a design question this guard does not answer.
 var mouthContext = regexp.MustCompile(`'mouth'`)
 
-// TestDigExclusionHasExactlyOneSQLSpelling is the reachability guard's twin
-// (store/internal/helpers/lane_reachability_drift_test.go), for the same reason
-// and against the same failure mode.
+// TestDigExclusionHasExactlyOneSQLSpelling pins that no production SQL writes
+// the dig-exclusion comparison by hand (the reachability guard's twin,
+// store/internal/helpers/lane_reachability_drift_test.go). Expected count zero:
+// the one spelling is DigExclusionSQL's format string, which names no column.
 //
-// The question "does the dig holding this lane exclude the order asking" had
-// three answers in three subsystems. Admission exempted the asker and its
-// compound parent; the sourcing scan exempted nobody; dig planning never asked.
-// No single call site could see the disagreement, and it arrested the plant:
-// an expose dig's own lock hid the bin it had just uncovered from the parent
-// the dig was run for.
-//
-// EXPECTED COUNT IS ZERO, WHICH IS STRONGER THAN ONE. The surviving spelling
-// lives in a format string ("%s <> $%d AND %s <> $%d") that names no column, so
-// the literal below should appear nowhere in production. A match means someone
-// wrote the comparison at a query instead of interpolating the renderer, which
-// is exactly how the three spellings arose the first time.
+// Scar: the question had three answers in three subsystems (admission exempted
+// the asker and its compound parent, the sourcing scan nobody, dig planning
+// never asked), and an expose dig's own lock hid the bin it had just uncovered
+// from the parent it was run for, arresting the plant.
 func TestDigExclusionHasExactlyOneSQLSpelling(t *testing.T) {
 	t.Parallel()
 	var found []string
@@ -94,21 +79,25 @@ func TestDigExclusionHasExactlyOneSQLSpelling(t *testing.T) {
 	}
 }
 
-// TestDigOwnerComparisonHasExactlyOneSpelling is the Go-side half.
-//
-// The SQL guard above cannot see dispatch.ownsDig, which for a year WAS the
-// second spelling: two hand-written comparisons of a dig owner against an order
-// id, sitting in another package, disagreeing with the query by omission. So
-// this one scans expressions rather than strings.
-//
-// Comparisons against the zero literal are exempt and must stay exempt: "is
-// there a dig on this lane at all" (LaneLock.IsLocked, LockedBy, and
-// ExcludedBy's own early return) is a different question with no asker in it.
+// exemptDigOwnerFiles names the production files whose locked_by comparison
+// is a different question from the dig's, so the name-based walk may pass
+// them: the bin's lock shares the locked_by column with the lane's dig, but
+// its actor is a string ("hold", a person) where the dig's is an order id.
+var exemptDigOwnerFiles = map[string]string{
+	"messaging/bins_feed.go": "the bin hold's marker: the BIN lock's actor compared against the hold's name, not a lane dig's owner - the tile's countdown reads it (protocol.NodeBinsRow.LockedAt)",
+}
+
+// TestDigOwnerComparisonHasExactlyOneSpelling is the Go-side half: it scans
+// expressions, since the SQL guard cannot see a Go comparison of a dig owner
+// against an order id outside ExcludedBy (dispatch.ownsDig was once such a
+// second spelling). Comparisons against the zero literal are exempt: "is there a
+// dig on this lane at all" (LaneLock.IsLocked, LockedBy, ExcludedBy's early
+// return) has no asker in it.
 func TestDigOwnerComparisonHasExactlyOneSpelling(t *testing.T) {
 	t.Parallel()
 	var found []string
 	walkProduction(t, func(rel string, file *ast.File, fset *token.FileSet) {
-		if rel == home {
+		if rel == home || exemptDigOwnerFiles[rel] != "" {
 			return
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
@@ -164,9 +153,7 @@ func isZeroLiteral(e ast.Expr) bool {
 func walkProduction(t *testing.T, fn func(rel string, file *ast.File, fset *token.FileSet)) {
 	t.Helper()
 	root, err := moduleRoot()
-	if err != nil {
-		t.Fatalf("resolve module root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve module root")
 	fset := token.NewFileSet()
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {

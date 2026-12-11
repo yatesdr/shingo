@@ -14,22 +14,12 @@ import (
 // --- js-undeclared ---------------------------------------------------------
 //
 // Every page script under a www/static directory reads only names something
-// declares: a var, let, const, function, class, parameter or import in scope,
-// a browser global, a name the page sets on window, or a global a template's
-// inline script declares.
-//
-// WHY. A module is strict, so reading a name nothing declares is a
-// ReferenceError, and js-parse cannot see it: the file parses. The node pop-up
-// read openNodeModal's opts inside loadNodeDetail, which was never passed it
-// (2026-10-08). The error stopped the pop-up before any stored setting reached
-// the form, and every Save on a group wrote the defaults back, at both plants,
-// for a month, with nothing on screen.
-//
-// TESTS AND VENDORED FILES ARE LEFT OUT. A *.test.js runs under node with the
-// names its harness injects; a vendored or minified file is not ours to keep.
-//
-// THE WALK IS jsundeclared.js, one node process for every file, on node's own
-// bundled parser. The known browser globals are a fixed list there.
+// declares: a binding in scope, a browser global, a name the page sets on
+// window, or a global a template's inline script declares. A module is strict,
+// so reading anything else is a ReferenceError in a file js-parse passes.
+// Tests and vendored files are left out. The walk is jsundeclared.js, one node
+// process on node's own parser, with the browser globals listed there.
+// Scar: repolint-js-undeclared-defaults-saved
 
 //go:embed jsundeclared.js
 var undeclaredScript string

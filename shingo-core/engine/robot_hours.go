@@ -95,28 +95,16 @@ type hourObservation struct {
 }
 
 // observe is the whole rule for one robot on one poll: prev is its reading on
-// the previous poll (nil when it was not in it), dt the time this poll may
-// credit.
-//
-// FIRST SIGHT COUNTS NOTHING. A robot with no previous reading, or whose
-// previous reading was disconnected — boot, a reconnect, a robot back in the
-// list — is seeded: no seconds, no metres, no onsets, no charge start. Every
-// alarm a robot carries when Core first sees it would otherwise be counted as
-// raised at that moment, and Springfield's Core restarts around fifteen times a
-// week; the onset count is the trial's primary number. Its levels (battery,
-// lift counter) are readings, not counts, and are kept.
-//
-// Only a connected reading accrues. A disconnected robot's report is RDS's
-// last word about it, not a fact about now.
-//
-// ODO IS METRES. The tree never stated the unit. Read off the live record
-// (2026-10-15 /robotsStatus at both plants): HK AMR-01's lifetime odo is
-// 82,824 after ~152 days of runtime, and SPR AMR-07's today_odo is 3,345 by
-// its evening — as kilometres that would be 3,345 km in one robot day. No
-// route-length cross-check was done; nothing in the record has one. Metres
-// come from OdoTotal deltas only: OdoToday resets on the robot's own GMT+8
-// midnight, which is neither UTC nor the plant's. A negative delta is the
-// counter restarting (a reboot) and is ignored rather than credited.
+// the previous poll (nil when absent), dt the time this poll may credit. First
+// sight counts nothing: a robot with no previous reading, or a disconnected
+// one (boot, a reconnect, a robot back in the list), is seeded with no
+// seconds, metres, onsets or charge start, or every alarm it carries when Core
+// first sees it would count as raised then; its levels (battery, lift
+// counter) are readings and kept. Only a connected reading accrues. Odo is
+// metres (read off live /robotsStatus records), from OdoTotal deltas only:
+// OdoToday resets on the robot's own midnight. A negative delta is the
+// counter restarting and is ignored.
+// PIN: TestObserve_Rules
 func observe(prev *fleet.RobotStatus, cur fleet.RobotStatus, dt time.Duration) hourObservation {
 	var o hourObservation
 	if !cur.Connected {

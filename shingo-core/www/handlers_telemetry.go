@@ -87,15 +87,11 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 	}
 	manifestJSON, _ := json.Marshal(manifest)
 
-	// ABSENCE IS THE QUESTION, NOT ZERO: a missing uop_count is the standard
-	// pack, a declared one (zero included) is written as given. An unknown
-	// payload is refused rather than loaded at 0 — a 0 there is a ledger entry
-	// that reads as a measured empty bin. Both rules, and the one transaction
-	// the set and the confirm now share, are BinManifestService.LoadAtLine's.
-	//
-	// A REPLACE is the same LOAD onto a carrier whose old tote left: its clear,
-	// the departure that tote owes CMS, and this load, in one transaction
-	// (Engine.ReplaceAndBookDeparture). Same rules, same refusals.
+	// Absence is the question, not zero: a missing uop_count is the standard
+	// pack, a declared one (zero included) is written as given, and an unknown
+	// payload is refused, not loaded at 0 (BinManifestService.LoadAtLine). A
+	// REPLACE is the same LOAD onto a carrier whose old tote left, in one
+	// transaction with its clear and departure (ReplaceAndBookDeparture).
 	var (
 		newEpoch int64
 		written  int
@@ -110,8 +106,8 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 		var held *service.HeldCarrierError
 		switch {
 		case errors.As(err, &held):
-			// A live order holds the carrier (owner, 2026-10-18: "Refuse a
-			// held bin"). The Edge shows this sentence as the LOAD's refusal.
+			// A live order holds the carrier: a held bin is refused.
+			// The Edge shows this sentence as the LOAD's refusal.
 			return d.refuseAt(req.NodeName, http.StatusConflict, held.Error())
 		case errors.As(err, &carrier):
 			// A conflict between the part and the carrier standing at the
@@ -129,6 +125,17 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 		}
 	}
 	uop := int64(written)
+
+	// THE BIN HOLD: the loader the window belongs to decides whether this
+	// load holds. A hold-enabled loader's loaded cart waits for the operator's
+	// push (or the dwell) before any finder - empty or full - can source it,
+	// so the operator can finish the load before an order takes the cart away.
+	// A loader with the hold off, or a node with no loader, is a no-op.
+	if err := d.engine.BinService().ApplyBinHold(bin.ID, node.ID); err != nil {
+		// A failed read holds nothing: the load is the fact, the hold is the
+		// loader's preference. The log is the trace.
+		log.Printf("telemetry: bin-load bin=%d bin hold apply failed: %v", bin.ID, err)
+	}
 
 	log.Printf("telemetry: bin-load bin=%d at node=%s payload=%s uop=%d epoch=%d expect=%s", bin.ID, req.NodeName, req.PayloadCode, uop, newEpoch, req.Expect)
 	d.hub.Broadcast("bin-update", sseJSON(map[string]any{
@@ -151,7 +158,8 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 // none of the part being loaded), 400 for an expect the door has no term for,
 // and for a replace that names no generation: a replace clears what stands
 // there, so it says which carrier it read. "" when every asserted fact holds;
-// nothing asserted passes. Pinned by TestBinLoadDoor_Arms.
+// nothing asserted passes.
+// PIN: TestBinLoadDoor_Arms
 func loadAssertionRefusal(req protocol.BinLoadRequest, b *domain.Bin) (int, string) {
 	changed := req.Epoch != 0 && b.DeltaEpoch != req.Epoch
 	switch req.Expect {
@@ -166,14 +174,12 @@ func loadAssertionRefusal(req protocol.BinLoadRequest, b *domain.Bin) (int, stri
 		}
 		changed = changed || b.PayloadCode != req.PayloadCode || !b.Stocked()
 	default:
-		// OWNER-WORDS
 		return http.StatusBadRequest, fmt.Sprintf("expect %q is not a carrier the door knows: say %s, %s or %s",
 			req.Expect, protocol.LoadExpectBare, protocol.LoadExpectPartial, protocol.LoadExpectReplace)
 	}
 	if !changed {
 		return 0, ""
 	}
-	// OWNER-WORDS
 	return http.StatusConflict, "the carrier changed since you looked — it now holds " + carrierSummary(b)
 }
 
@@ -188,8 +194,8 @@ func carrierSummary(b *domain.Bin) string {
 
 // loaderCarrierRefusal is the sentence an operator reads when the carrier rule
 // refuses their LOAD at a loader window: the carrier, the carriers the part may
-// ride, and that nothing was written (owner, 2026-10-12: it names the carriers
-// the part may ride, and nothing else).
+// ride, and that nothing was written, naming the carriers the part may ride
+// and nothing else.
 func loaderCarrierRefusal(r *service.CarrierRefusedError) string {
 	allowed := "its allowed carriers could not be read"
 	if len(r.Allowed) > 0 {
@@ -198,8 +204,10 @@ func loaderCarrierRefusal(r *service.CarrierRefusedError) string {
 	return fmt.Sprintf("%s may not ride a %s carrier (%s). Nothing was loaded.", r.Payload, r.BinType, allowed)
 }
 
-// binCount is the count's body.
-func (d *Doors) binCount(req protocol.BinCountRequest) asks.Result {
+// binCount is the count's body, for the asking station: its reply carries the
+// fence of that station's own stream (CountResult.FenceFor), the one the
+// count's announcement to it carries.
+func (d *Doors) binCount(station string, req protocol.BinCountRequest) asks.Result {
 	if req.NodeName == "" {
 		return badRequest("node_name is required")
 	}
@@ -237,7 +245,6 @@ func (d *Doors) binCount(req protocol.BinCountRequest) asks.Result {
 	// body, the refresh beside the sentence and the rows.
 	if req.Epoch != 0 && req.Epoch != bin.DeltaEpoch {
 		res := asks.Result{Status: http.StatusConflict,
-			// OWNER-WORDS
 			Sentence: fmt.Sprintf("bin %s changed since that count was taken — nothing was recorded", bin.Label),
 			Rows:     d.engine.NodeService().BinsRows(req.NodeName)}
 		res.Body = doorRefusal{
@@ -263,6 +270,7 @@ func (d *Doors) binCount(req protocol.BinCountRequest) asks.Result {
 	d.hub.Broadcast("bin-update", sseJSON(map[string]any{
 		"node_id": node.ID, "action": "counted", "bin_id": bin.ID,
 	}))
+	asOfNet, asOfSeq, asOfStation := res.FenceFor(station)
 	return accepted(protocol.BinCountResponse{
 		Status:       "ok",
 		BinID:        bin.ID,
@@ -272,9 +280,9 @@ func (d *Doors) binCount(req protocol.BinCountRequest) asks.Result {
 		Discrepancy:  res.Discrepancy,
 		Warning:      res.Warning,
 		DeltaEpoch:   res.Epoch,
-		AsOfNet:      res.AsOfNet,
-		AsOfSeq:      res.AsOfSeq,
-		AsOfStation:  res.AsOfStation,
+		AsOfNet:      asOfNet,
+		AsOfSeq:      asOfSeq,
+		AsOfStation:  asOfStation,
 	})
 }
 
@@ -308,6 +316,9 @@ func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
 	}
 	bin, refusal := d.binToClear(req, bins)
 	if refusal != nil {
+		return *refusal
+	}
+	if refusal := d.robotComingRefusal(req.NodeName, bin); refusal != nil {
 		return *refusal
 	}
 
@@ -350,17 +361,11 @@ func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
 		binTypeID = &id
 	}
 
-	// THE ENGINE'S CLEAR, NOT THE SERVICE'S, and that is what makes this door
-	// the one CMS hears. When the node resolves to a CMS boundary the bin's
-	// contents are booked as a departure in the SAME transaction as the clear;
-	// when it does not, this is byte-for-byte the old call. The UI's admin clear
-	// deliberately still goes to the service and stays silent — see
-	// engine.ClearForReuseAndBookDeparture.
-	//
-	// A REFUSAL HERE IS RECOVERABLE AND IS MEANT TO BE. If the departure rows
-	// cannot be written the clear is refused with them, and the unloader presses
-	// the button again; the alternative is a clear that destroys the count with
-	// nothing recording that material left.
+	// The engine's clear, not the service's, so CMS hears it: at a CMS
+	// boundary the bin's contents are booked as a departure in the clear's
+	// transaction (EngineOrchestration.ClearForReuseStampAndBookDeparture). If
+	// the departure rows cannot be written the clear is refused with them and
+	// the unloader presses again, rather than destroying an unrecorded count.
 	newEpoch, err := d.orchestration.ClearForReuseStampAndBookDeparture(bin.ID, node.ID, binTypeID, stamp, req.Layers)
 	if err != nil {
 		return d.refuseAt(req.NodeName, http.StatusInternalServerError, err.Error())
@@ -375,10 +380,9 @@ func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
 	d.hub.Broadcast("bin-update", sseJSON(map[string]any{
 		"node_id": node.ID, "action": "cleared", "bin_id": bin.ID,
 	}))
-	// cleared_payload_code is what the carrier held before this clear — `bin` was
-	// read above, before ClearForReuseAndBookDeparture. The Edge logs it with the
-	// CLEAR; it no longer reads node-bins first to learn it, and a successful
-	// answer here is what tells it a carrier was there (the no-bin refusal above).
+	// cleared_payload_code is what the carrier held before this clear (`bin` was
+	// read before the clear). The Edge logs it with the CLEAR, and a successful
+	// answer is what tells it a carrier was there (the no-bin refusal above).
 	return accepted(protocol.BinClearResponse{
 		Status:             "ok",
 		BinID:              bin.ID,
@@ -390,6 +394,93 @@ func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
 		// marker — for the board's CLEAR line.
 		ClearedBinTypeCode: clearedType,
 	})
+}
+
+// robotComingRefusal refuses the CLEAR of a cart a robot is coming for, nil
+// otherwise: the clear would zero the cart and the order would carry it on
+// empty. Coming for it: the cart's claimant is an order the fleet holds
+// (protocol.IsVendorTracked) whose plan lifts it here (liftsHere). Two
+// sentences, one for a robot staged at this node to lift it next
+// (stagedToLiftAt), one for any other; each names where the cart goes
+// (cartGoesTo). Every other cart clears: one its claimant set down here and
+// does not lift again, one claimed before the fleet's yes, one only reserved,
+// one an ended order left, one whose claimant cannot be read. Read outside the
+// clear's transaction, so a robot sent between the read and the clear passes.
+// PIN: TestBinClearDoor_Arms
+// PIN: TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged
+func (d *Doors) robotComingRefusal(nodeName string, bin *domain.Bin) *asks.Result {
+	if bin.ClaimedBy == nil {
+		return nil
+	}
+	claimant, err := d.engine.OrderService().GetOrder(*bin.ClaimedBy)
+	if err != nil || !claimant.Status.IsVendorTracked() || !liftsHere(claimant, nodeName) {
+		return nil
+	}
+	to := cartGoesTo(claimant, bin.ID)
+	sentence := fmt.Sprintf("Not cleared: a robot is on its way to take %s to %s.", bin.Label, to)
+	if stagedToLiftAt(claimant, nodeName) {
+		sentence = fmt.Sprintf("Not cleared: a robot is staged at %s to take %s to %s.", nodeName, bin.Label, to)
+	}
+	res := d.refuseAt(nodeName, http.StatusConflict, sentence)
+	return &res
+}
+
+// liftsHere reports whether o's plan lifts a cart at node: a pickup step there.
+// An order with no stored plan (a plain move or retrieve, whose source may name
+// a group, or nothing, until the pick) lifts the one cart it holds and sets
+// nothing down before its drop, which hands the claim back: it lifts it.
+func liftsHere(o *domain.Order, node string) bool {
+	steps, planned := domain.PlanSteps(o.StepsJSON)
+	if !planned {
+		return true
+	}
+	for _, s := range steps {
+		if s.Action == protocol.ActionPickup && s.Node == node {
+			return true
+		}
+	}
+	return false
+}
+
+// cartGoesTo is where o sets the cart binID down last: the drop of its last
+// lift among o's carts, else o's delivery node (carts that name no set-down for
+// it). A complex order's delivery node is its plan's last stop, which is not
+// this cart's when it carries more than one: a single-robot swap ends at the
+// old cart's destination.
+func cartGoesTo(o *domain.Order, binID int64) string {
+	to, last := o.DeliveryNode, -1
+	for _, c := range o.Carts {
+		if c.BinID != binID || c.PickStep == nil || c.DropStep == nil || *c.PickStep < last {
+			continue
+		}
+		if node := domain.StepNode(o, *c.DropStep); node != "" {
+			to, last = node, *c.PickStep
+		}
+	}
+	return to
+}
+
+// stagedToLiftAt reports whether o's robot stands staged at node to lift the
+// cart there next: Core reads o staged, the wait it stands at (the first not
+// yet released, Order.WaitIndex) is at node, and the step after that wait is
+// a pickup at node.
+func stagedToLiftAt(o *domain.Order, node string) bool {
+	if o == nil || o.Status != protocol.StatusStaged {
+		return false
+	}
+	steps := domain.OrderPlan(o)
+	waits := 0
+	for i, s := range steps {
+		if s.Action != protocol.ActionWait {
+			continue
+		}
+		if waits == o.WaitIndex {
+			return s.Node == node && i+1 < len(steps) && steps[i+1].Action == protocol.ActionPickup &&
+				steps[i+1].Node == node
+		}
+		waits++
+	}
+	return false
 }
 
 // binToClear resolves which bin a clear names. One bin → unambiguous. More
@@ -467,8 +558,8 @@ func (h *Handlers) buildEMaintReport() map[string]any {
 
 // eMaintReport is the E-Maint report's shape, apart from the clock and the id.
 // THE SHAPE IS A CONTRACT: the downloaded file is read outside Core, so every
-// key here is pinned by TestEMaintReport_ShapeIsPinned. The report moved from
-// Diagnostics to the Robots page's Fleet tab without changing a byte of it.
+// key here holds.
+// PIN: TestEMaintReport_ShapeIsPinned
 func eMaintReport(robots []fleet.RobotStatus, now time.Time, reportID string) map[string]any {
 	entries := make([]map[string]any, 0, len(robots))
 	for _, r := range robots {

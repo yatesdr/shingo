@@ -7,28 +7,24 @@ package scenarios
 
 import (
 	"testing"
-	"time"
 )
 
 // TestCatid4x2_S9_HandPlacedCart: RUN runs on carts whose seats at the two
-// mirror positions could not say their part (a cart placed by hand, a seat
-// from before the known bit: Core knows it as MIRROR-L, the Edge's bind
-// assumed RUN's claim's part, decision 57), and draws them as RUN's part. The PLC is
-// forced onto ALT's part with no changeover open: the off-plan ALT counts are
-// held at the mirror positions (the holds ledger) and charged at the common
-// ones, and nothing moves — no switch, no changeover row, no order — while the
-// wrong-part item, red, offers the changeover to ALT. Untapped, the seats stay
-// as they were, the holds grow and nothing is ordered. Tapped, the changeover
-// swaps the hand-placed carts for MIRROR-R carts, the monitor completes it, the
-// completion lands each held share that fits its cart and leaves a bigger one
-// open for a person (no cart below 0), and the ledger is exact with no Charge.
-// Core refuses nothing in either half (no payload_mismatch_dropped row).
+// mirror positions could not say their part (placed by hand: Core knows each as
+// MIRROR-L, the Edge's bind assumed RUN's claim's part). The PLC is then forced
+// onto ALT's part with no changeover open: the off-plan ALT counts are held at
+// the mirror positions and charged at the common ones, nothing moves (no
+// switch, changeover row or order), and the red wrong-part item offers the
+// changeover to ALT. Untapped, the seats stay as they were and the holds grow.
+// Tapped, MIRROR-R carts are swapped in, the monitor completes the changeover,
+// the completion charges no held share, and the ledger is exact. Core refuses
+// nothing in either half (no payload_mismatch_dropped row).
 func TestCatid4x2_S9_HandPlacedCart(t *testing.T) {
 	t.Parallel()
 	for _, half := range []string{"untapped", "tapped"} {
 		t.Run(half, func(t *testing.T) {
 			t.Parallel()
-			c := newW6Cell(t, w6Opts{})
+			c := newW6Cell(t, w6Opts{window: w6ShortWindow})
 			mirror := []int{3, 4}
 			for _, i := range mirror {
 				mustNil(t, c.edge.DB.SetProcessNodeRuntimeLinesidePayload(c.nodes[i], w6RunParts[i], false, "assumed"),
@@ -40,10 +36,9 @@ func TestCatid4x2_S9_HandPlacedCart(t *testing.T) {
 			run := c.counted()
 			before := c.lastID()
 			c.force(catALT)
-			forced := time.Now()
 			c.cycle(6) // ALT's first counts, off-plan: the mirror shares held, the common positions charged
 			c.wantMirrorShares("S9 the jump", c.counted()-run)
-			item := c.asksAndMovesNothing("S9 "+half, forced, before)
+			item := c.asksAndMovesNothing("S9 "+half, before)
 			if half == "untapped" {
 				c.untapped("S9", run, before)
 				for _, i := range mirror {

@@ -1,13 +1,9 @@
 // bins-row.js — how one Bins table row draws a bin, as pure functions over the
 // bin's detail answer (GET /api/bins/detail?history=0, the answer of a bin
 // action, or a GET /api/bins/rows row). The twin of the row in
-// templates/bins.html: refreshBinRow in
-// bins.js used to write the raw _TRANSIT / _ROBOT:<id> node name into
-// Location, rebuild Flags without the Return button, and leave the sort and
-// search values as the page loaded them. Every value the template renders for
-// a row is computed here instead, from the same facts the handler uses.
-//
-// No DOM: bins.row.test.js runs these under plain Node.
+// templates/bins.html: every value the template renders for a row is computed
+// here, from the same facts the handler uses. No DOM.
+// PIN: TestJSUnits/bins.row.test.js
 import { escapeHtml } from '/static/shared/dom.js';
 import { countReading } from '/static/shared/count-words.js';
 
@@ -16,10 +12,10 @@ var CARRIER_PREFIX = '_ROBOT:';
 
 // uopText is a bin's count as the table and the detail modal show it: wherever
 // there is one, including a payload-less bin left negative by a clear (the bin
-// Inventory lists under "Count below zero"). Only no payload AND no count is not
+// Inventory lists under "Count below zero"); no payload and no count is not
 // applicable. Above a ratio of 1 (ratio: the payload's, PAGE_UOP_RATIOS) the
-// count's UoP with its parts beside it; at 1 the count as it always was. Twin
-// of the bins.html UoP cell.
+// count's UoP with its parts beside it; at 1 the count alone. Twin of the
+// bins.html UoP cell.
 export function uopText(b, ratio) {
   var r = countReading(b.uop_remaining, ratio);
   if (r.split) return r.big + ' <span class="text-muted bin-uop-parts">' + escapeHtml(r.small) + '</span>';
@@ -103,7 +99,7 @@ export function binRowView(detail, auth, ratios) {
   }
   if (t.carriedBy) {
     loc += '<div class="text-muted-xs">on ' + esc(t.carriedBy) + '</div>';
-    if (b.anomaly_note) loc += '<div class="text-muted-xs bin-loc-note" title="' + esc(b.anomaly_note) + '">' + esc(b.anomaly_note) + '</div>';
+    if (b.anomaly_note) loc += '<div class="text-muted-xs bin-loc-note cell-clip" title="' + esc(b.anomaly_note) + '">' + esc(b.anomaly_note) + '</div>';
   }
   if (t.stranded) loc += '<div class="text-muted-xs">stranded' + (b.anomaly_note ? ' &mdash; ' + esc(b.anomaly_note) : '') + '</div>';
 

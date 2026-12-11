@@ -9,8 +9,8 @@ import (
 
 // LifecycleAddressSQL is the RETURNING tail that addresses a lifecycle
 // announcement (a generation bump's, a count's) by the landing's rule for a
-// placement with no order (Lane 0 item 5; RULINGS-C2c-certification §4.1).
-// Three columns, read off the bin row as the statement leaves it:
+// placement with no order. Three columns, read off the bin row as the statement
+// leaves it:
 //
 //   - whether the bin's node is a place no station binds at
 //     (helpers.NodeNotASeatSQL, the landing's own judgement);
@@ -24,13 +24,18 @@ import (
 //
 // It rides the UPDATE each path already makes, so addressing costs no
 // statement. Scanned by ScanLifecycleAddress, in this order; the service
-// applies the rule (service.landingStations), so the landing and the
-// announcements share one spelling on both sides.
+// applies the rule (service.lifecycleStations): the landing's, except that
+// several claimants are each told.
 var LifecycleAddressSQL = helpers.NodeNotASeatSQL + `,
-	COALESCE((SELECT string_agg(cs.station_id, ',' ORDER BY cs.station_id)
+	COALESCE((SELECT string_agg(cs.station_uid, ',' ORDER BY cs.station_uid)
 	            FROM nodes an, LATERAL (` + plantclaims.ClaimingStationsSQL("an.name") + `) cs
 	           WHERE an.id = bins.node_id), ''),
-	COALESCE((SELECT string_agg(er.station_id, ',' ORDER BY er.station_id) ` + plantclaims.LastArmEdgesSQL + `), '')`
+	COALESCE((SELECT string_agg(er.station_uid, ',' ORDER BY er.station_uid) ` + plantclaims.LastArmEdgesSQL + `), '')`
+
+// NodeNotASeatSQL is helpers.NodeNotASeatSQL for a package outside store/
+// that reads a bin's seat in its own statement (uop's epoch refresh,
+// InventoryDeltaService.repairEpoch), so uop carries no hand copy of it.
+var NodeNotASeatSQL = helpers.NodeNotASeatSQL
 
 // LifecycleAddress is what LifecycleAddressSQL read: where a lifecycle
 // announcement for the bin may go.

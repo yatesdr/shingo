@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -17,20 +18,15 @@ import (
 	"shingocore/store/nodes"
 )
 
-// lineside_divergence_test.go — the lineside report is a per-carrier checksum,
-// compared on ingest (seat-count round 1 §5 and S2, round 2 S8).
-//
-// Each report row names the carrier the Edge has bound at a seat (bin id,
-// epoch), its count, and the highest delta seq the Edge had handed its outbox
-// for that carrier generation. Core compares the row against its own replica
-// and records a disagreement as a report_divergence episode in
-// bin_uop_exception: opened when first seen, recovered when a later report
-// agrees. The Edge states each count as of its flushed_seq, so a count gap is
-// a divergence only when Core has applied exactly that far (Core's last_seq ==
-// the row's flushed_seq); short of it is a delta in flight.
-//
-// The reports are built from JSON on purpose: it is what crosses the wire, and
-// an Edge that predates the carrier keys sends the same shape without them.
+// The lineside report is a per-carrier checksum, compared on ingest. Each row
+// names the carrier the Edge has bound at a seat (bin id, epoch), its count,
+// and the highest delta seq the Edge had handed its outbox for that carrier
+// generation. Core records a disagreement with its replica as a
+// report_divergence episode in bin_uop_exception, recovered when a later report
+// agrees. A count gap is a divergence only when Core has applied exactly as far
+// as the row's flushed_seq; short of it is a delta in flight. The reports are
+// built from JSON on purpose: it is what crosses the wire, and an Edge that
+// predates the carrier keys sends the same shape without them.
 
 // divergenceRig is one station, one consume seat Core knows about through the
 // plant-claims mirror, and the handler under test.
@@ -76,9 +72,9 @@ func (r *divergenceRig) carrier(nodeID int64, label, payload string, uop int) (i
 // lastSeq plants Core's dedup high-water mark for (station, bin, epoch).
 func (r *divergenceRig) lastSeq(binID, epoch, seq int64) {
 	r.t.Helper()
-	_, err := r.db.Exec(`INSERT INTO inventory_delta_dedup (station, scope_kind, scope_key, epoch, last_seq)
+	_, err := r.db.Exec(`INSERT INTO inventory_delta_dedup (station_uid, scope_kind, scope_key, epoch, last_seq)
 		VALUES ($1, 'bin', $2, $3, $4)
-		ON CONFLICT (station, scope_kind, scope_key, epoch) DO UPDATE SET last_seq = EXCLUDED.last_seq`,
+		ON CONFLICT (station_uid, scope_kind, scope_key, epoch) DO UPDATE SET last_seq = EXCLUDED.last_seq`,
 		r.station, fmt.Sprint(binID), epoch, seq)
 	testutil.MustNoErr(r.t, err, "plant dedup row")
 }
@@ -123,7 +119,7 @@ func (r *divergenceRig) open() []openDivergence {
 	rows, err := r.db.Query(`SELECT op, bin_id, COALESCE(detail->>'node', ''), payload_code,
 		       (detail->>'edge_count')::bigint, (detail->>'core_count')::bigint
 		FROM bin_uop_exception
-		WHERE kind = 'report_divergence' AND actor = $1 AND recovered_at IS NULL
+		WHERE kind = 'report_divergence' AND station_uid = $1 AND recovered_at IS NULL
 		ORDER BY id`, r.station)
 	testutil.MustNoErr(r.t, err, "list open divergences")
 	defer rows.Close()
@@ -142,7 +138,7 @@ func (r *divergenceRig) closed() int {
 	r.t.Helper()
 	var n int
 	testutil.MustNoErr(r.t, r.db.QueryRow(`SELECT count(*) FROM bin_uop_exception
-		WHERE kind = 'report_divergence' AND actor = $1 AND recovered_at IS NOT NULL`, r.station).Scan(&n), "count closed")
+		WHERE kind = 'report_divergence' AND station_uid = $1 AND recovered_at IS NOT NULL`, r.station).Scan(&n), "count closed")
 	return n
 }
 
@@ -173,10 +169,10 @@ func row(node, payload string, binID, epoch, flushed int64, binUOP, bucket int) 
 		node, payload, binUOP, bucket, binID, epoch, flushed)
 }
 
-// A SETTLED COUNT GAP OPENS ONE EPISODE, and it stays one across reports.
-// Core holds 150; the Edge's bound carrier reads 10 with nothing flushed that
-// Core has not applied. Verify-red at the base: the report is stored and
-// nothing is compared, so nothing opens.
+// TestLinesideDivergence_SettledCountGapOpensOneEpisode pins that a settled
+// count gap opens one episode, and it stays one across reports. Core holds
+// 150; the Edge's bound carrier reads 10 with nothing flushed that Core has
+// not applied.
 func TestLinesideDivergence_SettledCountGapOpensOneEpisode(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "COUNT")
@@ -190,10 +186,10 @@ func TestLinesideDivergence_SettledCountGapOpensOneEpisode(t *testing.T) {
 	r.wantOne("count", bin, 10, 150)
 }
 
-// A GAP WITH DELTAS STILL IN FLIGHT IS NOT A DIVERGENCE. The Edge has flushed
-// through seq 6; Core has applied through 5. The difference is the delta on the
-// way, not a disagreement. Green at the base (nothing is compared there); after
-// the change it is the rule that keeps the alarm quiet on a running line.
+// TestLinesideDivergence_InFlightGapOpensNothing pins that a gap with deltas
+// still in flight is not a divergence: the Edge has flushed through seq 6 and
+// Core has applied through 5, so the difference is the delta on the way. It is
+// the rule that keeps the alarm quiet on a running line.
 func TestLinesideDivergence_InFlightGapOpensNothing(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "INFLIGHT")
@@ -206,8 +202,8 @@ func TestLinesideDivergence_InFlightGapOpensNothing(t *testing.T) {
 	}
 }
 
-// A LATER AGREEING REPORT CLOSES THE EPISODE as recovered. Verify-red at the
-// base: nothing ever opens, so nothing closes.
+// TestLinesideDivergence_AgreementClosesTheEpisode pins that a later agreeing
+// report closes the episode as recovered.
 func TestLinesideDivergence_AgreementClosesTheEpisode(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "CLOSE")
@@ -225,8 +221,9 @@ func TestLinesideDivergence_AgreementClosesTheEpisode(t *testing.T) {
 	}
 }
 
-// AN EDGE COUNTING UNDER A RETIRED GENERATION IS A DIVERGENCE whatever the
-// counts say: Core drops every delta it sends as stale. Verify-red at the base.
+// TestLinesideDivergence_EpochDiffers pins that an Edge counting under a
+// retired generation is a divergence whatever the counts say: Core drops every
+// delta it sends as stale.
 func TestLinesideDivergence_EpochDiffers(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "EPOCH")
@@ -238,7 +235,8 @@ func TestLinesideDivergence_EpochDiffers(t *testing.T) {
 	r.wantOne("epoch", bin, 150, 150)
 }
 
-// THE EDGE'S BOUND CARRIER IS ONE CORE PLACES ELSEWHERE. Verify-red at the base.
+// TestLinesideDivergence_CarrierNotAtThatSeat pins a divergence where the
+// Edge's bound carrier is one Core places elsewhere.
 func TestLinesideDivergence_CarrierNotAtThatSeat(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "ELSEWHERE")
@@ -250,11 +248,11 @@ func TestLinesideDivergence_CarrierNotAtThatSeat(t *testing.T) {
 	r.wantOne("not_at_seat", bin, 150, 150)
 }
 
-// A SECOND CORE CARRIER AT A SEAT WHERE THE EDGE HAS BOUND ANOTHER. Core places
-// two counted carriers at the station's seat; the Edge's row binds one of them,
-// and the counts agree. The other is unbound_carrier. (A Core carrier at a seat
-// the Edge reports with nothing bound — the SNF3 shape this test first pinned —
-// is empty_seat since the 2026-09-24 ruling; see closeout_test.go.)
+// TestLinesideDivergence_CoreCarrierTheEdgeHasNotBound pins a second Core
+// carrier at a seat where the Edge has bound another: Core places two counted
+// carriers at the station's seat, the Edge's row binds one of them and the
+// counts agree, and the other is unbound_carrier. A Core carrier at a seat the
+// Edge reports with nothing bound is empty_seat (closeout_test.go).
 func TestLinesideDivergence_CoreCarrierTheEdgeHasNotBound(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "UNBOUND")
@@ -268,10 +266,10 @@ func TestLinesideDivergence_CoreCarrierTheEdgeHasNotBound(t *testing.T) {
 	}
 }
 
-// THE EDGE'S BUCKET DISAGREES WITH CORE'S MIRROR. Core's lineside_buckets holds
-// nothing for the seat's part; the Edge reports 40 in the bucket. The episode
-// has no bin, which bin_uop_exception must be able to hold. Verify-red at the
-// base.
+// TestLinesideDivergence_BucketDiffersFromItsMirror pins a divergence where the
+// Edge's bucket disagrees with Core's mirror: lineside_buckets holds nothing
+// for the seat's part and the Edge reports 40. The episode has no bin, which
+// bin_uop_exception must be able to hold.
 func TestLinesideDivergence_BucketDiffersFromItsMirror(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "BUCKET")
@@ -286,9 +284,9 @@ func TestLinesideDivergence_BucketDiffersFromItsMirror(t *testing.T) {
 	}
 }
 
-// AN EDGE THAT PREDATES THE CARRIER KEYS OPENS NOTHING about its carrier: its
-// bound row says a bin is there and cannot say which, so there is nothing to
-// compare. Green at the base; after the change it pins the mixed-version rule.
+// TestLinesideDivergence_OldEdgeRowComparesNoCarrier pins the mixed-version
+// rule: an Edge that predates the carrier keys opens nothing about its
+// carrier, as its bound row says a bin is there and cannot say which.
 func TestLinesideDivergence_OldEdgeRowComparesNoCarrier(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "OLDEDGE")
@@ -300,10 +298,11 @@ func TestLinesideDivergence_OldEdgeRowComparesNoCarrier(t *testing.T) {
 	}
 }
 
-// A REDELIVERED OR OLDER REPORT CHANGES NO EPISODE. The upsert's latest-wins
-// condition moves no row for it, and the check runs only for a report that
-// moved one: an hour-old report replayed after recovery must not reopen what a
-// current one closed. Verify-red at the base (nothing opens in the first place).
+// TestLinesideDivergence_OlderReportChangesNothing pins that a redelivered or
+// older report changes no episode: the upsert's latest-wins condition moves no
+// row for it, and the check runs only for a report that moved one, so an
+// hour-old report replayed after recovery does not reopen what a current one
+// closed.
 func TestLinesideDivergence_OlderReportChangesNothing(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "OLDER")
@@ -324,7 +323,7 @@ func TestLinesideDivergence_OlderReportChangesNothing(t *testing.T) {
 	}
 }
 
-// ── the count heals (lane N's running net), and the checksum agrees ─────────
+// ── the count heals (the running net), and the checksum agrees ─────────────
 
 // delta applies one BinUOPDelta through the real applier, carrying the scope's
 // running net as the Edge does.
@@ -333,7 +332,7 @@ func (r *divergenceRig) delta(binID, epoch, seq int64, d int, net int64) {
 	svc := service.NewInventoryDeltaService(r.db, service.NewBinManifestService(r.db, service.EpochAnnounce{}), service.EpochAnnounce{})
 	n := net
 	err := svc.ApplyBinUOPDelta(r.station, &protocol.BinUOPDelta{
-		Station: r.station, BinID: binID, PayloadCode: "PART-A", Delta: d,
+		BinID: binID, PayloadCode: "PART-A", Delta: d,
 		Reason: protocol.ReasonConsumeTick, SequenceID: seq, Epoch: epoch, Net: &n,
 		WindowStart: r.at, WindowEnd: r.at.Add(time.Duration(seq) * time.Second),
 	})
@@ -347,7 +346,8 @@ func (r *divergenceRig) coreCount(binID int64) int {
 	return n
 }
 
-// A LOST MIDDLE DELTA HEALS, AND THE REPORT OPENS NOTHING. The Edge flushes
+// TestLinesideDivergence_LostMiddleDeltaHealsAndOpensNothing pins that a lost
+// middle delta heals and the report opens nothing. The Edge flushes
 // three windows of one carrier (-10, -10, -5; running net -10, -20, -25) and
 // the second never reaches Core. While Core is short, the report at flushed
 // seq 2 is a delta in flight (Core's last_seq is 1) and opens nothing. The
@@ -376,18 +376,14 @@ func TestLinesideDivergence_LostMiddleDeltaHealsAndOpensNothing(t *testing.T) {
 	}
 }
 
-// AN EPISODE OPENED WHILE CORE WAS SHORT CLOSES WHEN THE HEAL LANDS. Core has
-// claimed seq 2 but holds only the count through net -10 (140, where the Edge
-// reads 130): the report at flushed seq 2 is settled and opens a count episode.
-// The next window (seq 3, net -25) heals Core to 125; the report at seq 3
-// agrees and the episode closes as recovered.
-//
-// The short state is PLANTED (the dedup row and the count written directly).
-// Through the delta door lane N's net makes it unreachable — every message
-// that advances last_seq also applies everything its net covers — so the only
-// ways Core sits short at the Edge's own flushed seq are a write outside that
-// door or a pre-net anchor. The pin is that the heal closes the episode
-// however the episode came to be open.
+// TestLinesideDivergence_EpisodeOpenedShortClosesWhenTheHealLands pins that an
+// episode opened while Core was short closes when the heal lands, however it
+// came to be open. Core has claimed seq 2 but holds only the count through net
+// -10 (140, where the Edge reads 130), so the report at flushed seq 2 opens a
+// count episode; seq 3 (net -25) heals Core to 125 and the report there closes
+// it. The short state is planted: through the delta door the running net makes
+// it unreachable, so only a write outside that door or a pre-net anchor
+// leaves Core short at the Edge's own flushed seq.
 func TestLinesideDivergence_EpisodeOpenedShortClosesWhenTheHealLands(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "HEALCLOSE")
@@ -408,5 +404,67 @@ func TestLinesideDivergence_EpisodeOpenedShortClosesWhenTheHealLands(t *testing.
 	}
 	if got := r.closed(); got != 1 {
 		t.Errorf("%d recovered episode(s), want 1", got)
+	}
+}
+
+// TestLinesideDivergence_PinEpisodeIsItsStations pins the episode readers as
+// the next report and the Inventory page read them: OpenReportDivergenceKeys
+// (the station's open episodes, which decide whether a report opens a new one)
+// and ListOpenReportDivergences (each episode under its station). Two Edges
+// report the same count gap on the same carrier: each opens its own episode, a
+// re-report from the first keeps its one episode under the same id, and
+// neither station's keys hold the other's. Red when the keys miss a station's
+// episode (each report then opens a duplicate), find another station's, or the
+// page lists an episode under anything but the station that reported it.
+func TestLinesideDivergence_PinEpisodeIsItsStations(t *testing.T) {
+	t.Parallel()
+	r := newDivergenceRig(t, "PINSTN")
+	first, second := r.station, "stn-bbbb2222"
+	bin, epoch := r.carrier(r.seat.ID, "BIN-DV-PINSTN", "PART-A", 150)
+
+	report := func(station string, count int) {
+		t.Helper()
+		r.station = station
+		r.lastSeq(bin, epoch, 4)
+		r.report(row(r.seat.Name, "PART-A", bin, epoch, 4, count, 0))
+	}
+	keys := func(station string) map[string]int64 {
+		t.Helper()
+		k, err := r.db.OpenReportDivergenceKeys(station)
+		testutil.MustNoErr(t, err, "open keys "+station)
+		return k
+	}
+
+	report(first, 10)
+	opened := keys(first)
+	if len(opened) != 1 {
+		t.Fatalf("%s's open episodes after its report = %v, want one", first, opened)
+	}
+	report(second, 10)
+	report(first, 9)
+	if got := keys(first); !reflect.DeepEqual(got, opened) {
+		t.Errorf("%s's open episodes after a re-report = %v, want the same one, %v", first, got, opened)
+	}
+	theirs := keys(second)
+	if len(theirs) != 1 {
+		t.Fatalf("%s's open episodes = %v, want its own one", second, theirs)
+	}
+	for k, id := range theirs {
+		if opened[k] == id {
+			t.Errorf("%s's episode is %s's (id %d)", second, first, id)
+		}
+	}
+	if got := keys("stn-nobody"); len(got) != 0 {
+		t.Errorf("a station that never reported has open episodes %v", got)
+	}
+
+	list, err := r.db.ListOpenReportDivergences()
+	testutil.MustNoErr(t, err, "list open divergences")
+	byStation := map[string]int{}
+	for _, d := range list {
+		byStation[d.Station]++
+	}
+	if want := map[string]int{first: 1, second: 1}; !reflect.DeepEqual(byStation, want) {
+		t.Errorf("the Inventory page lists episodes by station %v, want %v", byStation, want)
 	}
 }

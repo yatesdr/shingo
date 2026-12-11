@@ -15,22 +15,16 @@ import (
 	"shingocore/store"
 )
 
-// supply_refusal_plant_claims_feedspin_test.go — behaviour pins for two
-// Edge → Core state handlers: the supply refusal router (HandleSupplyRefusal)
-// and the plant-claims mirror (HandlePlantClaims). They were written before
-// the versioned-feeds change, each case carrying the value it predicted beside
-// the value it asserted; those changes have landed, and each case asserts the
-// behaviour as it now stands.
+// Behaviour pins for two Edge → Core state handlers: the supply refusal router
+// (HandleSupplyRefusal) and the plant-claims mirror (HandlePlantClaims).
 
 // ── HandleSupplyRefusal ────────────────────────────────────────────────────
 
 // TestFeedsPin_HandleSupplyRefusal pins store-then-broadcast: a stored refusal
 // goes to every Edge (StationBroadcast) as the same state, with the station
 // taken from the envelope; a store failure broadcasts nothing; a message with
-// no loader/payload is dropped before the store. "fix(core,edge): a lost supply
-// refusal message heals from Core's open set" left all of that as it was (it
-// added only the FeedRefusals memo drop after the store, not asserted here);
-// the repair it added is on the heartbeat path (buildRefusalsFeed).
+// no loader/payload is dropped before the store. The FeedRefusals memo drop
+// after the store is TestRefusalsFeed_StoredMessageDropsTheMemo's.
 func TestFeedsPin_HandleSupplyRefusal(t *testing.T) {
 	t.Parallel()
 
@@ -90,11 +84,12 @@ func TestFeedsPin_HandleSupplyRefusal(t *testing.T) {
 				t.Errorf("open rows = %d, want %d", n, tc.wantStored)
 			}
 			if n == 1 {
-				var station, by string
-				testutil.MustNoErr(t, db.QueryRow(`SELECT station_id, refused_by FROM supply_refusals
-					WHERE loader_node = 'LN-1' AND payload_code = 'PC-A'`).Scan(&station, &by), "read refusal row")
-				if station != st || by != "op-1" {
-					t.Errorf("stored row station %q refused_by %q, want %q / op-1 — the station comes from the envelope", station, by, st)
+				// The row keeps no station: supply_refusals has no station column.
+				var by string
+				testutil.MustNoErr(t, db.QueryRow(`SELECT refused_by FROM supply_refusals
+					WHERE loader_node = 'LN-1' AND payload_code = 'PC-A'`).Scan(&by), "read refusal row")
+				if by != "op-1" {
+					t.Errorf("stored row refused_by %q, want op-1", by)
 				}
 			}
 		})
@@ -212,7 +207,7 @@ func TestFeedsPin_HandlePlantClaims(t *testing.T) {
 // reportRows is plant_claims_reports as "process@station", sorted by process.
 func reportRows(t *testing.T, db *store.DB) []string {
 	t.Helper()
-	rows, err := db.Query(`SELECT process_id, station_id FROM plant_claims_reports ORDER BY process_id`)
+	rows, err := db.Query(`SELECT process_id, station_uid FROM plant_claims_reports ORDER BY process_id`)
 	testutil.MustNoErr(t, err, "read plant_claims_reports")
 	defer rows.Close()
 	out := []string{}

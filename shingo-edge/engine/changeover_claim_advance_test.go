@@ -11,19 +11,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// changeover_claim_advance_test.go — the missing line in the twin.
-//
-// applyStagedDelivery has always advanced the node's claim when the incoming
-// style's material lands at a staging slot. applyChangeoverRelease, its
-// declared twin for the DIRECT delivery, advanced the task state and nothing
-// else. 82% of consume-node changeovers at Springfield take their material
-// before the changeover completes — median 18 minutes ahead of it — so the
-// pointer sat on the outgoing style's claim for the whole gap, and at ALN_007
-// for two days and six hours.
+// changeover_claim_advance_test.go: applyChangeoverRelease, on a direct
+// delivery, advances the node's claim as well as the task state. 82% of
+// consume-node changeovers at Springfield take their material before the
+// changeover completes (median 18 minutes ahead of it), so without the advance
+// the pointer sits on the outgoing style's claim for the whole gap (at ALN_007,
+// two days and six hours).
 
-// seedDirectChangeover builds a changeover whose to-claim has NO InboundStaging,
-// so the supply order's completion lands on changeover_release rather than
-// staged_delivery.
+// seedDirectChangeover builds a 2-Robot Swap changeover whose to-claim has No
+// staging: the new cart waits at its source, and the supply order's
+// completion lands on changeover_release.
 func seedDirectChangeover(t *testing.T, db *store.DB) (processID, nodeID, toStyleID, fromClaimID, toClaimID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess("DIRECT-CO", "", "", "", false)
@@ -42,16 +39,15 @@ func seedDirectChangeover(t *testing.T, db *store.DB) (processID, nodeID, toStyl
 
 	fromClaimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: fromStyleID, CoreNodeName: "ALN_007", Role: protocol.ClaimRoleConsume,
-		SwapMode: protocol.SwapModeSimple, PayloadCode: "SYN-PART09D.06", UOPCapacity: 4500,
+		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "SYN-PART09D.06", UOPCapacity: 4500,
 		InboundSource: "SOURCE-OLD", OutboundDestination: "DEST-OLD",
 	})
 	testutil.MustNoErr(t, err, "upsert from claim")
 
-	// No InboundStaging: the supply lands at the node itself, which is what
-	// puts its completion on changeover_release rather than staged_delivery.
+	// No staging: the supply waits at its source and lands at the node.
 	toClaimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "ALN_007", Role: protocol.ClaimRoleConsume,
-		SwapMode: protocol.SwapModeSimple, PayloadCode: "SYN-PART01E.06", UOPCapacity: 4500,
+		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "SYN-PART01E.06", UOPCapacity: 4500,
 		InboundSource: "SOURCE-NEW", OutboundDestination: "DEST-NEW",
 	})
 	testutil.MustNoErr(t, err, "upsert to claim")
@@ -87,6 +83,12 @@ func releaseCtx(t *testing.T, eng *Engine, db *store.DB, processID, nodeID, toSt
 // THE FIX. The incoming style's material has landed at the node; the changeover
 // has not completed, so requestedClaimAtNode still answers with the outgoing
 // style. The release is where the intent catches up.
+//
+// Scar: at Springfield most consume-node changeovers take their material before
+// the changeover completes, and nothing on the direct-delivery path re-pointed
+// the claim. At one node the pointer stayed on the leaving style for over two
+// days, and the lineside report told Core the node ran a part none of which
+// existed, which suppressed replenishment of the part it did run.
 func TestApplyChangeoverRelease_AdvancesTheClaimToTheIncomingStyle(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -345,17 +347,12 @@ func TestSwitchNode_KeepsTheCountOfABoundCarrier(t *testing.T) {
 	}
 }
 
-// THE FIFTH DOOR. A Core-admin order has no Edge row, so the delivery resolves
-// its node by dot-name and binds the runtime "exactly as for a normal
-// delivery" — which did not include the carrier's identity. The envelope
-// carried the payload the whole way and the fallback emit dropped it, so a
-// straight-drop during a changeover produced the incident's mechanism with no
-// identity record to correct it from.
-//
-// CONVERTED with Lane H (H.7): the fallback binds only for an older Core (no
-// LandingSent), through the landing verb, and only a carrier with a count
-// (the blind seed is gone), so the envelope carries Core's count; the
-// identity is recorded by the landing verb, source "landing".
+// TestFallbackDelivered_RecordsTheCarrier: the fifth door. A Core-admin order
+// has no Edge row, so the delivery resolves its node by dot-name; the fallback
+// binds only for an older Core (no LandingSent), through the landing verb and
+// only a carrier with a count, so the identity is recorded by the landing verb,
+// source "landing". A straight-drop in a changeover with no identity record
+// was the incident's mechanism.
 func TestFallbackDelivered_RecordsTheCarrier(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -365,21 +362,16 @@ func TestFallbackDelivered_RecordsTheCarrier(t *testing.T) {
 	payload := "SYN-PART01E.06"
 	binID := int64(9001)
 	count := 40
-	eng.handleFallbackDelivered(OrderDeliveredEvent{
-		BinID:          &binID,
-		BinUOP:         &count,
-		BinPayloadCode: &payload,
-		BinEpoch:       3,
-		DeliveryNode:   "ALN_007",
-	})
+	eng.HandleBinLanded(landing("ALN_007", binID, 3, count, payload, 1))
+	eng.handleFallbackDelivered(OrderDeliveredEvent{BinID: &binID, DeliveryNode: "ALN_007", FromNotice: true})
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read runtime")
 	if rt.ActiveBinID == nil || *rt.ActiveBinID != binID {
-		t.Fatalf("ActiveBinID = %v, want %d — the fallback bind itself must still work", rt.ActiveBinID, binID)
+		t.Fatalf("ActiveBinID = %v, want %d — the landing binds with no Edge order row", rt.ActiveBinID, binID)
 	}
 	if string(rt.LinesidePayloadCode) != payload {
-		t.Errorf("LinesidePayloadCode = %q, want %q. Core named the carrier on the envelope; "+
+		t.Errorf("LinesidePayloadCode = %q, want %q. Core named the carrier on the landing; "+
 			"this is the one delivery path with no Edge order row to reconstruct it from.",
 			rt.LinesidePayloadCode, payload)
 	}
@@ -391,11 +383,10 @@ func TestFallbackDelivered_RecordsTheCarrier(t *testing.T) {
 	}
 }
 
-// An older Core sends no payload on the fallback envelope. That records as an
-// UNKNOWN carrier rather than being skipped: leaving the previous occupant's
-// identity standing would be a confident wrong answer about this one.
-// CONVERTED with Lane H (H.7): the envelope carries Core's count, which an
-// older Core's delivered needs to bind at all (the blind seed is gone).
+// A landing that names no payload, for a delivered with no Edge order row,
+// records as an UNKNOWN carrier rather than being skipped: leaving the
+// previous occupant's identity standing would be a confident wrong answer
+// about this one.
 func TestFallbackDelivered_NoPayloadClearsRatherThanInherits(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -405,12 +396,13 @@ func TestFallbackDelivered_NoPayloadClearsRatherThanInherits(t *testing.T) {
 	eng.recordLinesideCarrier(nodeID, "ALN_007", domain.KnownCarrier("PREVIOUS-OCCUPANT"), domain.CarrierFromDelivery)
 	binID := int64(9002)
 	count := 40
-	eng.handleFallbackDelivered(OrderDeliveredEvent{BinID: &binID, BinUOP: &count, BinEpoch: 4, DeliveryNode: "ALN_007"})
+	eng.HandleBinLanded(landing("ALN_007", binID, 4, count, "", 1))
+	eng.handleFallbackDelivered(OrderDeliveredEvent{BinID: &binID, FromNotice: true, DeliveryNode: "ALN_007"})
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read runtime")
 	if rt.LinesidePayloadKnown {
-		t.Error("LinesidePayloadKnown = true with no payload on the envelope")
+		t.Error("LinesidePayloadKnown = true with no payload on the landing")
 	}
 	if rt.LinesidePayloadCode == "PREVIOUS-OCCUPANT" {
 		t.Error("the previous occupant's identity survived a new carrier landing on the node")

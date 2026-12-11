@@ -1,7 +1,7 @@
 // Unit tests for bins-row.js, the Bins table row drawn from a bin's detail
 // answer, bins-echo.js, the counting of the page's own-action echoes, and
-// bins-live.js, the feed that keeps the rows current. Run under plain Node via
-// the Go wrapper bins_row_view_test.go. Exit 0 on pass, 1 on any assertion
+// bins-live.js, the feed that keeps the rows current. Run under plain Node by
+// TestJSUnits (jsunits_test.go). Exit 0 on pass, 1 on any assertion
 // failure.
 //
 // The bug these exist to prevent: refreshBinRow (the repaint after an action)
@@ -159,7 +159,7 @@ console.log('on a robot deck: the robot, and the Return button');
     const v = m.binRowView(d, true);
     eq('location', v.location.html,
         '<span title="In transit">A &rarr; B</span><div class="text-muted-xs">on AMR-04</div>' +
-        '<div class="text-muted-xs bin-loc-note" title="by &quot;B&quot; aisle">by &quot;B&quot; aisle</div>');
+        '<div class="text-muted-xs bin-loc-note cell-clip" title="by &quot;B&quot; aisle">by &quot;B&quot; aisle</div>');
     eq('Return button', v.flags.returnHTML,
         '<span data-action="stopPropagation"><button class="btn btn-sm" data-action="askRobotToSetDown:44:AMR-04" title="Return this bin to where it is used from">Return</button></span>');
     eq('no Return button when signed out', m.binRowView(d, false).flags.returnHTML, '');
@@ -299,6 +299,9 @@ console.log('the Contents table counts a bin of one part in its pieces');
 }
 
 // ── bins-live.js: the live feed ─────────────────────────────────────────────
+// Scar: at Springfield a Bins page opened before a robot's 7:55 drop still
+// showed the cart at its source half an hour later, and a search for the node
+// it was dropped at found nothing.
 // Driven with a fake clock and a reader whose answers the test settles, so each
 // case says exactly when a read goes out and what it names.
 function loadLive() {
@@ -446,9 +449,8 @@ async function feedTests() {
     }
 }
 
-// The UoP cell above a ratio of 1 (owner, 2026-11-19): a bin pulled at 404 at
-// 8 a cycle reads 50 with its 404 parts beside it; at 1, and with no ratio, the
-// count as it always was.
+// The UoP cell above a ratio of 1: a bin pulled at 404 at 8 a cycle reads 50
+// with its 404 parts beside it; at 1, and with no ratio, the count alone.
 {
     eq('uop: 404 at 8', m.uopText({ payload_code: 'P-8', uop_remaining: 404 }, 8),
         '50 <span class="text-muted bin-uop-parts">404 parts</span>');

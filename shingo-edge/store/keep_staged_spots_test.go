@@ -11,10 +11,6 @@ import (
 	"shingoedge/store/processes"
 )
 
-// keep_staged_spots_test.go — the dedicated-spot check at the store's doors
-// (processes.CheckKeepStagedSpots). The composer's door, where a spot moves
-// between cells in one save, is pinned in engine/.
-
 // spotClaim is a two_robot claim at line, staging at staging, keeping a spare
 // there when keep is set (the same node as both).
 func spotClaim(styleID int64, line, staging string, keep bool) processes.NodeClaimInput {
@@ -41,9 +37,12 @@ func wantSpotRefusal(t *testing.T, err error, mustName ...string) {
 	}
 }
 
-// TestKeepStagedSpot_RefusedInBothSaveOrders: whichever claim is saved second
-// meets the check — a claim naming a node that is already a kept spot, and a
-// claim naming as its keep-staged node a node another claim already names.
+// TestKeepStagedSpot_RefusedInBothSaveOrders: the dedicated-spot check at the
+// store's doors (processes.CheckKeepStagedSpots) meets whichever claim is
+// saved second: one naming a node that is already a kept spot, and one keeping
+// a spare on a node another claim already names. The composer's door, where a
+// spot moves between cells in one save, is engine
+// TestSaveFlow_KeptSpotMovedBetweenCellsInOneSave's.
 func TestKeepStagedSpot_RefusedInBothSaveOrders(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -75,16 +74,15 @@ func TestKeepStagedSpot_RefusedInBothSaveOrders(t *testing.T) {
 }
 
 // TestKeepStagedSpot_LinePositionAcrossStylesIsRefused: another style of the
-// same process may reuse a kept spot as staging (the clone pin), but not as a
-// line position.
+// same process may reuse a kept spot as staging
+// (TestCloneStyle_LeavesWithheldConfigurationBehind), but not as a line
+// position.
 func TestKeepStagedSpot_LinePositionAcrossStylesIsRefused(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	pid, s1 := seedProcessStyle(t, db, "KS-PROC", "KS-S1")
 	s2, err := db.CreateStyle("KS-S2", "", pid)
-	if err != nil {
-		t.Fatalf("second style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second style")
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, spotClaim(s1, "LINE-1", "SPOT-L", true)); err != nil {
 		t.Fatalf("keep-staged claim: %v", err)
 	}
@@ -103,9 +101,7 @@ func TestKeepStagedSpot_MovingABusySpotIsRefused(t *testing.T) {
 	}
 	orderID, err := db.CreateOrder("ks-refill", protocol.OrderTypeRetrieve, nil, false, 1,
 		"SPOT-OLD", "", "MARKET", protocol.Height{}, true, "PART", "", "")
-	if err != nil {
-		t.Fatalf("refill order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "refill order")
 
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, spotClaim(sid, "LINE-M", "SPOT-NEW", true))
 	wantSpotRefusal(t, err, "SPOT-OLD", "1 open order")
@@ -118,10 +114,11 @@ func TestKeepStagedSpot_MovingABusySpotIsRefused(t *testing.T) {
 	}
 }
 
-// TestKeepStagedSpot_ANodeOfItsOwn: the keep-staged node need not be the
-// claim's inbound staging. A spot of its own saves; the claim's own routes may
-// not name it, other than its inbound staging; and a second claim in the style
-// may not keep a spare on it too.
+// TestKeepStagedSpot_ANodeOfItsOwn: the keep-staged node is the claim's inbound
+// staging, keep staged being a switch on it (claimrules.KeptSpotRefused). A
+// spot of its own beside the inbound staging is refused on keep_staged_node.
+// On the inbound staging, the claim's own routes may not name it, and a second
+// claim in the style may not keep a spare on it too.
 func TestKeepStagedSpot_ANodeOfItsOwn(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -129,17 +126,20 @@ func TestKeepStagedSpot_ANodeOfItsOwn(t *testing.T) {
 
 	own := spotClaim(sid, "LINE-O", "STG-O", false)
 	own.KeepStagedNode = domain.Ptr("SPOT-O")
-	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, own); err != nil {
-		t.Fatalf("a spot of its own beside the inbound staging: %v", err)
+	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, own)
+	if err == nil || !strings.Contains(err.Error(), "keep_staged_node") {
+		t.Fatalf("a spot of its own beside the inbound staging: err = %v, want the refusal on keep_staged_node", err)
+	}
+	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, spotClaim(sid, "LINE-O", "SPOT-O", true)); err != nil {
+		t.Fatalf("a spot on the inbound staging: %v", err)
 	}
 
-	selfTouch := spotClaim(sid, "LINE-S", "STG-S", false)
-	selfTouch.KeepStagedNode, selfTouch.OutboundDestination = domain.Ptr("SPOT-S"), "SPOT-S"
-	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, selfTouch)
+	selfTouch := spotClaim(sid, "LINE-S", "SPOT-S", true)
+	selfTouch.OutboundDestination = "SPOT-S"
+	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, selfTouch)
 	wantSpotRefusal(t, err, "SPOT-S", "LINE-S", "outbound_destination")
 
-	second := spotClaim(sid, "LINE-T", "STG-T", false)
-	second.KeepStagedNode = domain.Ptr("SPOT-O")
+	second := spotClaim(sid, "LINE-T", "SPOT-O", true)
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, second)
 	wantSpotRefusal(t, err, "SPOT-O", "LINE-O", "LINE-T", "keep_staged_node")
 }

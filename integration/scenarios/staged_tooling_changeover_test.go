@@ -1,20 +1,12 @@
-// Staged tooling changeover, end to end.
-//
-// A press-index cell whose OUTGOING claim marks which NODES hold bins that block
-// the tooling change. Marked nodes are evacuated to the
-// outgoing claim's ordinary destination; the incoming style's bins travel to the staging node
-// and WAIT there; tooling-done is an ordinary production release that moves
-// them into the line positions.
-//
-// Pass conditions:
-//  1. every MARKED position gets its own task and order — one robot per position,
-//     because six orders cannot live on one NodeAction;
-//  2. an UNMARKED position gets nothing — the stated default is that it stays put;
-//  3. each position's steps evacuate to the outgoing claim's
-//     OutboundDestination: a tool change has no destination of its own;
-//  4. the incoming bin waits AT the staging node, not on the press apron;
-//  5. tooling-done releases them exactly like a production release;
-//  6. arming without InboundStaging is refused, naming the cell and the field.
+// Staged tooling changeover, end to end: a press-index cell whose outgoing
+// claim marks which nodes hold bins that block the tool change. Each marked
+// position gets its own task and order (one robot per position: six orders
+// cannot live on one NodeAction) and an unmarked one gets nothing; each
+// evacuates to the outgoing claim's ordinary OutboundDestination (a tool
+// change has no destination of its own); the incoming bin waits at the
+// staging node, not on the press apron; and tooling-done releases it as an
+// ordinary production release. With no staging picked, the incoming bin waits
+// at its source until tooling-done (engine toolChangeHoldAt).
 //
 //go:build docker
 
@@ -26,6 +18,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
 	"shingoedge/store/processes"
@@ -33,7 +26,7 @@ import (
 	edgeharness "shingoedge/testharness"
 )
 
-// stagedSeed builds a 3-node press-index cell on both styles. markedNodes is the
+// stagedSeed builds a 2-node press-index cell on both styles. markedNodes is the
 // OUTGOING claim's marked selection, by CORE NODE NAME; toStaging is the incoming
 // claim's staging node (blank exercises the arm refusal).
 type stagedSeed struct {
@@ -53,17 +46,13 @@ func seedStagedPress(t *testing.T, markedNodes []string, toStaging string) stage
 	})
 
 	processID, err := edge.DB.CreateProcess("ST-PROC", "staged tooling", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	opStationID, err := edge.DB.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "ST-ST", Name: "ST Station", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	nodeIDs := map[string]int64{}
-	for i, name := range []string{"PLN-ST-A", "PLN-ST-B", "PLN-ST-C"} {
+	for i, name := range []string{"PLN-ST-A", "PLN-ST-B"} {
 		id, err := edge.DB.CreateProcessNode(processes.NodeInput{
 			ProcessID: processID, OperatorStationID: &opStationID,
 			CoreNodeName: name, Code: name, Name: name, Sequence: i + 1, Enabled: true,
@@ -77,16 +66,10 @@ func seedStagedPress(t *testing.T, markedNodes []string, toStaging string) stage
 		}
 	}
 	fromStyleID, err := edge.DB.CreateStyle("ST-From", "from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := edge.DB.CreateStyle("ST-To", "to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
-	if err := edge.DB.SetActiveStyle(processID, &fromStyleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
+	testutil.MustNoErr(t, edge.DB.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	// The OUTGOING claim carries the position selection — the outgoing setup put
 	// the blocking bins there — and its ordinary outbound is where they clear to.
@@ -94,16 +77,16 @@ func seedStagedPress(t *testing.T, markedNodes []string, toStaging string) stage
 		StyleID: fromStyleID, CoreNodeName: "PLN-ST-A",
 		Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeTwoRobotPressIndex,
 		PayloadCode: "ST-OLD", UOPCapacity: 100,
-		PairedCoreNode: "PLN-ST-B", SecondPairedCoreNode: "PLN-ST-C",
-		InboundSource: "ST-SRC", OutboundDestination: "ST-MARKET",
+		PairedCoreNode: "PLN-ST-B",
+		InboundSource:  "ST-SRC", OutboundDestination: "ST-MARKET",
 		ChangeoverEvacNodes: domain.Ptr(markedNodes),
 	}
 	to := processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "PLN-ST-A",
 		Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeTwoRobotPressIndex,
 		PayloadCode: "ST-NEW", UOPCapacity: 100,
-		PairedCoreNode: "PLN-ST-B", SecondPairedCoreNode: "PLN-ST-C",
-		InboundSource: "ST-SRC", OutboundDestination: "ST-MARKET",
+		PairedCoreNode: "PLN-ST-B",
+		InboundSource:  "ST-SRC", OutboundDestination: "ST-MARKET",
 		InboundStaging: toStaging,
 	}
 	for _, c := range []processes.NodeClaimInput{from, to} {
@@ -117,25 +100,21 @@ func seedStagedPress(t *testing.T, markedNodes []string, toStaging string) stage
 
 func TestScenario_StagedToolingChangeover_EndToEnd(t *testing.T) {
 	t.Parallel()
-	// Front and third marked; the BACK position deliberately unmarked.
-	s := seedStagedPress(t, []string{"PLN-ST-A", "PLN-ST-C"}, "ST-STAGE")
+	// The front marked; the BACK position deliberately unmarked.
+	s := seedStagedPress(t, []string{"PLN-ST-A"}, "ST-STAGE")
 
 	changeover, err := s.edge.Engine.StartProcessChangeover(s.processID, s.toStyleID, "test", "staged scenario")
-	if err != nil {
-		t.Fatalf("start staged changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start staged changeover")
 
 	tasks, err := s.edge.DB.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tasks")
 	byNode := map[string]processes.NodeTask{}
 	for _, task := range tasks {
 		byNode[task.NodeName] = task
 	}
 
 	// (1) one task per MARKED position, (2) nothing for the unmarked one.
-	for _, marked := range []string{"PLN-ST-A", "PLN-ST-C"} {
+	for _, marked := range []string{"PLN-ST-A"} {
 		task, ok := byNode[marked]
 		if !ok {
 			t.Fatalf("marked position %s has no task; tasks = %+v", marked, byNode)
@@ -153,7 +132,7 @@ func TestScenario_StagedToolingChangeover_EndToEnd(t *testing.T) {
 
 	// (3) + (4): the choreography. Evac to the TOOLING destination, and the
 	// incoming bin waits AT staging rather than on the press apron.
-	for _, marked := range []string{"PLN-ST-A", "PLN-ST-C"} {
+	for _, marked := range []string{"PLN-ST-A"} {
 		orderID := *byNode[marked].NextMaterialOrderID
 		stepsJSON, err := s.edge.DB.GetOrderStepsJSON(orderID)
 		if err != nil {
@@ -187,35 +166,50 @@ func TestScenario_StagedToolingChangeover_EndToEnd(t *testing.T) {
 
 	// (5) tooling-done is an ordinary production release.
 	res, err := s.edge.Engine.ReleaseChangeoverWait(s.processID, edgeengine.ReleaseDisposition{CalledBy: "staged-tooling-test"})
-	if err != nil {
-		t.Fatalf("tooling-done release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "tooling-done release")
 	if res.Released+res.Pending+res.Deferred == 0 {
 		t.Errorf("tooling-done released nothing; result = %+v", res)
 	}
 }
 
-// Arming the staged mode without a staging node is refused before any order
-// exists — the alternative is a plan whose supply legs have nowhere to go,
-// discovered as robots idling mid-changeover.
-func TestScenario_StagedToolingChangeover_RefusesWithoutStaging(t *testing.T) {
+// A tool change with no staging picked for a marked position plans, and the
+// incoming bin waits at its source until tooling-done: the robot waits under the
+// bin it lifts on the release, never on the line's apron.
+func TestScenario_StagedToolingChangeover_NothingPickedWaitsAtTheSource(t *testing.T) {
 	t.Parallel()
 	s := seedStagedPress(t, []string{"PLN-ST-A"}, "")
 
-	_, err := s.edge.Engine.StartProcessChangeover(s.processID, s.toStyleID, "test", "no staging")
-	if err == nil {
-		t.Fatal("want a refusal: the staged mode has nowhere to stage the incoming bins")
+	changeover, err := s.edge.Engine.StartProcessChangeover(s.processID, s.toStyleID, "test", "no staging")
+	if err != nil {
+		t.Fatalf("start with no staging picked: %v (nothing picked means the source, not a refusal)", err)
 	}
-	// NAMED CELL AND NAMED FIELD. "changeover requires inbound staging" sends
-	// an engineer to the wrong page on a line with six presses.
-	if !strings.Contains(err.Error(), "PLN-ST-A") {
-		t.Errorf("refusal must name the cell; got %q", err)
+	tasks, err := s.edge.DB.ListChangeoverNodeTasks(changeover.ID)
+	testutil.MustNoErr(t, err, "list tasks")
+	var orderID *int64
+	for _, task := range tasks {
+		if task.NodeName == "PLN-ST-A" {
+			orderID = task.NextMaterialOrderID
+		}
 	}
-	if !strings.Contains(err.Error(), "inbound staging") {
-		t.Errorf("refusal must name the missing field; got %q", err)
+	if orderID == nil {
+		t.Fatalf("marked position PLN-ST-A has no order; tasks = %+v", tasks)
 	}
-	// And nothing was started.
-	if _, err := s.edge.DB.GetActiveProcessChangeover(s.processID); err == nil {
-		t.Error("a refused arm must leave no active changeover")
+	stepsJSON, err := s.edge.DB.GetOrderStepsJSON(*orderID)
+	testutil.MustNoErr(t, err, "read steps")
+	var steps []protocol.ComplexOrderStep
+	testutil.MustNoErr(t, json.Unmarshal([]byte(stepsJSON), &steps), "decode steps")
+	var trace []string
+	for _, st := range steps {
+		trace = append(trace, string(st.Action)+"@"+st.Node)
+	}
+	joined := strings.Join(trace, " ")
+	if !strings.Contains(joined, "wait@ST-SRC pickup@ST-SRC") {
+		t.Errorf("the incoming bin must wait at its source, the robot under the bin it lifts on "+
+			"tooling-done.\n  steps: %s", joined)
+	}
+	for _, st := range steps {
+		if st.Action == protocol.ActionWait && st.Node == "PLN-ST-A" {
+			t.Errorf("a robot waits on the line's apron for a tool change.\n  steps: %s", joined)
+		}
 	}
 }

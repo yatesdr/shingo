@@ -6,7 +6,7 @@ import (
 	"shingocore/domain"
 )
 
-// ── Ledger-integrity reads (Phase 4.6) ───────────────────────────────────
+// ── Ledger-integrity reads ───────────────────────────────────
 //
 // Read-side only: every value comes from bins and bin_uop_ledger, which are
 // already on disk. See store/bins/ledger_integrity.go for what each answers

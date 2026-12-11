@@ -10,18 +10,22 @@ import (
 	"shingoedge/store/processes"
 )
 
-// changeover_already_done_test.go — a changeover planned again plans each node
-// from what stands on it.
-//
-// The style flips only at cutover, so a changeover cancelled after some nodes
-// swapped, and started again, planned those nodes from the outgoing style's
-// claims and swapped them a second time (SPR 2026-10-14: ALN_003's 767D2
-// carrier, 42 minutes on the line, pulled off and parked as a partial).
+// changeover_already_done_test.go: a changeover planned again plans each node
+// from what stands on it. The style flips only at cutover, so a changeover
+// cancelled after some nodes swapped, and started again, would plan those
+// nodes from the outgoing style's claims and swap them a second time.
 
 func onePosConsume(node, payload string) *processes.NodeClaim {
 	return &processes.NodeClaim{CoreNodeName: node, PayloadCode: payload, Role: protocol.ClaimRoleConsume}
 }
 
+// TestApplyNodeState: a changeover planned again plans each node from what
+// stands on it (ApplyNodeState): a consume node already holding the entering
+// part is planned done, and a changing position already empty is an Add.
+//
+// Scar: at Springfield a changeover planned again after a cancel swapped again
+// a node the first attempt had finished, pulling a carrier delivered 42 minutes
+// before. A consume node already holding the entering part is planned done.
 func TestApplyNodeState(t *testing.T) {
 	t.Parallel()
 	from, to := onePosConsume("N", "OLD"), onePosConsume("N", "NEW")
@@ -30,6 +34,15 @@ func TestApplyNodeState(t *testing.T) {
 	pairedTo := onePosConsume("N", "NEW")
 	pairedTo.PairedCoreNode = "N_B"
 	holdsNew := NodeState{Seat: SeatBin, Part: "NEW", PartKnown: true, Drain: NotDrained}
+	// The empty rule per swap mode: a changing position already empty is an Add
+	// in single_robot and two_robot alike.
+	inMode := func(m protocol.SwapMode) (from, to *processes.NodeClaim) {
+		from, to = onePosConsume("N", "OLD"), onePosConsume("N", "NEW")
+		from.SwapMode, to.SwapMode = m, m
+		return from, to
+	}
+	srFrom, srTo := inMode(protocol.SwapModeSingleRobot)
+	trFrom, trTo := inMode(protocol.SwapModeTwoRobot)
 
 	for _, tc := range []struct {
 		name      string
@@ -39,7 +52,9 @@ func TestApplyNodeState(t *testing.T) {
 		want      ChangeoverSituation
 		done      bool
 	}{
-		{"swap, no bin: just deliver", SituationSwap, from, to, NodeState{Seat: SeatEmpty}, SituationAdd, false},
+		{"swap, no bin: just deliver", SituationSwap, from, to, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
+		{"single_robot swap, no bin: just deliver", SituationSwap, srFrom, srTo, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
+		{"two_robot swap, no bin: just deliver", SituationSwap, trFrom, trTo, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
 		{"swap, a bin of the old part", SituationSwap, from, to, NodeState{Seat: SeatBin, Part: "OLD", PartKnown: true}, SituationSwap, false},
 		{"swap, unknown seat", SituationSwap, from, to, NodeState{}, SituationSwap, false},
 		{"swap, holds the new part: done", SituationSwap, from, to, holdsNew, SituationUnchanged, true},
@@ -52,7 +67,7 @@ func TestApplyNodeState(t *testing.T) {
 		{"produce: an empty says nothing, swap", SituationSwap, produceFrom, produceTo, holdsNew, SituationSwap, false},
 		{"paired positions: decided for the cell, swap", SituationSwap, from, pairedTo, holdsNew, SituationSwap, false},
 		{"add, already delivered: done", SituationAdd, nil, to, holdsNew, SituationUnchanged, true},
-		{"add, nothing there yet", SituationAdd, nil, to, NodeState{Seat: SeatEmpty}, SituationAdd, false},
+		{"add, nothing there yet", SituationAdd, nil, to, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
 		{"evacuate is tooling's, untouched", SituationEvacuate, from, to, holdsNew, SituationEvacuate, false},
 		{"drop is untouched", SituationDrop, from, nil, holdsNew, SituationDrop, false},
 	} {

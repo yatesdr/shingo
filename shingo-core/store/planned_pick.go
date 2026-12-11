@@ -18,12 +18,8 @@ import (
 // node is live, the bin is unclaimed, unlocked and promised to nobody, its lane
 // is not dug by another order, and its payload, status and manifest flag are
 // what the pick saw. A lane buried since the pick is not asked here: the lane
-// admission after the reserve parks it, as it parks a found bin.
-//
-// (nil, nil) is "stale": the caller picks again. Asking the reservation's
-// question here too is what keeps a stale plan from parking on a bin somebody
-// else holds, pass after pass, where a pick would have taken another bin.
-// One statement, where a pick is tens.
+// admission after the reserve parks it, as it parks a found bin. (nil, nil) is
+// "stale": the caller picks again. One statement, where a pick is tens.
 func (db *DB) PlannedPickStands(p *domain.PlannedPick, asker domain.DigAsker) (*nodes.Node, error) {
 	if p == nil {
 		return nil, nil

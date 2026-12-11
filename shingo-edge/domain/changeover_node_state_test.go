@@ -2,10 +2,9 @@ package domain
 
 import "testing"
 
-// changeover_node_state_test.go — C(ii): the two park states against the
-// completion-gate predicate. awaiting_material must hold the gate (no
-// carve-out — Amendment 1 struck it), abandoned must open it, for every
-// situation the task can carry.
+// changeover_node_state_test.go — the two park states against the
+// completion-gate predicate: awaiting_material holds the gate, with no
+// carve-out, and abandoned opens it, for every situation a task can carry.
 
 func TestNodeTaskState_AwaitingMaterialIsNeverTerminal(t *testing.T) {
 	t.Parallel()

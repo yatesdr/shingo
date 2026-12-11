@@ -8,7 +8,7 @@ import (
 )
 
 // BuildCellCatalog groups an edge's reporting points by PLCName into the cell
-// catalog the edge sends on registration (Q-034). Each distinct PLC becomes one
+// catalog the edge sends on registration. Each distinct PLC becomes one
 // cell; the reporting points on that PLC become its process bindings. The
 // catalog describes the plant's wiring, so disabled points are included too —
 // liveness is a separate signal. Order is deterministic (cell label, then

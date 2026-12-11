@@ -1,19 +1,13 @@
-// leg-pickers.characterization.test.js — no list that feeds a claim leg offers
-// a lane, and none that feeds a role where Core picks (a source or a
-// destination) offers a member of a node group.
-//
-// The claim and routing saves refuse a lane on every leg, staging included.
-// The pickers that feed a leg are Settings' routing pickers (one per role)
-// and the Quality Hold destination picker. Each draws from Core's node list,
-// so each must leave a LANE out, and both ask one predicate in
-// desktop-bodies.js. (The Add-process sheet's routing buckets went with that
-// sheet in slice 4: Add asks a name and a group.)
-//
-// TWO HALVES. The rule runs under node against a node list with a lane, a
-// group, a plain node and a lane's slot. The wiring is read off the page's
-// source: the pickers live inside an ES module that needs a DOM, so the test
-// counts the sites that declare a leg picker and requires the predicate at
-// every one. A third routing picker, or a picker that stops asking, fails.
+// leg-pickers.characterization.test.js, a case of TestJSUnits: no list that
+// feeds a claim leg offers a lane, and none that feeds a role where Core picks
+// (a source or a destination) offers a member of a node group; the claim and
+// routing saves refuse a lane on every leg, staging included. The leg pickers
+// (the set pick's role boxes through setPickField, and the Quality Hold
+// destination picker) ask one predicate, desktop-bodies.js legExclusion. The
+// rule runs here under node against a node list with a lane, a group, a plain
+// node and a lane's slot; each picker's source is read to require it, as the
+// pickers live in an ES module that needs a DOM. A picker that stops asking
+// fails; a routing picker with a rule of its own is a site routingRuleSites adds.
 
 'use strict';
 
@@ -117,8 +111,8 @@ test('the Quality Hold destination picker greys lanes and members', () => {
     const start = PAGE.indexOf('async function openContainmentPicker(');
     assert.ok(start >= 0, 'openContainmentPicker not found');
     const body = PAGE.slice(start, PAGE.indexOf('\n}\n', start));
-    // The node adapter's rows (nodeRows): Core's nodes in the pickers' order
-    // (census #2), the destination rule greying what a leg may not name.
+    // The node adapter's rows (nodeRows): Core's nodes in the pickers' order,
+    // the destination rule greying what a leg may not name.
     assert.ok(/rule: n => B\(\)\.legExclusion\(S\.coreNodes, n\.name, 'destination'\)/.test(body) &&
         /nodeRows\(nodes, field\)/.test(body),
         'the containment picker offers Core nodes without the destination rule:\n' + body);

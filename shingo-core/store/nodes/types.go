@@ -9,9 +9,9 @@ import (
 )
 
 // NodeType is the node-type domain entity. The struct lives in
-// shingocore/domain (Stage 2A); this alias keeps the nodes.NodeType
-// name used by scanNodeType, CreateType, UpdateType, and the outer
-// store/ node_types.go re-export.
+// shingocore/domain; this alias keeps the nodes.NodeType name used by
+// scanNodeType, CreateType, UpdateType, and the outer store/ node_types.go
+// delegates.
 type NodeType = domain.NodeType
 
 const nodeTypeSelectCols = `id, code, name, description, is_synthetic, created_at, updated_at`

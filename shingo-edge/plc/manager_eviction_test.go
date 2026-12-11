@@ -6,11 +6,12 @@ import (
 	"shingoedge/config"
 )
 
-// A PLC removed upstream must disappear from the manager's view, not just be
-// restatused. Until this was fixed the entry survived for the life of the
-// process, so a removed PLC kept showing in PLCNames() (the Processes-page
-// dropdown) and PLCStatuses() (GET /api/plcs) until the edge restarted — which
-// is why removing a PLC appeared to require a restart to take effect.
+// TestWarlinkPollEvictsPLCsRemovedUpstream: a PLC removed upstream leaves the
+// manager's view (PLCNames, PLCStatuses), not just its status.
+//
+// Scar: a removed PLC's entry once survived for the life of the process, so it
+// kept showing in the Processes-page dropdown and GET /api/plcs until the edge
+// restarted, and removing a PLC looked as if it needed a restart.
 func TestWarlinkPollEvictsPLCsRemovedUpstream(t *testing.T) {
 	t.Parallel()
 	cfg := config.Defaults()
@@ -50,9 +51,9 @@ func TestWarlinkPollEvictsPLCsRemovedUpstream(t *testing.T) {
 	}
 }
 
-// A PLC that has already gone Disconnected and is THEN removed upstream must
-// still be evicted. Gating eviction on "was connected" — the shape of the
-// original disconnect check — would leave exactly this one behind for good.
+// TestWarlinkPollEvictsAlreadyDisconnectedPLC: a PLC that has already gone
+// Disconnected and is then removed upstream is still evicted; gating eviction
+// on "was connected" would leave it behind for good.
 func TestWarlinkPollEvictsAlreadyDisconnectedPLC(t *testing.T) {
 	t.Parallel()
 	cfg := config.Defaults()
@@ -81,9 +82,9 @@ func TestWarlinkPollEvictsAlreadyDisconnectedPLC(t *testing.T) {
 	}
 }
 
-// Eviction must fire the disconnect event exactly once, and only for a PLC that
-// was actually connected — a re-poll with the PLC still absent has no further
-// transition to report.
+// TestWarlinkPollEvictionEmitsDisconnectOnce: eviction fires the disconnect
+// event once, and only for a PLC that was connected; a re-poll with the PLC
+// still absent has no further transition to report.
 func TestWarlinkPollEvictionEmitsDisconnectOnce(t *testing.T) {
 	t.Parallel()
 	cfg := config.Defaults()
@@ -110,12 +111,11 @@ func TestWarlinkPollEvictionEmitsDisconnectOnce(t *testing.T) {
 	}
 }
 
-// An SSE event arriving for an already-evicted PLC lazily re-inserts it. That
-// entry must not carry an empty Status: it would render as a blank cell in
-// PLCStatuses() / GET /api/plcs — neither connected nor disconnected — which is
-// the eviction ghost returning in a new form. The tag-change and health handlers
-// never assign Status at all, so the constructor default is the only thing
-// standing between an evicted PLC and a blank-status resurrection.
+// TestSSEResurrectedPLCNeverHasEmptyStatus: an SSE event for an evicted PLC
+// lazily re-inserts it, and the entry carries a status, not "": a blank one
+// renders as neither connected nor disconnected in PLCStatuses() and GET
+// /api/plcs. The tag-change and health handlers assign no Status, so the
+// constructor's default (newManagedPLC) is what holds this.
 func TestSSEResurrectedPLCNeverHasEmptyStatus(t *testing.T) {
 	t.Parallel()
 	cfg := config.Defaults()

@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestBuildView_UnloaderAskResolverPopulatesNote: the engine's pending U1 note,
@@ -22,9 +24,7 @@ func TestBuildView_UnloaderAskResolverPopulatesNote(t *testing.T) {
 	})
 
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	for i := range view.Nodes {
 		n := &view.Nodes[i]
 		switch n.Node.ID {

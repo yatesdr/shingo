@@ -8,8 +8,8 @@ import (
 )
 
 // leg_member_rule_test.go — where Core picks, a line names a node group or a
-// node in no group, never a member of one (owner, 2026-11-11). A source and a
-// destination are where Core picks; a staging spot names the exact node.
+// node in no group, never a member of one. A source and a destination are
+// where Core picks; a staging spot names the exact node.
 
 // memberKinds is Core's list as the engine holds it: a group with one member,
 // a node in no group, a staging spot, and the group map. A slot inside a lane

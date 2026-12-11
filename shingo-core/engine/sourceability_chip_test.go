@@ -7,7 +7,7 @@ import (
 )
 
 // Pure tests for the sourcing page's chip and ordering helpers — no DB, so they
-// run everywhere. These are the round-2 layout rules: the chip shows the RUNNING
+// run everywhere. These are the page's layout rules: the chip shows the RUNNING
 // style's verdict (not the worst-across-styles roll-up), and the rail sorts by
 // severity worst-first.
 

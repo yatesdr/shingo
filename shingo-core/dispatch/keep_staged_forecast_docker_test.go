@@ -15,17 +15,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// keep_staged_forecast_docker_test.go — a keep-staged refill beside a forecast.
-//
-// A keep-staged refill is a plain Edge retrieve order to the line's staging
-// spot (Core auto-confirms it: the request does not set SkipAutoConfirm),
-// carrying the live leg's episode or no_demand. A forecast is a demand_origins
-// row that has not opened (opened_at and closed_at NULL),
-// planted here with raw SQL because nothing writes one yet. Core admits the
-// refill exactly as before and counts it live at its delivery node (the count a
-// plan nets against), and the forecast at the line's key gains no child and is
-// neither closed nor promoted: a refill is open demand, not an earmark on a
-// forecast.
+// TestKeepStaged_RefillBesideAForecastIsLiveDemand pins that a keep-staged refill
+// (a plain Edge retrieve to the line's staging spot, auto-confirmed, carrying the
+// live leg's episode or no_demand) beside a forecast (a demand_origins row not yet
+// opened, planted with raw SQL since nothing writes one) is admitted and counted
+// live at its delivery node, and the forecast at the line's key gains no child and
+// is neither closed nor promoted: a refill is open demand, not an earmark.
 func TestKeepStaged_RefillBesideAForecastIsLiveDemand(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -35,14 +30,14 @@ func TestKeepStaged_RefillBesideAForecastIsLiveDemand(t *testing.T) {
 	key := protocol.CellEpisodeKey("SNF-KS", bp.Code, protocol.ClaimRoleConsume)
 	fc := uuid.NewString()
 	_, err := db.Exec(`
-		INSERT INTO demand_origins (origin_id, revision, episode_key, kind, station_id, payload_code, opened_at)
+		INSERT INTO demand_origins (origin_id, revision, episode_key, kind, station_uid, payload_code, opened_at)
 		VALUES ($1, 0, $2, 'cell', 'line-1', $3, NULL)`, fc, key, bp.Code)
 	testutil.MustNoErr(t, err, "plant the forecast at the line's key")
 
 	live := uuid.NewString()
 	testutil.MustNoErr(t, db.UpsertDemandOrigin(store.DemandOrigin{
 		OriginID: live, Revision: 1, EpisodeKey: protocol.CellEpisodeKey("SNF-KS2", bp.Code, protocol.ClaimRoleConsume),
-		Kind: protocol.EpisodeKindCell, Direction: protocol.ClaimRoleConsume, StationID: "line-1",
+		Kind: protocol.EpisodeKindCell, Direction: protocol.ClaimRoleConsume, StationUID: "line-1",
 		PayloadCode: bp.Code, OpenedAt: time.Now().UTC().Add(-time.Minute),
 	}), "the live leg's episode")
 

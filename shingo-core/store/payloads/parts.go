@@ -8,27 +8,17 @@ import (
 	"shingocore/domain"
 )
 
-// Part is the parts-table entity — see domain.Part for what the two columns
-// are and why they share a row.
-//
-// IT LIVES IN THIS PACKAGE, NOT ONE OF ITS OWN. The first reason given was that
-// store/parts already held the per-part METRICS queries and two packages cannot
-// share a directory name; that package was removed 2026-10-05 for want of a
-// caller, so that reason has expired. The second still holds: the parts table is the payload
-// template's identity partner — every read of it joins payload_manifest and
-// every write happens on the payloads page — so it sits beside the manifest it
-// serves rather than taking a name that would have to be qualified everywhere.
+// Part is a parts row: domain.Part, which says what its two names are and why
+// they share a row. It lives beside the manifest it serves because the parts
+// table is the payload template's identity partner: its writes come from the
+// payloads page and the manifest names its rows.
 type Part = domain.Part
 
 // ErrCATIDConflict is returned when a caller supplies a cat id for a part that
-// already has a DIFFERENT one. It carries both values so the caller can put the
-// question to a person instead of choosing.
-//
-// THIS IS THE STANDING DRIFT-CATCHER. Silently overwriting is how one part ends
-// up with two controls identities and how a style's guard starts accepting the
-// wrong one; silently keeping is how a genuine correction gets swallowed. The
-// only honest response is "this part exists with cat id X — same part or typo?",
-// which is a question, so this is an error rather than a policy.
+// already has a different one. It carries both values so the caller can put
+// "same part or typo?" to a person: overwriting silently gives one part two
+// controls identities over time, and keeping silently swallows a correction.
+// PIN: TestUpsertPart_RefusesADifferentCATID
 type ErrCATIDConflict struct {
 	PartNumber string
 	Existing   string

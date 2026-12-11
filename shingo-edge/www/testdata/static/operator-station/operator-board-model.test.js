@@ -3,9 +3,8 @@
 // window's words, the board a station of loader tiles draws (boardModel) and
 // its fit (fitBoard), with the proofs that no part number or bin code clips.
 //
-// Runs under plain Node (no npm): the model is pure, so it runs as it ships in
-// a vm with its `export`s dropped. Exit 0 = pass, 1 = any failure. Run via the
-// Go wrapper operator_board_model_test.go.
+// A case of TestJSUnits: the model is pure, so it runs as it ships in a vm
+// with its `export`s dropped.
 
 'use strict';
 
@@ -231,9 +230,9 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     { occupied: true, bare: true }, undefined].map(b => M.spotWords(bt(1, 'S', { bin: b }))),
 [{ words: 'no bin', code: '' }, { words: 'holds a full bin', code: '' }, { words: 'holds a partial', code: '' },
     { words: 'holds an empty', code: 'KD-1' },
-    { words: 'holds an empty bin', code: '' }, { words: 'count unknown', code: '' }, { words: 'no bin', code: '' },
+    { words: 'holds an empty bin', code: '' }, { words: 'count unknown', code: '' }, { words: 'cart here', code: '' },
     { words: 'could not look', code: '' }],
-'spot words: full, partial, empty of a type, empty, no bin, count unknown, a bare cart, could not look');
+'spot words: full, partial, empty of a type, empty, no bin, count unknown, a bare cart (it names itself now), could not look');
 
 // ── Load: the colour follows the cell's state ──
 {
@@ -300,7 +299,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     eq(zone(b, 'partials').tone, 'plain', 'clear in flight: the coming spot counts as an empty, so no amber');
     // The line's demand riding on the home is not its clear: a queued move
     // naming its part bound for the line leaves the empty loadable and draws
-    // the Load card (changed: it hid it, SPR 2026-10-28).
+    // the Load card.
     const demand = ord(303, 'queued', { order_type: 'move', source_node: 'SMN_H1', delivery_node: 'ALN_L1', payload_code: 'PART-A' });
     const asked = [Object.assign({}, homes[0], { orders: [demand] })];
     const d = B({ station: {}, nodes: asked, serves: [row('PART-A', -40, { waiting: true })] });
@@ -310,10 +309,10 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
 }
 
 // ── a home whose empty an unfinished order holds offers no LOAD ──
-// Core refuses a LOAD onto a carrier an order holds before delivery (owner,
-// 2026-10-18); the board does not offer it.
+// Core refuses a LOAD onto a carrier an order holds before delivery; the board
+// does not offer it.
 {
-    // The owner's words for the job, written out so a change to them fails here.
+    // The job's words, written out so a change to them fails here.
     const CLEAR_RUNNING_WORDS = 'Robot on its way for the empty · partial follows';
     const parent = ord(300, 'reshuffling', { order_type: 'move', source_node: 'SMN_H1', delivery_node: 'SMN_H1', payload_code: 'PART-A' });
     const partialMove = ord(302, 'queued', { order_type: 'move', source_node: 'LDR.SMN_B1', delivery_node: 'SMN_H1', payload_code: 'PART-A' });
@@ -376,11 +375,9 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
         'a queued move to the line: offered (Core refuses a held carrier)');
     eq(P(PARTIALBIN('PART-A'), { orders: [demand('dispatched')] }), '', 'a dispatched move leaving the home: none');
     // A partial home with a partial of its part in the buffer: Bring partials
-    // home offers it, saying a partial is on the home, and Show all lists the
-    // home as its tile, opening the node modal where REPLACE PARTIAL and Bring
-    // partials home are. The tile keeps the card's words and the section's
-    // tone (changed: a plain tile, so Show all drew it as one more spot, SPR
-    // 2026-11-18).
+    // home offers it, and Show all lists the home as its tile, keeping the
+    // card's words and the section's tone, opening the node modal where
+    // REPLACE PARTIAL and Bring partials home are.
     const withBuffer = B({ station: {}, nodes: [home(PARTIALBIN('PART-A'), {
         buffer: [{ node: 'LDR.SMN_B1', state: 'partial' }], partialFrom: 'LDR.SMN_B1' })], serves: [row('PART-A', 3)] },
     { partialsOpen: true });
@@ -634,8 +631,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     eq([hc.word, hc.headline], ['', 'PART-K · 120'], 'a held partial: no state; its part and its declared count (held_uop, from a Core that sends no display_uop)');
     // The same partial on a pulled-directly stage-2 window (SPR's pair, produce
     // and takes_bare): the held card, its act the stage 2's PARTIAL OFF · EMPTY
-    // ON (stageTwo). Changed: at 7a4efa4d the window was consume and the act
-    // carried no stageTwo.
+    // ON (stageTwo).
     const s2 = bt(10, 'ULN_09', { role: 'produce', parts: ['PART-K'], bin: heldBin, carriers: ['TOTE-2'], pulledDirectly: true });
     s2.loader.takes_bare = true;
     const held2 = B({ station: {}, nodes: [s2], serves: [] }, { when: () => '10:00' });
@@ -812,9 +808,7 @@ const HEIGHTS = { 1000: 540, 1024: 540, 1280: 800, 1359: 800, 1360: 800, 1799: 1
 
 // The clip proofs: wherever fitBoard lands, an 18-character part on a card
 // (numbered or not) fits whole, and so do a window card's lines: the part and
-// its count, and a 19-character bin code in its instruction (changed
-// 2026-11-10: the unloader's card carried the bin code as its headline and the
-// part and count on its spot line).
+// its count, and a 19-character bin code in its instruction.
 WIDTHS.forEach(function (w) {
     [card(), card({ number: 3 }), { window: true, spot: 'SMN_A13', tone: 'green', word: 'ARRIVED', headline: PART18 + ' · 1,027',
         reason: 'Change to ' + BIN19 }]
@@ -953,7 +947,7 @@ WIDTHS.forEach(function (w) {
 
 // A card's reason and its "Also" parts wrap and are never cut: the fit counts
 // their lines, and a step where either needs three is one the card does not
-// fit (a bug fixed 2026-11-10: both were cut to an ellipsis).
+// fit.
 {
     const inner = M.cardInnerWidth(1024, 3, false);
     const load = card({ tone: 'red', word: 'NOW', reason: 'CELL-1 out' });
@@ -1113,9 +1107,9 @@ WIDTHS.forEach(function (w) {
 }
 
 // ── A node tile's count and pack (tileCount) ──
-// The owner's example: a pack of 800 at 8 a cycle reads 100; a bin pulled at
-// 404 reads 50 with its 404 parts under; press and assembly alike. At a ratio
-// of 1, a kit or a claim with no number the tile is as it was, nothing under.
+// A pack of 800 at 8 a cycle reads 100; a bin pulled at 404 reads 50 with its
+// 404 parts under; press and assembly alike. At a ratio of 1, a kit or a
+// claim with no number the tile has nothing under.
 {
     const at8 = { role: 'consume', pieces_per_cycle: 8 };
     eq(M.tileCount(at8, 800, 800, false), { count: 100, capacity: 100, parts: '800 parts' }, 'tile: a full pack at 8');
@@ -1138,6 +1132,28 @@ WIDTHS.forEach(function (w) {
     eq(M.ratioFor(null, Object.assign({ bin_ratio: 2 }, tile), 'P-8'), 8, 'ratio: a pile of the claim\'s part');
     eq(M.ratioFor({ 'P-4': { items: [{ parts_per_cycle: 4 }] } }, tile, 'P-4'), 4, 'ratio: another part from the templates');
     eq(M.ratioFor(null, tile, 'P-X'), 1, 'ratio: a part the board does not know reads as it always did');
+}
+
+// ── stageTwoBanner: the running banner's rows ──
+{
+    const s2Tile = tile('consume', { parts: ['PART-A'] });
+    s2Tile.loader.takes_bare = true;
+    const plain = tile('produce');
+    const chip = (line, waiting) => ({ line: line, carrier: 'STD', waiting: !!waiting });
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3')] }, [plain]), null,
+        'banner: no stage-2 tile, no banner');
+    eq(M.stageTwoBanner({ stage_two_banner: [] }, [s2Tile]), null,
+        'banner: stage-2 tile, no rows, no banner');
+    eq(M.stageTwoBanner({}, [s2Tile]), null, 'banner: rows absent, no banner');
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3')] }, [s2Tile]),
+        [chip('SNF3')], 'banner: the server-filtered rows ride as they are');
+    const mixed = [plain, s2Tile];
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3')] }, mixed),
+        [chip('SNF3')], 'banner: a stage-2 tile beside others still banners');
+    eq(M.stageTwoBanner({ stage_two_banner: [chip('SNF3'),
+        { line: 'SNF3', carrier: 'SM', waiting: false, incoming: true }] }, mixed),
+        [chip('SNF3'), { line: 'SNF3', carrier: 'SM', waiting: false, incoming: true }],
+        'banner: rows pass through as the server ships them (the server keeps one card per line)');
 }
 
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }

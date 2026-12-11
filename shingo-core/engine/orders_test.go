@@ -3,8 +3,12 @@
 package engine
 
 import (
+	"errors"
+	"fmt"
 	"shingocore/internal/testdb"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,7 +22,7 @@ import (
 // orders_test.go — coverage for orders.go.
 //
 // Covers CreateBinMove (success + same-source/dest, missing nodes,
-// fleet failure), TerminateOrder (success + terminal-status guard +
+// fleet failure), CancelOrder (success + terminal-status guard +
 // missing-order error), and failOrderAndEmit (asserted via the indirect
 // behavior contract: fleet failure inside CreateBinMove leaves
 // the order in failed/dispatch error state and emits an EventOrderFailed).
@@ -44,9 +48,7 @@ func TestCreateBinMove_Success_PersistsAndDispatches(t *testing.T) {
 		Priority:     3,
 		Desc:         "manual move",
 	})
-	if err != nil {
-		t.Fatalf("CreateBinMove: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateBinMove")
 	if res == nil || res.OrderID == 0 {
 		t.Fatalf("result missing OrderID: %+v", res)
 	}
@@ -59,9 +61,7 @@ func TestCreateBinMove_Success_PersistsAndDispatches(t *testing.T) {
 
 	// Verify order persisted with the right shape.
 	got, err := db.GetOrder(res.OrderID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.OrderType != "move" {
 		t.Errorf("OrderType = %q, want move", got.OrderType)
 	}
@@ -150,9 +150,9 @@ func TestCreateBinMove_MissingDestNode(t *testing.T) {
 }
 
 // TestCreateBinMove_FleetRefusalQueues: a bin move the fleet refuses waits
-// under fleet_unavailable like every other order, instead of failing (the orc's
-// Q2 ruling, v4 §2.1). The door no longer dispatches; acquiring does, and its
-// fleet-refusal disposition is the demotion to queued with the paper kept.
+// under fleet_unavailable like every other order, instead of failing. The door
+// does not dispatch; acquiring does, and its fleet-refusal disposition is the
+// demotion to queued with the paper kept.
 func TestCreateBinMove_FleetRefusalQueues(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -179,9 +179,7 @@ func TestCreateBinMove_FleetRefusalQueues(t *testing.T) {
 		t.Fatalf("result %+v, want Queued with the sentence saying what it waits for", res)
 	}
 	o, err := db.GetOrder(res.OrderID)
-	if err != nil {
-		t.Fatalf("reload the move: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload the move")
 	if !protocol.IsAcquiring(o.Status) || o.QueueCode != string(protocol.QueueFleetUnavailable) {
 		t.Errorf("move is %s under %q, want waiting (queued or sourcing) under %q", o.Status, o.QueueCode, protocol.QueueFleetUnavailable)
 	}
@@ -195,12 +193,12 @@ func TestCreateBinMove_FleetRefusalQueues(t *testing.T) {
 	}
 }
 
-// ── TerminateOrder ──────────────────────────────────────────────────
+// ── CancelOrder ─────────────────────────────────────────────────────
 
-// TestTerminateOrder_CancelsActiveOrder makes a real order and then
+// TestCancelOrder_CancelsActiveOrder makes a real order and then
 // cancels it — verifies status flip to cancelled, audit, and emitted
 // EventOrderCancelled.
-func TestTerminateOrder_CancelsActiveOrder(t *testing.T) {
+func TestCancelOrder_CancelsActiveOrder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	storageNode, lineNode, _ := testdb.SetupTestData(t, db)
@@ -214,21 +212,17 @@ func TestTerminateOrder_CancelsActiveOrder(t *testing.T) {
 		StationID:    "term-test",
 		Desc:         "to be cancelled",
 	})
-	if err != nil {
-		t.Fatalf("seed CreateBinMove: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed CreateBinMove")
 
 	cancelled := make(chan OrderCancelledEvent, 2)
 	eng.Events.SubscribeTypes(func(evt Event) {
 		cancelled <- evt.Payload.(OrderCancelledEvent)
 	}, EventOrderCancelled)
 
-	testutil.MustNoErr(t, eng.TerminateOrder(res.OrderID, "operator-x"), "TerminateOrder")
+	testutil.MustNoErr(t, eng.CancelOrder(res.OrderID, "operator-x"), "CancelOrder")
 
 	got, err := db.GetOrder(res.OrderID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.Status != dispatch.StatusCancelled {
 		t.Errorf("Status = %q, want cancelled", got.Status)
 	}
@@ -249,41 +243,147 @@ func TestTerminateOrder_CancelsActiveOrder(t *testing.T) {
 	}
 }
 
-func TestTerminateOrder_RejectsTerminalStatus(t *testing.T) {
+func TestCancelOrder_RejectsTerminalStatus(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	testdb.SetupTestData(t, db)
 	eng := newTestEngine(t, db, simulator.New())
 
 	order := &orders.Order{
-		EdgeUUID:  "term-already-done",
-		StationID: "s1",
-		OrderType: "retrieve",
-		Status:    dispatch.StatusConfirmed,
+		EdgeUUID:   "term-already-done",
+		StationUID: "s1",
+		OrderType:  "retrieve",
+		Status:     dispatch.StatusConfirmed,
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 
-	err := eng.TerminateOrder(order.ID, "op")
+	err := eng.CancelOrder(order.ID, "op")
 	if err == nil {
 		t.Fatal("expected error for terminal status")
 	}
-	if !strings.Contains(err.Error(), "cannot terminate") {
+	if !strings.Contains(err.Error(), "cannot cancel") {
 		t.Errorf("err = %v, want guard message", err)
 	}
 }
 
-func TestTerminateOrder_MissingOrder(t *testing.T) {
+func TestCancelOrder_MissingOrder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	eng := newTestEngine(t, db, simulator.New())
 
-	err := eng.TerminateOrder(7777777, "op")
+	err := eng.CancelOrder(7777777, "op")
 	if err == nil {
 		t.Fatal("expected error for missing order")
 	}
 	if !strings.Contains(err.Error(), "not found") {
 		t.Errorf("err = %v, want 'not found'", err)
 	}
+}
+
+// TestCancelOrder_ACancelReadBeforeTheYesStopsTheFleetJob: an order the UI
+// cancel ends naming a fleet job has had a stop sent to the fleet for that job,
+// when the handover's yes lands between the cancel's read of the order and its
+// ending (the wire door's twin is dispatch's
+// TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob). Inside the create of
+// a person's bin move, a transaction of the test's own takes the move's row, so
+// the yes waits for it. CancelOrder reads the order (no fleet job yet), and its
+// ending (CancelOrderWithCascade, LifecycleService.CancelOrder) waits behind
+// the yes; the yes commits, and the ending, which stops the job it finds on the
+// row, lands on a `dispatched` row.
+func TestCancelOrder_ACancelReadBeforeTheYesStopsTheFleetJob(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	storageNode, lineNode, _ := testdb.SetupTestData(t, db)
+	createTestBinAtNode(t, db, "PART-A", storageNode.ID, "BIN-TERM-BEFORE-YES")
+	backend := testdb.NewTrackingBackend()
+	eng := newTestEngine(t, db, backend)
+	const uuid = "TERMINATE-read-before-yes"
+
+	// waiting returns once n of this database's sessions wait on a lock: the
+	// fact each step below waits for.
+	waiting := func(n int) error {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			var got int
+			if err := db.DB.QueryRow(`SELECT COUNT(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&got); err != nil {
+				return err
+			}
+			if got == n {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("%d session(s) wait on a lock, want %d", got, n)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	queued := make(chan error, 1)
+	cancelled := make(chan error, 1)
+	var once sync.Once
+	backend.SetOnCreate(func() {
+		once.Do(func() {
+			// Inside the create: the hand has committed and the yes is next.
+			o, err := db.GetOrderByUUID(uuid)
+			if err != nil {
+				queued <- fmt.Errorf("find the move: %w", err)
+				return
+			}
+			hold, err := db.DB.Begin()
+			if err != nil {
+				queued <- fmt.Errorf("begin the hold: %w", err)
+				return
+			}
+			if _, err := hold.Exec(`SELECT 1 FROM orders WHERE id=$1 FOR UPDATE`, o.ID); err != nil {
+				queued <- errors.Join(fmt.Errorf("take the move's row: %w", err), hold.Rollback())
+				return
+			}
+			go func() {
+				err := waiting(1) // the yes waits for the row
+				if err == nil {
+					go func() { cancelled <- eng.CancelOrder(o.ID, "operator-x") }()
+					err = waiting(2) // the cancel has read the order, and its ending waits behind the yes
+				}
+				if cerr := hold.Commit(); err == nil {
+					err = cerr
+				}
+				queued <- err
+			}()
+		})
+	})
+
+	res, err := eng.CreateBinMove(BinMoveRequest{Selection: BinSelectionAuto,
+		SourceNodeID: storageNode.ID, DestNodeID: lineNode.ID,
+		StationID: "term-before-yes", EdgeUUID: uuid, Desc: "terminated while the fleet takes it"})
+	// Either answer is right: the cancel lands beside the move's own re-read.
+	t.Logf("the move answered %+v, %v", res, err)
+	testutil.MustNoErr(t, <-queued, "queue the yes and the cancel's ending behind the held row")
+	select {
+	case err := <-cancelled:
+		testutil.MustNoErr(t, err, "CancelOrder")
+	case <-time.After(10 * time.Second):
+		t.Fatal("CancelOrder never returned (fixture broken)")
+	}
+	creates := backend.CreateRequests()
+	if len(creates) != 1 {
+		t.Fatalf("expected exactly one create, got %d (fixture broken)", len(creates))
+	}
+	job := creates[0].OrderID
+
+	after, err := db.GetOrderByUUID(uuid)
+	testutil.MustNoErr(t, err, "reload the move")
+	if after.Status != dispatch.StatusCancelled || after.VendorOrderID != job {
+		t.Fatalf("the move reads %s naming fleet job %q, want cancelled naming %q: the yes did not land "+
+			"ahead of the cancel's ending (fixture broken)", after.Status, after.VendorOrderID, job)
+	}
+	if slices.Contains(backend.CancelRequests(), job) {
+		return
+	}
+	t.Errorf("order %d ended cancelled naming fleet job %s, and no stop was sent to the fleet for it "+
+		"(stops sent: %v). CancelOrder read the order before the yes and ended it after: the UI "+
+		"cancel must reach the stop through the cancel door, which stops the job its ending finds "+
+		"on the row", after.ID, job, backend.CancelRequests())
 }
 
 // ── failOrderAndEmit (indirect) ─────────────────────────────────────
@@ -299,10 +399,10 @@ func TestFailOrderAndEmit_PopulatesEventFromDB(t *testing.T) {
 	eng := newTestEngine(t, db, simulator.New())
 
 	order := &orders.Order{
-		EdgeUUID:  "fail-helper-1",
-		StationID: "edge-stationX",
-		OrderType: "retrieve",
-		Status:    "in_transit",
+		EdgeUUID:   "fail-helper-1",
+		StationUID: "edge-stationX",
+		OrderType:  "retrieve",
+		Status:     "in_transit",
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 
@@ -314,9 +414,7 @@ func TestFailOrderAndEmit_PopulatesEventFromDB(t *testing.T) {
 	eng.failOrderAndEmit(order.ID, "scanner_err", "scanner-driven failure")
 
 	got, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("reload order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload order")
 	if got.Status != "failed" {
 		t.Errorf("Status = %q, want failed", got.Status)
 	}

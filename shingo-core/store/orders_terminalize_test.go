@@ -11,6 +11,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 )
 
 // TestTerminalizeOrder_AnomalyAndDetailByStatus pins two INDEPENDENT invariants
@@ -107,19 +108,14 @@ func TestTerminalizeOrder_AnomalyAndDetailByStatus(t *testing.T) {
 }
 
 // TestTerminalizeOrder_ConcurrentTerminalizers pins the compare-and-swap on the
-// terminal chokepoint.
+// terminal chokepoint: of two callers holding a live snapshot (a cancel racing a
+// scanner fail), the second loses rather than flipping one terminal to another,
+// and the loser still releases the order's holds and commits, so no claim is
+// stranded.
 //
-// Two callers can each hold a snapshot showing a live order and both pass
-// lifecycle's guard — an operator cancel racing a scanner fail is the everyday
-// pair. Unguarded, the second write flipped an already-terminal order to a
-// different terminal, added a second terminal row to its audit trail, and fired
-// a second actionMap entry for one order.
-//
-// The subtle half: the LOSER must still release this order's holds and commit.
-// Every release is keyed on the order id and idempotent, so running them twice
-// is a no-op — but returning early would strand a claim on a bin forever, which
-// is precisely the leak this chokepoint exists to prevent. Idempotent release
-// is an invariant here, not luck.
+// Scar: unguarded, the second write flipped a terminal order to a different
+// terminal, added a second terminal history row and fired a second actionMap
+// entry (fireCancelled and fireFailed for one order).
 func TestTerminalizeOrder_ConcurrentTerminalizers(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -169,5 +165,91 @@ func TestTerminalizeOrder_ConcurrentTerminalizers(t *testing.T) {
 	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT claimed_by FROM bins WHERE id=$1`, bin.ID).Scan(&claimedBy), "read bin claim")
 	if claimedBy.Valid {
 		t.Errorf("bin still claimed by order %d — a refused terminalize stranded the hold", claimedBy.Int64)
+	}
+}
+
+// TestTerminalizeOrder_TheWaitGoesWithTheOrder pins that a terminal write clears
+// the order's live wait (queue_reason, queue_code, queue_cause), so no board
+// says a finished order is still waiting. The order is parked with a wait the
+// way the dispatch formatter parks one (SetOrderQueueDetail), then cancelled.
+//
+// Scar: a dig leg dissolved mid-park in the sim went terminal still reading
+// "Waiting for a slot": nothing cleared the queue columns at the end.
+func TestTerminalizeOrder_TheWaitGoesWithTheOrder(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+
+	order := testdb.CreateOrder(t, db)
+	testutil.MustNoErr(t, db.SetOrderQueueDetail(order.ID, "Waiting for a slot",
+		protocol.QueueWaitingForSlot, "no-shuffle-slot"), "park the order with a wait")
+
+	won, err := db.TerminalizeOrder(order.ID, protocol.StatusCancelled, "operator cancel")
+	testutil.MustNoErr(t, err, "TerminalizeOrder")
+	if !won {
+		t.Fatal("the terminalize must land on a live order")
+	}
+
+	var reason string
+	var code, cause sql.NullString
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT queue_reason, queue_code, queue_cause FROM orders WHERE id=$1`,
+		order.ID).Scan(&reason, &code, &cause), "read the queue columns")
+	if reason != "" || code.Valid || cause.Valid {
+		t.Errorf("a cancelled order still reads its wait: reason %q, code %v, cause %v; "+
+			"TerminalizeOrderWithReason's status write should clear all three", reason, code, cause)
+	}
+}
+
+// TestRetireReshuffleRestoreOrders_CancelsAStrayAndItsChild: the boot sweep
+// (engine_lifecycle.go) cancels a non-terminal reshuffle_restore parent and its
+// non-terminal child through the terminal chokepoint, and a second run finds
+// nothing. It replaces store's deleted TestRetireReshuffleRestore_CancelsStray, which
+// sat in migrations_retire_test.go and ran no migration; the engine's tell pin
+// (TestStatusTellPin_RowsPerTypedWriter/RetireReshuffleRestoreOrders) asserts
+// the stations are told.
+func TestRetireReshuffleRestoreOrders_CancelsAStrayAndItsChild(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	parent := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.OrderType = protocol.OrderTypeReshuffleRestore
+		o.Status = protocol.StatusReshuffling
+	})
+	child := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.ParentOrderID = &parent.ID
+		o.Status = protocol.StatusQueued
+	})
+
+	n, err := db.RetireReshuffleRestoreOrders()
+	testutil.MustNoErr(t, err, "retire")
+	if n != 2 {
+		t.Fatalf("cancelled = %d, want 2 (parent + child)", n)
+	}
+	for _, id := range []int64{parent.ID, child.ID} {
+		got, err := db.GetOrder(id)
+		testutil.MustNoErr(t, err, "read order")
+		if got.Status != protocol.StatusCancelled {
+			t.Errorf("order %d status = %q, want cancelled", id, got.Status)
+		}
+	}
+	if n2, err := db.RetireReshuffleRestoreOrders(); err != nil || n2 != 0 {
+		t.Errorf("second run cancelled %d (err %v), want 0", n2, err)
+	}
+}
+
+// TestRetireReshuffleRestoreOrders_LeavesACleanDatabaseAlone: with no
+// reshuffle_restore order, the sweep cancels nothing and the live order beside
+// it stays live. It replaces store's deleted TestRetireReshuffleRestore_NoOpClean.
+func TestRetireReshuffleRestoreOrders_LeavesACleanDatabaseAlone(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	live := testdb.CreateOrder(t, db) // a normal retrieve: must be left alone
+	n, err := db.RetireReshuffleRestoreOrders()
+	testutil.MustNoErr(t, err, "retire")
+	if n != 0 {
+		t.Fatalf("cancelled = %d on a clean DB, want 0", n)
+	}
+	got, err := db.GetOrder(live.ID)
+	testutil.MustNoErr(t, err, "read order")
+	if got.Status != live.Status {
+		t.Errorf("the live order reads %q after the sweep, want %q", got.Status, live.Status)
 	}
 }

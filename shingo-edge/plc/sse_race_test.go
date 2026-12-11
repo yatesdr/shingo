@@ -10,11 +10,10 @@ import (
 )
 
 // TestRace_HandleSSEValueChangeMapInsert pins the single-WLock
-// check-and-insert pattern in handleSSEValueChange. The older
-// RLock-then-WLock shape let two concurrent SSE events for the
-// same new PLC both observe "not in map" under RLock, both grab
-// WLock, and both insert — the loser's ManagedPLC was orphaned
-// and subsequent writes to mp.Values landed on the orphan.
+// check-and-insert pattern in handleSSEValueChange: under an RLock-then-WLock
+// shape two concurrent SSE events for the same new PLC both observe "not in
+// map", both insert, and the loser's ManagedPLC is orphaned with later writes
+// to mp.Values landing on it.
 //
 // The race detector catches unsynchronized access to m.plcs
 // across any lock-release / lock-reacquire boundary, so a
@@ -58,9 +57,8 @@ func TestRace_HandleSSEValueChangeMapInsert(t *testing.T) {
 // cross-lock-domain pattern: writes to mp.Status / mp.Error /
 // mp.ProductName / mp.Vendor go under mp.mu.Lock() because reads
 // via IsConnected / ReadTag / GetPLCHealth take mp.mu.RLock().
-// Writing them under m.mu.Lock() instead (as an older shape did)
-// puts readers and writers on different mutexes for the same
-// fields — race.
+// Writing them under m.mu.Lock() instead puts readers and writers on
+// different mutexes for the same fields: a race.
 func TestRace_HandleSSEStatusChangeCrossLockDomain(t *testing.T) {
 	if !raceEnabled {
 		t.Skip("race detector not enabled; this test is meaningful only under -race")

@@ -18,7 +18,7 @@ import (
 // the memo dropped by a stored refusal message.
 
 func refusalFeedHeartbeat(svc *CoreDataService, station string, feeds map[string]string) {
-	svc.HandleEdgeHeartbeat(feedsPinEnv(station), &protocol.EdgeHeartbeat{StationID: station, Feeds: feeds})
+	svc.HandleEdgeHeartbeat(feedsPinEnv(station), &protocol.EdgeHeartbeat{Feeds: feeds})
 }
 
 // lastAck returns the ack in a recorded trace.
@@ -66,10 +66,10 @@ func TestRefusalsFeed_BuildAndSend(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db := testdb.Open(t)
-			_, err := db.EnrollEdge(st, "", st)
+			_, err := db.EnrollEdge(st, "")
 			testutil.MustNoErr(t, err, "enroll")
 			if tc.seed {
-				testutil.MustNoErr(t, db.ApplySupplyRefusal(*opened, st), "seed")
+				testutil.MustNoErr(t, db.ApplySupplyRefusal(*opened), "seed")
 			}
 			if tc.hide {
 				hideTable(t, db, "supply_refusals")
@@ -103,8 +103,8 @@ func TestRefusalsFeed_BuildAndSend(t *testing.T) {
 			// The value sent is the value digested, and the ack quotes the same digest.
 			recomputed, err := protocol.RefusalsDigest(snap.Open)
 			testutil.MustNoErr(t, err, "recompute")
-			if snap.Digest != digest || recomputed != digest {
-				t.Errorf("snapshot digest %q, recomputed %q, ack %q: want all equal", snap.Digest, recomputed, digest)
+			if recomputed != digest {
+				t.Errorf("the snapshot's rows digest to %q, the ack quotes %q: want them equal", recomputed, digest)
 			}
 			if len(snap.Open) != tc.wantOpenNo {
 				t.Errorf("snapshot open = %d rows, want %d", len(snap.Open), tc.wantOpenNo)
@@ -119,7 +119,7 @@ func TestRefusalsFeed_StoredMessageDropsTheMemo(t *testing.T) {
 	t.Parallel()
 	const st = "edge.test"
 	db := testdb.Open(t)
-	_, err := db.EnrollEdge(st, "", st)
+	_, err := db.EnrollEdge(st, "")
 	testutil.MustNoErr(t, err, "enroll")
 	resp := &feedsPinResponder{}
 	svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
@@ -147,10 +147,10 @@ func TestRefusalsFeed_OlderEdgeGetsNoSnapshot(t *testing.T) {
 	t.Parallel()
 	const st = "edge.test"
 	db := testdb.Open(t)
-	_, err := db.EnrollEdge(st, "", st)
+	_, err := db.EnrollEdge(st, "")
 	testutil.MustNoErr(t, err, "enroll")
 	testutil.MustNoErr(t, db.ApplySupplyRefusal(protocol.SupplyRefusalState{Action: protocol.SupplyRefusalOpened,
-		LoaderNode: "LN-1", PayloadCode: "PC-A", RefusedAt: time.Now().UTC(), RefusedBy: st}, st), "seed")
+		LoaderNode: "LN-1", PayloadCode: "PC-A", RefusedAt: time.Now().UTC(), RefusedBy: st}), "seed")
 	resp := &feedsPinResponder{}
 	svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
 	refusalFeedHeartbeat(svc, st, nil)

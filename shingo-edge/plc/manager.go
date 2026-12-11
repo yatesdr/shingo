@@ -1,3 +1,9 @@
+// Package plc is the Edge's side of the PLCs, through WarLink: the Manager
+// keeps each PLC's status and tag cache from WarLink's REST poll or event
+// stream, and its counter poll reads each process's reporting point, writes
+// the counter snapshot (the production tick feed's queue) and hands the
+// engine each counted delta (EventEmitter). It also reads the station
+// counters and the light-curtain tags the boards watch.
 package plc
 
 import (
@@ -57,20 +63,13 @@ type ManagedPLC struct {
 	mu     lockcheck.RWMutex[lockorder.ManagedPLC]
 }
 
-// newManagedPLC builds a PLC entry with a SAFE DEFAULT STATUS.
-//
-// Status must never be the empty string. Every reader treats "Connected" as the
-// only live value, but an empty Status renders as a blank cell in PLCStatuses()
-// (GET /api/plcs) and the Processes-page dropdown — neither connected nor
-// disconnected. It also defeats the connection-transition checks, which compare
-// against "Connected" to decide whether to emit connect/disconnect events.
-//
-// This exists because three of the four construction sites are lazy inserts in
-// the SSE handlers, and two of them (tag-change, health) never assign Status at
-// all. Once warlinkPollTick started EVICTING removed PLCs, a late SSE event for
-// an evicted PLC would resurrect it with a blank status — recreating, in a new
-// form, the very ghost the eviction removed. A constructor makes the default
-// impossible to forget at a future fifth site.
+// newManagedPLC builds a PLC entry with the safe default status,
+// "Disconnected". An empty Status renders as a blank cell in PLCStatuses() (GET
+// /api/plcs) and the Processes-page dropdown, and defeats the transition
+// checks that compare against "Connected". Most construction sites are lazy
+// inserts in the SSE handlers, and the tag-change and health handlers assign
+// no Status, so the constructor carries the default for every site.
+// PIN: TestSSEResurrectedPLCNeverHasEmptyStatus
 func newManagedPLC(name string) *ManagedPLC {
 	return &ManagedPLC{
 		Name:   name,
@@ -101,12 +100,11 @@ type Manager struct {
 	counterPollRate      time.Duration
 	counterJumpThreshold int64
 
-	// warLink is the link's settings, replaced whole by ApplyWarLink and read by
-	// the WarLink poll goroutine and StartWarLinkPoller. Copy-on-write, the same
-	// hook pattern as tickNotify. The poll loop used to read Config.WarLink
-	// itself; a save writes those leaves under the config's own lock and the
-	// loop holds no lock, so a save that changed host or poll rate raced the
-	// loop on the live struct. The manager no longer holds the live pointer.
+	// warLink is the link's settings, replaced whole by ApplyWarLink and read
+	// by the WarLink poll goroutine and StartWarLinkPoller: copy-on-write, as
+	// tickNotify is. The manager holds no pointer into the live config, whose
+	// leaves a save writes under the config's lock while the loop holds none.
+	// PIN: TestRace_ApplyWarLinkLeavesTheConfigAlone
 	warLink atomic.Pointer[config.WarLinkConfig]
 
 	DebugLog DebugLogFunc
@@ -140,16 +138,11 @@ type Manager struct {
 
 	sseCancel context.CancelFunc
 
-	// SSE timing, per manager rather than per package.
-	//
-	// These were package-level vars that tests overwrote and restored. Two
-	// parallel tests plus a poller goroutine outliving the test that started it
-	// is all it took: CI caught TestSSE_StallReconnects writing the global while
-	// TestSSE_HealthEvent's leaked sseConnect read it. Zero means "use the
-	// shipped default", so a Manager built without them still behaves as
-	// production does. Read and written under mu like every other mutable field
-	// here, which is what makes the race structurally impossible rather than
-	// merely unlikely.
+	// SSE timing, per manager rather than per package, read and written under
+	// mu: a test that shortens its own manager's timings cannot be seen by
+	// another test's leaked poller, as a package global once was (CI caught one
+	// test writing it while another's sseConnect read it). Zero means the
+	// shipped default, so a Manager built without them behaves as production.
 	sseStallTimeoutOverride      time.Duration
 	sseReconcileIntervalOverride time.Duration
 
@@ -196,9 +189,7 @@ func (m *Manager) reconcileInterval() time.Duration {
 }
 
 // SetSSETimingsForTest shortens this manager's SSE timings. Test-only, and
-// named so: production has no reason to move them off the defaults, and the
-// previous mechanism for "tests can shorten it" was the package global that
-// raced.
+// named so: production has no reason to move them off the defaults.
 func (m *Manager) SetSSETimingsForTest(stall, reconcile time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -236,8 +227,8 @@ func (m *Manager) SetTagValueForTest(plcName, tagName string, value any) {
 // save door writes them, and taking them by value is what lets the manager
 // stop holding the live *config.Config. If wl is nil the default WarLink HTTP
 // client is built from warLink (production behavior); sim mode injects a fake
-// WarlinkClient here so the real poll pipeline runs against it (D3). The
-// ReplaceClient path remains for runtime HMI reconfiguration only.
+// WarlinkClient here so the real poll pipeline runs against it. ReplaceClient
+// swaps the client when a save changes the link (Engine.ApplyWarLinkConfig).
 func NewManager(db *store.DB, warLink config.WarLinkConfig, counterPollRate time.Duration, counterJumpThreshold int64, emitter EventEmitter, wl WarlinkClient) *Manager {
 	m := &Manager{
 		db:                   db,
@@ -257,9 +248,10 @@ func NewManager(db *store.DB, warLink config.WarLinkConfig, counterPollRate time
 	return m
 }
 
-// ApplyWarLink replaces the link's settings. Called by the engine after a save
-// adopts a new config, and by nothing else: the settings are a value, so the
-// poll loop reading them can never race a config write.
+// ApplyWarLink replaces the link's settings, called by the engine after a save
+// adopts a new config (Engine.ApplyWarLinkConfig). The settings are a value, so
+// the poll loop reading them does not race a config write.
+// PIN: TestRace_ApplyWarLinkLeavesTheConfigAlone
 func (m *Manager) ApplyWarLink(settings config.WarLinkConfig) {
 	m.warLink.Store(&settings)
 }
@@ -359,12 +351,11 @@ func (m *Manager) warlinkPollLoop() {
 		return d
 	}
 
-	// clock.Default(), not time.NewTicker: this loop IS the sim ingest path.
-	// warlink.mode is `poll` on the dev stack, so ReadTag serves from the cache
-	// only this loop refreshes — the fake PLC counts at sim rate and this is
-	// what samples it. Left at wall rate, a rising multiplier packs more counts
-	// into each sample until one crosses CalculateDelta JumpThreshold, and every
-	// sample after that lands as one jump instead of its strokes.
+	// clock.Default(), not time.NewTicker: in poll mode (the dev stack's) this
+	// loop refreshes the cache ReadTag serves, so it samples the fake PLC's
+	// sim-rate counts. At wall rate a rising multiplier packs more counts into
+	// each sample until one crosses the jump threshold (CalculateDelta), and
+	// every sample after lands as one jump instead of its strokes.
 	ticker := clock.Default().NewTicker(getPollRate())
 	defer ticker.Stop()
 
@@ -605,7 +596,6 @@ func (m *Manager) ReadTagDirect(ctx context.Context, plcName, tagName string) (a
 	return wl.ReadTagValue(ctx, plcName, tagName)
 }
 
-// ReadTag reads a single tag from the WarLink cache.
 // WriteTagDirect writes one tag through WarLink. The sim's curtain bypass
 // button is its one caller (www sim routes).
 func (m *Manager) WriteTagDirect(ctx context.Context, plcName, tagName string, value any) error {
@@ -618,6 +608,7 @@ func (m *Manager) WriteTagDirect(ctx context.Context, plcName, tagName string, v
 	return wl.WriteTagValue(ctx, plcName, tagName, value)
 }
 
+// ReadTag reads a single tag from the WarLink cache.
 func (m *Manager) ReadTag(plcName, tagName string) (any, error) {
 	m.mu.RLock()
 	mp, ok := m.plcs[plcName]
@@ -769,14 +760,12 @@ func (m *Manager) pollAllReportingPoints() {
 	}
 }
 
-// pollReportingPointSafe wraps pollReportingPoint with a recover() so a
-// panic on one reporting point doesn't kill the polling goroutine. Pre-
-// fix a single bad PLC read or downstream emit could take down the
-// entire counter loop with no log of the failure; the loop is started
-// once at edge startup and never restarts.
-//
-// Reports whether the poll wrote a shippable production-tick row; a panic
-// reports false (a row already written still ships on the next ring).
+// pollReportingPointSafe wraps pollReportingPoint with a recover() so a panic
+// on one reporting point does not kill the polling goroutine, which starts
+// once at edge startup and does not restart. It reports whether the poll wrote
+// a shippable production-tick row; a panic reports false (a row already
+// written still ships on the next ring).
+// PIN: TestPollReportingPointSafe_RecoversFromPanic
 func (m *Manager) pollReportingPointSafe(rp counters.ReportingPoint) (shippable bool) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -789,6 +778,9 @@ func (m *Manager) pollReportingPointSafe(rp counters.ReportingPoint) (shippable 
 
 // pollReportingPoint reads one counter and records any change. It reports
 // whether the snapshot row it wrote is one the production tick shipper sends.
+// The stroke's identity is decided before the snapshot INSERT, so the row, the
+// event, hourly and Core all carry the same attributed style: the style that
+// runs the part the PLC reported, or the point's when the part says nothing.
 func (m *Manager) pollReportingPoint(rp counters.ReportingPoint) bool {
 	// Raised each pass as a failed read is, so the strip names a counter whose
 	// PLC WarLink lacks; it is not logged (the journal would get one a pass).
@@ -827,15 +819,12 @@ func (m *Manager) pollReportingPoint(rp counters.ReportingPoint) bool {
 		return false
 	}
 
-	// A REPORTING POINT NEVER READ SEEDS FROM ITS FIRST READ. The PLC's counter
-	// is a running total this point has never seen, so its first read is where
-	// counting starts, not parts made since a last read there never was: at
-	// first wiring the whole total would be charged to the bound bins
-	// (Springfield Press 6, 2026-10-21: 8938 onto two bins). A re-point to a
-	// different tag makes the point unread again (counters.UpdateReportingPoint).
-	// The seed stores the count and the poll time, so a first read of 0 is a
-	// read too; a failed read returned above and leaves it unread. One UPDATE,
-	// in place of the snapshot INSERT and the UPDATE a counted read writes.
+	// A point never read seeds from its first read: the PLC's counter is a
+	// running total, so the first read is where counting starts. A re-point to
+	// another tag makes the point unread again (counters.UpdateReportingPoint);
+	// a first read of 0 is a read, a failed one is not. One UPDATE, in place of
+	// the snapshot INSERT and the UPDATE a counted read writes.
+	// PIN: TestCounterSeed_FirstReadChargesNothing
 	if rp.LastPollAt == nil {
 		if wrote, err := m.db.UpdateReportingPointCounter(rp.ID, rp.PLCName, rp.TagName, newCount); err != nil || !wrote {
 			log.Printf("seed reporting point %d (%s/%s) at %d: written=%t %v", rp.ID, rp.PLCName, rp.TagName, newCount, wrote, err)
@@ -854,21 +843,11 @@ func (m *Manager) pollReportingPoint(rp counters.ReportingPoint) bool {
 	m.DebugLog.Log("counter delta: rp=%d %s/%s last=%d new=%d delta=%d anomaly=%s",
 		rp.ID, rp.PLCName, rp.TagName, rp.LastCount, newCount, delta, anomaly)
 
-	// Record snapshot. The row is also the production tick feed's queue
-	// (plan §12): it carries the tick's own time, process and style, bound by
-	// this one INSERT, and the shipper (messaging.TickShipper) sends it to Core
-	// from here — UPSTREAM of the engine's inventory hold-and-replay and
-	// accumulator coalescing, so per-tick timing survives bin swaps, the
-	// property inventory.bin_uop_delta destroys when it lumps held ticks onto
-	// the next bound bin across a finalize/swap gap (§8 #13).
-	//
-	// The clock is read BEFORE the INSERT, not after it and the reporting-point
-	// UPDATE as the outbox enqueue did: the stored value is what a re-ship after
-	// a reboot or a restore carries, which is what lets Core's key recognise it.
-	//
-	// The stroke's identity is decided here, before the INSERT, so the row, the
-	// event, hourly and Core all carry the same attributed style: the style that
-	// runs the part the PLC reported, or the point's when the part says nothing.
+	// The snapshot row is the production tick feed's queue too: it carries the
+	// tick's time, process and style, and messaging.TickShipper ships it from
+	// here, upstream of the engine's hold-and-replay, so per-tick timing
+	// survives bin swaps. The clock is read before the INSERT: the stored value
+	// is what a re-ship after a reboot carries, which Core's key recognises.
 	id := TickIdentity{StyleID: rp.StyleID, Kind: TickToday}
 	if rp.StyleID != 0 {
 		id = m.emitter.AttributeTick(rp.ProcessID, rp.StyleID)
@@ -879,13 +858,11 @@ func (m *Manager) pollReportingPoint(rp counters.ReportingPoint) bool {
 		return false
 	}
 
-	// The reporting point's last known count, written only while the point
-	// still reads this tag. No write, no emit: a failed write leaves the
-	// count where it was, so the next pass counts these strokes again, and a
-	// point re-pointed since the list is unread and seeds on its next read.
-	// The snapshot above is a real read of the tag the pass listed.
-	// delta > 0 is a part: it stamps the point's last_part_at in the same
-	// UPDATE. A reset to 0 (delta 0) moves last_poll_at alone.
+	// The point's last count, written only while it still reads this tag (a
+	// point re-pointed since the list seeds on its next read). No write, no
+	// emit: the next pass counts these strokes again. delta > 0 also stamps
+	// last_part_at; a reset to 0 moves last_poll_at alone.
+	// PIN: TestPoll_FailedWriteDoesNotEmit, TestPoll_RepointMidPassKeepsTheSeed
 	if wrote, err := m.db.UpdateReportingPointCounted(rp.ID, rp.PLCName, rp.TagName, newCount, delta > 0); err != nil || !wrote {
 		log.Printf("update reporting point %d (%s/%s) counter: written=%t %v — not emitted", rp.ID, rp.PLCName, rp.TagName, wrote, err)
 		return false
@@ -895,20 +872,11 @@ func (m *Manager) pollReportingPoint(rp counters.ReportingPoint) bool {
 		return false // no style linked; the shipper's filter (style_id <> 0) skips the row too
 	}
 
-	// THE PLC IS THE TRUTH (close-out 2b, owner ruling 2026-09-24). A jump and
-	// a reset are counts like any other, emitted in the pass that read them, so
-	// their units go where any tick's go when the engine takes it: onto the
-	// carrier bound at that moment (on a strict-pack claim only up to its pack,
-	// the rest held for the next bin), or held for the next carrier when none
-	// is bound — on a produce seat while an order is placing one or between
-	// bins, and never past one pack: the stroke past it throws the pile away
-	// and the seat holds nothing until another cart binds or a person counts
-	// (engine throwAwayPile);
-	// otherwise a produce tick is logged, not held. They used to wait: a
-	// jump for an operator's Confirm, which charged whatever carrier was bound
-	// by then, and a reset forever, dropped downstream. The anomaly rides the
-	// event and the row as a record of how the counter moved; nothing gates on
-	// it.
+	// The PLC is the truth: a jump and a reset are counts like any other,
+	// emitted in the pass that read them, so their units go where any tick's go
+	// when the engine takes it. The anomaly rides the event and the row as a
+	// record of how the counter moved; nothing gates on it.
+	// PIN: TestPLCTruth_JumpEmitsItsDeltaInThePass, TestPLCTruth_ResetShipsAsATick
 	if delta > 0 {
 		m.emitter.EmitCounterDelta(rp.ID, rp.ProcessID, delta, newCount, anomaly, id)
 	}
@@ -980,11 +948,6 @@ func toInt64(v any) (int64, bool) {
 // reconcilePLC re-derives one PLC's status from its WarLink record: fetch its
 // tags if WarLink calls it connected, promote a tag-level failure to
 // Disconnected, and emit whatever transition that implies.
-//
-// The tag fetch declares its own err. It used to assign the warlinkSync-level
-// one, which was safe only because nothing read that variable after the loop --
-// exactly the kind of shared-variable seam that turns a later edit into a silent
-// bug.
 func (m *Manager) reconcilePLC(ctx context.Context, p WarlinkPLC) {
 
 	m.mu.Lock()
@@ -1000,13 +963,10 @@ func (m *Manager) reconcilePLC(ctx context.Context, p WarlinkPLC) {
 	var tags map[string]WarlinkTag
 
 	if p.Status == "Connected" {
-		// `var err` + plain `=`, NOT `tags, err := ...`. The := form declares a
-		// SECOND tags inside this block, shadowing the one above, so every
-		// fetched tag is discarded when the block ends and applyTags below is
-		// handed a nil map — which empties mp.Values and makes every tag read
-		// fail "tag X not found on Y". Before the extraction this block lived
-		// in warlinkSync where err was already in scope and the assignment was
-		// a plain `=`; adding the declaration is what introduced the shadow.
+		// `var err` and a plain `=`, not `tags, err :=`: := would declare a
+		// second tags in this block, and applyTags below would get the outer
+		// nil map, emptying mp.Values.
+		// PIN: TestReconcilePLC_FetchedTagsReachValues
 		var err error
 		tags, err = m.fetchTags(ctx, p.Name)
 		if err != nil {
@@ -1047,27 +1007,17 @@ func (m *Manager) reconcilePLC(ctx context.Context, p WarlinkPLC) {
 	}
 }
 
-// PLCs that disappeared from WarLink. Two things happen and both matter:
+// evictMissingPLCs handles the PLCs that disappeared from WarLink (absent from
+// seen, a list WarLink served: a failed fetch returns before this):
 //
-//  1. Status → Disconnected. GetPLC hands out the raw *ManagedPLC, so a
-//     caller still holding one from before the eviction must not go on
-//     reading "Connected".
-//  2. The entry is DELETED from m.plcs. Marking it disconnected but keeping
-//     it — the behaviour until now — left a removed PLC visible for the life
-//     of the process in PLCNames() and PLCStatuses(), so it kept appearing
-//     in the Processes-page PLC dropdown and in GET /api/plcs. That is why
-//     removing a PLC upstream looked like it needed an edge restart to take
-//     effect: the status was right, the list was not.
+//  1. Status → Disconnected, so a caller still holding the *ManagedPLC GetPLC
+//     handed out stops reading "Connected".
+//  2. The entry is deleted from m.plcs, so PLCNames() and PLCStatuses() (the
+//     Processes-page dropdown, GET /api/plcs) stop listing it.
 //
-// Only a PLC that WAS connected gets a disconnect event — one already marked
-// disconnected has no transition to report. It is still evicted, though,
-// otherwise a PLC that drops and is only then removed upstream lingers for
-// good, which is exactly the ghost this fixes.
-//
-// A single absence is treated as authoritative, consistent with the
-// disconnect event this has always emitted on the same signal. A failed
-// fetchPLCs returns early above, so `seen` is only ever compared against a
-// list WarLink actually served.
+// Only a PLC that was connected gets a disconnect event, but one already
+// disconnected is evicted too. A single absence is authoritative.
+// PIN: TestWarlinkPollEvictsPLCsRemovedUpstream, TestWarlinkPollEvictsAlreadyDisconnectedPLC, TestWarlinkPollEvictionEmitsDisconnectOnce
 func (m *Manager) evictMissingPLCs(seen map[string]bool) {
 	m.mu.Lock()
 	var evicted, disconnected []string

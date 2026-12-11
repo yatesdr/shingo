@@ -1,16 +1,3 @@
-// capture.go — operator release-click capture verb.
-//
-// CaptureToLineside owns the operator's release-click capture path: loops
-// over disposition.LinesideCapture (qty per part), adds each captured qty to
-// the node's ACTIVE pile of that part, marks each pile's level dirty, and
-// records the paired bin capture_reduction delta for the released bin.
-//
-// A pull is a transfer (bin -> bench), not consumption: the bin loses what the
-// pile gains, in the same call. The supply leg of a two-robot swap has no bin
-// that gave anything up, so it makes no pile at all.
-//
-// Nothing reaches Core until the next flush; the engine's release-click path
-// triggers one separately.
 package uop
 
 import (
@@ -21,33 +8,28 @@ import (
 	"shingo/protocol"
 )
 
-// CaptureEvent carries the release-click capture context. Engine
-// populates from the resolved order + disposition + node state at
-// release time.
+// CaptureEvent carries a release click's capture, from the order, the
+// disposition and the node as the engine resolved them at the release.
 type CaptureEvent struct {
 	NodeID int64
 
-	// CoreNodeName is the cross-system identifier the pile level is keyed
-	// by at Core. Engine populates from the process node row that drives the
-	// capture.
+	// CoreNodeName is the name Core keys the pile level by, from the process
+	// node row the capture drives.
 	CoreNodeName string
 
-	// Disposition carries Mode + LinesideCapture map + other operator
-	// intent fields. Only Mode == DispositionCaptureLineside captures.
+	// Disposition is the operator's release; only Mode ==
+	// DispositionCaptureLineside captures.
 	Disposition ReleaseDisposition
 
-	// BinID + PayloadCode identify the bin being released (source of
-	// the capture_reduction delta). BinID == 0 skips the bin delta.
-	// PayloadCode is the order's recorded payload (not the to-style
-	// template) — see releaseOrderWithFullLineside's comment on Core's
-	// payload-mismatch validation.
+	// BinID and PayloadCode are the released bin, which the capture_reduction
+	// delta is charged to; BinID 0 skips it. PayloadCode is the order's
+	// recorded payload, not the to-style's, since Core refuses a delta whose
+	// payload does not match the bin.
 	BinID       int64
 	PayloadCode string
 
-	// BinEpoch is the released bin's load-lifecycle epoch — threaded
-	// through to recordBin so the capture_reduction emission carries
-	// the right generation in the BinUOPDelta envelope. Caller
-	// resolves from the runtime bin-state at release time.
+	// BinEpoch is the released bin's load-lifecycle epoch, from the seat at
+	// the release, stamped on the capture_reduction delta.
 	BinEpoch int64
 
 	// InTx, when set, runs in the same transaction as the pile writes: the
@@ -63,18 +45,19 @@ type CaptureEvent struct {
 	SuppressBinDelta bool
 }
 
-// CaptureToLineside performs the operator's release-click capture:
+// CaptureToLineside performs a release click's capture. A pull is a transfer
+// (bin to bench), not consumption: the bin loses what the piles gain.
 //
-//  1. Supply leg (SuppressBinDelta): nothing. No bin paid for the parts.
-//  2. For each non-zero (part, qty) in disposition.LinesideCapture: add qty
-//     to the node's active pile of the part and mark its level dirty. A
-//     stranded pile of the part is left as it is.
-//  3. If capturedTotal > 0 AND BinID > 0: record BinUOPDelta(
-//     capture_reduction, -capturedTotal) for the released bin.
+//  1. The supply leg (SuppressBinDelta): nothing; no bin paid for the parts.
+//  2. Each (part, qty > 0) of the disposition's LinesideCapture is added to
+//     the node's active pile of the part (never a stranded one), and the
+//     pile's level marked.
+//  3. With capturedTotal > 0 and a BinID: a capture_reduction delta of
+//     -capturedTotal against the released bin.
 //
-// Returns capturedTotal. A failure writing a pile returns without the bin
-// reduction, so capture_reduction's magnitude always matches the piles'
-// gain.
+// It returns capturedTotal. A failed pile write returns with no bin reduction:
+// with InTx nothing was written; without, the piles written before it keep
+// their gain and marks. Nothing reaches Core before the release's flush.
 func (m *Mutator) CaptureToLineside(ev CaptureEvent) (capturedTotal int, err error) {
 	if ev.SuppressBinDelta || ev.Disposition.Mode != DispositionCaptureLineside {
 		return 0, nil
@@ -115,13 +98,9 @@ func (m *Mutator) CaptureToLineside(ev CaptureEvent) (capturedTotal int, err err
 		if ev.BinID > 0 {
 			m.acc.recordBin(ev.BinID, ev.PayloadCode, -capturedTotal, protocol.ReasonCaptureReduction, ev.BinEpoch)
 		} else {
-			// Loud diagnostic. The capture path used to silently drop
-			// the capture_reduction here when the caller couldn't
-			// resolve a bin id, and the bug shipped to a plant
-			// (lineside-buckets-investigation-2026-05-18.md). The
-			// release-path now falls back to a legacy RemainingUOP=&0
-			// wipe in this case, but a recurrence must remain
-			// visible in operator logs instead of vanishing.
+			// Logged loud: with no bin the release clears the manifest
+			// with RemainingUOP &0 (ComputeReleaseRemainingUOP), and a
+			// capture with no bin should show in the log.
 			log.Printf("ERROR: uop capture: capture_reduction skipped (BinID=0) node=%d payload=%q captured_total=%d disposition=%q",
 				ev.NodeID, ev.PayloadCode, capturedTotal, ev.Disposition.Mode)
 		}

@@ -1,17 +1,13 @@
-// bins-keystrip.js — a family tab's key strip on the Bins page (owner,
-// 2026-11-18). One line at rest: Lift and its key, Wait and its key, each with
-// a small Change, the scene's sync time at the end. Change opens that field's
-// shared picker in place, through the page's RDS keys adapter
-// (bins-rdskeys.js); a pick closes it and the field shows the new key marked
-// "not saved"; Escape or a press away closes it with nothing changed. One field
-// open at a time. Save keys and Cancel show only while a key is not saved: Save
-// posts the form as it always did (its hidden inputs, one Save for the two),
-// Cancel puts both fields back. The picker's shell is unchanged: the strip
-// mounts it, opens it, and reads its own aria-expanded to know it closed.
-//
-// The state is one object per strip, and what the strip shows is computed from
-// it (style guide 13): keyStripState, openKey, pickKey, closeKey, cancelKeys
-// and keyStripView are pure, held by bins.keystrip.test.js.
+// bins-keystrip.js — a family tab's key strip on the Bins page: Lift and its
+// key, Wait and its key, each with a Change, the scene's sync time at the end.
+// Change opens that field's shared picker in place (bins-rdskeys.js), one at a
+// time; a pick shows the new key "not saved", and Escape or a press away closes
+// it unchanged. Save keys (the form's hidden inputs) and Cancel show while a
+// key is not saved. The strip reads the picker shell's aria-expanded to know
+// it closed. One state object per strip; what it shows is computed from it
+// (docs/ui-style-guide/13-forms.md) by pure functions: keyStripState, openKey,
+// pickKey, closeKey, cancelKeys, keyStripView.
+// PIN: TestJSUnits/bins.keystrip.test.js
 
 import { rdsKeyPicker } from '/static/pages/bins-rdskeys.js';
 

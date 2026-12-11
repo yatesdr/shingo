@@ -14,24 +14,14 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// sourceability_budget_test.go — what one pass of each recompute path costs in
-// STATEMENTS.
-//
-// THE TWO PATHS HAVE DIFFERENT BUDGETS AND ONE SHARED READER. recomputeAll runs
-// off a two-minute timer; recomputeKeys runs off a 300 ms debounce fired by bin
-// movement, so its cadence is set by plant traffic. Both call BuildInputs. A
-// query added for the full pass therefore lands on the debounced path too, and
-// nothing in a behaviour test notices — which is exactly what happened when
-// ActiveStyles went into BuildInputs for samples only the full pass reads.
-//
-// THE NUMBERS BELOW ARE THE MEASUREMENT, NOT AN AMBITION. A change that moves
-// one of them must move it in the commit that moves the behaviour, with the new
-// formula written beside it, so the diff says what got cheaper or dearer and by
-// how much rather than leaving it to be rediscovered.
-//
-// The counting seam is store.OpenCounting (store/query_count.go) — pgx's own
-// QueryTracer, counting where the application hands pgx a statement. Nothing is
-// threaded through production code.
+// What one pass of each sourceability recompute path costs in statements.
+// recomputeAll runs off a two-minute timer and recomputeKeys off a 300 ms
+// debounce fired by bin movement, so its cadence is plant traffic; both call
+// BuildInputs, so a query added for the full pass lands on the debounced path
+// too, unseen by any behaviour test. The numbers are the measurement: a change
+// that moves one moves it in the same commit, with the formula beside it. The
+// counting seam is store.OpenCounting (pgx's QueryTracer); nothing is threaded
+// through production code.
 
 // recomputeBudget is one path and the statements a pass over it costs.
 type recomputeBudget struct {
@@ -42,17 +32,12 @@ type recomputeBudget struct {
 	formula string
 }
 
-// The pinned costs, measured on this fixture.
-//
-// THE FIXTURE HAS NO ACTIVE STYLE, so no CELL sample is taken. Before B8 that
-// meant RecordTTESamples was never reached and the full pass cost 8; it is
-// reached now because the LOADER samples are non-empty, which is why the write's
-// three statements appear as part of B8's delta rather than as a constant.
-//
-// recomputeKeys is the one that matters. It fires on bin movement, so it is
-// paid at whatever rate the plant moves bins, and every statement on it is on
-// the path that tells an Edge what it can source. B8 took it from 7 to 6 by
-// moving ActiveStyles to the pass that actually reads it.
+// The costs, measured on this fixture. It has no active style, so no cell
+// sample is taken; RecordTTESamples is reached because the loader samples are
+// non-empty, so the write's statements are in the full pass. recomputeKeys is
+// the one that matters: it fires on bin movement, at whatever rate the plant
+// moves bins, and every statement on it is on the path that tells an Edge what
+// it can source.
 var (
 	budgetRecomputeAll = recomputeBudget{
 		path: "recomputeAll", want: 16,
@@ -81,17 +66,14 @@ var (
 	}
 )
 
-// seedBudgetFixture builds the smallest plant both paths will walk: one style
-// with one claim, one bin that satisfies it, and one monitored binding at a
-// loader node so the loader-sample reads have something to do.
-//
-// running SAYS WHETHER THE STYLE IS THE ONE THE PROCESS IS RUNNING, which
-// decides whether a CELL sample is taken and therefore whether the sample write
-// is on the pass at all. Both shapes are pinned: false isolates read cost from
-// write cost, true is what a plant actually looks like.
-//
-// SEEDED THROUGH THE PLAIN HANDLE, counted through the counting one. Both reach
-// the same database; the split is what keeps fixture writes out of the number.
+// seedBudgetFixture builds the smallest plant both paths walk: one style with
+// one claim, one bin that satisfies it, and one monitored binding at a loader
+// node so the loader-sample reads have something to do. running says whether
+// the style is the process's running one, which decides whether a cell sample
+// is taken and so whether the sample write is on the pass: false isolates read
+// cost from write cost, true is what a plant looks like. The fixture is seeded
+// through the plain handle and counted through the counting one, which keeps
+// fixture writes out of the number.
 func seedBudgetFixture(t *testing.T, running bool) (*store.DB, *store.QueryCounter, []plantclaims.ProcessKey) {
 	t.Helper()
 
@@ -109,7 +91,7 @@ func seedBudgetFixture(t *testing.T, running bool) (*store.DB, *store.QueryCount
 	// shape Q3 measured at Springfield, where no binding sits at a node any style
 	// claim names, and it is the shape the loader samples exist to cover.
 	_, err := db.SyncDemandRegistry("ST-BUD", []demands.RegistryEntry{{
-		StationID: "ST-BUD", CoreNodeName: "LOADER-BUD", Role: protocol.ClaimRoleConsume,
+		StationUID: "ST-BUD", CoreNodeName: "LOADER-BUD", Role: protocol.ClaimRoleConsume,
 		PayloadCode: "BIN-BUD", ReplenishUOPThreshold: 5,
 	}})
 	testutil.MustNoErr(t, err, "seed monitored binding")

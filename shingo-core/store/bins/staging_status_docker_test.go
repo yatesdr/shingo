@@ -16,19 +16,13 @@ import (
 	"shingocore/store/nodes"
 )
 
-// staging_status_docker_test.go — the staging writers re-derive status only
-// from {available, staged}.
-//
-// available and staged are the two statuses the staging state machine owns: a
-// bin landing at a lineside slot is staged, a bin landing in storage is
-// available, a release turns staged back into available. Every other status —
-// flagged, maintenance, retired, or a value outside the enum — was set by a
-// person or a door on purpose, and a placement or a release must not flatten
-// it. Before this, PlaceBinTx and ReleaseStaged wrote their status
-// unconditionally: a flagged bin a robot put down came back available.
-//
-// Rows cover every status in the enum plus one off-spec value (the column has
-// no CHECK constraint, so one is representable).
+// staging_status_docker_test.go: the staging writers re-derive status only from
+// available and staged, the two statuses the staging state machine owns (a bin
+// landing at a lineside slot is staged, one landing in storage available, and a
+// release turns staged back to available). Every other status, flagged,
+// maintenance, retired or a value outside the enum, was set by a person or a
+// door on purpose, and a placement or a release leaves it. The rows cover the
+// enum plus one off-spec value (the column has no CHECK constraint).
 
 // stagingStatuses is the prior-status axis: the enum, plus an off-spec value.
 func stagingStatuses() []domain.BinStatus {
@@ -64,10 +58,12 @@ func freshNode(t *testing.T, db *store.DB, name string) *nodes.Node {
 }
 
 // TestPlaceBinTx_ArrivalStatusOnlyFromAvailableOrStaged is the prior-status ×
-// {staged, unstaged destination} table through the placement primitive.
-//
-// The placement itself (node_id) always lands; only the status derivation is
+// {staged, unstaged destination} table through the placement primitive. The
+// placement itself (node_id) always lands; only the status derivation is
 // guarded.
+//
+// Scar: PlaceBinTx wrote its status unconditionally, so a flagged bin a robot
+// put down came back available.
 func TestPlaceBinTx_ArrivalStatusOnlyFromAvailableOrStaged(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -150,7 +146,12 @@ func TestMoveAndClearStaging_StatusOnlyFromAvailableOrStaged(t *testing.T) {
 }
 
 // TestReleaseStaged_OnlyReleasesStaged: a release turns staged into available
-// and leaves every other status alone.
+// and leaves every other status alone, and its return says whether the bin was
+// staged.
+//
+// Scar: the release was `WHERE id=$1` and nothing else, so one aimed at a
+// flagged or maintenance bin wrote available over it and reported success; the
+// recovery door's Go read first could not stop a write slipping in between.
 func TestReleaseStaged_OnlyReleasesStaged(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

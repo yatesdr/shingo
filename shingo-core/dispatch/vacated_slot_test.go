@@ -3,10 +3,12 @@ package dispatch
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/dispatch/plan"
 	"shingocore/store/orders"
 )
@@ -140,9 +142,7 @@ func TestStampSurvivesStepsJSON(t *testing.T) {
 func mustJSON(t *testing.T, v any) []byte {
 	t.Helper()
 	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	return b
 }
 
@@ -159,23 +159,47 @@ func TestPartnerLiftsResident_ReCollectIsNotAVacate(t *testing.T) {
 	}
 }
 
-// The stage-1 order: a leg that lifts before its first wait runs first, ties in
-// id order, and nothing else moves.
+// The stage-1 order: a leg that lifts before its first wait runs first; between
+// two legs that tie, the leg whose lift clears a gated node its sibling sets
+// down on (the b2 credit's take order); ties in id order; nothing else moves.
 func TestStageOneOrder_LifterFirst(t *testing.T) {
 	t.Parallel()
 	leg := func(id int64, steps []resolvedStep) *orders.Order {
 		j := mustJSON(t, steps)
 		return &orders.Order{ID: id, StepsJSON: string(j)}
 	}
+	storage := func(nodes ...string) func(string) bool {
+		return func(n string) bool { return slices.Contains(nodes, n) }
+	}
+	asked := 0
+	none := func(string) bool { asked++; return false }
 	evac := leg(1, []resolvedStep{vsStation("LINE"), vsPick("LINE"), vsDrop("B1")})
 	supply := leg(2, vsSupply("B1"))
-	if got := stageOneOrder([]*orders.Order{evac, supply}); got[0].ID != 2 || got[1].ID != 1 {
+	if got := stageOneOrder([]*orders.Order{evac, supply}, none); got[0].ID != 2 || got[1].ID != 1 {
 		t.Fatalf("inverted pair: order %d then %d, want the lifter (2) first", got[0].ID, got[1].ID)
 	}
 	r1 := leg(1, []resolvedStep{vsWait("A"), vsPick("A"), vsDrop("OUT")})
 	r2 := leg(2, []resolvedStep{vsWait("B"), vsPick("B"), vsDrop("A")})
-	if got := stageOneOrder([]*orders.Order{r1, r2}); got[0].ID != 1 || got[1].ID != 2 {
+	if got := stageOneOrder([]*orders.Order{r1, r2}, storage("A", "B")); got[0].ID != 1 || got[1].ID != 2 {
 		t.Fatalf("press-index (neither lifts before its wait): order %d then %d, want id order", got[0].ID, got[1].ID)
+	}
+	if asked != 0 {
+		t.Errorf("a pair decided by its lifts asked the storage question %d times, want none", asked)
+	}
+	// A 2-Robot swap through its home: the supply waits standing on HOME and
+	// lifts it, the return lifts LINE and sets down on HOME. With the return
+	// created first (the lower id) the supply clears HOME for it, so where HOME
+	// is gated the supply goes first; where it is not, nothing moves.
+	ret := leg(1, []resolvedStep{vsStation("LINE"), vsPick("LINE"), vsDrop("HOME")})
+	sup := leg(2, []resolvedStep{vsStation("HOME"), vsPick("HOME"), vsDrop("LINE")})
+	if got := stageOneOrder([]*orders.Order{ret, sup}, storage("HOME")); got[0].ID != 2 || got[1].ID != 1 {
+		t.Fatalf("return first, HOME a storage slot: order %d then %d, want the supply (2) first", got[0].ID, got[1].ID)
+	}
+	if got := stageOneOrder([]*orders.Order{ret, sup}, storage()); got[0].ID != 1 || got[1].ID != 2 {
+		t.Fatalf("return first, HOME parentless: order %d then %d, want id order", got[0].ID, got[1].ID)
+	}
+	if got := stageOneOrder([]*orders.Order{sup, ret}, storage("HOME")); got[0].ID != 2 || got[1].ID != 1 {
+		t.Fatalf("supply first: order %d then %d, want it kept", got[0].ID, got[1].ID)
 	}
 }
 
@@ -191,10 +215,12 @@ func TestVacatedSlotBoundaryPredicatesStayNamed(t *testing.T) {
 			t.Errorf("%s must be defined exactly once in plan/vacated.go", sig)
 		}
 	}
-	rule := funcBody(t, src, "func (p *Planner) Vacated(")
+	// The one credit's sibling half (ClearAtStep's siblingClears, which replaced
+	// Planner.Vacated with the loader model's step 1) asks both.
+	rule := funcBody(t, src, "func (p *Planner) siblingClears(")
 	for _, call := range []string{"CommittedAtDispatch(", "HeldForRelease("} {
 		if !strings.Contains(rule, call) {
-			t.Errorf("Planner.Vacated no longer asks %s — the rule has grown a second spelling of its boundary", call)
+			t.Errorf("Planner.siblingClears no longer asks %s — the rule has grown a second spelling of its boundary", call)
 		}
 	}
 }

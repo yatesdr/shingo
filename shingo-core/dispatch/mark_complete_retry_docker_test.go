@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -31,10 +32,10 @@ func (b *sealRefusingBackend) ReleaseOrder(id string, blocks []fleet.OrderBlock,
 	return b.SimulatorBackend.ReleaseOrder(id, blocks, complete)
 }
 
-// TestNoWaitComplex_MarkCompleteIsRetriedThenRecorded pins H (2026-11-05): a
-// no-wait complex order's "no more steps" call is retried once, and a second
-// refusal goes on the order's audit trail instead of a log line alone — a fleet
-// that never took it holds the order open after its last block.
+// TestNoWaitComplex_MarkCompleteIsRetriedThenRecorded: a no-wait complex order's
+// "no more steps" call is retried once, and a second refusal goes on the
+// order's audit trail, not a log line alone: a fleet that never took it holds
+// the order open after its last block.
 //
 // MUTATION: drop the retry and both cases make 1 call, not 2; drop the
 // AppendAudit and the two-refusal case records no row.
@@ -70,9 +71,7 @@ func TestNoWaitComplex_MarkCompleteIsRetriedThenRecorded(t *testing.T) {
 				t.Errorf("mark-complete calls = %d, want 2 (the call and one retry)", be.calls)
 			}
 			rows, err := db.ListEntityAudit("order", o.ID)
-			if err != nil {
-				t.Fatalf("list audit: %v", err)
-			}
+			testutil.MustNoErr(t, err, "list audit")
 			n := 0
 			for _, r := range rows {
 				if r.Action == "fleet_mark_complete_failed" {

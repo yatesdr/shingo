@@ -16,19 +16,14 @@ import (
 // scene (scenesync.PointIndex) and writes fleet.RobotStatus.Path before the
 // robots reach the cache, the change hash or the robot-update frame. Nothing
 // new is fetched, and a route that cannot be named is not drawn: there is no
-// estimate in its place (owner ruling, shared-map 2026-11-14).
+// estimate in its place.
 
 // rebuildPointIndex reads the scene as stored and swaps in the index the poll
-// names routes from. Called at boot and after every scene sync, so the names
-// it hands out are always names of rows the map draws.
-//
-// The lock is what makes "after every sync" true when two syncs overlap (the
-// reconnect goroutine, the scene gate and two HTTP handlers can all run one):
-// each rebuild reads after its own sync wrote, and the last to take the lock
-// reads last, so the index left in place is never older than the database.
-//
-// A failed read keeps the index already in place. At boot that is none, and
-// every route is reported once per robot as having no synced scene.
+// names routes from, at boot and after every scene sync. The lock makes that
+// hold when syncs overlap (the reconnect goroutine, the scene gate and two
+// HTTP handlers can each run one): the last to take it reads last, so the
+// index is never older than the database. A failed read keeps the index in
+// place; at boot that is none, and each route reports no synced scene once.
 func (e *Engine) rebuildPointIndex() {
 	e.pointIndexMu.Lock()
 	defer e.pointIndexMu.Unlock()

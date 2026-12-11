@@ -1,9 +1,9 @@
-// distinct_bin_pure_test.go — the relay distinct-bin discriminator.
-// complexPickups is the SINGLE relay-discriminator in the tree: it flags each
-// pickup's POTENTIAL relay status (an earlier same-order dropoff at the node)
-// purely from the resolved step list. The reserve layers the
-// live-emptiness test on top (complex_reserve.go). These pure fixtures pin the
-// step-list half without a DB.
+// distinct_bin_pure_test.go: the relay distinct-bin discriminator.
+// complexPickups is the single relay discriminator in the tree: it flags each
+// pickup's potential relay status (an earlier same-order dropoff at the node)
+// purely from the resolved step list. The reserve layers the live-emptiness
+// test on top (allocator.go). These pure fixtures pin the step-list half
+// without a DB.
 
 package dispatch
 

@@ -1,45 +1,15 @@
 package store
 
-// query_count.go — the ONE instrument for Core tests that pin "this path issues
-// a constant number of statements".
-//
-// WHY CORE NEEDS ONE AT ALL, when the pressure argument that produced the Edge's
-// counter does not apply here. The Edge store is one SQLite connection on a Pi,
-// so a statement is a thing the next reader waits behind. Core has a 25-slot
-// Postgres pool and no such queue. What Core has instead is a pair of recompute
-// paths with very different budgets — a 300 ms debounce fired by bin movement,
-// and a two-minute full pass — reading through ONE shared BuildInputs. A query
-// added for the full pass lands on the debounce too, at a cadence set by plant
-// traffic rather than by a timer, and the cost is invisible in every test that
-// asserts on behaviour. B6 did exactly that (ActiveStyles inside BuildInputs)
-// and its report recorded "zero on the 300 ms debounce". A count is what makes
-// that claim checkable.
-//
-// It counts at pgx's own QueryTracer seam rather than by wrapping a
-// database/sql driver, which is what the Edge file does. The seam is different
-// because the driver is: Core reaches Postgres through stdlib.GetConnector on a
-// *pgx.ConnConfig, so the tracer is a field on the config the store already
-// builds, and using it means this file does not have to restate the connection
-// setup. TraceQueryStart fires once for every statement pgx sends as a query —
-// Query, Exec, and each execution of a prepared statement alike — and that
-// includes a transaction's BEGIN and its COMMIT or ROLLBACK, which pgx issues
-// as statements of their own: a transaction with one INSERT counts 3
-// (measured by messaging.TestLinesideReport_StatementsPerEnvelope). It does
-// not fire for the protocol traffic pgx does without a statement (Parse and
-// Describe on a statement-cache miss). A budget pin that opens a transaction
-// therefore counts its two brackets; every budget in this repo does.
-//
-// TEST FIXTURES ONLY. Production opens must use Open.
-//
-// WHY IT IS EXPORTED, IN package store, IN A FILE WITH NO BUILD TAG — the same
-// three reasons the Edge's OpenCounting carries, and they hold here for the
-// same shapes. It cannot be an export_test.go symbol: the budget pins live in
-// engine and the read-layer ones in store/sourceability, and export_test.go
-// reaches one package. It cannot move to internal/testdb either, because it has
-// to open the database EXACTLY as production does or it is measuring something
-// else — and that means pgxConnConfig and the pool defaults, both unexported.
-// A build tag is the other option and it takes the budget pins out of the gate,
-// which is the point of having them.
+// query_count.go is the instrument for Core tests that pin "this path issues a
+// constant number of statements": recompute paths with very different budgets
+// (a 300 ms debounce, a two-minute pass) share one BuildInputs, so a query added
+// for one lands on the other unseen by any behaviour test. It counts at pgx's
+// QueryTracer seam: once per statement sent as a query, BEGIN and COMMIT or
+// ROLLBACK included (a one-INSERT transaction counts 3,
+// messaging.TestLinesideReport_StatementsPerEnvelope), not Parse or Describe.
+// Test fixtures only; production opens use Open. It is exported, untagged, in
+// package store, because pins in other packages use it and it must open the
+// database exactly as production does (pgxConnConfig, the pool defaults).
 
 import (
 	"context"
@@ -108,14 +78,9 @@ func (c *QueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryE
 
 // OpenCounting is OpenWithoutMigrate with every statement counted. Same DSN,
 // same UTC session pin, same pool limits — the only difference is the tracer.
-// Keep the open sequence in lockstep with OpenWithoutMigrate: a counting store
-// opened with a different configuration is measuring something other than
-// production, which is the one thing a measurement must not do.
-//
-// It does NOT migrate, for the same reason OpenWithoutMigrate does not: the
-// caller is a test holding a database cloned from an already-migrated template,
-// and running the migrations again would put several hundred statements in
-// front of the first Reset.
+// The open sequence should stay in lockstep with OpenWithoutMigrate, or it
+// measures something other than production. It does not migrate: the caller
+// holds a database cloned from a migrated template.
 func OpenCounting(cfg *config.DatabaseConfig) (*DB, *QueryCounter, error) {
 	connConfig, err := pgxConnConfig(&cfg.Postgres)
 	if err != nil {

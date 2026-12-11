@@ -16,7 +16,7 @@ import { newRowsFeed } from '/static/pages/bins-live.js';
 var currentBinId = null;
 var currentBinData = null;
 // journalFresh: the Journal tab shows the open bin's history as of its last
-// draw. The pop-up reads the bin without history (LC12); the history is read
+// draw. The pop-up reads the bin without history; the history is read
 // when the Journal is opened, and again on an update while it is the open tab.
 var journalFresh = false;
 // ===== READS =====
@@ -79,13 +79,13 @@ function postBinAction(id, action, params) {
   return postBin('/api/bins/action', { id: id, action: action, params: params || {} }, [id], action);
 }
 
-// ===== ALERT ESCALATION (P20) =====
+// ===== ALERT ESCALATION =====
 // A card/row is as loud as the loudest status it contains (extends the Signal
 // rule "only alerts are loud" up a level). These are the only "alert" statuses;
 // a card whose bin status OR current-order status is one gets an alert
 // affordance keyed to the loudest. Edge colors reuse existing semantic tokens
 // (faulted→amber, failed/blocked→red) — no invented colors. Per-field pills are
-// never overwritten; only card/row chrome is added.
+// not overwritten; card and row chrome is added.
 var ALERT_STATUSES = ['faulted', 'failed', 'blocked'];
 var ALERT_EDGE = { faulted: 'var(--warning)', failed: 'var(--danger)', blocked: 'var(--danger)' };
 // loudestAlert: most-severe alert present among the given statuses (red beats
@@ -130,10 +130,8 @@ function filterBins() {
 
 // openBinDetailRow is what a bin row binds to. The delegated dispatcher calls
 // handlers as (...verb args, el, evt), so a zero-arg verb hands the row element
-// to openBinDetail's FIRST parameter — which is a bin id. This used to be
-// absorbed by a typeof check inside openBinDetail; reading the id out here keeps
-// the element on the element side of the seam and leaves the id function taking
-// an id, which is what every other caller passes it.
+// to the first parameter; this reads the bin id off it, so openBinDetail takes
+// an id from every caller.
 function openBinDetailRow(el) {
   openBinDetail(parseInt(el.dataset.binId, 10));
 }
@@ -315,16 +313,17 @@ function restoreTyped(saved) {
 }
 
 // showBinTab is the bin pop-up's own tab handler, bound to its
-// data-action="switchTab:<name>" tabs. Not dom.js's switchTab (§22): these
-// panels are #bd-<name>, not .tab-panel siblings of the bar, and the page
-// calls it with no tab element when it opens the pop-up on Overview.
+// data-action="switchTab:<name>" tabs. Not dom.js's switchTab
+// (docs/ui-style-guide/22-tabs.md): these panels are #bd-<name>, not
+// .tab-panel siblings of the bar, and the page calls it with no tab element
+// when it opens the pop-up on Overview.
 function showBinTab(name) {
   if (name === 'journal' && !journalFresh) loadJournal();
   var tabs = ['overview', 'contents', 'actions', 'journal'];
   tabs.forEach(function(t) {
     var panel = document.getElementById('bd-' + t);
     var btn = document.querySelector('#bin-detail-modal .tab[data-action="switchTab:' + t + '"]');
-    // A .tab-panel shows only with .active (shared/components.css, §22).
+    // A .tab-panel shows only with .active (shared/components.css).
     if (panel) panel.classList.toggle('active', t === name);
     if (btn) btn.classList.toggle('active', t === name);
   });
@@ -340,7 +339,7 @@ function renderOverview(data) {
   var html = '<div class="bd-fields">';
   if (inTransit && ord && ord.source_node) {
     html += bdField('Location', escapeHtml(ord.source_node) + ' → ' + escapeHtml(ord.delivery_node) +
-      ' <span class="badge badge-in_transit">in transit</span>'); // P21: in_transit is a Signal status — show its cyan pill, not muted text
+      ' <span class="badge badge-in_transit">in transit</span>'); // in_transit is a Signal status: its cyan pill, not muted text
   } else {
     html += bdField('Location', b.node_name ? escapeHtml(b.node_name) : '<span class="text-muted">unassigned</span>');
   }
@@ -374,12 +373,10 @@ function renderOverview(data) {
     html += '</div>';
   }
 
-  // P20 — card-level escalation. The two per-field pills above (bin Status,
-  // Current Order status) stay exactly as built; here we only add chrome so the
-  // card is as loud as its loudest status. When the bin or its current order is
-  // an alert, prepend a banner (warning glyph + the loudest alert echoed as its
-  // Signal badge) and key the card's left-edge to that alert. No alert → no
-  // banner, edge cleared (looks exactly as before).
+  // Card-level escalation: the per-field pills above stay as built; when the
+  // bin or its current order is an alert, a banner (warning glyph and the
+  // loudest alert as its Signal badge) goes first and the card's left edge is
+  // keyed to that alert. No alert: no banner, the edge cleared.
   var alert = loudestAlert([b.status, ord && ord.status]);
   if (alert) {
     html = '<div class="bd-alert" style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.75rem">' +
@@ -407,9 +404,9 @@ function renderContents(data) {
     var lineOf = {};
     template.forEach(function(t, i) { lineOf[t.part_number] = i; });
     var uop = (b && b.uop_remaining) || 0;
-    // Either key: lines are written as part_number, and bins loaded before that
-    // change carry catid. Same fallback the Go reader and the inventory query
-    // make — a bin does not get its jsonb rewritten under a running plant.
+    // Either key: lines are written as part_number, and an older bin's
+    // manifest carries catid, read the same way by the Go reader and the
+    // inventory query (a bin's jsonb is not rewritten in place).
     html += h`<table class="table-compact"><thead><tr><th>Part number</th><th>Qty</th><th>Notes</th></tr></thead><tbody>${
       data.manifest.items.map(function(item) {
         var part = item.part_number || item.catid;
@@ -425,13 +422,10 @@ function renderContents(data) {
   if (PAGE_AUTH) {
     html += '<hr style="margin:1rem 0;border:none;border-top:1px solid var(--border)">';
 
-    // Load Payload — filter to payloads whose bin-type allow-list is empty
-    // (unrestricted) or includes this bin's type. Mirrors backend advisory
-    // enforcement in BinService.LoadPayload.
-    //
-    // Withheld while an order holds the bin before delivery: Core would refuse
-    // the load (refuseHeldCarrierTx), and data.load_refusal is its sentence,
-    // naming the order. Absent from delivered on, when the load lands.
+    // Load Payload: payloads whose bin-type allow-list is empty or holds this
+    // bin's type (BinService.LoadPayload's advisory rule). Withheld while an
+    // order holds the bin before delivery: Core would refuse the load
+    // (refuseHeldCarrierTx), and data.load_refusal is its sentence.
     var held = data.load_refusal || '';
     var off = held ? ' disabled' : '';
     html += '<div class="action-group"><h4>Load Payload</h4>';
@@ -463,8 +457,8 @@ function renderContents(data) {
 
 // THE PAGE'S ONE NODE LIST AND ONE PART LIST (shared/node-picker.js,
 // part-picker.js), as handleBins rendered them. Each field says what it may
-// not take, and the picker shows it greyed with the reason; _TRANSIT is never
-// offered.
+// not take, and the picker shows it greyed with the reason; the shared node
+// list leaves _TRANSIT out (shared/node-picker.js).
 var binNodes = nodeSource(function() { return PAGE_NODES || []; }, PAGE_NODES || []);
 var binParts = partSource(function() { return PAGE_PAYLOADS || []; }, PAGE_PAYLOADS || []);
 // The pop-up's pickers, by their host's id: drawn afresh with the pop-up, and
@@ -657,7 +651,7 @@ function retireConfirmMsg(b) {
 }
 
 // runBinAction posts one verb for the open bin. The answer carries the bin
-// (LC12), so the pop-up and its table row are drawn from it: one POST, no
+// whole, so the pop-up and its table row are drawn from it: one POST, no
 // read. `reset` names the fields of the form that was submitted; they are
 // drawn fresh, every other typed field is kept, and the open tab stays.
 function runBinAction(action, params, reset) {
@@ -665,10 +659,10 @@ function runBinAction(action, params, reset) {
   postBinAction(id, action, params)
     .then(function(resp) {
       // A done action can carry a warning (a move onto a line whose parts
-      // take another carrier type): shown, never a refusal.
+      // take another carrier type): shown, not a refusal.
       if (resp && resp.warning) toast(resp.warning, 'warning');
-      // A typed count above the pack is taken as typed, and said (owner,
-      // 2026-11-19): the same sentence as every other typed box.
+      // A typed count above the pack is taken as typed, and said: the same
+      // sentence as every other typed box.
       var over = (action === 'load_payload' || action === 'record_count') && resp && resp.bin
         ? abovePackNote(resp.bin.uop_remaining, resp.bin.uop_capacity) : null;
       if (over) toast(over.text, 'warning');
@@ -682,15 +676,15 @@ function runBinAction(action, params, reset) {
 
 function loadPayload() {
   var code = BD_PICKERS['bd-load-payload'] ? BD_PICKERS['bd-load-payload'].value() : '';
-  if (!code) { toast('Select a payload', 'info'); return; }
-  // Blank = template capacity (full pack). An explicit value — 0 included —
-  // is the operator's declared count and must survive as-is; the old
-  // `parseInt(...) || 0` collapsed a typed "0" into "use capacity".
+  if (!code) { toast('Select a payload', 'warning'); return; }
+  // Blank = template capacity (full pack). An explicit value, 0 included, is
+  // the operator's declared count and goes as typed.
+  // Scar: www-load-explicit-zero
   var raw = document.getElementById('bd-load-uop').value.trim();
   var params = { payload_code: code };
   if (raw !== '') {
     var uop = parseInt(raw, 10);
-    if (isNaN(uop) || uop < 0) { toast('Count must be 0 or more', 'info'); return; }
+    if (isNaN(uop) || uop < 0) { toast('Count must be 0 or more', 'warning'); return; }
     params.uop_override = uop;
   }
   runBinAction('load_payload', params, ['bd-load-payload', 'bd-load-uop']);
@@ -708,15 +702,15 @@ function toggleManifest() {
 
 function lockBin() {
   var actor = document.getElementById('bd-lock-actor').value.trim();
-  if (!actor) { toast('Enter who is locking this bin', 'info'); return; }
+  if (!actor) { toast('Enter who is locking this bin', 'warning'); return; }
   runBinAction('lock', { actor: actor }, ['bd-lock-actor']);
 }
 
 function moveBin() {
   var nodeId = parseInt(BD_PICKERS['bd-move-node'] ? BD_PICKERS['bd-move-node'].value() : '');
-  if (!nodeId) { toast('Select a destination', 'info'); return; }
+  if (!nodeId) { toast('Select a destination', 'warning'); return; }
   if (currentBinData && currentBinData.bin.node_id && nodeId === currentBinData.bin.node_id) {
-    toast('Bin is already at this location', 'info'); return;
+    toast('Bin is already at this location', 'warning'); return;
   }
   runBinAction('move', { node_id: nodeId }, ['bd-move-node']);
 }
@@ -727,15 +721,15 @@ function moveBin() {
 // hand and sends no robot. A refusal shows the door's sentence unchanged.
 function requestMove() {
   var nodeId = parseInt(BD_PICKERS['bd-move-node'] ? BD_PICKERS['bd-move-node'].value() : '');
-  if (!nodeId) { toast('Select a destination', 'info'); return; }
+  if (!nodeId) { toast('Select a destination', 'warning'); return; }
   if (currentBinData && currentBinData.bin.node_id && nodeId === currentBinData.bin.node_id) {
-    toast('Bin is already at this location', 'info'); return;
+    toast('Bin is already at this location', 'warning'); return;
   }
   apiPost('/api/bins/request-move', { bin_id: currentBinId, destination_node_id: nodeId })
     .then(function(data) {
       var msg = 'Move #' + data.order_id + ' to ' + (data.to || 'the destination') + ' requested (' + data.status + ')';
       if (data.queue_reason) msg += ': ' + data.queue_reason;
-      toast(msg, 'info');
+      toast(msg, 'success');
       openBinDetail(currentBinId);
       refreshBinRow(currentBinId);
     })
@@ -743,25 +737,19 @@ function requestMove() {
 }
 
 // askRobotToSetDown is the bins page's Return button: the recover_carried_bin
-// recovery action, which sends the bin on a robot back to where a claim
-// declares it is used from — the same chooser the cancel-return watch uses.
-//
-// ONE OF THE TWO ACTIONS ON THIS PAGE THAT PUT A ROBOT IN MOTION (Request Move
-// is the other), which is why the answer is shown rather than swallowed. On success the detail names the
-// destination and which declaration chose it; on refusal the sentence the
-// server returns is shown UNCHANGED — "AMR-09 is not dispatchable, the plant
-// has taken it out of the pool" is already written for a person, and
-// flattening it to "could not recover" would throw away the only useful part.
-//
-// It POSTs the existing /api/recovery/repair action rather than a new route:
-// the diagnostics Recovery tab is the receipt for these, and there is one
-// handler behind both.
+// recovery action (POST /api/recovery/repair, the handler behind the
+// diagnostics Recovery tab too), which sends the bin on a robot back to where a
+// claim declares it is used from, by the cancel-return watch's chooser. It is
+// one of the page's two actions that move a robot (Request Move is the other),
+// so the answer is shown: on success the detail names the destination and the
+// declaration that chose it; a refusal shows the server's sentence unchanged,
+// already written for a person.
 async function askRobotToSetDown(binId, robot) {
   var id = parseInt(binId, 10) || 0;
   if (!id) return;
   if (!await uiConfirm('Return this bin to where it is used from? ' + (robot && typeof robot === 'string' ? robot : 'The robot') + ' will drive there and unload. If nothing declares a place for it, nothing moves.')) return;
   apiPost('/api/recovery/repair', { action: 'recover_carried_bin', order_id: 0, bin_id: id })
-    .then(function(data) { toast(data.detail || 'Recovery order created', 'info'); refreshBinRow(id); })
+    .then(function(data) { toast(data.detail || 'Recovery order created', 'success'); refreshBinRow(id); })
     .catch(function(e) { toast(e.error || e, 'error'); });
 }
 
@@ -789,13 +777,12 @@ function showLoadNote(input) {
 }
 
 function recordCount() {
-  // A blank box is not a count: it used to record 0 (parseInt || 0), an
-  // empty bin nobody counted. A typed 0 is an empty bin; a negative is
-  // refused here and at the door (owner, 2026-11-19).
+  // A blank box is not a count (0 would be an empty bin nobody counted). A
+  // typed 0 is an empty bin; a negative is refused here and at the door.
   var raw = document.getElementById('bd-count-uop').value.trim();
   var uop = parseInt(raw, 10);
-  if (raw === '' || isNaN(uop)) { toast('Type the count: 0 for an empty bin', 'info'); return; }
-  if (uop < 0) { toast('Count must be 0 or more', 'info'); return; }
+  if (raw === '' || isNaN(uop)) { toast('Type the count: 0 for an empty bin', 'warning'); return; }
+  if (uop < 0) { toast('Count must be 0 or more', 'warning'); return; }
   var actor = document.getElementById('bd-count-actor').value.trim();
   runBinAction('record_count', { actual_uop: uop, actor: actor }, ['bd-count-uop', 'bd-count-actor']);
 }
@@ -817,7 +804,7 @@ function addNote() {
   var noteType = document.getElementById('bd-note-type').value;
   var msg = document.getElementById('bd-note-msg').value.trim();
   var actor = document.getElementById('bd-note-actor').value.trim();
-  if (!msg) { toast('Enter a note message', 'info'); return; }
+  if (!msg) { toast('Enter a note message', 'warning'); return; }
   runBinAction('add_note', { note_type: noteType, message: msg, actor: actor }, ['bd-note-type', 'bd-note-actor', 'bd-note-msg']);
 }
 
@@ -865,7 +852,7 @@ async function bulkAction(action) {
   var ids = getSelectedIds();
   if (ids.length === 0) return;
   if (ids.length > BULK_MAX) {
-    toast(ids.length + ' bins selected: a bulk action takes at most ' + BULK_MAX + '. Narrow the filter or untick some.', 'error');
+    toast(ids.length + ' bins selected: a bulk action takes at most ' + BULK_MAX + '. Narrow the filter or untick some.', 'warning');
     return;
   }
   var params = {};
@@ -882,7 +869,7 @@ async function bulkAction(action) {
       if (failed.length > 0) {
         toast(failed.length + ' failed: ' + failed.map(function(f) { return '#' + f.id + ': ' + f.error; }).join(', '), 'error');
       }
-      // Each result carries its bin (LC12): repaint from the answer.
+      // Each result carries its bin: repaint from the answer.
       results.forEach(function(r) {
         if (!r.bin) return;
         paintBinRow(r);
@@ -893,9 +880,9 @@ async function bulkAction(action) {
     .catch(function(e) { toast('Error: ' + (e.error || e), 'error'); });
 }
 
-// refreshBinRow asks the live feed for one bin's row. Only the callers whose
-// answer does not carry the bin use it (Return, Request Move, an action whose
-// re-read failed); an action's answer is painted directly.
+// refreshBinRow asks the live feed for one bin's row, for the callers whose
+// answer does not carry the bin (Return, Request Move, an action answered
+// without one); an action's answer is painted directly.
 function refreshBinRow(id) {
   rowsFeed.bin(id);
 }
@@ -998,19 +985,15 @@ function clearSelection() {
 }
 
 // ===== SSE =====
-// Subscribed on the shared onSSE bus (shared/bus.js); the handler receives
-// the parsed payload. Replaces the retired app.js IIFE window.onBinUpdate
-// dispatch (Q-002).
-//
+// The shared onSSE bus (shared/bus.js) hands each handler the parsed payload.
 // The events carry ids only. Each names a bin, or an order whose carts' rows
 // changed, to the live feed (bins-live.js), which reads those rows in one
 // request and repaints them (applyRows); the open pop-up is read again when
-// its bin was among them: history-free, or with history when the Journal is
-// the open tab. The redraw keeps the open tab and anything typed.
-//
-// The counted echoes of this page's own actions are dropped: the action's
-// answer already drew the bin. A bin-row that follows an own action is not
-// counted, so it costs one row read: the price of never missing a count tick.
+// its bin was among them, with history when the Journal is the open tab, and
+// the redraw keeps the open tab and anything typed. The counted echoes of this
+// page's own actions are dropped: the action's answer already drew the bin. A
+// bin-row after an own action is not counted, so it costs one row read: a
+// count tick is not missed.
 var refreshOpenBin = debounce(function() {
   if (!binDetailOpen()) return;
   var id = currentBinId;
@@ -1054,9 +1037,9 @@ onSSE('order-update', function(data) {
   if (data && CLAIM_MOVES[data.type]) rowsFeed.order(data.order_id);
 });
 
-// RECONNECT ONLY, never on the first connect: the first connect of a fresh
-// page has missed nothing, the server just drew it (sourcing.js has the same
-// rule, and why). After a drop, events were missed and nothing says which.
+// Every row is read again on a reconnect, not on the first connect: a fresh
+// page has missed nothing, the server just drew it (sourcing.js keeps the same
+// rule). After a drop, events were missed and nothing says which.
 var everConnected = false;
 var droppedSinceConnect = false;
 onSSE('disconnected', function() {
@@ -1094,16 +1077,13 @@ function openCreateBTModal() {
 }
 
 // renderRobotGroupChoices draws the empty-carrier robot picker: one radio per
-// fleet robot group plus "Any robot", every option visible with its state on
-// it, the same shape as the node Allowed Bin Types list. ONE choice, not
-// checkboxes, because a fleet order carries exactly one group
-// (fleet.CreateOrderRequest.RobotGroup) and "every group" is already "Any robot".
-//
-// The saved value is drawn FIRST and stays drawn whatever the fetch does. A
-// carrier restriction must survive the fleet manager being down - it is the
-// reason the restriction exists - so on an RDS outage the list still submits
-// what is saved instead of silently falling back to "Any robot". A saved group
-// the fleet no longer reports is kept and marked, never dropped.
+// fleet robot group plus "Any robot", each with its state, the shape of the
+// node Allowed Bin Types list. One choice, because a fleet order carries one
+// group (fleet.CreateOrderRequest.RobotGroup) and "every group" is "Any
+// robot". The saved value is drawn first and stays drawn whatever the fetch
+// does: a carrier restriction must survive the fleet manager being down, so
+// on an RDS outage the list still submits what is saved, and a saved group the
+// fleet no longer reports is kept and marked.
 function renderRobotGroupChoices(box, current) {
   if (!box) return;
   current = current || '';
@@ -1176,10 +1156,8 @@ function closeCreateBinModal() { hideModal('bin-create-modal'); }
 // previewBinLabels mirrors the server's batchLabels rule (bin_service.go
 // batchLabels): quantity 1 uses the label as typed; a trailing number is
 // incremented across the batch; no trailing number appends 0001, 0002, ….
-// Showing the generated range before save is the one place the operator can
-// still catch a mis-typed prefix (the ALN_017 × 94 batch at Hopkinsville
-// looked exactly like a carrier fleet on the form and like node names
-// everywhere else).
+// The generated range shows before save, so a mis-typed prefix can be caught
+// on the form.
 function previewBinLabels() {
   var out = document.getElementById('bin-label-preview');
   if (!out) return;
@@ -1214,17 +1192,15 @@ function batchLabelsPreview(label, count) {
   return out;
 }
 
-// confirmBinCreate is the submit gate on the create form. preventDefault is
-// first — delegateActions ignores what a handler returns, and a preventDefault
-// reached after the first await arrives once the browser is already navigating
-// (see handleNodeSave in nodes-detail.js for the same rule). form.submit() at
-// the end does not fire a submit event, so this cannot re-enter.
-//
-// A multi-carrier batch is confirmed with its full label range; a single
-// carrier goes through unasked. A generated label that matches an existing
-// NODE name is refused outright — that collision is the fingerprint of a
-// prefix typed from the wrong list (the Hopkinsville ALN_017 × 94 batch),
-// and no quantity of confirmations makes it right.
+// confirmBinCreate is the submit gate on the create form. preventDefault comes
+// first: delegateActions ignores what a handler returns, and a preventDefault
+// after the first await comes once the browser is navigating (handleNodeSave
+// in nodes-detail.js keeps the same rule). form.submit() fires no submit
+// event, so this cannot re-enter. A batch of several carriers is confirmed
+// with its label range; one carrier goes unasked. A generated label that is an
+// existing node's name is refused outright: that collision is the mark of a
+// prefix typed from the wrong list, and no confirmation makes it right.
+// Scar: www-bin-label-node-collision
 async function confirmBinCreate(form, evt) {
   if (evt) evt.preventDefault();
   var label = form.querySelector('input[name=label_prefix]').value.trim();
@@ -1234,7 +1210,7 @@ async function confirmBinCreate(form, evt) {
   (PAGE_NODES || []).forEach(function(n) { nodeNames[n.name] = true; });
   var collisions = labels.filter(function(l) { return nodeNames[l]; });
   if (collisions.length > 0) {
-    toast('Label ' + collisions[0] + ' is already a NODE name — carriers and nodes cannot share labels. Fix the label prefix.', 'error');
+    toast('Label ' + collisions[0] + ' is already a NODE name — carriers and nodes cannot share labels. Fix the label prefix.', 'warning');
     return;
   }
   if (labels.length > 1) {
@@ -1245,8 +1221,8 @@ async function confirmBinCreate(form, evt) {
 }
 
 
-// Action handler called via data-action="toggleBinTypesAccordion" —
-// formerly inline document.getElementById(...).classList.toggle.
+// toggleBinTypesAccordion is data-action="toggleBinTypesAccordion": it opens
+// and closes the Bin Types section.
 function toggleBinTypesAccordion() {
   var el = document.getElementById('bt-accordion');
   if (el) el.classList.toggle('open');
@@ -1258,12 +1234,12 @@ function toggleBinTypesAccordion() {
 if (location.hash === '#bt-accordion') toggleBinTypesAccordion();
 
 // ─── THE BIN TYPES SECTION: A TAB PER CARRIER FAMILY ─────────────────
-// The tabs are the shared ones (style guide 22): dom.js's switchTab, wrapped to
-// remember the open family. Every form of the section posts and the page comes
-// back on /bins, so the family a form was for is kept in sessionStorage and its
-// tab reopened: the keys' Save comes back on its own family, a type made or
-// edited on its family's tab (a type moved to another family on that family's),
-// and a type form also reopens the section. The server is unchanged.
+// The tabs are the shared ones (docs/ui-style-guide/22-tabs.md): dom.js's
+// switchTab, wrapped to remember the open family. Every form of the section
+// posts and the page comes back on /bins, so the family a form was for is kept
+// in sessionStorage and its tab reopened: the keys' Save comes back on its own
+// family, a type made or edited on its family's tab (a type moved to another
+// family on that family's), and a type form also reopens the section.
 var BT_FAMILY = 'bins.btFamily';
 var BT_REOPEN = 'bins.btReopen';
 
@@ -1314,8 +1290,8 @@ try {
 } catch (e) { /* no storage: the first tab, the section as the page drew it */ }
 
 // Each family tab's key strip (bins-keystrip.js): one line at rest, a Change
-// per key that opens its shared picker in place, Save keys and Cancel only
-// while a picked key is not saved. The form posts as it always did.
+// per key that opens its shared picker in place, Save keys and Cancel while a
+// picked key is not saved.
 var keyStrips = new WeakMap();
 document.querySelectorAll('#bt-accordion form.bt-keys').forEach(function(form) {
   keyStrips.set(form, mountKeyStrip(form));
@@ -1329,12 +1305,9 @@ function changeFamilyKey(key, el) { var s = keyStripOf(el); if (s) s.change(key)
 function cancelFamilyKeys(el) { var s = keyStripOf(el); if (s) s.cancel(); }
 
 // ─── delegated event handlers ─────────────────────────
-// All page-level data-action verbs route through delegateActions
-// on document.body. Multiple event types share the same handler
-// map — most handlers are click-only but a few (e.g. updatePreview)
-// are referenced via data-action-change / data-action-input too,
-// so binding the map across every event type keeps the page wiring
-// single-source.
+// The page's data-action verbs route through one delegateActions map on
+// document.body, bound across every event type its attributes use
+// (data-action-change, data-action-input, ...), so the wiring is one list.
 delegateActions(document.body, {
     addNote,
     askRobotToSetDown,

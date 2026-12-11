@@ -6,9 +6,9 @@ import (
 )
 
 // TestPinPlantTimezone_OfferedToEdges pins the zone Core offers its Edges on
-// the heartbeat ack (C9 b): PLANT_TIMEZONE when set, else the yaml, and empty
-// when neither — never the UTC default. Before, Edges got the yaml alone while
-// PLANT_TIMEZONE won on Core's own screens.
+// the heartbeat ack: PLANT_TIMEZONE when set, else the yaml, and empty when
+// neither, never the UTC default, so Edges get the zone Core's own screens
+// use.
 func TestPinPlantTimezone_OfferedToEdges(t *testing.T) {
 	cases := []struct {
 		name, env, yaml, want string

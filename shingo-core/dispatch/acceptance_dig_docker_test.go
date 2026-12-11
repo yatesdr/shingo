@@ -13,20 +13,17 @@ import (
 	"shingocore/store/orders"
 )
 
-// acceptance_dig_docker_test.go — §R.104a's ordering, as a law with a test.
-//
-//	lock → dig chapter (if needed) → append
-//
-// The ruling puts it plainly: an append that precedes its lock is a defect, and
-// summon-before-lock would readmit mid-excavation traffic. The middle term needs
-// a guard of its own — nothing may append a tail to a robot whose OWN diggers are
-// still working the lane it is about to drive into.
+// acceptance_dig_docker_test.go — the ordering lock → dig chapter (if needed) →
+// append. An append that precedes its lock is a defect, and summon-before-lock
+// would readmit mid-excavation traffic; the middle term needs its own guard:
+// nothing appends a tail to a robot whose own diggers still work the lane it is
+// about to drive into.
 
-// stageDwellerBehindAWall builds the proven F-11 shape: a deeper store holds the
-// mouth so a shallower one dwells at the mark (Tier 2), an unclaimed wall arrives,
-// and then the deeper store places so the ONLY reason left to hold the dweller is
-// the physical wall. Copied from the window-3 fixture rather than re-derived,
-// because it is the one arrangement known to produce a genuinely walled dweller.
+// stageDwellerBehindAWall builds a walled dweller: a deeper store holds the mouth
+// so a shallower one dwells at the mark (Tier 2), an unclaimed wall arrives, and
+// the deeper store places, so the only reason left to hold the dweller is the
+// physical wall. Copied from the window-3 fixture, the one arrangement known to
+// produce a genuinely walled dweller.
 func stageDwellerBehindAWall(t *testing.T, db *store.DB, d *Dispatcher, tag string) (
 	wall *nodes.Node, dweller *orders.Order, blocker *bins.Bin) {
 	t.Helper()
@@ -35,8 +32,8 @@ func stageDwellerBehindAWall(t *testing.T, db *store.DB, d *Dispatcher, tag stri
 
 	deep := stageDeeperBlocker(t, db, d, line, w[2], tag+"-deep")
 
-	// CONVERTED (C2c §3.2): a plain store is a group drop; PARK declares another
-	// payload so only the wall takes it (onlyItsLaneTakes).
+	// A plain store is a group drop; PARK declares another payload so only
+	// the wall takes it (onlyItsLaneTakes).
 	dweller = stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, wallLane))
 	if !IsGateStaged(dweller) {
 		t.Fatalf("the dweller must be gate-staged (wait_index=%d)", dweller.WaitIndex)
@@ -51,18 +48,14 @@ func stageDwellerBehindAWall(t *testing.T, db *store.DB, d *Dispatcher, tag stri
 	return wallLane, dweller, blocker
 }
 
-// TestAcceptance_NoAppendWhileItsOwnChapterIsOpen is the middle term.
+// TestAcceptance_NoAppendWhileItsOwnChapterIsOpen pins the middle term. The wall a
+// dweller waits on can disappear for a reason unrelated to its dig (another order
+// carries the bin out, an operator moves it), and the evaluator's next pass then
+// finds the classifier saying clear; appending sends the robot into a corridor its
+// own dig legs still work, nose to tail.
 //
-// The trap is specific and it is not hypothetical: the wall a dweller is waiting
-// on can disappear for a reason that has nothing to do with its dig — another
-// order carries the bin out, an operator moves it — and the evaluator's next pass
-// then finds a candidate whose classifier says CLEAR. Appending there sends the
-// robot into a corridor its own dig legs are still working, nose to tail, which
-// is the collision the lane lock exists to prevent, arrived at from inside.
-//
-// MUTATION (verified): drop the hasOpenDigChapter skip at the top of the
-// candidate loop. The dweller is appended while its own leg is still pending and
-// the "no tail" assertion fires.
+// MUTATION: drop the hasOpenDigChapter skip at the top of the candidate loop: the
+// dweller is appended while its own leg is still pending.
 func TestAcceptance_NoAppendWhileItsOwnChapterIsOpen(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -127,21 +120,18 @@ func TestAcceptance_ADiggingDwellerProposesNoSecondDig(t *testing.T) {
 	}
 }
 
-// TestAcceptance_TwoPassesInTheSummonWindowRaiseOneDig is the interleaving the
-// test above cannot reach. A pass decides a summon under the lane's gate lock and
-// summons after releasing it, so a second pass on the same lane can decide the
-// same summon before the first has written a child: the open-chapter skip finds
-// nothing yet. before-edge2 2026-09-24: order 95 summoned its own dig twice in one
-// second, and the two legs (111, 112) both carried BIN-PA-03, one to SMN_014 and
-// one to SMN_019; the later landing left SMN_019 recorded empty with a bin on it.
+// TestAcceptance_TwoPassesInTheSummonWindowRaiseOneDig pins the decision: a pass
+// decides a summon under the lane's gate lock and summons after releasing it, so a
+// second pass can decide the same summon before the first has written a child.
+// Run one after the other here, a second summon would be refused only because the
+// first chapter's leg already makes the lane read occupied, so the pin is where
+// the fixture can stop time.
 //
-// The pin is on the decision, because that is where the fixture can stop time.
-// Run one after the other here, the second summon is refused downstream, but only
-// incidentally: the first chapter's leg is already dispatched and the lane reads
-// occupied. In the plant the two proposals overlapped and neither saw the other.
+// Scar: a sim order summoned its own dig twice in one second; both legs carried
+// the same bin to different slots, and the later landing left one slot recorded
+// empty with a bin on it.
 //
-// MUTATION: drop the in-flight summon claim in evaluateGroupReleasesPass. The
-// second pass decides the same summon.
+// MUTATION: drop the in-flight summon claim in evaluateGroupReleasesPass: the second pass decides the same summon.
 func TestAcceptance_TwoPassesInTheSummonWindowRaiseOneDig(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -149,7 +139,7 @@ func TestAcceptance_TwoPassesInTheSummonWindowRaiseOneDig(t *testing.T) {
 
 	wall, dweller, _ := stageDwellerBehindAWall(t, db, d, "ACC-WINDOW")
 
-	// C2c: the pass is the group's (ruling 4); the heal it decides is the same.
+	// The pass is the group's; the heal it decides is the same.
 	passA := d.evaluateGroupReleasesPass(*wall.ParentID)
 	passB := d.evaluateGroupReleasesPass(*wall.ParentID) // inside A's window
 	accA, wantA := passA.acceptance, passA.digWanted

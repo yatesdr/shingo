@@ -23,9 +23,7 @@ func stageOrderForConsumeNode(t *testing.T, db *store.DB, nodeID int64, uuid str
 	}
 	orderID, err := db.CreateOrder(uuid, orders.TypeComplex,
 		&nodeID, false, 1, node.CoreNodeName, "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	// A complex order's destination lives in its STEPS — createComplexOrder always
 	// persists them, so an order without them isn't a real one. Steps agree with the
 	// delivery_node set above: this leg DELIVERS to the node.
@@ -46,12 +44,10 @@ func redirectLegAway(t *testing.T, db *store.DB, orderID int64, coreNodeName, de
 		`[{"action":"pickup","node":"`+coreNodeName+`"},{"action":"dropoff","node":"`+dest+`"}]`), "redirect steps")
 }
 
-// TestReleaseOrderWithLineside_ZeroesUOPAndCapturesBuckets verifies the
-// release-click contract (Stephen 2026-05-04 SME correction): the slot's
-// runtime UOP zeroes immediately at release click — the bin is leaving,
-// the slot has no count attributed until the new bin lands. The cycle's
-// other firing point (new bin dropped) flips the count back to capacity
-// via SetProcessNodeRuntimeWithBin at delivery completion.
+// TestReleaseOrderWithLineside_ZeroesUOPAndCapturesBuckets: the slot's runtime
+// UOP zeroes at the release click (the bin is leaving, and the slot has no
+// count until the new bin lands), and the new bin's landing sets it again
+// (SetProcessNodeRuntimeWithBin at delivery completion).
 func TestReleaseOrderWithLineside_ZeroesUOPAndCapturesBuckets(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -113,11 +109,9 @@ func TestReleaseOrderWithLineside_EmptyMapZeroesUOP(t *testing.T) {
 	}
 }
 
-// TestReleaseOrderWithLineside_LeavesOtherPilesActive verifies that a
-// release leaves the node's other piles as they are: they stay active until the
-// cutover strands them.
-// Flipped under change #2: the release used to flip other-style piles
-// inactive (DeactivateOtherStyles, deleted).
+// TestReleaseOrderWithLineside_LeavesOtherPilesActive: a release leaves the
+// node's other piles as they are: they stay active until the cutover strands
+// them.
 func TestReleaseOrderWithLineside_LeavesOtherPilesActive(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -195,8 +189,6 @@ func TestComputeReleaseRemainingUOP(t *testing.T) {
 // operator's leftover stays on the bin instead of being kitted lineside),
 // runtime UOP is preserved (delivery completion will reset, not release),
 // and the node's other piles are left as they are.
-// The last clause flipped under change #2: other-style piles used to be
-// deactivated here too.
 func TestReleaseOrderWithLineside_SendPartialBack_SkipsBucketCapture(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -266,9 +258,7 @@ func TestHandleComplexOrderBCompletion_ResetsOnDelivery(t *testing.T) {
 	// resolveReplenishUOP returns claim capacity.
 	orderID, err := db.CreateOrder("uuid-idemp", orders.TypeComplex,
 		&nodeID, false, 1, "LSD-IDEMP-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(orderID,
 		`[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"LSD-IDEMP-NODE"}]`), "set steps")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
@@ -293,9 +283,7 @@ func TestHandleComplexOrderBCompletion_ResetsOnDelivery(t *testing.T) {
 func seedManualSwapClaim(t *testing.T, db *store.DB, prefix string, role protocol.ClaimRole, payloadCode, outbound string) (nodeID, claimID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess(prefix+"-PROC", prefix+" mswap", "", "", false)
-	if err != nil {
-		t.Fatalf("create mswap process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create mswap process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: prefix + "-MSWAP-NODE",
@@ -304,13 +292,9 @@ func seedManualSwapClaim(t *testing.T, db *store.DB, prefix string, role protoco
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create mswap node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create mswap node")
 	styleID, err := db.CreateStyle(prefix+"-MSWAP-STYLE", prefix+" mswap", processID)
-	if err != nil {
-		t.Fatalf("create mswap style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create mswap style")
 	db.SetActiveStyle(processID, &styleID)
 
 	claimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -322,23 +306,16 @@ func seedManualSwapClaim(t *testing.T, db *store.DB, prefix string, role protoco
 		UOPCapacity:         100,
 		OutboundDestination: outbound,
 	})
-	if err != nil {
-		t.Fatalf("upsert mswap claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert mswap claim")
 	db.EnsureProcessNodeRuntime(nodeID)
 	return nodeID, claimID
 }
 
-// TestReleaseOrderWithLineside_ConsumeReleaseDoesNotFireL1 pins the
-// post-AMR-trial architecture: the consume-side release path no longer
-// creates an L1 retrieve_empty at the loader. L1 is owned by Core's
-// threshold DemandSignal pipeline (Core observes the bin movement
-// at storage, emits to Edge, Edge fires L1 with current supply count).
-//
-// Both DispositionCaptureLineside and DispositionSendPartialBack are
-// covered: neither releases of the consume side should fire L1, since
-// the trigger is the system's filled-bin count, not the operator's
-// release event.
+// TestReleaseOrderWithLineside_ConsumeReleaseDoesNotFireL1: a consume-side
+// release, with DispositionCaptureLineside or DispositionSendPartialBack,
+// creates no L1 retrieve_empty at the loader. L1 is Core's threshold
+// DemandSignal pipeline's: Core sees the bin move at storage, and the trigger
+// is the system's filled-bin count, not the operator's release.
 func TestReleaseOrderWithLineside_ConsumeReleaseDoesNotFireL1(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -362,9 +339,7 @@ func TestReleaseOrderWithLineside_ConsumeReleaseDoesNotFireL1(t *testing.T) {
 			testutil.MustNoErr(t, eng.ReleaseOrderWithLineside(orderID, ReleaseDisposition{Mode: tc.mode}), "ReleaseOrderWithLineside")
 
 			loaderOrders, err := db.ListActiveOrdersByProcessNode(loaderNodeID)
-			if err != nil {
-				t.Fatalf("ListActiveOrdersByProcessNode: %v", err)
-			}
+			testutil.MustNoErr(t, err, "ListActiveOrdersByProcessNode")
 			for _, o := range loaderOrders {
 				if o.RetrieveEmpty && o.PayloadCode == "PART-"+tc.name {
 					t.Errorf("consume-side release (%s) must not fire L1 — owned by DemandSignal now; found %+v", tc.name, o)
@@ -396,12 +371,8 @@ func TestHandleLoaderEmptyInCompletion_FilesNoL2(t *testing.T) {
 
 	orderID, err := db.CreateOrder("uuid-l1-fire", orders.TypeRetrieve,
 		&loaderNodeID, true, 1, "L2-FIRE-MSWAP-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create L1 order: %v", err)
-	}
-	if err := db.SetProcessNodeRuntimeActiveOrder(loaderNodeID, &orderID); err != nil {
-		t.Fatalf("point runtime at L1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create L1 order")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeActiveOrder(loaderNodeID, &orderID), "point runtime at L1")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 
 	eng := testEngine(t, db)
@@ -409,27 +380,23 @@ func TestHandleLoaderEmptyInCompletion_FilesNoL2(t *testing.T) {
 	emitOrderCompleted(eng, orderID, "uuid-l1-fire", orders.TypeRetrieve, &loaderNodeID)
 
 	all, err := db.ListActiveOrdersByProcessNode(loaderNodeID)
-	if err != nil {
-		t.Fatalf("ListActiveOrdersByProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveOrdersByProcessNode")
 	for _, o := range all {
 		if o.OrderType == orders.TypeMove {
 			t.Errorf("L1 completion filed a move %d to %s; the L2 is LOAD's", o.ID, o.DeliveryNode)
 		}
 	}
 	rt, err := db.GetProcessNodeRuntime(loaderNodeID)
-	if err != nil {
-		t.Fatalf("read runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read runtime")
 	if rt.ActiveOrderID != nil {
 		t.Errorf("runtime active order = %d after the L1 confirmed, want cleared", *rt.ActiveOrderID)
 	}
 }
 
-// The unloader empty-out (U2) is no longer fired by a U1 retrieve completing —
-// it's driven by the operator's CLEAR tap (ClearBin → createUnloaderEmptyOut) so
-// a press/forklift-fed drain with no U1 still drains. See the
-// TestClearBin_FiresEmptyOut_* tests in operator_bin_ops_test.go.
+// The unloader empty-out (U2) is driven by the operator's CLEAR tap (ClearBin →
+// createUnloaderEmptyOut), not by a U1 retrieve completing, so a press- or
+// forklift-fed drain with no U1 still drains (TestClearBin_FiresEmptyOut_* in
+// operator_bin_ops_test.go).
 
 // TestHandleNormalReplenishment_RetrieveStillResets verifies that simple
 // retrieve orders that DELIVER to the process node continue to reset
@@ -450,9 +417,7 @@ func TestHandleNormalReplenishment_RetrieveStillResets(t *testing.T) {
 	// (otherwise resolveReplenishUOP correctly returns 0 — empty slot).
 	orderID, err := db.CreateOrder("uuid-retr", orders.TypeRetrieve,
 		&nodeID, false, 1, "LSD-RETR-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 	deliveredBin := int64(101)
 	db.UpdateOrderBinID(orderID, &deliveredBin)
@@ -468,37 +433,17 @@ func TestHandleNormalReplenishment_RetrieveStillResets(t *testing.T) {
 	}
 }
 
-// TestRegression_ReleaseClickZeroesRuntimeUOP_AcrossSwapModes is the
-// systematic guard for the SME release-timing contract (Stephen 2026-05-04):
+// TestRegression_ReleaseClickZeroesRuntimeUOP_AcrossSwapModes: on the release
+// click the slot's RemainingUOPCached zeroes at once for every swap mode whose
+// released bin is leaving the slot, and returns to capacity when the new bin
+// lands (SetProcessNodeRuntimeWithBin), not at a later confirm. Two exceptions:
 //
-//	On operator release click, runtime.RemainingUOPCached for the slot must
-//	zero immediately for every swap mode where the bin being released is
-//	physically leaving the slot. The slot's count flips back to capacity at
-//	the new-bin-drop firing point (delivery completion via
-//	SetProcessNodeRuntimeWithBin), not on a downstream confirm step.
+//	(a) two-robot SUPPLY (Order A): the bin is incoming and the old one still
+//	    consumes until Order B completes, so the count is kept;
+//	(b) produce: a produce node resets on ingest completion, not on release.
 //
-// Two documented exceptions:
-//
-//	(a) Two-robot SUPPLY order (Order A): the supply bin is incoming; the
-//	    OLD bin is still on the slot consuming until Order B (evac)
-//	    completes. Supply releases must preserve the runtime count so the
-//	    old bin's tally isn't wiped while it's still doing work.
-//
-//	(b) Produce role: produce nodes reset on ingest completion, not
-//	    release. The release path early-returns before the zero so a
-//	    produce release leaves runtime UOP intact.
-//
-// This test was added after a one-robot-swap floor observation where the
-// HMI's lineside count stayed stale until a downstream confirm — the bug
-// was the deferred runtime reset that this contract now disallows. If a
-// future refactor moves the reset back, one of the subtests fails before
-// it reaches the floor.
-//
-// Caveat: the supply-bin guard currently keys on `claim.SwapMode == "two_robot"`
-// (operator_release.go), not "two_robot_press_index" or "sequential". Those
-// modes' release behavior is covered as standalone single-order releases
-// here. A future expansion of the supply guard to additional multi-bin
-// modes should grow this test alongside.
+// Scar: on a one-robot swap the HMI's lineside count stayed stale until a
+// downstream confirm, from a deferred runtime reset.
 func TestRegression_ReleaseClickZeroesRuntimeUOP_AcrossSwapModes(t *testing.T) {
 	t.Parallel()
 	const (
@@ -578,9 +523,7 @@ func TestRegression_ReleaseClickZeroesRuntimeUOP_AcrossSwapModes(t *testing.T) {
 
 			// Process + style + node, mode-specific claim.
 			processID, err := db.CreateProcess("REL-MODE-"+tc.name, "", "", "", false)
-			if err != nil {
-				t.Fatalf("create process: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create process")
 			coreNode := "REL-MODE-" + tc.name + "-NODE"
 			nodeID, err := db.CreateProcessNode(processes.NodeInput{
 				ProcessID:    processID,
@@ -590,13 +533,9 @@ func TestRegression_ReleaseClickZeroesRuntimeUOP_AcrossSwapModes(t *testing.T) {
 				Sequence:     1,
 				Enabled:      true,
 			})
-			if err != nil {
-				t.Fatalf("create node: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create node")
 			styleID, err := db.CreateStyle("REL-MODE-STYLE-"+tc.name, "", processID)
-			if err != nil {
-				t.Fatalf("create style: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create style")
 			db.SetActiveStyle(processID, &styleID)
 			claimInput := processes.NodeClaimInput{
 				StyleID:        styleID,
@@ -617,9 +556,7 @@ func TestRegression_ReleaseClickZeroesRuntimeUOP_AcrossSwapModes(t *testing.T) {
 				claimInput.PairedCoreNode = coreNode + "-PAIR"
 			}
 			claimID, err := upsertClaimRetiredMode(db, claimInput)
-			if err != nil {
-				t.Fatalf("upsert claim: %v", err)
-			}
+			testutil.MustNoErr(t, err, "upsert claim")
 			db.EnsureProcessNodeRuntime(nodeID)
 			testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, &claimID, seededUOP), "seed runtime UOP")
 

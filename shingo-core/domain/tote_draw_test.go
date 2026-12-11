@@ -78,8 +78,7 @@ func TestDeriveToteDraw_NoRuleIsUnknown(t *testing.T) {
 
 // TestDeriveToteDraw_UnknownFrontNeverClaimsMore: for every k the front might
 // really have carried, the counts written with k unknown are at most what the
-// carts truly hold. The rule this checks is the one STOP condition the
-// derivation carries: counting an unknown front as 0 must never claim a tote
+// carts truly hold: counting an unknown front as 0 must never claim a tote
 // that is not there.
 func TestDeriveToteDraw_UnknownFrontNeverClaimsMore(t *testing.T) {
 	t.Parallel()

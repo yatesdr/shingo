@@ -9,22 +9,15 @@ import (
 )
 
 // TestEverySoakstatQueryRunsAgainstTheMigratedSchema runs every measure's and
-// every invariant check's SQL — all of collect() — against the real migrated
-// schema and fails on any query error.
+// every invariant check's SQL, all of collect(), against the real migrated
+// schema and fails on any query error. The stub tests (scalar_test.go) prove
+// an error is reported; only the real schema proves there is none to report,
+// so a renamed column, a dropped table or a typo in a join fails here before
+// it reads FAILED TO RUN on a rig. One non-bare carrier is seeded so
+// checkExhaustedCarrierPool's per-type sourceable count runs too.
 //
-// WHY. checkNegativeTotalUOP asked for `SUM(uop_count)`, a column bins never
-// had, from the day it was written; scalar() swallowed the error and the check
-// reported clean on every soak. The stub tests (scalar_test.go) prove an error
-// is REPORTED; only the real schema proves there is none to report. A column
-// renamed by a migration, a table dropped, a typo in a join — each would now
-// surface as FAILED TO RUN on the rig, but this test surfaces it in CI first.
-//
-// One non-bare carrier is seeded so checkExhaustedCarrierPool's per-type
-// sourceable count (the scalar inside its loop) executes too; without a pool
-// that query is never sent.
-//
-// VERIFIED RED BY: planting the historical defect (`SUM(uop_count)` in
-// checkNegativeTotalUOP) — this test fails naming it.
+// MUTATION: plant `SUM(uop_count)` in checkNegativeTotalUOP; this test fails
+// naming it.
 func TestEverySoakstatQueryRunsAgainstTheMigratedSchema(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

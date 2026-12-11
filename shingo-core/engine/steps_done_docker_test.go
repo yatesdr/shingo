@@ -30,21 +30,14 @@ func stepsDoneOf(t *testing.T, db *store.DB, orderID int64) int {
 
 // blocksHandled counts the distinct blocks of each order the engine's block
 // subscriber has FINISHED handling, so a test reads steps_done only once the
-// block's count is written.
-//
-// THE LEG ROW IS NOT THAT POINT. handleBlockCompleted writes the block's
-// mission_events row (recordBlockLeg) and then, in a separate statement,
-// steps_done (countStepDone); a read between the two found steps_done one
-// block behind. This file used to wait for the leg row, and on CI's slower
-// runner the read landed in that gap (2026-10-30, main 9c86018f: "after 3 of
-// the load sequence's blocks steps_done is 0, want 1").
-//
-// WHY A SUBSCRIBER: eventbus.Emit calls subscribers synchronously, in the
-// order they subscribed, on the poller's goroutine, and the engine subscribes
-// handleBlockCompleted in wireEventHandlers, inside Start. One subscribed
-// after Start sees a block only after handleBlockCompleted has returned for
-// it, both writes done. Distinct block ids, because a replayed block is
-// emitted again.
+// block's count is written. The leg row is not that point: handleBlockCompleted
+// writes the block's mission_events row (recordBlockLeg) and then, in a separate
+// statement, steps_done (countStepDone), and a read between the two, as a slow
+// CI runner made, finds steps_done one block behind. eventbus.Emit calls
+// subscribers synchronously, in the order they subscribed, and the engine
+// subscribes handleBlockCompleted inside Start, so one subscribed after Start
+// sees a block only once both writes are done. Distinct block ids, because a
+// replayed block is emitted again.
 type blocksHandled struct {
 	mu   sync.Mutex
 	seen map[int64]map[string]bool
@@ -184,7 +177,7 @@ func TestStepsDone_TheSubscriberCountsThePlanStepsTheFleetFinished(t *testing.T)
 func TestBlockCompleted_OneWriteForTheStepItFinishes(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
-	o := &orders.Order{EdgeUUID: "done-count", StationID: "line-1", OrderType: "complex", Status: protocol.StatusInTransit, Quantity: 1,
+	o := &orders.Order{EdgeUUID: "done-count", StationUID: "line-1", OrderType: "complex", Status: protocol.StatusInTransit, Quantity: 1,
 		StepsJSON: `[{"action":"pickup","node":"S"},{"action":"dropoff","node":"L"},{"action":"wait","node":"L"},` +
 			`{"action":"pickup","node":"L"},{"action":"dropoff","node":"S"}]`}
 	testutil.MustNoErr(t, db.CreateOrder(o), "create order")
@@ -265,7 +258,7 @@ func TestStepsDone_ARestartThatReplaysFinishedBlocksCountsNothing(t *testing.T) 
 	t.Parallel()
 	db := testDB(t)
 	vendor, url := newStubVendor(t)
-	o := &orders.Order{EdgeUUID: "replay-1", StationID: "line-1", OrderType: "complex", Status: protocol.StatusPending,
+	o := &orders.Order{EdgeUUID: "replay-1", StationUID: "line-1", OrderType: "complex", Status: protocol.StatusPending,
 		Quantity: 1, SourceNode: "SMN_A", DeliveryNode: "ALN_C", StepsJSON: replayPlan}
 	testutil.MustNoErr(t, db.CreateOrder(o), "create order")
 	// Named as the create names it: the fleet's yes writes the vendor order and
@@ -278,7 +271,13 @@ func TestStepsDone_ARestartThatReplaysFinishedBlocksCountsNothing(t *testing.T) 
 		t.Fatalf("the fleet's yes: moved=%v err=%v", moved, err)
 	}
 	testutil.MustNoErr(t, db.UpdateOrderVendor(o.ID, "v-replay-1", "RUNNING", "AMR-01"), "the robot running it")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(o.ID, string(protocol.StatusInTransit), "in transit"), "in transit")
+	// In transit by the write the lifecycle's MarkInTransit makes (the CAS from
+	// dispatched): no engine exists yet to carry the lifecycle itself.
+	_, moved, err = db.UpdateOrderStatusFromWithReason(o.ID, string(protocol.StatusDispatched), string(protocol.StatusInTransit),
+		"fleet reported in transit", store.HistoryReason{Actor: "fleet"}, protocol.OrderUpdate{})
+	if err != nil || !moved {
+		t.Fatalf("in transit: moved=%v err=%v", moved, err)
+	}
 	vendor.hold("v-replay-1", rds.StateRunning, 0,
 		rds.Block{BlockID: "v-replay-1-b1", Location: "SMN_A", BinTask: "JackLoad"},
 		rds.Block{BlockID: "v-replay-1-b2", Location: "SLN_B", BinTask: "JackUnload"})
@@ -324,7 +323,7 @@ func TestStepsDone_ARestartThatReplaysFinishedBlocksCountsNothing(t *testing.T) 
 func TestBlockCompleted_AReplayedBlockWritesNothing(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
-	o := &orders.Order{EdgeUUID: "replay-count", StationID: "line-1", OrderType: "complex", Status: protocol.StatusInTransit,
+	o := &orders.Order{EdgeUUID: "replay-count", StationUID: "line-1", OrderType: "complex", Status: protocol.StatusInTransit,
 		Quantity: 1, StepsJSON: `[{"action":"wait","node":"AP7"},{"action":"pickup","node":"SMN_A"},{"action":"wait"},` +
 			`{"action":"wait","node":"AP7"},{"action":"dropoff","node":"ALN_C"}]`}
 	testutil.MustNoErr(t, db.CreateOrder(o), "create order")

@@ -1,6 +1,6 @@
 # UOP-Threshold Replenishment
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 This document covers the continuous-review reorder levels: Core's loader L1 threshold and the Edge's cell
 autoreorder.
@@ -77,7 +77,7 @@ LinesideBucketLevel                   →   lineside_buckets
 bin updated, BinUOPDelta applied,     →   threshold monitor entry points:
 pile level applied                          handleBinUpdated,
                                             OnBinUOPDelta, OnBucketApplied
-                                            evaluatePayload(code):
+                                            evaluatePayload(code), after-queue:
                                               entries = lookup bindings
                                               uop    = SystemUOPForPayload
                                               if total < threshold:

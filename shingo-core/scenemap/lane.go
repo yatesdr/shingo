@@ -6,46 +6,16 @@ import (
 	"sort"
 )
 
-// Lane fingerprinting — the version a per-lane confidence series is keyed to.
+// Lane fingerprinting: the version a per-lane confidence series is keyed to.
+// The input is scene_edges (RDS's /scene), not the .smap, but it lives here to
+// share one hashing discipline: one digest, one cosmetic allow-list, one rule
+// about negative zero.
 //
-// WHY THIS LIVES BESIDE THE .smap PARSER AND NOT IN IT. The input here comes
-// from scene_edges, which Core syncs from RDS's /scene — a different artifact
-// on a different transport from the .smap this package parses. They are kept
-// in one package because they must share ONE hashing discipline: one digest,
-// one cosmetic allow-list, one rule about negative zero. Two implementations
-// of "has this object changed" is how two halves of a plant's history end up
-// answering the question differently.
-//
-// A LANE IS ONE ROW OR TWO. scene_edges stores one row per direction a robot
-// may drive a lane: most lanes both ways, so two rows, and some one way only,
-// so one (study S3, 2026-11-14). RoboShop lets each direction be drawn
-// separately — so a two-row lane's fingerprint is computed over BOTH twins,
-// order-independently, rather than over whichever one the query returned
-// first. Recording only one twin's geometry would make the version row a coin
-// flip on iteration order.
-//
-// Measured across Springfield's reciprocal pairs on 2026-08-06 (the scene has
-// grown since; not re-measured): every pair mirrors to 0.000000000000 m
-// including its Bezier handles, none differs in className, and none pairs a
-// straight with a curve. So lane-grain is safe — TODAY. TwinsAgree is what
-// makes the day that stops being true a visible event instead of a silent coin
-// toss.
-//
-// THE BEHAVIOUR HALF OF THE HASH HAS NO INPUT, AND THAT IS A PROPERTY OF THE
-// TRANSPORT RATHER THAN A SHORTCUT. Measured against the live SPR scene:
-// RDS's /scene carries exactly ONE property on every curve — bindRobotMap,
-// its own binding key (re-checked 2026-11-14) — while the robot's .smap
-// carries fourteen for the same curves, including maxspeed on 91 of them,
-// obstacle distances on 88, and laser on one. RDS strips them.
-//
-// So a lane's DefHash covers shape and class and nothing else, and a tech who
-// halves a lane's maxspeed changes nothing this fingerprint can see. The fix
-// is not available on this transport. The option, recorded rather than taken:
-// parse the .smap's advancedCurveList for its property[] ONLY — never its
-// geometry, which would give the plant two queryable copies of one network —
-// and feed that into the lane's DefHash. That crosses the two-transport
-// boundary deliberately kept elsewhere in this design, so it is a decision to
-// make out loud rather than a gap to quietly fill.
+// A lane is one scene_edges row per direction a robot may drive it, so one or
+// two rows, and RoboShop draws each direction separately: a two-row lane is
+// fingerprinted over both twins, order-independently, or the version row
+// would be a coin flip on iteration order. The twins have mirrored exactly
+// where measured; TwinsAgree makes the day they stop a visible event.
 
 // LaneEdge is one DIRECTED row of scene_edges.
 type LaneEdge struct {
@@ -82,14 +52,10 @@ func LaneKey(fromName, toName string) string {
 type LaneVersion struct {
 	Fingerprint
 	// TwinsAgree is false when the two directed rows of a two-way lane do not
-	// mirror each other — different class, one curved and one not, or
-	// geometry that does not reflect. It has never been false at Springfield.
-	//
-	// When it IS false the lane's two directions are genuinely different
-	// pieces of geometry and a single lane-grain version is describing only
-	// part of the truth. The row is still written, because refusing to
-	// version the lane would lose it entirely; the flag is what makes the
-	// day someone draws the directions separately a thing a query can find.
+	// mirror each other: a different class, one curved and one not, or
+	// geometry that does not reflect. A lane-grain version then describes
+	// part of the truth; the row is still written, since refusing to version
+	// the lane would lose it, and the flag lets a query find it.
 	TwinsAgree bool
 	// Disagreement says how they differ, for the log line. Empty when they
 	// agree or when the lane is one-way.
@@ -99,10 +65,15 @@ type LaneVersion struct {
 	Directed int
 }
 
-// FingerprintLane hashes one physical lane from its directed rows.
+// FingerprintLane hashes one physical lane from its directed rows, sorted by
+// instance name first, so the version does not depend on which direction the
+// query returned first.
 //
-// Order-independent: the edges are sorted by instance name before hashing, so
-// the version does not depend on which direction the query returned first.
+// Its DefHash covers shape and class only: /scene carries one property per
+// curve (bindRobotMap) and strips the .smap's (maxspeed, obstacle distances),
+// so a maxspeed change is invisible to it. Taking the properties alone from
+// the .smap's advancedCurveList would cross the two-transport boundary the
+// package doc keeps: a decision to make, not a gap to fill.
 func FingerprintLane(edges []LaneEdge) (LaneVersion, error) {
 	if len(edges) == 0 {
 		return LaneVersion{}, fmt.Errorf("scenemap: a lane needs at least one directed edge")
@@ -157,10 +128,9 @@ func FingerprintLane(edges []LaneEdge) (LaneVersion, error) {
 		}
 	}
 	h := shape.sum()
-	// DefHash equals ShapeHash for a lane today: RDS publishes no behavioural
-	// property to put in it. Kept as its own field rather than collapsed, so
-	// that adding the .smap property source later is a value change and not a
-	// type change.
+	// DefHash equals ShapeHash for a lane: RDS publishes no behavioural
+	// property to put in it. It stays its own field, so a property source
+	// would be a value change and not a type change.
 	v.Fingerprint = Fingerprint{ShapeHash: h, DefHash: h}
 	return v, nil
 }
@@ -204,10 +174,9 @@ func near(a, b Point, tol float64) bool {
 // far it moved between two versions.
 //
 // Canonical means the direction whose FromName sorts first, so two versions
-// of the same lane are compared vertex-to-vertex even if scene_edges returned
-// the twins in a different order on the two syncs. Without that, a re-sync
-// that merely reordered rows would report the lane as having moved the length
-// of itself.
+// of a lane compare vertex to vertex whatever order scene_edges returned the
+// twins in; otherwise a re-sync that reordered rows would report the lane as
+// moved by its own length.
 func LaneShape(edges []LaneEdge) []Point {
 	if len(edges) == 0 {
 		return nil

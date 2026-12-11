@@ -20,20 +20,12 @@ import (
 
 // undeclared_carrier_docker_test.go — the watcher, and the produce-tick rebind.
 //
-// THE FLAG EXISTS BECAUSE THE PRODUCE DOOR STOPPED REFUSING. A carrier holding
-// a payload its bin type is not declared to carry used to be refused at
-// finalize; the parts were already in it, so the refusal recorded a lie. The
-// write lands now and the bin carries bins.undeclared_carrier_at — which means
-// the ONLY thing standing between "that bin can never be fetched" and nobody
-// knowing is this count and the /material-flags list beside it. Law 8: a flag
-// nobody sees is error 5.
-//
-// THE REBIND IS A PAYLOAD WRITE. uop's produce-tick identity binding moves a
-// carrier onto the payload a press is physically filling it with, which can be
-// a payload the carrier is not declared for. Without the recompute here, the
-// bin would sit unsourceable and unflagged until its next finalize — possibly
-// weeks. It rides the UPDATE that was already there: zero added statements on
-// the delta path.
+// The produce door records a carrier holding a payload its bin type is not
+// declared to carry (bins.undeclared_carrier_at) rather than refusing it, the
+// parts being in it already, so this count and the /material-flags list beside
+// it are what tell anyone the bin cannot be fetched. The produce-tick rebind is
+// a payload write and can land on an undeclared payload, so it recomputes the
+// flag in the UPDATE it already makes: no statement added on the delta path.
 
 type undeclaredFixture struct {
 	db        *store.DB
@@ -91,10 +83,9 @@ func (f undeclaredFixture) flaggedAt(t *testing.T, binID int64) *time.Time {
 // TestAnomalySummary_CountsCarriersTheRuleRefuses is the watcher on the
 // inventory page.
 //
-// IT ALSO PINS THE SPARSE ARM QUIET. A carrier holding a payload with no
-// declared bin types is not counted — at Springfield that is almost every
-// carrier on the plant, and counting them would make this number useless on
-// the exact plant it was built for.
+// It also pins the sparse arm quiet: a carrier holding a payload with no
+// declared bin types is not counted, since a plant that declares few types
+// would otherwise read every carrier as a finding.
 func TestAnomalySummary_CountsCarriersTheRuleRefuses(t *testing.T) {
 	t.Parallel()
 	f := setupUndeclaredFixture(t)
@@ -144,9 +135,8 @@ func TestAnomalySummary_CountsCarriersTheRuleRefuses(t *testing.T) {
 // carrier is not declared for. The rebind is a payload write, so the finding is
 // recomputed with it.
 //
-// COUNTING IS NOT AFFECTED, and must not be: the rebind exists because a
-// produce count must never freeze on a label disagreement (HK 2026-07-16). The
-// flag is a finding, not a gate.
+// Counting is not affected: the rebind exists so a produce count does not
+// freeze on a label disagreement. The flag is a finding, not a gate.
 func TestProduceTickRebind_FlagsAnUndeclaredCarrier(t *testing.T) {
 	t.Parallel()
 	f := setupUndeclaredFixture(t)

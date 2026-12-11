@@ -6,20 +6,17 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/orders"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
 
-// TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim pins the drop
-// branch of SwitchNodeToTarget. Pre-fix, the function did an
-// unconditional GetStyleNodeClaimByNode against the target style and
-// errored "target style claim not found for node" for any drop — the
-// new style has no claim there by design. That blocked both the
-// per-node Skip button (on /changeover) and the Complete Station
-// rollup (which iterates nodes and used to bail on the first error).
-// Post-fix: drop tasks advance to line_cleared (terminal-for-drop per
-// IsNodeTaskStateTerminal) without touching runtime, and the call
-// returns nil.
+// TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim pins the drop branch
+// of SwitchNodeToTarget: a drop task advances to line_cleared (terminal for a
+// drop, IsNodeTaskStateTerminal) without touching runtime, and the call
+// returns nil, though the new style has no claim there by design. Erroring
+// "target style claim not found for node" would block both the per-node Skip
+// button (on /changeover) and the Complete Station rollup.
 func TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -28,20 +25,14 @@ func TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "drop test")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	// Seed the task into a non-terminal state so the test exercises the
-	// switch's job of advancing it. seedDropScenario's claim has no
-	// tool-change mark, so the planner stamps line_cleared
-	// at plan time — overwrite that here to simulate the
-	// marked-node shape where switch is the action that
-	// finishes the task.
+	// switch's advancing it: seedDropScenario's claim has no tool-change mark,
+	// so the planner stamps line_cleared at plan time; overwrite that to
+	// simulate the marked node, where the switch finishes the task.
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	testutil.MustNoErr(t, db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskEmptyRequested), "seed task to non-terminal")
 
 	if err := eng.SwitchNodeToTarget(processID, nodeID); err != nil {
@@ -49,68 +40,77 @@ func TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim(t *testing.T) {
 	}
 
 	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task after switch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task after switch")
 	if task.State != domain.NodeTaskLineCleared {
 		t.Errorf("drop switch task state = %q, want line_cleared", task.State)
 	}
 }
 
-// TestHandleNodeOrderFailed_DropNoBinAutoClears pins the auto-skip
-// branch: when a drop task's evac order fails with Core's no_bin
-// shape (bins were present at the pickup but none claimable — e.g.
-// payload mismatch, orphan claim from a prior changeover), Edge
-// advances the task to line_cleared with a skip_note instead of
-// stamping error. Plant 2026-05-12 (SNF2 ALN_002): the failed evac
-// stranded the operator at an "error" tile that required the
-// /changeover supervisor page to clear; the changeover's intent — get
-// the bin off the line — was effectively satisfied either way.
+// TestHandleNodeOrderFailed_DropNoBinAutoClears pins the auto-clear branch:
+// when a drop task's evac fails with Core's code for no bin to take (no_bin,
+// no_source_bin), the Edge advances the task to line_cleared with a skip_note
+// instead of stamping error (the changeover's intent, the bin off the line, is
+// met either way, and an error tile needs the supervisor page). The code
+// decides, never the wording: Core's sentence with no code (an older Core's)
+// is an error, and so is any other code.
 func TestHandleNodeOrderFailed_DropNoBinAutoClears(t *testing.T) {
 	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID := seedDropScenarioEvacuate(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
+	for _, tc := range []struct {
+		name  string
+		code  protocol.TermCode
+		state domain.NodeTaskState
+		note  bool
+	}{
+		{"no_bin", protocol.TermNoBin, domain.NodeTaskLineCleared, true},
+		{"no_source_bin", protocol.TermNoSourceBin, domain.NodeTaskLineCleared, true},
+		{"no code, as a v0.18.0 Core sends it", "", domain.NodeTaskError, false},
+		{"another code", protocol.TermStructural, domain.NodeTaskError, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			processID, nodeID, _, toStyleID := seedDropScenarioEvacuate(t, db)
+			eng := testEngine(t, db)
+			eng.wireEventHandlers()
 
-	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "drop no_bin test")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+			changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "drop no_bin test")
+			testutil.MustNoErr(t, err, "start changeover")
 
-	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
-	if task.Situation != "drop" {
-		t.Fatalf("expected drop situation, got %s", task.Situation)
-	}
-	// A tool-change mark on the from-claim → planner lands the
-	// task at empty_requested (non-terminal) so cutover waits for the
-	// physical pickup. That's the precondition for this regression.
-	if task.State != domain.NodeTaskEmptyRequested {
-		t.Fatalf("expected empty_requested at plan time (a marked node), got %s", task.State)
-	}
-	if task.OldMaterialReleaseOrderID == nil {
-		t.Fatal("expected evac order on drop task")
-	}
-	evacOrderID := *task.OldMaterialReleaseOrderID
+			task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+			testutil.MustNoErr(t, err, "get node task")
+			if task.Situation != "drop" {
+				t.Fatalf("expected drop situation, got %s", task.Situation)
+			}
+			// A tool-change mark on the from-claim → planner lands the
+			// task at empty_requested (non-terminal) so cutover waits for the
+			// physical pickup. That's the precondition for this regression.
+			if task.State != domain.NodeTaskEmptyRequested {
+				t.Fatalf("expected empty_requested at plan time (a marked node), got %s", task.State)
+			}
+			if task.OldMaterialReleaseOrderID == nil {
+				t.Fatal("expected evac order on drop task")
+			}
+			evacOrderID := *task.OldMaterialReleaseOrderID
 
-	// Simulate Core's no_bin failure for the evac order, in the
-	// wording isNoBinFailure matches.
-	order, _ := db.GetOrder(evacOrderID)
-	emitOrderFailed(eng, evacOrderID, order.UUID, protocol.OrderType("complex"),
-		"no available bin at pickup node(s) for order "+itoa(evacOrderID))
+			// Core's failure of the evac order, in the sentence Core's
+			// dispatcher writes with no_bin, with the case's code.
+			order, _ := db.GetOrder(evacOrderID)
+			eng.Events.Emit(Event{Type: EventOrderFailed, Payload: OrderFailedEvent{
+				OrderID: evacOrderID, OrderUUID: order.UUID, OrderType: protocol.OrderTypeComplex,
+				Code: string(tc.code), Reason: "complex order " + itoa(evacOrderID) + " has no source pickup",
+			}})
 
-	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task after fail: %v", err)
-	}
-	if task.State != domain.NodeTaskLineCleared {
-		t.Errorf("drop+no_bin task state = %q, want line_cleared (auto-clear)", task.State)
-	}
-	if task.SkipNote == "" {
-		t.Errorf("drop+no_bin auto-clear left SkipNote empty; expected operator chip text")
+			task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+			testutil.MustNoErr(t, err, "get node task after fail")
+			if task.State != tc.state {
+				t.Errorf("drop task state after a failure coded %q = %q, want %q", tc.code, task.State, tc.state)
+			}
+			if want := "evac auto-cleared: no bin to remove at " + task.NodeName; tc.note && task.SkipNote != want {
+				t.Errorf("auto-clear skip_note = %q, want %q", task.SkipNote, want)
+			} else if !tc.note && task.SkipNote != "" {
+				t.Errorf("an error tile carries skip_note %q, want none", task.SkipNote)
+			}
+		})
 	}
 }
 
@@ -141,6 +141,46 @@ func TestHandleNodeOrderFailed_DropOtherFailureStillErrors(t *testing.T) {
 	}
 }
 
+// TestRetry_ACapacityBlockedDropOrdersItsRemovalAgain: a drop whose removal
+// failed for want of room downstream is capacity_blocked, which counts as
+// finished for a drop. Retry plans it again as START does: a new removal, the
+// task back where START leaves a marked drop, the capacity note cleared.
+func TestRetry_ACapacityBlockedDropOrdersItsRemovalAgain(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, nodeID, _, toStyleID := seedDropScenarioEvacuate(t, db)
+	eng := testEngine(t, db)
+	eng.wireEventHandlers()
+	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "drop capacity retry")
+	testutil.MustNoErr(t, err, "start changeover")
+	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the drop's task")
+	if task.OldMaterialReleaseOrderID == nil {
+		t.Fatal("START made no removal for the drop")
+	}
+	first := *task.OldMaterialReleaseOrderID
+	order, err := db.GetOrder(first)
+	testutil.MustNoErr(t, err, "the removal")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(first, string(orders.StatusFailed)), "the removal failed")
+	emitOrderFailed(eng, first, order.UUID, protocol.OrderTypeComplex, "no available slot in node group SYN-GRP")
+	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the drop's task")
+	if task.State != domain.NodeTaskCapacityBlocked {
+		t.Fatalf("after a removal failed for room the drop is %s, want capacity_blocked", task.State)
+	}
+
+	testutil.MustNoErr(t, eng.ReplanChangeoverNode(processID, nodeID), "Retry")
+	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the drop's task")
+	if task.OldMaterialReleaseOrderID == nil || *task.OldMaterialReleaseOrderID == first {
+		t.Errorf("Retry made no new removal (task names %v, the failed one is %d)", task.OldMaterialReleaseOrderID, first)
+	}
+	if task.State != domain.NodeTaskEmptyRequested || task.SkipNote != "" {
+		t.Errorf("after Retry the drop is %s with note %q, want empty_requested, as START leaves a marked drop, and no note",
+			task.State, task.SkipNote)
+	}
+}
+
 // seedDropScenarioEvacuate mirrors seedDropScenario but marks the from-claim's
 // node for a tool change so the planner lands the drop task at empty_requested (non-terminal) rather than line_cleared.
 // This is the precondition for the no_bin auto-clear regression: the
@@ -148,15 +188,11 @@ func TestHandleNodeOrderFailed_DropOtherFailureStillErrors(t *testing.T) {
 func seedDropScenarioEvacuate(t *testing.T, db *store.DB) (processID, nodeID, fromStyleID, toStyleID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess("DROPE-PROC", "drop evac test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "DROPE-NODE", Code: "DE1", Name: "Drop Evac Node", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	fromStyleID, _ = db.CreateStyle("DROPE-FROM", "drop evac from", processID)
 	toStyleID, _ = db.CreateStyle("DROPE-TO", "drop evac to", processID)
 	db.SetActiveStyle(processID, &fromStyleID)
@@ -167,9 +203,7 @@ func seedDropScenarioEvacuate(t *testing.T, db *store.DB) (processID, nodeID, fr
 		OutboundStaging: "OUT-STAGE", OutboundDestination: "DEST-DROP",
 		ChangeoverEvacNodes: toolChangeMarks(true, "DROPE-NODE"),
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 	db.EnsureProcessNodeRuntime(nodeID)
 	db.SetProcessNodeRuntime(nodeID, &fcID, 50)
 	return

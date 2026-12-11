@@ -14,9 +14,8 @@ import (
 	"shingo/integration/harness"
 	"shingo/protocol"
 	"shingo/protocol/router"
+	"shingo/protocol/testutil"
 
-	coremessaging "shingocore/messaging"
-	"shingocore/service"
 	"shingocore/store/scene"
 	coreharness "shingocore/testharness"
 
@@ -32,42 +31,25 @@ func TestScenario_SceneGeometryRoundTripsAndTheRevisionShortCircuits(t *testing.
 	// ── Core: a scene with the two shapes that matter, and the real handler ──
 	coreDB := coreharness.OpenDB(t)
 	// A bin location AT THE ORIGIN, the coordinate a bare float would drop.
-	if err := coreDB.UpsertScenePoint(&scene.Point{
+	testutil.MustNoErr(t, coreDB.UpsertScenePoint(&scene.Point{
 		AreaName: "AREA-G", InstanceName: "PLN_ORIGIN", ClassName: "GeneralLocation", PointName: "AP1",
 		PosX: 0, PosY: 0, Dir: 0, PropertiesJSON: "{}",
-	}); err != nil {
-		t.Fatalf("upsert origin: %v", err)
-	}
-	if err := coreDB.UpsertScenePoint(&scene.Point{
+	}), "upsert origin")
+	testutil.MustNoErr(t, coreDB.UpsertScenePoint(&scene.Point{
 		AreaName: "AREA-G", InstanceName: "LM9", ClassName: "LocationMark",
 		PosX: -0.604, PosY: 22.449, Dir: 1.5708, PropertiesJSON: "{}",
-	}); err != nil {
-		t.Fatalf("upsert LM9: %v", err)
-	}
-	if err := coreDB.UpsertSceneEdge(&scene.Edge{
+	}), "upsert LM9")
+	testutil.MustNoErr(t, coreDB.UpsertSceneEdge(&scene.Edge{
 		AreaName: "AREA-G", InstanceName: "LM9-PP224", ClassName: "BezierPath", FromName: "LM9", ToName: "PP224",
 		FromX: -0.604, FromY: 22.449, ToX: 0.986, ToY: 22.169,
 		Ctrl1X: fptr(-0.287), Ctrl1Y: fptr(22.094), Ctrl2X: fptr(0.303), Ctrl2Y: fptr(22.142),
-	}); err != nil {
-		t.Fatalf("upsert bezier: %v", err)
-	}
-	if err := coreDB.UpsertSceneEdge(&scene.Edge{
+	}), "upsert bezier")
+	testutil.MustNoErr(t, coreDB.UpsertSceneEdge(&scene.Edge{
 		AreaName: "AREA-G", InstanceName: "CP51-LM54", ClassName: "StraightPath", FromName: "CP51", ToName: "LM54",
 		FromX: -9.338, FromY: 6.23, ToX: -8.855, ToY: 6.221,
-	}); err != nil {
-		t.Fatalf("upsert straight: %v", err)
-	}
+	}), "upsert straight")
 
-	coreHandler := coremessaging.NewCoreHandler(coreDB, nil, "core", "shingo.dispatch", nil)
-	svc := coremessaging.NewCoreDataService(coreDB, coreHandler, service.EpochAnnounce{})
-	coreSubjects := router.NewSubject()
-	router.RegisterSubject(coreSubjects, protocol.SubjectNodeListRequest, svc.HandleNodeListRequest)
-	coreIngestor := protocol.NewIngestor(nil)
-	coreRouter := router.New[string]()
-	router.Register(coreRouter, protocol.TypeData, func(env *protocol.Envelope, p *protocol.Data) {
-		coreSubjects.Dispatch(env, p)
-	})
-	coreIngestor.Dispatch = func(env *protocol.Envelope) { coreRouter.Dispatch(env, env.Type) }
+	core := coreharness.NewTables(t, coreDB, nil, coreharness.RoutesOnly(protocol.SubjectNodeListRequest))
 
 	// ── Edge: a real engine, with the response wired the way main.go wires it ──
 	edge := edgeharness.NewEdge(t, stationID)
@@ -89,7 +71,7 @@ func TestScenario_SceneGeometryRoundTripsAndTheRevisionShortCircuits(t *testing.
 
 	bus := harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edgeIngestor},
-		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreIngestor},
+		harness.CoreSide{CoreStore: coreDB, CoreIngestor: core.Ingestor},
 	)
 	drainOutbox(t, edge)
 
@@ -103,13 +85,9 @@ func TestScenario_SceneGeometryRoundTripsAndTheRevisionShortCircuits(t *testing.
 			protocol.Address{Role: protocol.RoleEdge, Station: stationID},
 			protocol.Address{Role: protocol.RoleCore},
 			&protocol.NodeListRequest{SceneRevision: rev})
-		if err != nil {
-			t.Fatalf("build request: %v", err)
-		}
+		testutil.MustNoErr(t, err, "build request")
 		data, err := env.Encode()
-		if err != nil {
-			t.Fatalf("encode request: %v", err)
-		}
+		testutil.MustNoErr(t, err, "encode request")
 		if _, err := edge.DB.EnqueueOutbox(data, "data."+protocol.SubjectNodeListRequest); err != nil {
 			t.Fatalf("enqueue request: %v", err)
 		}

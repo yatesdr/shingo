@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestHeight_Admits is the want's own table: every form against every carrier
@@ -94,9 +96,7 @@ func TestOrderRequest_Want_MixedVersion(t *testing.T) {
 	t.Parallel()
 	buf, err := json.Marshal(OrderRequest{OrderUUID: "u-1", OrderType: OrderTypeRetrieve, RetrieveEmpty: true,
 		DeliveryNode: "OUT", SourceNode: "SUPER", Want: TopsAndBottomsOnly})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if !strings.Contains(string(buf), `"want":"tops_bottoms"`) {
 		t.Errorf("the wire is %s, want the want as one string", buf)
 	}

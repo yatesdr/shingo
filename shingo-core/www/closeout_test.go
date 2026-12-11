@@ -14,9 +14,8 @@ import (
 	"shingocore/store/nodes"
 )
 
-// closeout_test.go — owner ruling 2c of the memory close-out
-// (2026-09-24): a report_divergence episode is an inventory count anomaly, shown
-// on Core's homepage as well as on the Inventory page.
+// closeout_test.go pins that a report_divergence episode is an inventory count
+// anomaly, shown on Core's homepage as well as on the Inventory page.
 
 // seedCountAnomaly opens one report_divergence episode the way the lineside
 // comparison records it: a count class naming a carrier at a seat, with both
@@ -26,8 +25,8 @@ func seedCountAnomaly(t *testing.T, db *store.DB) string {
 	seat := &nodes.Node{Name: "ALN_HOME_ANOM", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(seat), "create seat")
 	b := testdb.CreateBinAtNode(t, db, "PART-A", seat.ID, "BIN-HOME-ANOM")
-	_, err := db.Exec(`INSERT INTO bin_uop_exception (kind, bin_id, payload_code, actor, occurred_at, op, detail)
-		VALUES ('report_divergence', $1, 'PART-A', 'stn-home', NOW() - interval '90 minutes', 'count',
+	_, err := db.Exec(`INSERT INTO bin_uop_exception (kind, bin_id, payload_code, actor, station_uid, occurred_at, op, detail)
+		VALUES ('report_divergence', $1, 'PART-A', '', 'stn-home', NOW() - interval '90 minutes', 'count',
 		        '{"key":"count|ALN_HOME_ANOM|PART-A|x","node":"ALN_HOME_ANOM","edge_count":10,"core_count":150}'::jsonb)`, b.ID)
 	testutil.MustNoErr(t, err, "open a count anomaly")
 	return b.Label
@@ -35,7 +34,7 @@ func seedCountAnomaly(t *testing.T, db *store.DB) string {
 
 // AN OPEN COUNT ANOMALY IS ON THE HOMEPAGE, in the health strip beside the
 // other anomaly tile: the carrier, the seat, both counts, and how long it has
-// been open. Inverts the pin that the homepage did not know it existed.
+// been open.
 func TestCloseout_2c_HomepageNamesTheCountAnomaly(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForPages(t)

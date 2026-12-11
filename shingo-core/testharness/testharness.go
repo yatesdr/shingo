@@ -1,19 +1,12 @@
-// Package testharness exposes Core test fixtures across module
-// boundaries. The integration module (shingo/integration) cannot import
-// shingo-core's `internal/testdb` package — Go's internal-package rules
-// are enforced at the module level. This wrapper re-exports the bits
-// the integration harness needs, in a publicly-importable location.
-//
-// Production code MUST NOT import this package. It pulls in
-// testcontainers and the Postgres driver as transitive dependencies,
-// neither of which has any business in a production binary.
-//
-// Cross-module callers: import as
+// Package testharness exposes Core test fixtures across module boundaries:
+// the integration module (shingo/integration) cannot import shingo-core's
+// internal/testdb, so this package re-exports what the integration harness
+// needs. Production code should not import it: it pulls in testcontainers and
+// the Postgres driver. A cross-module caller imports it as
 //
 //	import coreharness "shingocore/testharness"
 //
-// then `coreharness.OpenDB(t)` etc. exactly as if the integration
-// caller were a Core internal test.
+// and calls coreharness.OpenDB(t) and the rest as a Core internal test would.
 package testharness
 
 import (

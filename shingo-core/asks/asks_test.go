@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // fakeStore is the inbox and outbox the replay reads, in memory.
@@ -21,7 +22,7 @@ func newFakeStore() *fakeStore {
 	return &fakeStore{seen: map[string]bool{}, replies: map[string]int64{}, outbox: map[int64]bool{}}
 }
 
-func (f *fakeStore) RecordInboundMessage(id, _, _ string) (bool, error) {
+func (f *fakeStore) RecordInboundMessage(id, _ string) (bool, error) {
 	if f.seen[id] {
 		return false, nil
 	}
@@ -141,13 +142,9 @@ func TestServer_ReplayAnswersARepeatWithTheFirstAnswer(t *testing.T) {
 func expiredAsk(t *testing.T, id, kind string) *protocol.Envelope {
 	t.Helper()
 	body, err := json.Marshal(protocol.EdgeAsk{Kind: kind})
-	if err != nil {
-		t.Fatalf("marshal ask: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal ask")
 	payload, err := json.Marshal(protocol.Data{Subject: protocol.SubjectEdgeAsk, Body: body})
-	if err != nil {
-		t.Fatalf("marshal data: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal data")
 	env := askEnv(id)
 	env.Payload, env.ExpiresAt = payload, time.Now().Add(-time.Minute)
 	return env
@@ -172,9 +169,7 @@ func TestServer_AnswerExpired(t *testing.T) {
 
 	other := askEnv("x2")
 	payload, err := json.Marshal(protocol.Data{Subject: protocol.SubjectBinUOPDelta, Body: json.RawMessage(`{}`)})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	other.Payload = payload
 	r.s.AnswerExpired(other)
 	if len(r.answers) != 1 {

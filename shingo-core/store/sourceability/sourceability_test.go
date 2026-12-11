@@ -98,10 +98,12 @@ func TestCompute_AllowedSetFallbackSatisfies(t *testing.T) {
 	}
 }
 
-// A style with no claims reports NOT_CONFIGURED, never green. It used to report
-// green: with zero claims it satisfied every claim it had, fell through the
-// missing check, and emerged as "can change over" — the system's strongest
-// claim, derived from the complete absence of configuration.
+// TestCompute_StyleWithNoClaimsIsNotConfigured: a style with no claims reports
+// not_configured, not green.
+//
+// Scar: it reported green: with zero claims it satisfied every claim it had,
+// fell through the missing check, and emerged as "can change over", the
+// system's strongest claim, from the complete absence of configuration.
 func TestCompute_StyleWithNoClaimsIsNotConfigured(t *testing.T) {
 	k := key("SNF2", "EMPTY")
 	got := byKey(Compute(Inputs{Styles: []plantclaims.ProcessKey{k}}, Config{}, now))[k]
@@ -189,13 +191,14 @@ func TestCompute_HealthyLineNotAtRisk(t *testing.T) {
 	}
 }
 
-// ── in-process staged stock (SPR 2026-07-29) ─────────────────────────────────
-//
-// A bin standing at the consuming node satisfies the claim even though dispatch
-// cannot fetch it. Before this, "the parts are at the line" and "the parts do not
-// exist" both rendered as RED / "no available bin in Shingo" — said about
-// CARRIER-0010 sitting at ALN_007 holding the payload the claim named.
+// ── In-process staged stock ──────────────────────────────────────────────────
 
+// TestCompute_StagedStockInSameProcessSatisfies: a bin standing at the
+// consuming node satisfies the claim though dispatch cannot fetch it.
+//
+// Scar: at Springfield "the parts are at the line" and "the parts do not exist"
+// both rendered as red, "no available bin in Shingo", said of a cart staged at
+// ALN_007 for two days holding thirty of the payload the claim named.
 func TestCompute_StagedStockInSameProcessSatisfies(t *testing.T) {
 	k := key("SNF4", "SYN-PART04B.95")
 	in := Inputs{

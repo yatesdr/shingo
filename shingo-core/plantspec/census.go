@@ -5,17 +5,8 @@ import (
 	"sort"
 )
 
-// ── THE CENSUS AT BIRTH (§R.78) ───────────────────────────────────────────
-//
-// A plant spec says where every bin starts. Until now nothing checked what that
-// arrangement MEANS, and the lane-stress rig paid for it: its two worst air
-// bubbles — empty slots buried behind bins, unreachable by anything, for the
-// whole life of the plant — were not drilled by any dig. They came out of the
-// seeder that way, and the group they were in started 73% full with a working
-// margin of one slot in thirty-seven (§R.77). Every dig-vs-dig standoff the
-// batch above exists to prevent grew in that soil.
-//
-// So the seed asserts two things about itself before a single order runs.
+// The census at birth: a plant spec says where every bin starts, and the seed
+// asserts two things about that arrangement before a single order runs:
 //
 //	PACKED LANES.  A partially filled lane is filled from the BACK: its bins
 //	occupy the deepest slots and its empties are at the mouth, contiguous. A
@@ -27,16 +18,10 @@ import (
 //	an excavation at all — the blockers have nowhere to stand — and every dig
 //	admitted against it is a dig that will park.
 //
-// ── WHY IT IS THE SPEC AND NOT THE DATABASE ───────────────────────────────
-//
-// Because this seeder places bins by explicit slot name: what the spec says is
-// exactly what is born, one for one. A census that read the database back would
-// be asking the same question one layer further from the author, and would name
-// a node id where this names the line of YAML that has to change.
-//
-// It stops being true the moment a spec generates placements rather than listing
-// them. At that point this moves to a read of the seeded rows, and the rules do
-// not change — only where they are asked.
+// It reads the spec, not the database, because the seeder places bins by
+// explicit slot name, so the spec is what is born, and a finding names the line
+// of YAML to change. A spec that generated placements would move it to a read
+// of the seeded rows.
 
 // LaneBubble is one air bubble found at birth: an empty slot with a bin behind it.
 type LaneBubble struct {
@@ -120,17 +105,11 @@ func (p *Plant) CensusAtBirth() Census {
 				deepDepth, deepLane = len(ordered), lane.Name
 			}
 
-			// ── THE RULE IS THE RUNTIME'S OWN, NOT A SECOND ONE ──────────
-			//
-			// "Packed from the back" and "no holes" are one test, and it is
-			// exactly nodes.IsSlotAccessible asked of the seed: an empty slot with
-			// ANY occupied slot shallower than it cannot be reached. That covers
-			// a hole in the middle and a lane filled from the mouth inward alike —
-			// the second looks tidier and buries just as much.
-			//
-			// Walking shallow→deep, the first bin seen blocks every empty after
-			// it, so one pass answers the whole lane and names the bin a robot
-			// would meet first.
+			// The runtime's own rule (nodes.IsSlotAccessible): an empty slot
+			// with any occupied slot shallower than it cannot be reached, a hole
+			// in the middle and a lane filled from the mouth alike. Walking
+			// shallow to deep, the first bin seen blocks every empty after it, so
+			// one pass answers the lane and names the bin a robot meets first.
 			blocker := ""
 			for _, s := range ordered {
 				if occupied[s.Name] {
@@ -152,18 +131,10 @@ func (p *Plant) CensusAtBirth() Census {
 			}
 		}
 
-		// ── WHO THE HEADROOM RULE IS FOR ─────────────────────────────────
-		//
-		// Groups that can dig. A group with ONE lane cannot, at any fill level:
-		// findShuffleSlots refuses to park a blocker back into the lane being dug
-		// (the `c.ID == laneID` skip), so a lone lane has nowhere to send one and
-		// no amount of reserved slack changes that. Demanding headroom there
-		// would report a shortage that is not the problem — the problem is the
-		// geometry, and it is a different finding.
-		//
-		// A zone with no lanes has no rule to break either, and neither has one
-		// whose headroom is configured to zero: an author writing "this group
-		// runs full" has said it on purpose and owns the consequence.
+		// The headroom rule is for groups that can dig. A one-lane group cannot
+		// at any fill (findShuffleSlots does not park a blocker back into the
+		// lane being dug), a zone with no lanes has no rule to break, and a
+		// headroom configured to zero is the author saying the group runs full.
 		reserve := deepDepth * p.Headroom.LanesFree()
 		if len(z.Lanes) < 2 || deepDepth == 0 || reserve == 0 {
 			continue

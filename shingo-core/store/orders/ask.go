@@ -11,11 +11,9 @@ import (
 )
 
 // ── THE ASK: orders.asked_vendor_order_id ──────────────────────────────────
-//
 // The vendor order id Core is asking the fleet to create for an order. The
 // order's hand opens it as its first row lock (TakeAskTx), in the transaction
-// that takes the order's holds, and writes no status: the order keeps the one
-// it rests in. The fleet's answer closes it:
+// that takes the order's holds, and writes no status. The answer closes it:
 //
 //   - yes: FleetYesTx writes `dispatched` with the vendor id in one statement;
 //   - no: ClearAskTx, in the transaction that demotes the order's holds;
@@ -23,26 +21,23 @@ import (
 //     closes once the fleet took the cancel (ClearAsk), or the job moves to the
 //     ended row for the terminate chase (ChaseEndedAsk).
 //
-// While it is open:
-//
-//   - the order is spoken for whatever its status reads: the readers below,
-//     and their Go forms in domain/order_ask.go, say so;
-//   - no non-terminal status move lands on it (UpdateStatusFromWithReasonTx);
-//     an ending does, and the asker then cancels the job it was given.
-//
-// A crash inside a create leaves the ask on the row: the one record of the id
-// Core asked for.
+// While it is open the order is spoken for whatever its status reads (the
+// readers below; domain/order_ask.go holds their Go forms), and only the yes or
+// an ending moves its status (UpdateStatusFromWithReasonTx). A crash inside a
+// create leaves the ask on the row, the one record of the id Core asked for.
+// PIN: TestAskClause_OnlyTheAnswerOrAnEndingMovesAnAskedRow
 
-// AcquiringSQL: Core may ask the fleet for the order now (helpers.AcquiringSQL).
+// AcquiringSQL renders "Core may ask the fleet for the order now"
+// (helpers.AcquiringSQL).
 // alias is the orders table alias ("" for an unaliased `orders`).
 func AcquiringSQL(alias string) string { return helpers.AcquiringSQL(alias) }
 
-// PreDispatchSQL: the order rests before the fleet, holding nothing hard for a
-// job (helpers.PreDispatchSQL).
+// PreDispatchSQL renders "the order rests before the fleet, holding nothing
+// hard for a job" (helpers.PreDispatchSQL).
 func PreDispatchSQL(alias string) string { return helpers.PreDispatchSQL(alias) }
 
-// PastPreDispatchSQL: the order is spoken for, PreDispatchSQL's complement
-// (helpers.PastPreDispatchSQL).
+// PastPreDispatchSQL renders "the order is spoken for", PreDispatchSQL's
+// complement (helpers.PastPreDispatchSQL).
 func PastPreDispatchSQL(alias string) string { return helpers.PastPreDispatchSQL(alias) }
 
 // TakeAskTx is the hand's first row lock: the compare-and-swap that opens the
@@ -141,11 +136,12 @@ func ChaseEndedAsk(db *sql.DB, id int64, askedVendorOrderID string) (bool, error
 }
 
 // OpenAsk is an ask open on an order row: the order, the status it rests in,
-// its station, and the job Core asked the fleet for.
+// its requester (station, or the Core actor that asked), and the job Core
+// asked the fleet for.
 type OpenAsk struct {
 	OrderID   int64
 	Status    protocol.Status
-	StationID string
+	Requester string
 	Asked     string
 }
 
@@ -153,7 +149,7 @@ type OpenAsk struct {
 // boot each one is a create a previous Core did not live to answer
 // (engine.ReconciliationService.TakeBootAsks).
 func ListOpenAsks(db *sql.DB) ([]OpenAsk, error) {
-	rows, err := db.Query(`SELECT id, status, COALESCE(station_id, ''), asked_vendor_order_id
+	rows, err := db.Query(`SELECT id, status, ` + helpers.RequesterSQL("") + `, asked_vendor_order_id
 		FROM orders WHERE asked_vendor_order_id <> '' ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -163,7 +159,7 @@ func ListOpenAsks(db *sql.DB) ([]OpenAsk, error) {
 	for rows.Next() {
 		var a OpenAsk
 		var status string
-		if err := rows.Scan(&a.OrderID, &status, &a.StationID, &a.Asked); err != nil {
+		if err := rows.Scan(&a.OrderID, &status, &a.Requester, &a.Asked); err != nil {
 			return nil, err
 		}
 		a.Status = protocol.Status(status)

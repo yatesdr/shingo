@@ -15,7 +15,7 @@ func DeclaresLevelSQL(groupExpr string) string {
 // that supports nobody fences everybody, and a blank process is absent from every
 // list. One spelling for the plant-wide scan (bins.FencedNodesCTE) and the need
 // that names a group (nodes.GroupFencesAsker), which must not disagree about who
-// is fenced. Pin: TestKanbanPin_AStrictGroupFencesABlankProcess. Binds nothing.
+// is fenced. Binds nothing. PIN: TestKanbanPin_AStrictGroupFencesABlankProcess
 func StrictFencesSQL(processExpr string) string {
 	return `k.strict AND NOT EXISTS (
 			SELECT 1 FROM kanban_supports s

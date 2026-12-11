@@ -1,30 +1,13 @@
-// world.js — the page a helper runs in, for the helper pins (pins.js).
-//
-// A REALM is one browser tab: its own document, window, location, fake clock,
-// fetch and EventSource, and its own module instances. The hub modules
-// (shingo-core/www/static/app.js, shingo-edge/www/static/js/shingoedge.js) and
-// the shared/ modules load UNMODIFIED through a small ES-module loader: each file
-// becomes a function whose imports are bound from the realm's module cache and
-// whose exports are returned, so a hub's own definition of a name and the
-// shared one it imports stay two things, as they are in the browser. When a
-// later phase swaps a hub's copy for an import, the hub's line in the goldens
-// changes, which is the point.
-//
-// No jsdom (no new dependency): the DOM here is what the helpers touch —
-// elements, text, classList, dataset, style, attributes, the input/select/
-// textarea value model, focus, events with capture and bubble, a selector
-// engine for compound selectors joined by descendant combinators. innerHTML
-// set to a string keeps the string as one raw node (the dialogs write
-// '<p>' + escapeHtml(message) + '</p>'; nothing reads inside it), and the
-// dump prints it verbatim. A selector the engine cannot read throws, so a
-// helper that starts using one fails loudly rather than matching nothing.
-//
-// The vm context gets its own JS intrinsics (JSON, SyntaxError, TypeError):
-// a helper that tests `e instanceof SyntaxError` on a JSON.parse failure (utils.js
-// did, before it was deleted) would see
-// a SyntaxError from the harness's realm fail that test where the
-// browser's passes. Response.json() parses with the context's JSON for the
-// same reason.
+// world.js is the page a helper runs in, for the helper pins (pins.js) and the
+// component specs (testdata/components/spec.js). A realm is one browser tab:
+// its own document, window, location, fake clock, fetch and EventSource, and
+// its own module instances. The hub modules and the shared/ modules load
+// unmodified through a small ES-module loader (moduleWrapper), so a hub's own
+// definition of a name and the shared one it imports stay two things, as in
+// the browser. No jsdom: the DOM is what the helpers touch, a selector the
+// engine cannot read throws rather than match nothing, and innerHTML set to a
+// string is one raw node, dumped verbatim. The vm context has its own
+// intrinsics (JSON, SyntaxError), and Response.json() parses with its JSON.
 
 'use strict';
 
@@ -583,7 +566,7 @@ function makeRealm(opts) {
     // opts.plantTZ is the zone the server inlines as window.PLANT_TZ.
     if (opts.plantTZ) win.PLANT_TZ = opts.plantTZ;
     // window is the page's global in a browser; the names a script reaches
-    // through it (htmx-sse.js calls window.setTimeout) are the same objects.
+    // through it (window.setTimeout) are the same objects.
     Object.assign(win, {
         setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
         setInterval: clock.setInterval, clearInterval: clock.clearInterval,
@@ -610,7 +593,7 @@ function makeRealm(opts) {
         Object.defineProperties(exportsObj, Object.getOwnPropertyDescriptors(fn(imp)));
         return exportsObj;
     };
-    // runScript runs a classic <script> (htmx-sse.js) in the page's global scope.
+    // runScript runs a classic <script> in the page's global scope.
     realm.runScript = (rel) => {
         const file = path.join(REPO, rel);
         vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: file });

@@ -3,21 +3,21 @@ package www
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/clockglobals"
 )
 
 // TestEveryClockPageCarriesGlobals is Edge's half of the shared rule: a full
 // page whose scripts reach a clock function in shared/clock.js must carry
-// window.PLANT_TZ and window.SHINGO_CLOCK.
+// window.PLANT_TZ and window.SHINGO_CLOCK. The audit lives in
+// shingo/shared/clockglobals because the contract does: clock.js ships from
+// that module to both trees, and one rule implemented twice drifts.
 //
-// The audit lives in shingo/shared/clockglobals because the contract does —
-// clock.js is shipped from that module and read by both trees, and one rule
-// implemented twice is how the halves drift apart. See that package for what
-// this catches and why nothing failed while it was broken.
-//
-// Verified red by deleting the partial include from operator-display.html:
-// "templates/operator-display.html loads /static/operator-station/operator.js,
-// which reads the plant clock, but the page carries no clock globals."
+// Scar: the clock globals were once inlined only in each tree's page chrome,
+// and five full pages with their own head (the Edge's operator display, Core's
+// three dashboard displays and heartbeat) went without them. clock.js fell back
+// to the viewer's zone and clock without failing, so those boards read an hour
+// off at a Central plant and looked normal.
 func TestEveryClockPageCarriesGlobals(t *testing.T) {
 	t.Parallel()
 	// Edge spells inclusion two ways: the partial directly (the operator
@@ -29,9 +29,7 @@ func TestEveryClockPageCarriesGlobals(t *testing.T) {
 	}
 
 	findings, subject, err := clockglobals.Audit(templatesFS, StaticFS(), carriers)
-	if err != nil {
-		t.Fatalf("audit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "audit")
 	for _, f := range findings {
 		t.Error(clockglobals.Explain(f))
 	}

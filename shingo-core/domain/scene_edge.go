@@ -6,17 +6,13 @@ import "time"
 // from the fleet's scene definition (SEER "advanced curves"). From/To
 // carry both the endpoint instance names and raw coordinates, so a
 // consumer can render the segment even when an endpoint was never synced
-// as a scene point. The robot-map dashboard renders these as the travel
-// network and routes robots along them instead of deriving connectivity
-// from point proximity (which invented links through walls).
-//
-// Ctrl1X/Ctrl1Y/Ctrl2X/Ctrl2Y are the segment's cubic-Bezier control handles
-// in the From→To direction. All four are nil together on a segment the fleet
-// drives straight — the map then draws a line, which for those segments IS the
-// driven path. They are pointers rather than zero-valued floats because the
-// origin is a real coordinate on a plant map: a straight aisle whose handles
-// silently defaulted to (0,0) would be drawn sweeping tens of metres across
-// the floor, which is exactly the failure that made this data worth carrying.
+// as a scene point. The robot-map dashboard draws these as the travel network
+// rather than deriving links from point proximity, which runs through walls.
+// Ctrl1X/Ctrl1Y/Ctrl2X/Ctrl2Y are the cubic-Bezier handles in the From→To
+// direction, all nil on a segment the fleet drives straight. They are
+// pointers because (0,0) is a real plant coordinate: a straight aisle with
+// zeroed handles would be drawn as a curve dragged through the origin.
+// PIN: TestSceneEdge_JSONNamesTheMapReads
 type SceneEdge struct {
 	ID           int64     `json:"id"`
 	AreaName     string    `json:"area_name"`

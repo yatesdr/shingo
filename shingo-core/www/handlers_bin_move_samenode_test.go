@@ -7,22 +7,18 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 )
 
-// TestBinMove_RefusesMovingABinToWhereItAlreadyIs pins that asking to move a bin
-// to the node it is already sitting on is refused, and says so.
-//
-// The engineer's door has always refused this. The operator's door never checked.
-// The plant has five other places that refuse it, and the wire protocol reserves
-// a terminal code for it, so the judgement is settled everywhere except here.
-//
-// The occupancy gate does catch most of it incidentally — the bin is at the
-// destination, so the destination counts as occupied — but the message it gives
-// is "that spot is taken", which sends someone to go clear a node that does not
-// need clearing. The specific check runs first so the specific message wins.
+// TestBinMove_RefusesMovingABinToWhereItAlreadyIs pins that asking to move a
+// bin to the node it is already sitting on is refused, and says so, at the
+// operator's door as at the engineer's. The occupancy gate would catch most of
+// it (the bin's node counts as occupied), but its message, "that spot is
+// taken", sends someone to clear a node that needs no clearing: the specific
+// check runs first so the specific message wins.
 func TestBinMove_RefusesMovingABinToWhereItAlreadyIs(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()
@@ -62,13 +58,9 @@ func TestBinMove_RefusesSameNodeEvenInsideALane(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 
 	laneType, err := db.GetNodeTypeByCode("LANE")
-	if err != nil {
-		t.Fatalf("get LANE node type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get LANE node type")
 	lane := &nodes.Node{Name: "SAMENODE-LANE", IsSynthetic: true, NodeTypeID: &laneType.ID, Enabled: true, ParentID: testdb.MarkedGroup(t, db, "SAMENODE-LANE-GRP")}
-	if err := db.CreateNode(lane); err != nil {
-		t.Fatalf("create lane: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
 	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, lane.ID, "BIN-SAMENODE-LANE")
 
 	resp, status := submitRetrieveSpecific(t, h, bin.Label, lane.Name)

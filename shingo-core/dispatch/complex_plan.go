@@ -25,25 +25,14 @@ func BuildComplexPlan(steps []resolvedStep) *ComplexPlan {
 	return &ComplexPlan{ResolvedSteps: steps}
 }
 
-// pickupNeed is one pickup step the plan-time reserve considers: its index in the
-// original step list (an order_bins row's pick_step, so the rows stay stably
-// ordered) and whether it is a POTENTIAL relay re-grab (an earlier step
-// dropped at this node).
-//
-// The relay rule is "an earlier dropoff at N AND N empty at reserve time (the
-// bin hasn't relayed there yet)". potentialRelay carries the first, pure half —
-// derivable from the step list alone. The reserve resolves the second half with
-// live node state: a potential-relay node that STILL holds a bin is the real
-// source it is (a swap's evac: the line still holds the old bin), not a skipped
-// relay; only a potential-relay node that is empty at reserve is an actual
-// re-grab. "Empty" is empty at the re-grab's step, which binsAtStep answers: a
-// bin one of this order's own earlier pickups takes is gone before the re-grab
-// runs, so it does not make the node a source (keep-staged combined collects the
-// kept bin off inbound staging before staging its own carrier there).
-//
-// Splitting the rule this way keeps the pure half unit-testable without a DB
-// while the reserve owns the live half — and leaves exactly one relay
-// discriminator (this) in the tree.
+// pickupNeed is one pickup step the plan-time reserve considers: its index in
+// the step list (an order_bins row's pick_step) and whether it is a potential
+// relay re-grab (an earlier step dropped at this node). The relay rule is "an
+// earlier dropoff at N and N empty at the re-grab's step": potentialRelay holds
+// the pure half, and the reserve resolves the live half (binsAtStep), so a
+// potential-relay node still holding a bin is a real source (a swap's evac),
+// and only an empty one is an actual re-grab. complexPickups is the one relay
+// discriminator. PIN: TestStagingRegrabsNotTreatedAsMissing
 type pickupNeed struct {
 	stepIndex      int
 	step           resolvedStep

@@ -15,11 +15,10 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// Lane 0 item 6 (BRIEF-unification-D1; C2c DECISIONS D9, D30; DESIGN-H §4 S1).
-// A loader / FG seat is in no style claim, so before the positions the mirror
-// named no station for it: a landing there with no order station fell to the
-// last arm (every Edge). A position the Edge publishes is mirrored and the
-// landing's address read finds the publishing station.
+// A loader or FG seat is in no style claim, so without the positions the
+// mirror names no station for it, and a landing there with no order station
+// falls to the last arm (every Edge). A position the Edge publishes is
+// mirrored, and the landing's address read finds the publishing station.
 
 // positionsReport decodes a report from the wire, so the pin reads the same at
 // a base whose report type has no positions field.
@@ -36,8 +35,8 @@ func TestPlantClaims_ALoaderPositionResolvesToItsStation(t *testing.T) {
 	svc := NewCoreDataService(db, &captureResponder{}, service.EpochAnnounce{})
 	const a, b = "edge-pos-a.line", "edge-pos-b.line"
 	for _, st := range []string{a, b} {
-		_, err := db.Exec(`INSERT INTO edge_registry (station_id, schema_version) VALUES ($1, $2)`,
-			st, protocol.EdgeSchemaBinLanded)
+		_, err := db.Exec(`INSERT INTO edge_registry (station_uid) VALUES ($1)`,
+			st)
 		testutil.MustNoErr(t, err, "register "+st)
 	}
 
@@ -72,19 +71,19 @@ func TestPlantClaims_ALoaderPositionResolvesToItsStation(t *testing.T) {
 	}
 }
 
-// A loader's registry rows move to the station that owns its position as soon
-// as that station's plant.claims names it.
-// Before it arrives both registered stations hold the loader (no owner yet, as
-// before); after it, only the owner. RED at 7a341f92: the other station keeps
-// the row until something else re-derives it.
+// TestPlantClaims_ALoaderPositionMovesItsRegistryRowsToItsStation pins that a
+// loader's registry rows move to the station that owns its position as soon as
+// that station's plant.claims names it (rederiveLoaderOwners): before it
+// arrives both registered stations hold the loader, after it only the owner.
+// Red when the other station keeps the row until something else re-derives it.
 func TestPlantClaims_ALoaderPositionMovesItsRegistryRowsToItsStation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	svc := NewCoreDataService(db, &captureResponder{}, service.EpochAnnounce{})
 	const a, b = "edge-own-a.line", "edge-own-b.line"
 	for _, st := range []string{a, b} {
-		_, err := db.Exec(`INSERT INTO edge_registry (station_id, schema_version) VALUES ($1, $2)`,
-			st, protocol.EdgeSchemaBinLanded)
+		_, err := db.Exec(`INSERT INTO edge_registry (station_uid) VALUES ($1)`,
+			st)
 		testutil.MustNoErr(t, err, "register "+st)
 	}
 	var ntID, nodeID int64
@@ -96,7 +95,7 @@ func TestPlantClaims_ALoaderPositionMovesItsRegistryRowsToItsStation(t *testing.
 	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: nodeID, PayloadCode: "P-M", UOPThreshold: 10}), "home")
 	rows := func(st string) int {
 		var n int
-		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM demand_registry WHERE station_id = $1 AND core_node_name = 'OWN-M-W'`, st).Scan(&n), "rows")
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM demand_registry WHERE station_uid = $1 AND core_node_name = 'OWN-M-W'`, st).Scan(&n), "rows")
 		return n
 	}
 	for _, st := range []string{a, b} {

@@ -53,9 +53,7 @@ func TestHandlePayloadCreate_HappyPath(t *testing.T) {
 	}
 
 	got, err := db.GetPayloadByCode("FORM-PL-1")
-	if err != nil {
-		t.Fatalf("get payload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get payload")
 	if got.Description != "via form" || got.UOPCapacity != 25 {
 		t.Errorf("payload: got %+v", got)
 	}
@@ -218,9 +216,7 @@ func TestApiCreatePayloadTemplate_MinimalBody(t *testing.T) {
 	var created payloads.Payload
 	_ = json.NewDecoder(rec.Body).Decode(&created)
 	got, err := db.GetPayload(created.ID)
-	if err != nil {
-		t.Fatalf("persisted: %v", err)
-	}
+	testutil.MustNoErr(t, err, "persisted")
 	if got.Code != "TMPL-MIN" {
 		t.Errorf("code: got %q", got.Code)
 	}
@@ -292,11 +288,9 @@ func TestApiGetPayloadManifestTemplate_HappyPath(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
 	sd := testdb.SetupStandardData(t, db)
-	if err := db.CreatePayloadManifestItem(&payloads.ManifestItem{
+	testutil.MustNoErr(t, db.CreatePayloadManifestItem(&payloads.ManifestItem{
 		PayloadID: sd.Payload.ID, PartNumber: "X", PartsPerCycle: 1,
-	}, ""); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	}, ""), "seed")
 
 	rec := getPlain(t, h.apiGetPayloadManifestTemplate,
 		"/api/payloads/templates/manifest?id="+fmt.Sprint(sd.Payload.ID))

@@ -11,8 +11,8 @@ import (
 	"shingocore/store/payloads"
 )
 
-// payload_count_guard.go — the two payload saves that touch what a standing
-// count means (owner, 2026-11-19, rules 6 and the brief's step 6):
+// payload_count_guard.go: the two payload saves that touch what a standing
+// count means.
 //
 //   - A RATIO CHANGE rewrites no stored number: a bin of 800 parts reads 100 UoP
 //     at 8 a cycle and 200 at 4, and no count moves. Core warns the engineer
@@ -21,8 +21,7 @@ import (
 //     it (UpdateWithSetsSeen's seen).
 //   - A CHANGE BETWEEN ONE LINE AND SEVERAL changes the count's unit (800 parts
 //     would read as 800 kits), so Core refuses it while any bin or pile of the
-//     payload holds a count, and names them (ErrKitFlip). Orchestrator's
-//     default; the owner may change it.
+//     payload holds a count, and names them (ErrKitFlip).
 
 // ErrKitFlip refuses a manifest save that changes a payload between one line
 // and several while a bin or pile of it holds a count.
@@ -60,13 +59,11 @@ func (e *RatioChangeUnseen) Error() string { return e.Change.Sentence() }
 func (c RatioChange) Sentence() string {
 	var parts []string
 	for _, r := range c.Rows {
-		// OWNER-WORDS
 		parts = append(parts, fmt.Sprintf("%s holds %d parts: %d UoP now, %d UoP after", r.What, r.Parts, r.UOPBefore, r.UOPAfter))
 	}
 	if shown := len(c.Rows); shown < c.Bins+c.Piles {
 		parts = append(parts, fmt.Sprintf("and %d more", c.Bins+c.Piles-shown))
 	}
-	// OWNER-WORDS
 	return fmt.Sprintf("Changing %s from %d to %d parts a cycle changes what %s and %s read. No count moves: %s.",
 		c.Code, c.From, c.To, countPlural(c.Bins, "bin", "bins"), countPlural(c.Piles, "pile", "piles"), strings.Join(parts, "; "))
 }
@@ -102,7 +99,6 @@ func countUnitGuard(code string, before, after []protocol.ManifestItem, holders 
 		if shown := len(named); shown < bins+piles {
 			named = append(named, fmt.Sprintf("and %d more", bins+piles-shown))
 		}
-		// OWNER-WORDS
 		return fmt.Errorf("%w: %s holds a count in %s and %s (%s). Changing it between one part and a kit would read their parts as kits. Count them to 0 or clear them first",
 			ErrKitFlip, code, countPlural(bins, "bin", "bins"), countPlural(piles, "pile", "piles"), strings.Join(named, ", ")), nil
 	}

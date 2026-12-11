@@ -10,16 +10,14 @@ import (
 	"shingocore/internal/lockorder"
 )
 
-// table_turn.go — fleet.TableTurner for the simulator, in every build.
-//
-// A simulated robot's table has an angle, and a turn sent to it settles after
-// a delay, reading task_status 2 (fleet.TaskStatusRunning) until it does, as a
-// SEER robot reads while it runs a #3057 (measured 2026-11-10, about 8 s for
-// 90°). Two failures are switchable: a turn the fleet refuses, and a turn the
-// fleet takes while the table never moves. The table does not zero itself when
-// the robot drives on, as a plant robot's does (AutoSpinToZeroInUnload): a sim
-// turn is always absolute, so a turned table left behind changes no later
-// answer.
+// The simulator is a fleet.TableTurner in every build. A robot's table has an
+// angle, and a turn settles after a delay, reading task_status 2
+// (fleet.TaskStatusRunning) until it does, as a SEER robot reads while it runs
+// a #3057 (measured at about 8 s for 90°). Two failures are switchable: a turn
+// the fleet refuses, and one it takes while the table never moves. The table
+// does not zero itself when the robot drives on, as a plant robot's does
+// (AutoSpinToZeroInUnload): a sim turn is absolute, so a table left turned
+// changes no later answer.
 
 // TableTurnCall is one TurnTable the simulator took, for a test to assert.
 type TableTurnCall struct {

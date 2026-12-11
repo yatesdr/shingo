@@ -10,22 +10,21 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
-// edgeSnapshot is the Edge's committed schema snapshot, which the Edge's own
-// tests hold to its migrations: the tables seeded from it are the real shape.
-const edgeSnapshot = "../../../shingo-edge/store/schema/schema.snapshot.sql"
+// edgeBaseline is the Edge's committed baseline, which the Edge's own tests
+// hold to its migrations: the tables seeded from it are the real shape.
+const edgeBaseline = "../../../shingo-edge/store/schema/baseline.sql"
 
-// edgeTableDDL pulls one CREATE TABLE out of the snapshot.
+// edgeTableDDL pulls one CREATE TABLE out of the baseline.
 func edgeTableDDL(t *testing.T, table string) string {
 	t.Helper()
-	b, err := os.ReadFile(edgeSnapshot)
-	if err != nil {
-		t.Fatalf("read the Edge schema snapshot: %v", err)
-	}
+	b, err := os.ReadFile(edgeBaseline)
+	testutil.MustNoErr(t, err, "read the Edge baseline")
 	m := regexp.MustCompile(`(?s)CREATE TABLE ` + table + ` \(.*?\n\);`).Find(b)
 	if m == nil {
-		t.Fatalf("no CREATE TABLE %s in the Edge schema snapshot", table)
+		t.Fatalf("no CREATE TABLE %s in the Edge baseline", table)
 	}
 	return string(m)
 }
@@ -34,15 +33,11 @@ func lsReport(t *testing.T, at time.Time, station string, entries ...protocol.Li
 	t.Helper()
 	env, err := protocol.NewDataEnvelope(protocol.SubjectLinesideLevelReport,
 		protocol.Address{Role: protocol.RoleEdge, Station: station}, protocol.Address{Role: protocol.RoleCore},
-		&protocol.LinesideLevelReport{Station: station, ReportedAt: at, Entries: entries})
-	if err != nil {
-		t.Fatal(err)
-	}
+		&protocol.LinesideLevelReport{ReportedAt: at, Entries: entries})
+	testutil.MustNoErr(t, err, "")
 	env.Timestamp = at
 	b, err := env.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return b
 }
 
@@ -84,21 +79,17 @@ func TestEdgeStarvation_ASeatIsStarvedOnlyWithNoCarrierCountAndNoPile(t *testing
 }
 
 // TestEdge_ReadsAnEdgeDatabaseReadOnly seeds the Edge's own tables (from its
-// schema snapshot) in an -edge-dir layout and reads them back: the station from
+// baseline) in an -edge-dir layout and reads them back: the station from
 // its reports, its owned nodes, the ticks it holds, the starvation, and the
 // log's not-found lines; then proves the open refuses a write.
 func TestEdge_ReadsAnEdgeDatabaseReadOnly(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	svc := filepath.Join(dir, "edge-1")
-	if err := os.MkdirAll(svc, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.MkdirAll(svc, 0o755), "")
 	path := filepath.Join(svc, "shingoedge.db")
 	w, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, table := range []string{"process_nodes", "process_node_runtime_states", "outbox"} {
 		if _, err := w.Exec(edgeTableDDL(t, table)); err != nil {
 			t.Fatalf("create %s: %v", table, err)
@@ -120,20 +111,15 @@ func TestEdge_ReadsAnEdgeDatabaseReadOnly(t *testing.T) {
 	mustExec(`INSERT INTO outbox (topic, payload, msg_type) VALUES ('orders', X'7b7d', 'inventory.bin_uop_delta')`)
 	w.Close()
 	log := "uop_adjustment: process node \"SLN_004\" not found: sql: no rows\n" +
-		"uop_adjustment: process node \"UTN_001\" not found: sql: no rows\n" +
-		"uop_adjustment: bound bin 12 to node ALN_001 (remaining=50 epoch=3, moved in Core)\n"
-	if err := os.WriteFile(filepath.Join(svc, "edge.log"), []byte(log), 0o644); err != nil {
-		t.Fatal(err)
-	}
+		"uop_adjustment: process node \"UTN_001\" not found: sql: no rows\n"
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(svc, "edge.log"), []byte(log), 0o644), "")
 
 	sources, err := edgeSources(nil, dir)
 	if err != nil || len(sources) != 1 || sources[0].logPath == "" {
 		t.Fatalf("edge-dir found %+v (%v), want edge-1 with its log", sources, err)
 	}
 	e, err := readEdge(sources[0])
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if e.station != "plant.line-1" || !e.owned["ALN_001"] || !e.owned["ALN_002"] || e.owned["SLN_004"] {
 		t.Errorf("station %q owns %v; want plant.line-1 owning ALN_001 and ALN_002", e.station, e.owned)
 	}
@@ -143,30 +129,34 @@ func TestEdge_ReadsAnEdgeDatabaseReadOnly(t *testing.T) {
 	if e.reports != 3 || len(e.seats) != 1 || e.seats[0].starved != 5*time.Minute {
 		t.Errorf("%d report(s), seats %+v; want 3 and ALN_001 starved 5m", e.reports, e.seats)
 	}
-	if !e.logRead || e.logNotFound != 2 || e.logBound != 1 {
-		t.Errorf("log read %v: not-found %d, bound %d; want 2 and 1", e.logRead, e.logNotFound, e.logBound)
+	if !e.logRead || e.logNotFound != 2 {
+		t.Errorf("log read %v: not-found %d; want 2", e.logRead, e.logNotFound)
 	}
 
 	ro, err := openEdgeReadOnly(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer ro.Close()
 	if _, err := ro.Exec(`DELETE FROM outbox`); err == nil {
 		t.Fatal("the Edge database opened for reading accepted a write")
 	}
 }
 
-// TestHandoff_PlacementsSplitByTheEdgesOwnNodesOverCoresMirror: every Edge
-// receives every placement; an Edge read from its database is judged by its
-// process nodes, one without by Core's mirror, and an Edge Core does not know
-// still gets its row.
+// TestHandoff_PlacementsSplitByTheEdgesOwnNodesOverCoresMirror: each Edge is
+// judged on the landings addressed to it, an Edge read from its database by
+// its process nodes and one without by Core's mirror; an Edge Core does not
+// know still gets its row, and another Edge's landing counts for none of them.
 func TestHandoff_PlacementsSplitByTheEdgesOwnNodesOverCoresMirror(t *testing.T) {
 	t.Parallel()
 	h := &handoffCore{
-		placements: []nodeCount{{node: "SLN_001", class: "SLN", n: 10}, {node: "ALN_001", class: "ALN", n: 4}},
-		stations:   []string{"line-1", "line-2"},
-		claims:     map[string]map[string]bool{"line-1": {"ALN_001": true}, "line-2": {}},
+		// Landings are addressed: each Edge was sent its own 14.
+		placements: []nodeCount{
+			{node: "SLN_001", class: "SLN", station: "line-1", n: 10}, {node: "ALN_001", class: "ALN", station: "line-1", n: 4},
+			{node: "SLN_001", class: "SLN", station: "line-2", n: 10}, {node: "ALN_001", class: "ALN", station: "line-2", n: 4},
+			{node: "SLN_001", class: "SLN", station: "line-9", n: 10}, {node: "ALN_001", class: "ALN", station: "line-9", n: 4},
+			{node: "ALN_001", class: "ALN", station: "line-other", n: 5}, // another Edge's: counted for none of these
+		},
+		stations: []string{"line-1", "line-2"},
+		claims:   map[string]map[string]bool{"line-1": {"ALN_001": true}, "line-2": {}},
 	}
 	edges := []*edgeReading{
 		{station: "line-2", owned: map[string]bool{"SLN_001": true}},

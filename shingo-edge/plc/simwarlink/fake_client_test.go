@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/plc"
 )
@@ -48,9 +49,7 @@ func TestFakeListsEveryPLCConnected(t *testing.T) {
 	f := NewFakeClient(ctx, twoProcessCfg(), clock.NewManual(fakeStart))
 
 	plcs, err := f.ListPLCs(ctx)
-	if err != nil {
-		t.Fatalf("ListPLCs: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListPLCs")
 	if len(plcs) != 2 {
 		t.Fatalf("want 2 PLCs, got %d", len(plcs))
 	}
@@ -61,17 +60,16 @@ func TestFakeListsEveryPLCConnected(t *testing.T) {
 	}
 }
 
-// ListTags must key by "plcName.tagName" (the real WarLink shape Manager.applyTags
-// strips) and carry an int64 value (Manager.toInt64 accepts it).
+// TestFakeListTagsShape: ListTags keys by "plcName.tagName" (the real WarLink
+// shape Manager.applyTags strips) and carries an int64 value (Manager.toInt64
+// accepts it).
 func TestFakeListTagsShape(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	f := NewFakeClient(ctx, twoProcessCfg(), clock.NewManual(fakeStart))
 
 	tags, err := f.ListTags(ctx, "PRESS-1")
-	if err != nil {
-		t.Fatalf("ListTags: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListTags")
 	tag, ok := tags["PRESS-1.PRESS-1_COUNTER"]
 	if !ok {
 		t.Fatalf("want key PRESS-1.PRESS-1_COUNTER, got keys %v", keysOf(tags))
@@ -87,9 +85,10 @@ func TestFakeListTagsShape(t *testing.T) {
 	}
 }
 
-// Counters climb by uop_per_tick each tick_interval. Advance one interval at a
-// time and confirm each increment lands before the next (the cap-1 ticker
-// channel coalesces if we outrun the goroutine).
+// TestFakeCountersClimbOnClock: counters climb by uop_per_tick each
+// tick_interval. It advances one interval at a time and waits for each
+// increment before the next (the cap-1 ticker channel coalesces if the test
+// outruns the goroutine).
 func TestFakeCountersClimbOnClock(t *testing.T) {
 	m := clock.NewManual(fakeStart)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -136,15 +135,14 @@ func keysOf(m map[string]plc.WarlinkTag) []string {
 	return ks
 }
 
-// A curtain is a writable BOOL tag: the sim's stand-in for the cell's bypass
-// button (S7). A bool write creates or flips it, its PLC is listed, the poll
-// sees it as a BOOL, and a direct read returns it; a counter stays unwritable.
+// TestFakeCurtainIsAWritableBool: a curtain is a writable BOOL tag, the sim's
+// stand-in for the cell's bypass button. A bool write creates or flips it, its
+// PLC is listed, the poll sees it as a BOOL, and a direct read returns it; a
+// counter stays unwritable.
 func TestFakeCurtainIsAWritableBool(t *testing.T) {
 	ctx := context.Background()
 	f := NewFakeClient(ctx, twoProcessCfg(), clock.NewManual(time.Unix(0, 0)))
-	if err := f.WriteTagValue(ctx, "CURTAIN-PLC", "FG_CURTAIN", true); err != nil {
-		t.Fatalf("write curtain: %v", err)
-	}
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "CURTAIN-PLC", "FG_CURTAIN", true), "write curtain")
 	if v, err := f.ReadTagValue(ctx, "CURTAIN-PLC", "FG_CURTAIN"); err != nil || v != true {
 		t.Fatalf("read curtain = %v, %v; want true", v, err)
 	}
@@ -177,9 +175,7 @@ func TestFakeCurtainIsAWritableBool(t *testing.T) {
 func TestFakeIdentityIsAWritableDINT(t *testing.T) {
 	ctx := context.Background()
 	f := NewFakeClient(ctx, twoProcessCfg(), clock.NewManual(time.Unix(0, 0)))
-	if err := f.WriteTagValue(ctx, "PRESS-1", "MES_P1.CATID_01", Identity(11111111)); err != nil {
-		t.Fatalf("set identity: %v", err)
-	}
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "PRESS-1", "MES_P1.CATID_01", Identity(11111111)), "set identity")
 	tags, _ := f.ListTags(ctx, "PRESS-1")
 	if tg := tags["PRESS-1.MES_P1.CATID_01"]; tg.Type != "DINT" || tg.Value != int64(11111111) {
 		t.Errorf("polled identity = %+v, want a DINT 11111111", tg)
@@ -207,9 +203,7 @@ func TestFakeOverrunIsAPerPLCSwitch(t *testing.T) {
 	if f.Overrun("PRESS-1") {
 		t.Fatal("a fresh PLC starts overrun")
 	}
-	if err := f.WriteTagValue(ctx, "PRESS-1", OverrunTag, Overrun(true)); err != nil {
-		t.Fatalf("set overrun: %v", err)
-	}
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "PRESS-1", OverrunTag, Overrun(true)), "set overrun")
 	if !f.Overrun("PRESS-1") || f.Overrun("LINE1-IN") {
 		t.Fatalf("overrun PRESS-1=%v LINE1-IN=%v; want true, false", f.Overrun("PRESS-1"), f.Overrun("LINE1-IN"))
 	}
@@ -320,9 +314,7 @@ func TestFakeProgramChangeDrainsThenResets(t *testing.T) {
 		m.Advance(time.Second)
 		waitForCounter(t, f, "WELD-6", "WELD-6_STATION", k)
 	}
-	if err := f.WriteTagValue(ctx, "WELD-6", "WELD-6_COUNTER", ProgramChange(1002)); err != nil {
-		t.Fatalf("program change: %v", err)
-	}
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "WELD-6", "WELD-6_COUNTER", ProgramChange(1002)), "program change")
 	for c := int64(3); c <= 4; c++ {
 		m.Advance(time.Second)
 		waitForCounter(t, f, "WELD-6", "WELD-6_COUNTER", c)
@@ -357,9 +349,7 @@ func TestFakeForcedChangeLeavesTheLineInFlight(t *testing.T) {
 		m.Advance(time.Second)
 		waitForCounter(t, f, "WELD-6", "WELD-6_STATION", k)
 	}
-	if err := f.WriteTagValue(ctx, "WELD-6", "WELD-6_COUNTER", ForcedChange(1002)); err != nil {
-		t.Fatalf("forced change: %v", err)
-	}
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "WELD-6", "WELD-6_COUNTER", ForcedChange(1002)), "forced change")
 	if id, c := readInt(f, "WELD-6", "WELD-6_CATID"), readInt(f, "WELD-6", "WELD-6_COUNTER"); id != 1002 || c != 0 {
 		t.Fatalf("at the write: identity %d, counter %d; want 1002 and 0", id, c)
 	}
@@ -432,9 +422,7 @@ func TestFakePauseLoading_TheLineDrainsUntilResumed(t *testing.T) {
 		m.Advance(time.Second)
 		waitForCounter(t, f, "WELD-6", "WELD-6_STATION", k)
 	}
-	if err := f.WriteTagValue(ctx, "WELD-6", "WELD-6_COUNTER", PauseLoading(true)); err != nil {
-		t.Fatalf("pause: %v", err)
-	}
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "WELD-6", "WELD-6_COUNTER", PauseLoading(true)), "pause")
 	for c := int64(2); c <= 3; c++ {
 		m.Advance(time.Second)
 		waitForCounter(t, f, "WELD-6", "WELD-6_COUNTER", c)
@@ -445,9 +433,7 @@ func TestFakePauseLoading_TheLineDrainsUntilResumed(t *testing.T) {
 	if st := lineOf(t, f, "WELD-6"); !st.Paused || st.InFlight != 0 || st.Loads != 3 || st.Identity != 1001 {
 		t.Fatalf("the line read, drained = %+v; want paused, empty, 3 loads, identity 1001", st.LineState)
 	}
-	if err := f.WriteTagValue(ctx, "WELD-6", "WELD-6_COUNTER", PauseLoading(false)); err != nil {
-		t.Fatalf("resume: %v", err)
-	}
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "WELD-6", "WELD-6_COUNTER", PauseLoading(false)), "resume")
 	m.Advance(time.Second)
 	waitForCounter(t, f, "WELD-6", "WELD-6_STATION", 4)
 	if st := lineOf(t, f, "WELD-6"); st.Paused || st.Counter != 3 || st.InFlight != 1 {
@@ -495,9 +481,7 @@ func TestFakeCountingSlot_TheSiblingTicksReadByTheStructUntilEnabled(t *testing.
 	for _, v := range []any{int64(2), 2} {
 		_ = f.WriteTagValue(ctx, "WELD-6", c1, v)
 	}
-	if err := f.WriteTagValue(ctx, "WELD-6", c1, CountingSlot(2)); err != nil {
-		t.Fatalf("count on slot 2: %v", err)
-	}
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "WELD-6", c1, CountingSlot(2)), "count on slot 2")
 	for k := int64(4); k <= 5; k++ {
 		m.Advance(time.Second)
 		waitForCounter(t, f, "WELD-6", "STA_W6_LOAD.Load_Count", k)

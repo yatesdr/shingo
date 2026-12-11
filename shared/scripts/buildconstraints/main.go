@@ -4,9 +4,8 @@
 //
 // Every .go file under -root is read, skipping .git, node_modules, .gate,
 // vendor and testdata. A file whose last name segment is a GOOS or GOARCH
-// passes only when its first 2048 characters hold a `//go:build` line naming
-// that segment as a word: a DELIBERATE platform file is fine, only an accident
-// is reported.
+// passes when its first 2048 characters hold a `//go:build` line naming that
+// segment as a word, so only an accidental platform file is reported.
 //
 // Usage: go run ./scripts/buildconstraints [-root DIR]   (exit 1 on a hit)
 package main

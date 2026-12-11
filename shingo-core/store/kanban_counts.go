@@ -142,10 +142,6 @@ func (c *KanbanCounts) Found(kanbanID, familyID int64) FamilyFound {
 	return FamilyFound{}
 }
 
-// WindowCarts is the carts at a kanban's windows and on their way to one, as the walk reads
-// them. Their Node is a key of the walk's alone.
-func (c *KanbanCounts) WindowCarts(kanbanID int64) []protocol.NodeBinsRow { return c.windows[kanbanID] }
-
 // SlotsSpoken is the kanban's slots with a cart on them or an order delivering one, for the
 // walk's word on whether a return lands at home. Admits are not read: it is a word, and the door
 // repeats the choice on the slots themselves.
@@ -214,11 +210,12 @@ func typeLineOf(c LevelState, layerWants []KanbanLayerWant, residentByTotes map[
 	return tl
 }
 
-// A level is of EMPTIES: the forecast counts empties, one of the five fragments a kanban of fulls
-// would widen.
 // SourceableCounts is the keeper's forecast for one short kanban: how many empties of each of
 // codes a plant-wide find with this fence would answer with, so asks never pass the carts
 // that exist (bins.SourceableCounts).
+//
+// A level is of EMPTIES: the forecast counts empties, one of the five fragments a kanban of fulls
+// would widen.
 func (db *DB) SourceableCounts(codes []string, fence bins.EmptyFence) (map[string]int, error) {
 	counts, err := bins.SourceableCounts(db.DB, codes, fence)
 	if err != nil {

@@ -26,7 +26,7 @@ import (
 //     node and cannot see a complex leg staging there on its way to the line.
 
 func keepStagedClaim(role protocol.ClaimRole, mode protocol.SwapMode, payload string) *processes.NodeClaim {
-	c := goldenClaim(role, mode, payload, "", false)
+	c := goldenClaim(role, mode, payload, false)
 	c.PairedCoreNode = "" // single_robot forbids pairing; two_robot does not read it
 	c.KeepStagedNode = c.InboundStaging
 	return c
@@ -78,10 +78,10 @@ func TestKeepStagedSwap_LiftsTheSpareOnceAfterTheWait(t *testing.T) {
 				t.Fatalf("%s/%s: %v", role, mode, err)
 			}
 			what := string(role) + "/" + string(mode)
-			assertKeepStagedLeg(t, what+" steady A", disp.StepsA, claim, true)
+			assertKeepStagedLeg(t, what+" steady A", disp.steps(0), claim, true)
 			if mode == protocol.SwapModeTwoRobot {
-				assertKeepStagedLeg(t, what+" steady B", disp.StepsB, claim, false)
-				assertOneStationWait(t, disp.StepsA, claim.InboundStaging, "swap", what+" steady supply")
+				assertKeepStagedLeg(t, what+" steady B", disp.steps(1), claim, false)
+				assertOneStationWait(t, disp.steps(0), claim.InboundStaging, "swap", what+" steady supply")
 			}
 
 			for _, situation := range []ChangeoverSituation{SituationSwap, SituationEvacuate} {

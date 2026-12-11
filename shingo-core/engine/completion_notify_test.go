@@ -12,33 +12,18 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestRegression_OrderCompletedNotifiesEdge — Core must tell Edge when it
-// completes an order, the same way it already does for cancellations
-// (EventOrderCancelled) and failures (EventOrderFailed, closed by
-// TestRegression_OrderFailedNotifiesEdge in engine_regression_test.go).
+// TestRegression_OrderCompletedNotifiesEdge: Core tells the Edge when it
+// confirms an order itself, as it does for a cancel or a failure
+// (TestRegression_OrderFailedNotifiesEdge). Core confirms behind the Edge's
+// back from several sites (the stuck-delivered sweep, the compound-child
+// auto-confirm, a landed window pull, the operator force-confirm), and each
+// goes through ConfirmReceipt's status write, which queues the station's
+// `confirmed` in its own transaction; this drives the force-confirm.
 //
-// Completion was the last terminal state with no path to Edge, and it is the
-// one that could never be covered by accident: cancellation and failure are
-// usually FLEET-reported, and fleet news has always flowed through
-// wiring_vendor_status's OrderUpdate push. Confirmation is paperwork, not
-// movement — no robot ever reports it — so when Core decides it alone, silence
-// was total.
-//
-// Springfield 2026-08-03: 115 of 331 swap legs over 14 days were confirmed by
-// Core's 5-minute stuck-delivered sweep. Every one left the Edge row at
-// `delivered` until the next edge restart. Order 4017 was still `delivered` on
-// the Pi 2½ hours after Core completed it — which kept a finished order inside
-// ALN_001's active list, where the operator-station modal picked it up as the
-// "blocker" during the NEXT changeover and displayed its stale queue_reason.
-//
-// Asserted on a Core-side confirm's write, not on the sweep. Core confirms
-// behind Edge's back from three sites — the stuck-delivered sweep (engine.go),
-// the compound-child auto-confirm (wiring_vendor_status.go), and the operator
-// force-confirm button (recovery_service.go) — and all three funnel through
-// ConfirmReceipt's status write, which queues the station's `confirmed` in its
-// own transaction. This drives the force-confirm. It once emitted
-// EventOrderCompleted alone, when the event's subscriber sent the notice; the
-// write tells now, and the event tells nothing.
+// Scar: at Springfield 115 of 331 swap legs over 14 days were confirmed by
+// Core's stuck-delivered sweep, and each Edge row stayed `delivered` until the
+// next Edge restart; one finished order stayed in a line's active list, where
+// the operator-station modal showed it as the next changeover's blocker.
 func TestRegression_OrderCompletedNotifiesEdge(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -48,7 +33,7 @@ func TestRegression_OrderCompletedNotifiesEdge(t *testing.T) {
 
 	o := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "regr-complete-edge-uuid"
-		o.StationID = "line-1"
+		o.StationUID = "line-1"
 		o.Status = protocol.StatusDelivered
 	})
 	testutil.MustNoErr(t, eng.ForceConfirmDelivered(o.ID, "regr"), "force-confirm the delivered order")
@@ -69,9 +54,8 @@ func TestRegression_OrderCompletedNotifiesEdge(t *testing.T) {
 // (synthetic reshuffle parents, auto-return legs) have no Edge counterpart, so
 // the write's tell must skip them rather than address an envelope to nobody
 // (store queueTellTx: no edge uuid, no tell). Mirrors
-// TestRegression_OrderFailedSkipsEmptyEdgeUUID. It used to emit the completion
-// event by hand, when the event's subscriber sent the notice; the confirm's
-// own write tells now, so the confirm is what is driven.
+// TestRegression_OrderFailedSkipsEmptyEdgeUUID. The confirm's own write tells,
+// so the confirm is what is driven.
 func TestRegression_OrderCompletedSkipsEmptyEdgeUUID(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -80,7 +64,7 @@ func TestRegression_OrderCompletedSkipsEmptyEdgeUUID(t *testing.T) {
 	eng := newTestEngine(t, db, sim)
 
 	o := testdb.CreateOrder(t, db, func(o *orders.Order) {
-		o.EdgeUUID, o.StationID, o.Status = "", "line-1", protocol.StatusDelivered // Core-internal order
+		o.EdgeUUID, o.StationUID, o.Status = "", "line-1", protocol.StatusDelivered // Core-internal order
 	})
 	if _, err := eng.Dispatcher().Lifecycle().ConfirmReceipt(o, "line-1", "confirmed", 0); err != nil {
 		t.Fatalf("confirm the internal order: %v", err)

@@ -2,9 +2,10 @@
 // (migration v158): robot_hours, robot_alarm_onsets, and robot_lidar_hours.
 //
 // THE GRAIN IS THE UTC HOUR AND THE DAY IS COMPUTED AT READ TIME. A plant-local
-// day is not a fixed set of UTC hours (2026-11-01 is 25 hours long at a Central
-// plant), so the writer never decides which day an hour belongs to; DayRows
-// buckets in the zone it is handed, the footprint precedent.
+// day is not a fixed set of UTC hours (a fall-back day is 25 hours long), so
+// the writer does not decide which day an hour belongs to; DayRows buckets in
+// the zone it is handed, as the footprint package does.
+// PIN: TestDayRows_PlantLocalAcrossDST
 //
 // Pure SQL on *sql.DB. The engine's tap (engine/robot_hours.go) and lidar loop
 // call it directly; the read side reaches it through store/robothours.go.
@@ -52,15 +53,13 @@ type Onset struct {
 // transaction: one multi-row statement for each table.
 //
 // REPLACE, NOT ADD. Each row carries the bucket's total so far, and the
-// conflict sets every column to the new value. A flush that fails and is
-// retried, or that runs twice, writes the same totals again and cannot double
-// count. The caller seeds its totals from LoadHour on first touch of an hour,
-// so a restart mid-hour carries the stored totals forward rather than
-// replacing them with a fresh count.
-//
-// Keys must be unique within one call: Postgres refuses a multi-row upsert
-// that touches the same row twice. ctx bounds the whole transaction: the
-// caller is the 2-second robot poll, which a slow database must not stall.
+// conflict sets every column to the new value, so a flush retried or run twice
+// writes the same totals and cannot double count. The caller seeds its totals
+// from LoadHour on first touch of an hour, so a restart mid-hour carries the
+// stored totals forward. Keys must be unique within one call (Postgres refuses
+// a multi-row upsert that touches a row twice). ctx bounds the transaction:
+// the caller is the 2-second robot poll, which a slow database must not stall.
+// PIN: TestFlush_ReplaceAcrossTwoFlushes
 func Flush(ctx context.Context, db *sql.DB, hours []Hour, onsets []Onset) error {
 	if len(hours) == 0 && len(onsets) == 0 {
 		return nil
@@ -300,7 +299,7 @@ type LidarHour struct {
 	Hour         time.Time
 	VehicleID    string
 	Lidar        string
-	Station      string
+	RDSStation   string
 	UseForLoc    bool
 	Beams        int
 	Valid        int
@@ -324,15 +323,15 @@ func InsertLidarHours(db *sql.DB, rows []LidarHour) error {
 		n := len(args)
 		vals = append(vals, fmt.Sprintf("($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
 			n+1, n+2, n+3, n+4, n+5, n+6, n+7, n+8, n+9, n+10, n+11))
-		args = append(args, r.Hour.UTC(), r.VehicleID, r.Lidar, r.Station, r.UseForLoc, r.Beams, r.Valid,
+		args = append(args, r.Hour.UTC(), r.VehicleID, r.Lidar, r.RDSStation, r.UseForLoc, r.Beams, r.Valid,
 			r.RSSIMedValid, r.RSSIP25Valid, r.RSSIP75Valid, r.NearValid)
 	}
 	_, err := db.Exec(`INSERT INTO robot_lidar_hours
-			(hour, vehicle_id, lidar, station, use_for_loc, beams, valid,
+			(hour, vehicle_id, lidar, rds_station, use_for_loc, beams, valid,
 			 rssi_med_valid, rssi_p25_valid, rssi_p75_valid, near_valid)
 		VALUES `+strings.Join(vals, ",")+`
 		ON CONFLICT (hour, vehicle_id, lidar) DO UPDATE SET
-			station = EXCLUDED.station, use_for_loc = EXCLUDED.use_for_loc,
+			rds_station = EXCLUDED.rds_station, use_for_loc = EXCLUDED.use_for_loc,
 			beams = EXCLUDED.beams, valid = EXCLUDED.valid,
 			rssi_med_valid = EXCLUDED.rssi_med_valid, rssi_p25_valid = EXCLUDED.rssi_p25_valid,
 			rssi_p75_valid = EXCLUDED.rssi_p75_valid, near_valid = EXCLUDED.near_valid`, args...)

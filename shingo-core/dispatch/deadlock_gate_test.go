@@ -11,18 +11,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestDeadlockGate_CoordinatedToOccupiedLine_NotGated is the dedicated,
-// end-to-end test for the deadlock-critical fast-path (2b05dce): a COORDINATED
-// order whose delivery is a LINE the resident bin still occupies must NOT be
-// gated — a sibling evac clears the line and Core can't model that, so gating it
-// deadlocks. It runs the real DispatchPreparedComplex (not a stub), so it
-// exercises the role gate in reserveComplexDestination with an occupied line.
-//
-// The plan is 2-step and NO-wait on purpose: it is the exact shape of
-// BuildStagedDeliverSteps (a real no-wait complex changeover delivery to the
-// line) — the case the earlier wait-presence discriminator would have
-// misclassified. It must dispatch, proving both the line fast-path and that a
-// no-wait coordinated line delivery is not gated.
+// TestDeadlockGate_CoordinatedToOccupiedLine_NotGated pins the deadlock-critical
+// fast path: a coordinated order whose delivery is a LINE the resident bin still
+// occupies is not gated, since a sibling evac clears the line and Core cannot model
+// that. It runs the real DispatchPreparedComplex, so it exercises the role gate in
+// reserveComplexDestination with an occupied line. The plan is 2-step and no-wait
+// on purpose, BuildStagedDeliverSteps' shape (a no-wait changeover delivery an
+// older Edge's hand-walked Deliver sends), the case a wait-presence discriminator
+// would misclassify.
 func TestDeadlockGate_CoordinatedToOccupiedLine_NotGated(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -44,11 +40,9 @@ func TestDeadlockGate_CoordinatedToOccupiedLine_NotGated(t *testing.T) {
 
 	// Coordinated (StepsJSON), no wait, delivering TO the occupied line, no sibling
 	// link — so the pair rule reads it as a solo order and is not the reason it
-	// could hold. (This said "swapLegHeld", which was the dispatch-time swap gate;
-	// that gate is deleted and the sibling link now decides pair membership
-	// instead, so the fixture's intent is unchanged and its reason has moved.)
+	// could hold.
 	order := &orders.Order{
-		EdgeUUID: "coord-occ-line", StationID: "line-1", OrderType: OrderTypeComplex,
+		EdgeUUID: "coord-occ-line", StationUID: "line-1", OrderType: OrderTypeComplex,
 		Status: StatusQueued, Quantity: 1, PayloadCode: bp.Code,
 		SourceNode: storageNode.Name, DeliveryNode: lineNode.Name, ProcessNode: lineNode.Name,
 		StepsJSON: `[{"action":"pickup","node":"` + storageNode.Name + `"},{"action":"dropoff","node":"` + lineNode.Name + `"}]`,
@@ -58,9 +52,7 @@ func TestDeadlockGate_CoordinatedToOccupiedLine_NotGated(t *testing.T) {
 
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 
-	if err := d.DispatchPreparedComplex(order); err != nil {
-		t.Fatalf("coordinated delivery to an OCCUPIED line must NOT be gated (2b05dce fast-path), got: %v", err)
-	}
+	testutil.MustNoErr(t, d.DispatchPreparedComplex(order), "coordinated delivery to an OCCUPIED line must NOT be gated (2b05dce fast-path), got")
 	got, _ := db.GetOrderByUUID("coord-occ-line")
 	if got.Status != StatusDispatched {
 		t.Fatalf("status = %q, want dispatched — the occupied line must not block a coordinated delivery", got.Status)
@@ -72,7 +64,7 @@ func TestDeadlockGate_CoordinatedToOccupiedLine_NotGated(t *testing.T) {
 
 // TestDeadlockGate_PlainRetrieveToOccupiedLine_Gated is the dedicated companion:
 // a PLAIN retrieve delivering to an occupied line MUST be gated (the full
-// occupancy gate) — the round-7 no-leak requirement. The fast-path lives only in
+// occupancy gate): the coordinated fast-path does not leak. It lives only in
 // the coordinated branch, so a single-transport order to an occupied line stays
 // blocked, never dispatches into the collision.
 func TestDeadlockGate_PlainRetrieveToOccupiedLine_Gated(t *testing.T) {
@@ -94,7 +86,7 @@ func TestDeadlockGate_PlainRetrieveToOccupiedLine_Gated(t *testing.T) {
 
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 	order := &orders.Order{
-		EdgeUUID: "plain-ret-occ-line", StationID: "line-1", OrderType: OrderTypeRetrieve,
+		EdgeUUID: "plain-ret-occ-line", StationUID: "line-1", OrderType: OrderTypeRetrieve,
 		Status: StatusPending, Quantity: 1, PayloadCode: bp.Code, DeliveryNode: lineNode.Name,
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestStationView_CarriesNoStationClock: the view's copy of the station
@@ -41,6 +43,7 @@ func TestStationView_CarriesNoStationClock(t *testing.T) {
 // a GET quoting it gets 304 and no body while the view is unchanged — a Touch
 // that moves the station's clock included. A change to what the view carries
 // gets the new body and a new ETag.
+// serial: asserts the /view ETag holds, and any test's process-node write moves it (NodeGeneration)
 func TestStationView_AnswersAConditionalGet(t *testing.T) {
 	// Not parallel: the view's cell_version reads processes.NodeGeneration, a
 	// process-wide counter every process-node write bumps, so another test's
@@ -67,9 +70,7 @@ func TestStationView_AnswersAConditionalGet(t *testing.T) {
 	}
 	again := get(etag)
 	body, err := io.ReadAll(again.Body)
-	if err != nil {
-		t.Fatalf("read the conditional answer: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the conditional answer")
 	if again.StatusCode != http.StatusNotModified || len(body) != 0 {
 		t.Fatalf("unchanged view with its ETag: status %d, %d bytes; want 304 and no body", again.StatusCode, len(body))
 	}

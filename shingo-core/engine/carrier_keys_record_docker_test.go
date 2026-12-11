@@ -15,17 +15,14 @@ import (
 	"shingocore/store/bins"
 )
 
-// carrier_keys_record_docker_test.go — the carrier keys through the engine:
-// what the fleet is sent for carts whose families name keys, block by block as
-// the simulator received them, and what each sized block's finish does through
-// the block record (orders.block_actions): a sized wait counts its step, a
-// sized lift puts its cart in _TRANSIT. Each case is the block record pin's
-// shape (block_record_pin_docker_test.go) on a plant that names keys, and its
-// transcript is that pin's with the sized names in it; nothing else differs.
-//
-// The scene: every location a case lifts or waits at lists the defaults and
-// both sized pairs; a set-down location lists the defaults only, as the
-// plant's would until an engineer adds the sizes there.
+// The carrier keys through the engine: what the fleet is sent for carts whose
+// families name keys, block by block, and what each sized block's finish does
+// through the block record (orders.block_actions): a sized wait counts its
+// step, a sized lift puts its cart in _TRANSIT. Each case is a block record
+// shape (blockRecordPins) on a plant that names keys, and its transcript is
+// that shape's with the sized names in it. Every location a case lifts or waits
+// at lists the defaults and both sized pairs; a set-down location lists the
+// defaults only, as a plant's would until an engineer adds the sizes there.
 
 // ckrSized is the keys a sized location lists: the three defaults and both
 // families' pairs.
@@ -85,8 +82,8 @@ func ckrKeyBoth(t *testing.T, r *pinRig, big, small int64) {
 // its door: the save re-checks every table-turn node against the fleet's keys
 // there (turnsAdmitWaitKey), and the simulator cannot report a location's keys,
 // so on a plant with a turn node it refuses every wait key. The case it serves
-// pins what the builder sends at a turn node, not that door
-// (TestTableTurnDoor_AFamilyWaitKeySaveIsCheckedAtEveryTurnNode pins the door).
+// holds what the builder sends at a turn node; the door is held by dispatch's
+// TestTableTurnDoor_AFamilyWaitKeySaveIsCheckedAtEveryTurnNode.
 func ckrKeyBothAroundTheSave(t *testing.T, r *pinRig, big, small int64) {
 	t.Helper()
 	testutil.MustNoErr(t, r.db.SetCarrierFamilyKeys(big, "jackload_4548", "wait_4548"), "key 4548")

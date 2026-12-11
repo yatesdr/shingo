@@ -24,7 +24,7 @@ import (
 // bin when it is done: consume at 0, or at or under the lineside pull with the
 // rest pulled lineside; produce at capacity. Until then it leaves the swap
 // staged and looks again on its sweep. A changeover's legs go as before.
-// Production does not gate a release on this (owner, 2026-10-12).
+// Production does not gate a release on this.
 //
 // RED before the rule: the operator pressed 3 s after staged, parts or not.
 
@@ -104,6 +104,15 @@ func (w *binDoneWorld) pressed(t *testing.T) bool {
 	return w.attempts > before
 }
 
+// TestSimOperator_ReleasesASamePartSwapWhenTheBinIsDone pins binNotDone's
+// release rule per carrier: consume at or under the pull, produce at its pack,
+// and a produce seat with no bin.
+//
+// Scar: a sim release gate that read each carrier's own count deadlocked the
+// rig twice: a weld cell stopped at a cached 0 while Core's ledger still showed
+// 2, staging 14 orders for three hours, and a produce position holding no
+// carrier could never reach full pack while the held swap was the one bringing
+// it. A seat with no bin is nothing to wait for (the "no bin on the seat" case).
 func TestSimOperator_ReleasesASamePartSwapWhenTheBinIsDone(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -159,11 +168,12 @@ func TestSimOperator_AChangeoverLegGoesWithPartsLeft(t *testing.T) {
 	}
 }
 
-// TestSimOperator_ACommonPositionsSwapWaitsThroughAChangeover — decision 50.
-// With a changeover open, a staged swap at a position both styles run for the
-// same part (its task unchanged) is not the changeover's: the operator leaves
-// it staged until its cart is done, as a person runs a common cart down.
-// Before, any open changeover sent it back with its parts.
+// TestSimOperator_ACommonPositionsSwapWaitsThroughAChangeover: with a
+// changeover open, a staged swap at a position both styles run for the same
+// part (its task unchanged) is not the changeover's: the operator leaves it
+// staged until its cart is done, as a person runs a common cart down.
+//
+// Scar: any open changeover sent such a swap back with its parts.
 func TestSimOperator_ACommonPositionsSwapWaitsThroughAChangeover(t *testing.T) {
 	t.Parallel()
 	w := newBinDoneWorld(t, 15, false)

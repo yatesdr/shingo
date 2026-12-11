@@ -18,46 +18,21 @@ import (
 	"shingocore/store/orders"
 )
 
-// lane_burial_claim_clear_redrive_docker_test.go — the burial guard's named
-// releaser, at the level where a releaser is a thing that exists.
-//
-// The guard refuses a store slot in front of a hard-claimed bin. Two tests
-// already pin the halves of that on their own:
-//
-//   - store/lane_queries_burial_test.go TestBurialGuard_ClearedClaimReopensTheLane
-//     — the refusal is a pure function of bins.claimed_by, so the instant the
-//     claim goes the lane is open again. No retry counter, no state to unwind.
-//     Its own doc says "the event that carries this to a parked order is
-//     asserted separately"; this file is that.
-//   - dispatch/binresolver/group_resolver_burial_test.go
-//     TestBurialDivert_AllLanesClosedParksUnderTheExistingShape — when EVERY
-//     lane refuses there is nowhere to divert to and the group parks the order.
-//
-// Neither says what un-parks it. A refusal with no named releaser is a wedge,
-// and "it is a pure function of live state" is only half an argument — something
-// still has to make the system LOOK at that state again. This asks which:
-// the claim-clear EVENT, or the 60-second periodic sweep.
-//
-// It must be the event, for the same reason it must be for lane occupancy
-// (lane_unification_redrive_docker_test.go, whose shape this follows). A hard
-// claim is written immediately before the fleet call and cleared at the end of
-// the job; a store that arrives while one is outstanding would otherwise sit for
-// up to a minute after the lane reopened, on the highest-traffic path in the
-// system, with a slot standing empty. The assertion window below is seconds
-// against that 60s backstop, so a pass is attributable to the subscription and
-// not to the ticker.
+// The burial guard's named releaser. The guard refuses a store slot in front
+// of a hard-claimed bin, a pure function of bins.claimed_by
+// (TestBurialGuard_ClearedClaimReopensTheLane), and when every lane refuses the
+// group parks the order (TestBurialDivert_AllLanesClosedParksUnderTheExistingShape).
+// What un-parks it must be the claim-clear event, as for lane occupancy
+// (lane_unification_redrive_docker_test.go): a store arriving while a claim is
+// out would otherwise sit up to the periodic sweep's minute after the lane
+// reopened, on the busiest path in the system.
 
-// closedGroup builds an NGRP with n LANEs of two depth-ordered slots each, and
-// hard-claims a bin in every lane's DEEP slot — the state a bin is in between
-// ConfirmForDispatch and arrival, which is exactly what the guard respects.
-//
-// Geometry: with the deep slot claimed, the only remaining slot in each lane is
-// IN FRONT of a bin a robot is already en route to, so every lane closes and the
-// group has nothing to offer. Two lanes rather than one because the row is
-// "ALL candidate lanes carry hard claims" — one lane cannot distinguish a closed
-// group from a group with a closed lane and no sibling.
-//
-// Returns the group, the lanes, and the claim-holding order per lane.
+// closedGroup builds an NGRP with n LANEs of two depth-ordered slots each and
+// hard-claims a bin in every lane's deep slot (the state between
+// ConfirmForDispatch and arrival), so each lane's only free slot is in front of
+// a bin a robot is en route to and every lane closes. Two lanes, because the
+// rule is "all candidate lanes carry hard claims". Returns the group, the
+// lanes, and the claim-holding order per lane.
 func closedGroup(t *testing.T, db *store.DB, prefix, payloadCode string, n int) (grp *nodes.Node, lanes []*nodes.Node, holders []*orders.Order) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
@@ -112,40 +87,16 @@ func requireLaneClosedByClaim(t *testing.T, db *store.DB, lane *nodes.Node) {
 	}
 }
 
-// TestBurialGuard_ClaimClearEventRedrivesAParkedStore.
+// TestBurialGuard_ClaimClearEventRedrivesAParkedStore pins that the claim-clear
+// event releases a store the burial guard parked (every lane closed by a hard
+// claim, the park asserted): cancelling one holder clears its claim in the
+// status write's transaction and re-drives the scanner, and the dropoff names
+// that lane, the other still closed.
 //
-// A store into a group whose every lane is closed by a hard claim. It parks —
-// the group has nowhere to put the bin and the divert has no sibling left to
-// divert to. Then ONE claim holder is cancelled, which releases its claim in the
-// SAME transaction as the status write (store/orders.go TerminalizeOrder →
-// `UPDATE bins SET claimed_by=NULL`), and the terminal event re-drives the
-// scanner.
-//
-// TWO LANES, ONE RELEASE, and the second lane is the attribution. It stays
-// closed throughout and is re-asserted closed after the release, so the only
-// place the order can land is the lane whose claim went — which is checked, by
-// name, on the dropoff the order dispatched with. A test that only asserted
-// "dispatched" would also pass if the group had quietly found room somewhere the
-// guard never refused.
-//
-// The parked shape is asserted as a precondition rather than assumed: `queued`
-// with the ngrp-resolve cause and the GROUP's name in the operator sentence. If
-// the order dispatched at intake the release proves nothing, and if it parked
-// under some other cause it is not this guard's park.
-//
-// MUTATION A (verified): remove EventOrderCancelled from the triggerFulfillment
-// subscriptions in wiring.go. The order stays queued and this test times out —
-// the sweep would eventually take it, 60 seconds later. (Shared with
-// TestUnification_LaneClearingEventRedrivesAParkedPlainOrder: one subscription
-// carries both releasers, occupancy and claim.)
-//
-// MUTATION B (verified): delete the `UPDATE bins SET claimed_by=NULL` statement
-// from TerminalizeOrder (store/orders.go). It fires on the FIXTURE check between
-// the terminal and the emit — "lane BGRD-L1 is still refusing after its claim
-// cleared" — rather than on the wait, and that is the right place for it: the
-// lane never reopened, so an eventual timeout would report a missing event when
-// what actually went missing is the state the event announces. That is the half
-// MUTATION A cannot reach; the two failures are deliberately distinguishable.
+// MUTATION A (verified): drop EventOrderCancelled from triggerFulfillment's
+// subscriptions in wiring.go: the order stays queued and this times out.
+// MUTATION B (verified): delete TerminalizeOrder's claim clear: the fixture
+// check fires ("still refusing after its claim cleared"), not the wait.
 func TestBurialGuard_ClaimClearEventRedrivesAParkedStore(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -219,13 +170,10 @@ func TestBurialGuard_ClaimClearEventRedrivesAParkedStore(t *testing.T) {
 			"stopped refusing, so a bin landing anywhere else means the order was re-driven by "+
 			"something other than the claim clearing", released.DeliveryNode, lanes[0].Name)
 	}
-	// The park sentence has to go, and it is POLLED rather than read once: the
-	// status write lands inside the fleet handover and the queue-reason clear
-	// comes after it, so a reader that arrives on `dispatched` can genuinely be
-	// looking at a row mid-dispatch. Reading it once was flaky in exactly that
-	// window. What is not acceptable is the sentence SURVIVING — a live job
-	// showing the operator a stale wait — so the poll is bounded and the failure
-	// says which of the two it is.
+	// The park sentence must go, polled rather than read once: the queue-reason
+	// clear lands after the status write inside the fleet handover, so a reader
+	// on `dispatched` can see a row mid-dispatch. A sentence that survives (a
+	// live job showing a stale wait) fails, and the message says which.
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if o, rErr := db.GetOrderByUUID("bgrd-store"); rErr == nil && o != nil && o.QueueReason == "" {

@@ -9,38 +9,21 @@ import (
 	"shingocore/store/robotconfidence"
 )
 
-// The localization board's payload.
-//
-// ASSEMBLED HERE, NOT IN THE HANDLER, and that is the depguard rule doing real
-// work rather than being satisfied lexically: www may not reach into a store
-// sub-package, so every type below is owned by this package and the handler
-// never names robotconfidence or sceneversion. The one time that rule was bent
-// on this branch — handlers_nodes.go importing store/sceneversion — two
-// independent reviewers caught it.
-//
-// GEOMETRY IS NOT IN HERE. The page draws lanes from /api/map/edges, which
-// already exists and which the kiosk map already consumes. Shipping coordinates
-// again under a confidence URL would give the plant two queryable copies of one
-// network with nothing saying which wins — the same objection that keeps the
-// .smap's curves unparsed. This payload is STATE, keyed by lane, and the page
-// joins it to geometry with the same laneKey() the renderer dedups with.
+// The localization board's payload, assembled here because www may not reach
+// into a store sub-package: every type below is this package's, and the
+// handler never names robotconfidence or sceneversion. Geometry is not in it:
+// the page draws lanes from /api/map/edges, and shipping coordinates again
+// would give two copies of one network with nothing saying which wins. The
+// payload is state keyed by lane, joined to geometry with the renderer's own
+// laneKey().
 
-// BoardBand grades a lane's windowed p50 estimate.
-//
-// The outer two cuts DELIBERATELY DIVERGE from the vendor's own. RoboShop and
-// rds-user-manual.pdf band a single robot's LIVE reading at >0.8 green, >0.3
-// yellow, else red. Applied to a windowed median those three bands collapse to
-// a wall of amber: Springfield measured ~29% green / 71% amber / 0% red under
-// them, with the real weak point in the north corridor indistinguishable inside
-// that amber. The fair band was lifted from the vendor's 0.30 floor to 0.50 —
-// what an engineer actually wants to know first is what is slipping — and a
-// WATCH band holds the vendor's original 0.30-0.50 floor as the "degrading, not
-// yet poor" grade. Poor is reserved for what was red under the vendor cuts.
-//
-// The per-robot chip in helpers.go still bands the LIVE reading on the vendor's
-// 0.8/0.3, because that is the statistic those cuts were measured for; the two
-// grade different things and agreeing by accident is worse than disagreeing on
-// purpose.
+// BoardBand grades a lane's windowed p50 estimate. Its outer cuts depart from
+// the vendor's, which band one robot's live reading at >0.8 green and >0.3
+// yellow: on a windowed median those collapse into a wall of amber that hides
+// the weak point. Fair starts at 0.50, a WATCH band holds the vendor's
+// 0.30-0.50 ("degrading, not yet poor"), and poor is what was red under the
+// vendor's cuts. The per-robot chip in helpers.go still bands the live reading
+// at 0.8/0.3, the statistic those cuts were set for.
 type BoardBand string
 
 const (
@@ -49,9 +32,8 @@ const (
 	BandWatch BoardBand = "watch" // 0.30 - 0.50 — slipping, not yet poor
 	BandPoor  BoardBand = "poor"  // > 0
 	BandBlind BoardBand = "blind" // exactly 0 — every reading was a no-estimate
-	// BandNoData is NOT a band, it is the absence of one. Kept distinct because
-	// a lane nobody drove and a lane that answered zero are opposite findings
-	// and rendering them alike is the failure this whole design removes.
+	// BandNoData is not a band but the absence of one: a lane nobody drove and a
+	// lane that answered zero are opposite findings and must not render alike.
 	BandNoData BoardBand = "nodata"
 )
 
@@ -72,10 +54,9 @@ type BoardLane struct {
 	// conditioned average go UP.
 	SentinelSamples int `json:"sentinel_samples"`
 	Robots          int `json:"robots"`
-	// Days is how many days of data the window actually found, and it travels
-	// on every lane rather than once on the payload: "30 d" over two days of
-	// data is the label-without-its-window failure the guide's own worked
-	// example describes.
+	// Days is how many days of data the window found, on every lane rather than
+	// once on the payload: "30 d" over two days of data is the label without its
+	// window (docs/ui-style-guide/06-data-visualization.md).
 	Days int `json:"days"`
 	// Versions > 1 means the lane was EDITED inside the window, so a single
 	// number over it is averaging across a change.
@@ -86,10 +67,9 @@ type BoardLane struct {
 	// anything. The page greys these rather than hiding them — absence reads
 	// as fine.
 	BelowMinN bool `json:"below_min_n"`
-	// Hist is the window's distribution, for the selected-lane panel. It is
-	// the only mark that can separate "consistently mediocre at 0.5" from
-	// "excellent half the time, blind the rest" — two plants with the same
-	// p50 and opposite remedies.
+	// Hist is the window's distribution, for the selected-lane panel: the one
+	// mark that separates "consistently mediocre at 0.5" from "excellent half the
+	// time, blind the rest", two lanes with one p50 and opposite remedies.
 	Hist []int32 `json:"hist,omitempty"`
 	// HistIncomplete says the distribution covers less than the window claims,
 	// because some day carried no histogram.
@@ -97,32 +77,23 @@ type BoardLane struct {
 }
 
 // BoardArea is one declared zone: its shape if we have it, its numbers if we
-// have them, and honestly nothing where we have neither.
-//
-// A ZONE'S STATISTICS AND ITS SHAPE COME FROM DIFFERENT TRANSPORTS. The numbers
-// are rolled up from readings attributed by the id the robot reports; the
-// outline is parsed from the .smap, fetched on its own gate. So a zone can have
-// numbers and no polygon — which is every plant between the confidence
-// collection starting and the first successful map fetch — or a polygon and no
-// numbers, which is a zone nobody drove through.
-//
-// Both appear. Keying this list to geometry would have left the numbers written
-// and unread, which is the defect this whole line of work exists to remove, and
-// an earlier cut of this payload did exactly that.
+// have them, and nothing where we have neither. The numbers roll up from
+// readings by the id the robot reports and the outline is parsed from the
+// .smap on its own gate, so a zone can have numbers and no polygon (before
+// the first map fetch) or a polygon and no numbers (nobody drove through).
+// Both appear: keyed to geometry, the numbers would be written and unread.
 type BoardArea struct {
 	Name string `json:"name"`
-	// Class is what predicts a miss — every ReflectorArea carrying traffic
-	// loses 23-71% of its readings and neither LocConfigArea loses any. Empty
-	// when the map sync has not run.
+	// Class is what predicts a miss: a ReflectorArea carrying traffic loses
+	// readings, a LocConfigArea does not. Empty when the map sync has not run.
 	Class string `json:"class"`
 	// Polygon is nil when the zone has readings but no geometry yet. The page
 	// must render such a zone in the panel and simply not draw it.
 	Polygon []scenemap.Point `json:"polygon,omitempty"`
-	// ReflectorCount travels as PROVENANCE and must not drive a mark, a badge
-	// or a band: measured, it has no predictive power over the no-estimate
-	// rate and the sign runs backwards. It is here because "this declared
-	// reflector zone contains zero reflectors" is the most actionable sentence
-	// this work produced.
+	// ReflectorCount travels as provenance and must not drive a mark, a badge
+	// or a band: it does not predict the no-estimate rate. It is here because
+	// "this declared reflector zone contains zero reflectors" is an actionable
+	// sentence.
 	ReflectorCount int `json:"reflector_count"`
 
 	// HasStats separates "no readings in this window" from "we did not roll
@@ -145,13 +116,10 @@ type BoardReflector struct {
 	Y float64 `json:"y"`
 }
 
-// BoardPlant is the baseline every change annotation is required to carry.
-//
-// NOT A HEALTH SCORE. A single plant-level figure that stood alone would hide
-// exactly the local problem the page exists to find. It is here because the
-// annotation must always show "plant +0.06 same period" — a lane that rose 0.09
-// while the plant rose 0.08 has not improved — so this is where that number
-// comes from rather than a new concept.
+// BoardPlant is the baseline every change annotation carries, not a health
+// score: a plant figure standing alone would hide the local problem the page
+// exists to find. The annotation shows "plant +0.06 same period" because a
+// lane that rose 0.09 while the plant rose 0.08 has not improved.
 type BoardPlant struct {
 	P50Estimate *float64 `json:"p50_estimate"`
 	Samples     int      `json:"samples"`
@@ -171,10 +139,9 @@ type BoardWindow struct {
 	Label string    `json:"label"`
 	From  time.Time `json:"from"`
 	To    time.Time `json:"to"`
-	// RequestedDays and DataDays are both here on purpose. A control whose
-	// label promises a window the record cannot cover is the failure this
-	// project has spent three rounds removing, so the gap is reported rather
-	// than left for a reader to infer from thin numbers.
+	// RequestedDays and DataDays are both here on purpose: a control whose label
+	// promises a window the record cannot cover misleads, so the gap is reported
+	// rather than left to be inferred from thin numbers.
 	RequestedDays int `json:"requested_days"`
 	DataDays      int `json:"data_days"`
 }
@@ -199,19 +166,13 @@ type LocalizationBoard struct {
 // copy that can drift.
 const BoardMinSamples = 20
 
-// LocalizationBoardAt assembles the board for a window ending at `to`.
-//
-// The window is day-grained and `to` is exclusive, matching the roll-up's own
-// day boundaries — a board that sliced days differently from the table it reads
-// would report partial days as short ones.
-//
-// A non-empty vehicleID switches the whole board into that robot's world: every
-// lane is read from lane_robot_confidence_daily, so it carries only that AMR's
-// ticks, and the plant baseline — which is the element-wise merge of the lanes —
-// becomes the robot's aggregate rather than the fleet's. The board needs no other
-// change because the lane and the lane×robot grains share columns and a window
-// type; the filter is a WHERE clause on the same query. An empty vehicleID is the
-// fleet view and reads lane_confidence_daily as before.
+// LocalizationBoardAt assembles the board for a window ending at `to`. The
+// window is day-grained and `to` exclusive, the roll-up's own day boundaries,
+// so no partial day reads as a short one. A non-empty vehicleID reads every
+// lane from lane_robot_confidence_daily, that AMR's ticks only, and the plant
+// baseline (the merge of the lanes) becomes the robot's; the two grains share
+// columns, so the filter is a WHERE clause. An empty vehicleID is the fleet
+// view, from lane_confidence_daily.
 func (s *NodeService) LocalizationBoardAt(label string, days int, to time.Time, vehicleID string) (LocalizationBoard, error) {
 	var out LocalizationBoard
 	if days <= 0 {
@@ -237,9 +198,8 @@ func (s *NodeService) LocalizationBoardAt(label string, days int, to time.Time, 
 		return out, err
 	}
 
-	// The zone and reflector geometry is read AT THE END of the window, not at
-	// now: a board showing last month must draw the walls that were there,
-	// which is the whole reason every scene query takes an instant.
+	// The zone and reflector geometry is read at the end of the window, not at
+	// now, so a board of last month draws the walls that were there.
 	areas, err := s.db.SceneAreasAt(toDay)
 	if err != nil {
 		return out, err
@@ -344,12 +304,10 @@ func (s *NodeService) LocalizationBoardAt(label string, days int, to time.Time, 
 	return out, nil
 }
 
-// bandFor maps an estimate onto the vendor's bands.
-//
-// NO DATA IS NOT A BAND. A lane nobody drove and a lane that answered zero are
-// opposite findings, and the whole design exists because rendering them alike
-// reads as fine. Below the minimum n the lane is still banded nodata rather
-// than dropped — absence reads as fine too.
+// bandFor maps an estimate onto the board's bands. No data is not a band: a
+// lane nobody drove and a lane that answered zero are opposite findings, and
+// a lane below the minimum n is banded nodata rather than dropped, since
+// absence reads as fine.
 func bandFor(p50 *float64, samples int) BoardBand {
 	if p50 == nil || samples < BoardMinSamples {
 		return BandNoData
@@ -373,12 +331,10 @@ func bandFor(p50 *float64, samples int) BoardBand {
 
 // ── The change annotation ──────────────────────────────────────────────────
 //
-// The board answers "how is this lane". The annotation answers the different
-// question an engineer actually arrives with: "I changed this — did it help?"
-//
-// ITS WINDOWS ARE BOUNDED BY THE EDIT, NOT BY A CALENDAR DAY. A lane edited at
-// 14:12 Tuesday splits Tuesday, so a day-grained before/after would compare a
-// mixture to a mixture. The version boundary is the boundary.
+// The board answers "how is this lane"; the annotation answers "I changed
+// this: did it help?". Its windows are bounded by the edit, not a calendar
+// day: a lane edited mid-Tuesday splits Tuesday, so a day-grained before and
+// after would compare a mixture to a mixture.
 
 // LaneChange is the before/after of one edit, with the guards on the face of it.
 type LaneChange struct {
@@ -387,34 +343,32 @@ type LaneChange struct {
 	// (a lane that gained or lost a vertex has no distance) rather than a move.
 	MovedM *float64 `json:"moved_m"`
 
-	// NoEstimateBefore/After LEAD, and that ordering is guard #1. Inside a
-	// reflector-declared zone a robot returns a clean reading or none at all,
-	// so routing INTO a bad zone makes the conditioned average go UP while
-	// things get worse. The miss rate is the honest signal; the average is not.
+	// NoEstimateBefore/After lead, the miss-rate guard: inside a
+	// reflector-declared zone a robot returns a clean reading or none, so routing
+	// into a bad zone makes the conditioned average rise while things get worse.
 	NoEstimateBefore float64 `json:"no_estimate_before"`
 	NoEstimateAfter  float64 `json:"no_estimate_after"`
-	// SuppressP50 is guard #1's teeth: when the miss rate moved materially the
-	// p50 delta is not comparable across the edit and must not be shown as if
-	// it were. The reason travels with it so the panel can say why.
+	// SuppressP50 is the miss-rate guard's teeth: when the miss rate moved
+	// materially the p50 delta is not comparable across the edit and is not
+	// shown as if it were. The reason travels with it so the panel can say why.
 	SuppressP50 bool   `json:"suppress_p50"`
 	Suppressed  string `json:"suppressed,omitempty"`
 
 	P50Before *float64 `json:"p50_before"`
 	P50After  *float64 `json:"p50_after"`
-	// PlantDelta is guard #2, and it is NOT optional. A lane that rose 0.09
-	// while the plant rose 0.08 has improved by 0.01, not by 0.09.
+	// PlantDelta is the plant-baseline guard, and it is not optional: a lane
+	// that rose 0.09 while the plant rose 0.08 has improved by 0.01, not 0.09.
 	PlantDelta *float64 `json:"plant_delta"`
 
-	// Both counts and both window lengths, on the face of it — guard #3. The
-	// guide's own worked failure is a true count that misled every document
-	// carrying it, because the window did not travel with it.
+	// Both counts and both window lengths travel, so no count is quoted without
+	// its window (docs/ui-style-guide/06-data-visualization.md).
 	NBefore    int `json:"n_before"`
 	NAfter     int `json:"n_after"`
 	DaysBefore int `json:"days_before"`
 	DaysAfter  int `json:"days_after"`
 
-	// BelowMinN greys the annotation rather than hiding it — guard #4.
-	// Absence reads as fine.
+	// BelowMinN greys the annotation rather than hiding it: absence reads as
+	// fine.
 	BelowMinN bool `json:"below_min_n"`
 }
 
@@ -427,17 +381,13 @@ func (c LaneChange) P50Delta() *float64 {
 	return &d
 }
 
-// noEstimateMovedMaterially is guard #1's threshold.
-//
-// Ten points. Below that the two conditioned figures are comparable enough to
-// put side by side; above it they are measuring different populations and the
-// delta is an artifact of what survived, not of what changed.
+// noEstimateMovedMaterially is the miss-rate guard's threshold: ten points.
+// Below it the two conditioned figures are comparable; above it they measure
+// different populations, and the delta is an artifact of what survived.
 const noEstimateMovedMaterially = 0.10
 
-// LaneChangeAt builds the annotation for a lane's most recent edit.
-//
-// Returns ok=false when the lane has never been edited — which is most lanes,
-// and is not an error. There is nothing to annotate on a lane nobody touched.
+// LaneChangeAt builds the annotation for a lane's most recent edit. It
+// returns ok=false, not an error, when the lane has never been edited.
 func (s *NodeService) LaneChangeAt(area, lane string, now time.Time) (LaneChange, bool, error) {
 	var out LaneChange
 	at, moved, ok, err := s.db.LaneLastChange(area, lane)
@@ -446,10 +396,8 @@ func (s *NodeService) LaneChangeAt(area, lane string, now time.Time) (LaneChange
 	}
 	out.ChangedAt, out.MovedM = at, moved
 
-	// Day-aligned either side of the edit, because the stored rows are daily.
-	// The edit day itself belongs to NEITHER window: it is a mixture of both
-	// geometries, and assigning it to one side would put readings taken before
-	// the change into the "after" column.
+	// Day-aligned either side of the edit, the stored rows being daily. The edit
+	// day belongs to neither window: it mixes both geometries.
 	editDay := at.UTC().Truncate(24 * time.Hour)
 	beforeTo := editDay
 	beforeFrom := beforeTo.AddDate(0, 0, -14)

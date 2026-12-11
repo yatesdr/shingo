@@ -1,6 +1,10 @@
 package simwarlink
 
-import "testing"
+import (
+	"testing"
+
+	"shingo/protocol/testutil"
+)
 
 // TestLineCountOn_TheSiblingTicksAndTheCountedSlotStops: after the move the
 // sibling's counter ticks with the line's strokes from where it stood and its
@@ -16,9 +20,7 @@ func TestLineCountOn_TheSiblingTicksAndTheCountedSlotStops(t *testing.T) {
 	if got := l.Slots(); got[0] != (Slot{1001, 3}) || got[1] != (Slot{}) || l.CountingSlot() != 1 {
 		t.Fatalf("before the move: slots %v on slot %d; want slot 1 {1001 3}, slot 2 unused", got, l.CountingSlot())
 	}
-	if err := l.CountOn(2); err != nil {
-		t.Fatalf("CountOn(2): %v", err)
-	}
+	testutil.MustNoErr(t, l.CountOn(2), "CountOn(2)")
 	for range 2 {
 		l.Tick()
 	}
@@ -30,9 +32,7 @@ func TestLineCountOn_TheSiblingTicksAndTheCountedSlotStops(t *testing.T) {
 	if got := l.Slots(); got[0] != (Slot{1001, 3}) || got[1] != (Slot{1002, 0}) {
 		t.Fatalf("a forced change on slot 2: %v; want slot 2 {1002 0}, slot 1 left {1001 3}", got)
 	}
-	if err := l.CountOn(1); err != nil {
-		t.Fatalf("CountOn(1): %v", err)
-	}
+	testutil.MustNoErr(t, l.CountOn(1), "CountOn(1)")
 	l.Tick()
 	if got := l.Slots(); got[0] != (Slot{1002, 4}) || got[1] != (Slot{1002, 0}) {
 		t.Fatalf("back on slot 1 after a stroke: %v; want slot 1 {1002 4} (the part, from 3), slot 2 left {1002 0}", got)

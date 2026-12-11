@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // The fault window is two numbers and the inner one decides what an operator is
@@ -82,13 +84,9 @@ func TestLoad_BadFaultWindowDegradesRatherThanFailing(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yaml")
-			if err := os.WriteFile(path, []byte(tc.yaml), 0o644); err != nil {
-				t.Fatalf("write: %v", err)
-			}
+			testutil.MustNoErr(t, os.WriteFile(path, []byte(tc.yaml), 0o644), "write")
 			cfg, err := Load(path)
-			if err != nil {
-				t.Fatalf("Load must not fail over a fault window: %v", err)
-			}
+			testutil.MustNoErr(t, err, "Load must not fail over a fault window")
 			if cfg.RDS.FaultNoticeAfter != tc.want {
 				t.Errorf("FaultNoticeAfter = %s, want %s", cfg.RDS.FaultNoticeAfter, tc.want)
 			}

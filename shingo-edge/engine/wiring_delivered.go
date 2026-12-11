@@ -1,23 +1,3 @@
-// wiring_delivered.go — OrderDelivered handler.
-//
-// Subscribed via wireEventHandlers (wiring.go) on EventOrderDelivered,
-// which fires the moment an order transitions to StatusDelivered.
-//
-// ORDER.DELIVERED BINDS NOTHING (Lane H, H.5). The carrier Core placed is
-// bound by its landing (transit.bin_landed, handler_bin_landed.go), written in
-// the transaction that moved the bin. The delivered closes the order and keeps
-// ONE check: delivered to a seat of mine whose bound carrier is not the
-// order's bin → said once, by name, with no write. It used to bind here too,
-// WHERE node only, with Core's arrival count, so a delivered arriving after
-// the line had counted wrote the ticks away (DESIGN-H §1 A7, §6).
-//
-// An older Core sends no landing, and says so by leaving
-// protocol.OrderDelivered.LandingSent unset. For that Core, for one release,
-// the delivered's carrier fields still bind, through the landing verb with no
-// placement stamp: into an empty slot or onto the same bin only, never over a
-// different bound carrier (H.7; landFromOldCore). The pullback auto-clear
-// stays: it is a declared clear, not a bind.
-
 package engine
 
 import (
@@ -27,25 +7,19 @@ import (
 	"log"
 
 	"shingo/protocol"
-	"shingoedge/domain"
 	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
 
 // legLeftNoBinHereByDesign reports whether the delivered leg's own steps say it
-// was never going to leave a bin at the process node the order names. That is
-// the ordinary shape of a press-index R1 — it carries two bins and sets both
-// down elsewhere — and a nil BinID on such a leg is the plan working, not a
-// gap.
-//
-// EVERY UNCERTAIN ANSWER IS false, so the alarm still fires. A node we cannot
-// read, steps we cannot load or decode, and an order whose steps are absent or
-// empty (a simple order, where a missing bin id IS the SNF3-shaped gap) all
-// mean we do not know whether a bin was due here — and a check that cannot
-// tell must not report "nothing to see". The empty-list case is the sharp one:
-// `null` and `[]` decode without error and protocol.PlacesBinAt answers false for
-// them, which is indistinguishable from a real evac leg unless it is caught
-// here.
+// was never going to leave a bin at the process node the order names, the
+// ordinary shape of a press-index R1, which sets its two carried bins down
+// elsewhere: a nil BinID on such a leg is the plan, not a gap. Every uncertain
+// answer is false, so the alarm still fires: an unreadable node, steps that
+// cannot load or decode, and an absent or empty step list (a simple order,
+// where a missing bin id is the real gap), since `null` and `[]` decode
+// cleanly and protocol.PlacesBinAt answers false for them as for an evac leg.
+// PIN: TestF1bBackstop_PressIndexR1IsSilent, TestF1bBackstop_NoStepsStillAlarms
 func (e *Engine) legLeftNoBinHereByDesign(delivered OrderDeliveredEvent) bool {
 	node, err := e.db.GetProcessNode(*delivered.ProcessNodeID)
 	if err != nil {
@@ -57,10 +31,7 @@ func (e *Engine) legLeftNoBinHereByDesign(delivered OrderDeliveredEvent) bool {
 	}
 	steps, err := decodeSteps(stepsJSON)
 	if err != nil || len(steps) == 0 {
-		// An EMPTY step list is not a leg that places nothing — it is a leg we
-		// know nothing about. `null` and `[]` both decode without error, and
-		// protocol.PlacesBinAt answers false for them, which reads identically to a
-		// genuine evac leg. Alarm.
+		// An empty step list is a leg we know nothing about: alarm.
 		return false
 	}
 	if protocol.PlacesBinAt(steps, node.CoreNodeName) {
@@ -71,17 +42,17 @@ func (e *Engine) legLeftNoBinHereByDesign(delivered OrderDeliveredEvent) bool {
 	return true
 }
 
-// handleNodeOrderDelivered closes the delivered side of an order: the check
-// (or, for an older Core, the bind through the landing verb), and the
-// pullback auto-clear. Gates on:
-//
-//   - ProcessNodeID present and resolvable (else the by-name fallback, or the
-//     multi-bin backstop alarm, as before);
-//   - the carried bin landed at this node: BinDestNode == CoreNodeName for
-//     multi-tote; steps finalDropoff / DeliveryNode == CoreNodeName otherwise.
-//     Removal-shaped orders (Order B delivers to the supermarket) are not
-//     about this seat and no-op out. This resolution decides only whether the
-//     check is about this seat; it binds nothing.
+// handleNodeOrderDelivered closes the delivered side of an order and binds
+// nothing: the carrier Core placed is bound by its landing (HandleBinLanded),
+// in the transaction that moved the bin. It keeps one check,
+// checkDeliveredCarrier, for a delivery whose bin came to rest at this Edge's
+// seat (deliveredAtNode), with the by-name fallback and the multi-bin backstop
+// where the event names no process node or no bin, and for a noticed delivery
+// the pullback auto-clear, a declared clear. Whether an order.delivered is
+// behind the event is its own fact (OrderDeliveredEvent.FromNotice); a
+// version-0 reconcile snapshot (orders.ApplyCoreStatusSnapshot), the origin
+// without one, is said and clears nothing.
+// PIN: TestDeliveredNotBound_TheCheckCoversEveryOrigin, TestFloorWire_ADeliveredWithNoNoticeOfItsOwn
 func (e *Engine) handleNodeOrderDelivered(delivered OrderDeliveredEvent) {
 	if delivered.ProcessNodeID == nil || delivered.BinID == nil {
 		switch {
@@ -102,13 +73,14 @@ func (e *Engine) handleNodeOrderDelivered(delivered OrderDeliveredEvent) {
 			}
 			e.raiseDeliveredNotBound(delivered, "", "multi-bin delivery carried no bin id — no bin resolved to this node (F1b backstop)")
 		default:
-			if delivered.LandingSent {
+			if delivered.FromNotice {
 				// The landing is the bind; a delivered with nothing to check
 				// against is just a closed order.
 				return
 			}
-			// An older Core, and nothing matched: HK 2026-07-28 was two move
-			// orders matching no bind path with zero diagnostics. Say so.
+			// No order.delivered behind it, and nothing to check against: said,
+			// so a delivery that matches no path is not silent.
+			// PIN: TestDeliveredNotBound_TheCheckCoversEveryOrigin
 			e.raiseDeliveredNotBound(delivered, "",
 				"delivery matched no bind path (process_node_id and delivery_node both absent, or bin id missing) — nothing bound")
 		}
@@ -125,9 +97,8 @@ func (e *Engine) handleNodeOrderDelivered(delivered OrderDeliveredEvent) {
 	if !e.deliveredAtNode(order, node, delivered) {
 		return
 	}
-	if delivered.LandingSent {
-		e.checkDeliveredCarrier(node, delivered)
-	} else if !e.landFromOldCore(node, delivered) {
+	e.checkDeliveredCarrier(node, delivered)
+	if !delivered.FromNotice {
 		return
 	}
 
@@ -173,18 +144,17 @@ func (e *Engine) handleNodeOrderDelivered(delivered OrderDeliveredEvent) {
 }
 
 // deliveredAtNode reports whether the order's carried bin came to rest at
-// node, for the check and the older Core's bind. Only single-bin orders and
-// F1b multi-tote orders with a resolved bin reach here.
-//
-// order.DeliveryNode is NOT usable for a complex order: a complex order has
-// many dropoffs, and Edge stamps swap legs with the order's PROCESS node, which
-// for a press-index R1 leg names the press while the bin it carries is staged
-// at the paired index node (HK 2026-07-14 bound an EMPTY tote to the press
-// that way). The steps' final dropoff is where its one bin came to rest.
+// node, which decides whether the check is about this seat. Its caller passes
+// an event with a process node and a bin id: a multi-tote order is judged by
+// its BinDestNode, a complex order by its steps' final dropoff, any other by
+// its DeliveryNode. A complex order's DeliveryNode is not its bin's rest: the
+// order has many dropoffs, and a press-index R1 leg's process node is the
+// press while its bin is staged at the paired index node.
+// Scar: edge-engine-wiring-delivered-complex-dest
 func (e *Engine) deliveredAtNode(order *storeorders.Order, node *processes.Node, delivered OrderDeliveredEvent) bool {
 	switch {
 	case delivered.BinDestNode != "":
-		// F1b multi-tote: Core selected the one bin destined for the consuming
+		// Multi-tote: Core selected the one bin destined for the consuming
 		// node and shipped its landing node here.
 		return delivered.BinDestNode == node.CoreNodeName
 	case order.OrderType == protocol.OrderTypeComplex:
@@ -204,12 +174,13 @@ func (e *Engine) deliveredAtNode(order *storeorders.Order, node *processes.Node,
 	}
 }
 
-// checkDeliveredCarrier is the one check H.5 keeps: the order delivered its
-// carrier to this seat, the landing should have bound it, and the seat holds
-// something else (or nothing). Said once, by name; nothing is written. The
-// operator's front door (Record Count on the bin tab) binds it.
-//
-// One read, of a row the delivered handler used to write.
+// checkDeliveredCarrier is the delivered's one check: the order delivered its
+// carrier to this seat, its landing should have bound it, and the seat holds
+// something else (or nothing). It says so once, by name, and writes nothing;
+// the operator's Record Count on the bin tab binds it. A delivered with no
+// order.delivered behind it is said even where the seat holds the carrier:
+// nothing from the wire says it landed, and the pullback auto-clear does not
+// run for it. One read, the seat's runtime row.
 func (e *Engine) checkDeliveredCarrier(node *processes.Node, delivered OrderDeliveredEvent) {
 	rt, err := e.db.GetProcessNodeRuntime(node.ID)
 	if err != nil || rt == nil {
@@ -217,6 +188,10 @@ func (e *Engine) checkDeliveredCarrier(node *processes.Node, delivered OrderDeli
 		return
 	}
 	if rt.ActiveBinID != nil && *rt.ActiveBinID == *delivered.BinID {
+		if !delivered.FromNotice {
+			e.raiseDeliveredNotBound(delivered, node.CoreNodeName,
+				"delivered here with no order.delivered behind it — nothing bound or cleared")
+		}
 		return
 	}
 	bound := "nothing"
@@ -227,86 +202,31 @@ func (e *Engine) checkDeliveredCarrier(node *processes.Node, delivered OrderDeli
 		fmt.Sprintf("delivered here, but the seat holds %s — its landing has not bound it", bound))
 }
 
-// landFromOldCore is the older Core's delivered, for one release (Lane H,
-// H.7): its carrier fields bind through the landing verb with no placement
-// stamp, into an empty slot or onto the same bin only, never over a different
-// bound carrier. The same bin already bound at an equal or newer generation
-// keeps its count (H.4), so a delivered arriving after ticks no longer writes
-// them away. Reports whether the seat now holds the order's carrier.
-//
-// A nil count is a carrier Core could not read: nothing is bound (it used to
-// seat 0 and say BLIND DELIVERY), and the check names it.
-func (e *Engine) landFromOldCore(node *processes.Node, delivered OrderDeliveredEvent) bool {
-	if e.claimAtNode(node) == nil {
-		// The bin landed at a node we own but there is no active claim to bind
-		// it under (unpublished/mid-changeover style, orphaned node). A
-		// Core-owned loader window is NOT this case: claimAtNode synthesizes
-		// its claim.
-		e.raiseDeliveredNotBound(delivered, node.CoreNodeName, "no active claim at node")
-		return false
-	}
-	if delivered.BinUOP == nil {
-		e.raiseDeliveredNotBound(delivered, node.CoreNodeName, "Core sent no count for the carrier — nothing bound")
-		return false
-	}
-	carrier := domain.UnknownCarrier()
-	if delivered.BinPayloadCode != nil {
-		carrier = domain.KnownCarrier(domain.LinesidePayloadCode(*delivered.BinPayloadCode))
-	}
-	if e.landCarrier(node, processes.LandingBind{
-		BinID: *delivered.BinID, Epoch: delivered.BinEpoch, Count: *delivered.BinUOP,
-	}, carrier, domain.CarrierFromLanding, "an older Core's delivered, order "+delivered.OrderUUID,
-		e.strangerBy(e.landingOrder(delivered.OrderUUID), node.CoreNodeName)) {
-		return true
-	}
-	e.checkDeliveredCarrier(node, delivered)
-	return false
-}
-
 // handleFallbackDelivered is the delivered of an order with no Edge process
 // node (a Core-admin order with no Edge row, or a manual move order created
-// against a Core node name): the node is resolved by its Core dot-name. With
-// a landing, it is the check; for an older Core, the bind through the landing
-// verb (landFromOldCore).
+// against a Core node name): the node is resolved by its Core dot-name, and
+// the check runs against it.
 func (e *Engine) handleFallbackDelivered(delivered OrderDeliveredEvent) {
-	node, err := e.db.GetProcessNodeByCoreNodeName(delivered.DeliveryNode)
+	node, err := e.db.GetProcessNodeByCoreNodeNameForOrder(delivered.DeliveryNode, delivered.OrderUUID)
 	if err != nil || node == nil {
 		// NOT an alarm. Most deliveries that reach here land at a supermarket,
 		// staging, or empty-tote node that is not an Edge process node at all.
 		e.logFn("delivered fallback: %s is not an Edge process node — nothing to check", delivered.DeliveryNode)
 		return
 	}
-	if delivered.LandingSent {
-		e.checkDeliveredCarrier(node, delivered)
-		return
-	}
-	if e.landFromOldCore(node, delivered) {
-		log.Printf("delivered fallback: bound bin %d to node %s (remaining=%d epoch=%d) via delivery-node resolution",
-			*delivered.BinID, node.CoreNodeName, *delivered.BinUOP, delivered.BinEpoch)
-	}
+	e.checkDeliveredCarrier(node, delivered)
 }
 
-// raiseDeliveredNotBound surfaces a delivery that arrived at one of our nodes
-// but did NOT bind the runtime — the silent detachment behind the SNF3
-// stranding. It never changes binding behavior; it makes the skip loud. It
-// writes one greppable audit line naming the exact bin/order + node + reason +
-// the operator's front-door fix, and emits a structured EventDeliveredNotBound
-// for the operator tile (C8) / SSE.
+// raiseDeliveredNotBound says a delivery to one of this Edge's seats that its
+// landing did not bind, and changes no binding: one greppable log line naming
+// the bin (else the order), the node, the reason and the operator's fix
+// (Record Count on the bin tab), and an EventDeliveredNotBound, which no
+// subscriber reads (the SSE hub drops it; tests capture it). coreNodeName may
+// be "" (the multi-bin arm has no resolved node): it is then resolved from
+// ProcessNodeID, then DeliveryNode.
 //
-// coreNodeName may be "" (the multi-bin early return has no resolved node); in
-// that case it is resolved from the envelope's ProcessNodeID, then DeliveryNode.
-// The front-door instruction is uniform — "Record Count on the bin tab" — which
-// P2-C5 makes actually bind a staged, unbound bin.
-//
-// TODO(2026-09-10): study a better shape.
-// This alarm is the INSTRUMENT, not the fix, and its `reason` strings are
-// separate root causes wearing one label. "No active claim at node" is an order
-// that should not have been created, or a claim-resolution gap. "Multi-bin
-// delivery carried no bin id" is the PRODUCER violating facts-carried-not-
-// derived: the delivery event should always name the bin it delivered.
-// The better shape is to read this alarm as a histogram BY REASON and fix the
-// top reason at its source until it stops firing. The operator's "Record Count"
-// is the backstop, not the design.
+// TODO: the alarm is the instrument, not the fix: its reasons are separate root
+// causes under one label, to be read by reason and fixed at the source.
 func (e *Engine) raiseDeliveredNotBound(delivered OrderDeliveredEvent, coreNodeName, reason string) {
 	node := coreNodeName
 	if node == "" && delivered.ProcessNodeID != nil {
@@ -346,12 +266,10 @@ func (e *Engine) raiseDeliveredNotBound(delivered OrderDeliveredEvent, coreNodeN
 }
 
 // finalDropoffNode returns the node of the last "dropoff" step in a complex
-// order's step list, or "" if the steps can't be parsed or contain no dropoff.
-// A complex order carries its destinations in steps_json, and only single-bin
-// orders reach the delivery gate — so the final dropoff is exactly where that
-// bin came to rest. Decodes and defers to finalDropoff, the same helper the
-// swap-dispatch producer uses, so the two can't drift apart on what a leg's
-// destination means.
+// order's steps_json, or "" if the steps can't be parsed or hold no dropoff.
+// It decodes and defers to finalDropoff, the helper the swap dispatch takes a
+// first leg's DeliveryNode from, so the two agree on what a leg's destination
+// is.
 func finalDropoffNode(stepsJSON string) string {
 	if stepsJSON == "" {
 		return ""

@@ -24,17 +24,11 @@ import (
 //     on the way back;
 //   - any other error: the fleet refuses the create with it.
 //
-// WHY A FLEET OF ITS OWN. MockBackend's refusing arm returns before its own
-// SetOnCreate hook, so a refused create's window could not be observed, and a
-// refusal pin could only assert what was left after it. The window is the
-// stretch between the hand's commit and the fleet's answer, where every reader
-// of "Core has claimed it" and of "the fleet has it" is asked its question; it
-// is also where a Core dies with an ask in flight. A test that dies inside a
-// create runs the dispatch on a goroutine of its own and waits for it: Goexit
-// runs the goroutine's deferred calls (its transaction's rollback, its scan
-// lock), and nothing after the create.
-//
-// It embeds the tracking mock, so an engine takes it as its fleet.
+// MockBackend's refusing arm returns before its SetOnCreate hook, so it cannot
+// show a refused create's window (between the hand's commit and the fleet's
+// answer). A test that dies inside a create runs the dispatch on a goroutine
+// of its own and waits for it: Goexit runs the goroutine's deferred calls and
+// nothing after the create. It embeds the tracking mock, so an engine takes it.
 type CreateWindowFleet struct {
 	*MockTrackingBackend
 	// Inside runs inside every create; n is the create's 1-based count over the

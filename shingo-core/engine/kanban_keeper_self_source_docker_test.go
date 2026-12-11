@@ -14,30 +14,16 @@ import (
 	"shingocore/store/nodes"
 )
 
-// A KANBAN MUST NOT SOURCE FROM ITSELF.
+// TestKanbanKeeper_DoesNotSourceFromItsOwnGroup: a kanban's top-off asks never
+// source from the group itself. A self-sourced ask is self-feeding: a claimed
+// carrier stops counting as `resident`, so the gap re-opens and the keeper asks
+// again with fewer unclaimed carriers, and the group shuffles itself without
+// reaching its level. preferZone makes it easy to hit, as a kanban's own
+// positions share the destination's zone and rank first.
 //
-// Found by the MG2 sim campaign, on the first scenario. The design had named
-// the rule before the keeper was built — "sourcing tiers for top-offs ... never
-// from the group itself" — and the keeper as first shipped did not have it.
-//
-// WHAT WENT WRONG, from the run that found it. A six-position group standing at
-// 2 carriers against a level of 4:
-//
-//	order 1  retrieve_empty  dispatched  src=PRB-P03  dst=PRB-P01  bin=3
-//	order 2  retrieve_empty  dispatched  src=PRB-P04  dst=PRB-P02  bin=4
-//
-// Both top-off asks sourced the group's OWN remaining carriers and carried them
-// from one of its positions to another. Two robot trips that moved nothing into
-// the group.
-//
-// AND IT IS SELF-FEEDING, which is what makes it a defect rather than waste. A
-// claimed carrier stops counting as `resident`, so the gap re-opens, so the
-// keeper asks again — with fewer unclaimed carriers each round. The group
-// shuffles itself and never reaches its level.
-//
-// preferZone is what made it easy to hit: the plant-wide empty search prefers
-// the destination's zone, and a kanban's own positions share its
-// zone, so the group's own carriers ranked FIRST.
+// Scar: the keeper as first shipped sourced both top-offs of a six-position
+// group at 2 against a level of 4 from its own carriers: two robot trips that
+// moved nothing into the group.
 func TestKanbanKeeper_DoesNotSourceFromItsOwnGroup(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -51,13 +37,11 @@ func TestKanbanKeeper_DoesNotSourceFromItsOwnGroup(t *testing.T) {
 		landCarrier(t, db, bt, children[i].ID, fmt.Sprintf("SELF-BIN-%d", i+1))
 	}
 
-	// ONE ELIGIBLE CARRIER OUTSIDE, present from the start.
-	//
-	// It is what makes this test non-vacuous, and it has to be here BEFORE the
-	// asks are made rather than added later: a parked ask retries on an event,
-	// and inserting a bin row straight into the database fires none. With the
-	// candidate present the ordinary flow runs — ask created, scanner sources it
-	// — and the assertion is about which carrier it chose.
+	// One eligible carrier outside, present before the asks are made: it makes
+	// the test non-vacuous, and a parked ask retries on an event, which a bin
+	// row inserted straight into the database does not fire. With it present the
+	// ordinary flow runs (ask created, scanner sources it), and the assertion is
+	// about which carrier it chose.
 	outsideGrp, err := nodes.CreateGroup(db.DB, "SELFSRC-ELSEWHERE")
 	testutil.MustNoErr(t, err, "elsewhere group")
 	testdb.MarkGroup(t, db, outsideGrp)
@@ -82,17 +66,11 @@ func TestKanbanKeeper_DoesNotSourceFromItsOwnGroup(t *testing.T) {
 
 	assertGroupCarriersUntouched(t, db, grpID, "immediately after the asks were made")
 
-	// ── THE VACUITY CHECK, and it is not optional ────────────────────────────
-	//
-	// The claim assertions above all pass if the typed empty search simply
-	// THROWS: the source finder treats any error as "no empty found", so a query
-	// that never runs looks exactly like a correct exclusion. Not hypothetical —
-	// the first version of this fix named the CTE `subtree` when nodetree calls
-	// it `descendants`, and every claim assertion here was green against SQL
-	// that errored on every call.
-	//
-	// So require the keeper to actually SOURCE the one eligible carrier. Only a
-	// working exclusion can both skip the inside and find the outside.
+	// ── The vacuity check: the claim assertions above pass if the typed empty
+	// search simply throws, as the source finder reads any error as "no empty
+	// found" (a mis-named CTE once made them green against SQL that errored on
+	// every call). So the keeper must source the one eligible carrier: only a
+	// working exclusion both skips the inside and finds the outside.
 	waitFor(t, 20*time.Second, func() bool {
 		var claimed int
 		_ = db.QueryRow(`SELECT COUNT(*) FROM bins WHERE label = 'SELF-BIN-OUTSIDE'

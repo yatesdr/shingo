@@ -123,7 +123,21 @@ cd "$(dirname "$0")/.."
 # after the count was last set.
 # 1365 → 1364: the dispatched fixtures that came to name their job checked
 # the creates they had discarded.
-FROZEN=1364
+# 1356 → 1349: the failed-child compound test was rewritten to run every time,
+# and the seven reads it had discarded became checked ones or went.
+# 1349 → 1347: TestComplexOrder_RemainingUOP_ProcessNodeOnly, skipped since
+# 2026-05-01, was deleted with its two discards; the repolint probe-source
+# reader that came in with the raw-syscall rule checks its Unquote.
+# 1356 → 1352 on main: the lanes' deleted tests carried four silent
+# discards (main's "chore: lower the test error-discard ratchet to 1352").
+# 1347 → 1343: main merged into the branch brings those four deletions.
+# 1343 → 1327: the tests of the hand-walked changeover doors went with them
+# (brief J J2), with their sixteen discards.
+# 1327 → 1319: the tests of the stage builders and the planner's fallback went
+# with them (brief J J2), with their eight discards.
+# 1315 → 1295: the RDS client wrappers nothing called went, and their tests'
+# twenty discards with them.
+FROZEN=1295
 
 if ! command -v golangci-lint >/dev/null 2>&1; then
   echo "FAIL test-error-discard ratchet — golangci-lint not on PATH"
@@ -132,6 +146,9 @@ if ! command -v golangci-lint >/dev/null 2>&1; then
 fi
 
 ROOT="$(pwd)"
+# golangci_run: golangci-lint with a bounded retry on its lock handoff.
+# shellcheck source=/dev/null
+source "$ROOT/scripts/golangci-run.sh"
 MODULES="protocol shared shingo-core shingo-edge integration"
 
 # GOWORK=off IS AN UNDERCOUNT, NOT A NEUTRAL SETTING, and it does not announce
@@ -192,9 +209,14 @@ for m in $MODULES; do
   #
   # --build-tags docker or the *_docker_test.go files are not compiled and
   # every site in them is invisible, which would silently lower the count.
+  #
+  # Through golangci_run (scripts/golangci-run.sh): a lock handoff can still
+  # fail with the flag on, exit 3, and this script would read it as a run that
+  # measured nothing. It retries exactly that, bounded, and notes it in ERRLOG.
   rc=0
-  ( cd "$ROOT/$m" && golangci-lint run --allow-serial-runners --build-tags docker \
-      --config="$CFG" ./... 2>"$ERRLOG" ) >"$TMPD/out.txt" || rc=$?
+  ( cd "$ROOT/$m" && golangci_run "$ERRLOG" run --allow-serial-runners --build-tags docker \
+      --config="$CFG" ./... ) >"$TMPD/out.txt" || rc=$?
+  grep "lock handoff failed" "$ERRLOG" | sed "s/^/  $m: /" || true
   # Exit 1 is "issues found", which is the normal case here and not an error.
   # ANY OTHER non-zero is a run that produced no findings for a reason that has
   # nothing to do with the code — a config it could not read, a package that

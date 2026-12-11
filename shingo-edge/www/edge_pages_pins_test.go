@@ -29,11 +29,9 @@ import (
 var updateEdgePagesGolden = flag.Bool("update-edge-pages-golden", false,
 	"rewrite testdata/edge-pages/*.txt from the current Manual order, Production and Kafka Direct pages")
 
-// TestEdgePagePickerPins characterises the node and part pickers on the Edge
-// pages other than Processes — Manual order (manual-order.js), Production
-// (production.js) and Kafka Direct (manual-message.js) — at the tree BEFORE a
-// later phase moves them onto one shared picker, so every later diff shows up
-// as the option, label or request that moved. Census rows 38–44 (E14–E19).
+// TestEdgePagePickerPins characterises the node and part pickers of Manual
+// order, Production and Kafka Direct (manual-order.js, production.js,
+// manual-message.js), so a diff shows as the option, label or request moved:
 //
 //   - <page>-options.txt: every option list the page builds, from the
 //     synthetic plant below: node groups with members, a member whose bare
@@ -41,33 +39,19 @@ var updateEdgePagesGolden = flag.Bool("update-edge-pages-golden", false,
 //     plain nodes, _TRANSIT, a robot carrier node, a name carrying markup, and
 //     process nodes Core does not list. The node fields are the shared node
 //     adapter's (shared/node-picker.js): each field's rows, and what it greys
-//     and why. An SSE `core-nodes` frame is drawn too (census bug 8 was its
-//     rebuild dropping the group/lane tag; the form now reads the list
-//     again). NodeInfo carries no disabled flag, so no field can grey one.
+//     and why. An SSE `core-nodes` frame is drawn too: on it the form reads
+//     the list again. NodeInfo carries no disabled flag, so no field greys one.
 //   - <page>-requests.txt: what each pick sends, method, url and body, and
 //     every answer its handler can give: the refusal ({"error"} from
 //     writeError), the 202 pending ask (writeAskPending), a 5xx, and a fetch
 //     that rejects — with what the page shows and does next.
 //
-// THE PAGES ARE THE REAL ONES, rendered by their own handlers
-// (handleManualOrder, handleProduction, handleManualMessage) through the real
-// templates over the shared stub, so a change to the handler's page data, the
-// template's markup or the page script all show here. The answers are the
-// real handlers' and writers' bytes (apiListPayloadCatalog,
-// apiPayloadManifest, writeError, writeAskPending, chi's Recoverer). The
-// harness that boots each page under node, and what it stubs, is
-// testdata/edge-pages-harness/pins.js.
-//
-// The bugs pinned as they are, each named in its golden: Kafka Direct's
-// order.request with no payload_code field, and the Production "compatible with" picker
-// sending its first allowed part by default (production.js
-// openRequestEmptyModal).
-//
-// Regenerate with
+// Each page is rendered by its handler through the real templates over the
+// shared stub (testdata/edge-pages-harness/pins.js). Pinned as they are: Kafka
+// Direct's order.request has no payload_code field, and Production's
+// "compatible with" picker starts on its first allowed part. Regenerate, read:
 //
 //	go test ./www -run TestEdgePagePickerPins -update-edge-pages-golden
-//
-// and read the diff: a regenerated golden pins nothing unless someone read it.
 func TestEdgePagePickerPins(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")
@@ -131,7 +115,7 @@ func seedEdgePagesPlant(t *testing.T, h *Handlers) {
 		{Name: "LANE-1", NodeType: protocol.NodeClassLANE},
 		{Name: "PRESS-1"}, {Name: "DOCK-1"},
 		{Name: "_TRANSIT"}, {Name: "_ROBOT:AMR-01"},
-		{Name: `NODE <b>&"'`}, // census bug 9: a name carrying markup
+		{Name: `NODE <b>&"'`}, // a name carrying markup
 	} {
 		stub.core[n.Name] = n
 	}

@@ -123,7 +123,7 @@ func TestHealth_BoundPositionTurnedPairNamed(t *testing.T) {
 	t.Parallel()
 	r, _, _ := healthStation(t)
 	_, err := upsertClaimRetiredMode(r.db, processes.NodeClaimInput{StyleID: r.style, CoreNodeName: "HS-1", Role: "consume",
-		SwapMode: "simple", PayloadCode: "PART-P", UOPCapacity: 100, InboundSource: "SRC", PairedCoreNode: "HS-2"})
+		SwapMode: "sequential", PayloadCode: "PART-P", UOPCapacity: 100, InboundSource: "SRC", PairedCoreNode: "HS-2"})
 	testutil.MustNoErr(t, err, "the claim names a partner")
 	it, ok := healthKinds(t, r.eng, r.pid)[stationKindPaired]
 	if !ok || !strings.Contains(it.Headline, "HS-1 became an A/B pair") {
@@ -215,7 +215,7 @@ func TestHealth_StoppedShowsThoughAnotherStylePairsThePosition(t *testing.T) {
 	early, err := r.db.CreateStyle("A-EARLY", "", r.pid) // listed before the running style
 	testutil.MustNoErr(t, err, "another style")
 	_, err = upsertClaimRetiredMode(r.db, processes.NodeClaimInput{StyleID: early, CoreNodeName: "HS-1", Role: "consume",
-		SwapMode: "simple", PayloadCode: "PART-E", UOPCapacity: 100, InboundSource: "SRC", PairedCoreNode: "HS-2"})
+		SwapMode: "sequential", PayloadCode: "PART-E", UOPCapacity: 100, InboundSource: "SRC", PairedCoreNode: "HS-2"})
 	testutil.MustNoErr(t, err, "the other style pairs it")
 	r.prodStroke(stationStopFloor + 5)
 	if _, ok := healthKinds(t, r.eng, r.pid)[stationKindStopped]; !ok {
@@ -232,7 +232,7 @@ func TestHealth_PairWarningNamesTheStyleThatPairsIt(t *testing.T) {
 	other, err := r.db.CreateStyle("STYLE-PAIRS", "", r.pid)
 	testutil.MustNoErr(t, err, "another style")
 	_, err = upsertClaimRetiredMode(r.db, processes.NodeClaimInput{StyleID: other, CoreNodeName: "HS-1", Role: "consume",
-		SwapMode: "simple", PayloadCode: "PART-E", UOPCapacity: 100, InboundSource: "SRC", PairedCoreNode: "HS-2"})
+		SwapMode: "sequential", PayloadCode: "PART-E", UOPCapacity: 100, InboundSource: "SRC", PairedCoreNode: "HS-2"})
 	testutil.MustNoErr(t, err, "the other style pairs it")
 	it, ok := healthKinds(t, r.eng, r.pid)[stationKindPaired]
 	if !ok || !strings.Contains(it.Headline, "STYLE-PAIRS") {

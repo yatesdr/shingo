@@ -18,9 +18,9 @@ type KanbanChange struct {
 	NodeID int64
 	// EnsureRow makes the group's kanbans row if it has none. With no row and no
 	// EnsureRow the group stays plain, and only PlainOverflow is read.
-	EnsureRow bool
-	Station   *string
-	Strict    *bool
+	EnsureRow  bool
+	StationUID *string
+	Strict     *bool
 	// PlainOverflow is a plain group's overflow_destination property.
 	PlainOverflow *string
 	Levels        []KanbanLevelChange
@@ -164,25 +164,38 @@ func (s kanbanSave) becomeKanban() (*nodes.Kanban, error) {
 	return nodes.GetKanban(s.tx, s.id)
 }
 
-// applyPools writes each family's pool, and audits the ones that changed.
+// applyPools writes each family's pool, and audits the ones that changed, in the families'
+// code order: the name each row carries and the order the kanban's card lists its families in
+// (kanbanMinimumsSQL), not the map's, which differs from one save to the next. PIN:
+// TestSaveKanban_PoolRowsComeInFamilyCodeOrder.
 func (s kanbanSave) applyPools(pools map[int64]int) error {
-	for familyID, pool := range pools {
-		var code string
-		var before sql.NullInt64
+	type familyPool struct {
+		id     int64
+		code   string
+		before sql.NullInt64
+	}
+	read := make([]familyPool, 0, len(pools))
+	for familyID := range pools {
+		f := familyPool{id: familyID}
 		if err := s.tx.QueryRow(`SELECT f.code, kf.pool FROM carrier_families f
 			LEFT JOIN kanban_families kf ON kf.family_id = f.id AND kf.kanban_node_id = $1
-			WHERE f.id = $2`, s.id, familyID).Scan(&code, &before); err != nil {
+			WHERE f.id = $2`, s.id, familyID).Scan(&f.code, &f.before); err != nil {
 			return fmt.Errorf("read pool of family %d: %w", familyID, err)
 		}
+		read = append(read, f)
+	}
+	sort.Slice(read, func(i, j int) bool { return read[i].code < read[j].code })
+	for _, f := range read {
+		pool := pools[f.id]
 		if _, err := s.tx.Exec(`INSERT INTO kanban_families (kanban_node_id, family_id, pool) VALUES ($1,$2,$3)
-			ON CONFLICT (kanban_node_id, family_id) DO UPDATE SET pool = EXCLUDED.pool, updated_at = NOW()`, s.id, familyID, pool); err != nil {
-			return fmt.Errorf("write pool of family %d: %w", familyID, err)
+			ON CONFLICT (kanban_node_id, family_id) DO UPDATE SET pool = EXCLUDED.pool, updated_at = NOW()`, s.id, f.id, pool); err != nil {
+			return fmt.Errorf("write pool of family %d: %w", f.id, err)
 		}
 		was := ""
-		if before.Valid {
-			was = strconv.FormatInt(before.Int64, 10)
+		if f.before.Valid {
+			was = strconv.FormatInt(f.before.Int64, 10)
 		}
-		if err := s.audit("kanban:pool:"+code, was, strconv.Itoa(pool)); err != nil {
+		if err := s.audit("kanban:pool:"+f.code, was, strconv.Itoa(pool)); err != nil {
 			return err
 		}
 	}
@@ -212,20 +225,20 @@ func (s kanbanSave) nodeName(id int64) (string, error) {
 // save that changes none of them writes nothing.
 func (s kanbanSave) applyScalars(k nodes.Kanban, c KanbanChange) error {
 	next := k
-	if c.Station != nil {
-		next.StationID = strings.TrimSpace(*c.Station)
+	if c.StationUID != nil {
+		next.StationUID = strings.TrimSpace(*c.StationUID)
 	}
 	if c.Strict != nil {
 		next.Strict = *c.Strict
 	}
-	if next.StationID == k.StationID && next.Strict == k.Strict {
+	if next.StationUID == k.StationUID && next.Strict == k.Strict {
 		return nil
 	}
 	if err := nodes.SetKanbanScalars(s.tx, next); err != nil {
 		return err
 	}
 	for _, r := range []struct{ action, before, after string }{
-		{"kanban:station", k.StationID, next.StationID},
+		{"kanban:station", k.StationUID, next.StationUID},
 		{"kanban:strict", onOff(k.Strict), onOff(next.Strict)},
 	} {
 		if err := s.audit(r.action, r.before, r.after); err != nil {

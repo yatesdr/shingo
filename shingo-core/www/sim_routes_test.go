@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/fleet"
 	"shingocore/fleet/simulator"
@@ -52,9 +53,7 @@ func TestSimInjectionRoutes(t *testing.T) {
 	sim.NewDriverFromConfig(config.SimConfig{FleetSize: 2}, m, rand.New(rand.NewSource(1)))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := sim.StartDriver(ctx); err != nil {
-		t.Fatalf("StartDriver: %v", err)
-	}
+	testutil.MustNoErr(t, sim.StartDriver(ctx), "StartDriver")
 	// The fleet snapshot is published by the driver's first tick. Its ticker is
 	// registered inside the goroutine, so keep advancing until a tick lands.
 	deadline := time.Now().Add(5 * time.Second)
@@ -103,9 +102,7 @@ func TestSimInjectionRoutes(t *testing.T) {
 		Robots      []simRobotJSON `json:"robots"`
 		CancelFails bool           `json:"cancel_fails"`
 	}
-	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.NewDecoder(rec.Body).Decode(&body), "decode")
 	if !body.CancelFails {
 		t.Errorf("listing must report cancel_fails on: %+v", body)
 	}

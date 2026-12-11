@@ -12,19 +12,13 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// A RESTORED EDGE'S LEVEL APPLIES AND RE-ANCHORS. The station applied a pile's
-// levels at seqs 1-3; then seq 2 arrives with a window that ends after the
-// last one applied — an Edge restored from a backup numbering new levels with
-// old seqs (SYNTH-round2 S6). The level is the Edge's row as it stands, so it
-// applies, and the dedup row moves down to seq 2 and its window so the
-// restored Edge's seq 3 applies next instead of being skipped as a duplicate.
-//
-// This was TestRunningNet_BucketRollbackIsRecordedWithNoBin: a bucket DELTA
-// stream that went backward could not say which of its counts Core already
-// had, so it was recorded as an edge_rollback exception and not applied. A
-// level carries the whole row, so there is nothing to double-count. Flipped by
-// brief v7 expected change #1 (Core's mirror equals the Edge's rows after
-// every message); the exception row went with AppendBucketUOPException.
+// TestBucketLevel_RestoredEdgeAppliesAndReanchors: a restored Edge's level
+// applies and re-anchors. The station applied a pile's levels at seqs 1-3; then
+// seq 2 arrives with a window that ends after the last one applied, an Edge
+// restored from a backup numbering new levels with old seqs. A level is the
+// Edge's whole row, so there is nothing to double-count: it applies, and the
+// dedup row moves down to seq 2 and its window, so the restored Edge's seq 3
+// applies next instead of being skipped as a duplicate.
 func TestBucketLevel_RestoredEdgeAppliesAndReanchors(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -51,7 +45,7 @@ func TestBucketLevel_RestoredEdgeAppliesAndReanchors(t *testing.T) {
 	var lastSeq int64
 	var windowEnd time.Time
 	testutil.MustNoErr(t, db.QueryRow(`SELECT last_seq, applied_window_end FROM inventory_delta_dedup
-		WHERE station=$1 AND scope_kind=$2`, station, protocol.InvDeltaScopeBucketLevel).Scan(&lastSeq, &windowEnd), "dedup row")
+		WHERE station_uid=$1 AND scope_kind=$2`, station, protocol.InvDeltaScopeBucketLevel).Scan(&lastSeq, &windowEnd), "dedup row")
 	if lastSeq != 2 || !windowEnd.Equal(restoredAt.Truncate(time.Microsecond)) {
 		t.Errorf("dedup = seq %d window %v, want seq 2 window %v (re-anchored)", lastSeq, windowEnd, restoredAt)
 	}

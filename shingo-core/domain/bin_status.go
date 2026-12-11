@@ -10,16 +10,14 @@ import (
 // natively over JSON / SQL while gaining compile-time distinction from raw
 // strings and other enum-shaped string types (order Status, etc.).
 //
-// Mirrors the protocol.Status pattern (shingo/protocol/status.go) — same
-// Scanner/Valuer shape. There is no transition table: bin status changes go
-// through their doors (UpdateStatus, Stage, ReleaseStaged, Retire), and the
-// advisory table that used to sit here had no caller.
+// It has protocol.Status's Scanner/Valuer shape (protocol/status.go). There is
+// no transition table: a status changes through its doors (BinService's
+// ChangeStatus, Stage, Release and Retire).
 type BinStatus string
 
-// Canonical bin status constants. These are the only values the domain
-// recognises; SQL CHECK constraints and write-time validation are deferred
-// (see also: BinService.ChangeStatus has no validation today, by design —
-// operators sometimes need to set off-spec states during incident recovery).
+// The canonical bin statuses, the only values the domain recognises. The
+// column has no CHECK and BinService.ChangeStatus validates nothing, so an
+// operator can set an off-spec state during incident recovery.
 const (
 	BinStatusAvailable   BinStatus = "available"
 	BinStatusStaged      BinStatus = "staged"
@@ -28,22 +26,14 @@ const (
 	BinStatusRetired     BinStatus = "retired"
 )
 
-// Sourceable reports whether a bin in this status MAY be taken for a
-// pickup/retrieve. 'available' and 'staged' are pickable — loader and lineside
-// slots source as concrete pickups, and BinService.ApplyArrival stages every non-storage
-// slot, so refusing 'staged' would refuse every lineside bin.
-//
-// ALLOW-LIST, DELIBERATELY. The status column carries no CHECK constraint and
-// write-time validation is deferred (see the constant block above), so a value
-// outside this enum is representable. A reject-list would admit such a value by
-// default — a bin in an unrecognised state would stay sourceable, which is the
-// wrong default for "should a robot drive to this bin". Anything not named here
-// is refused, known or not.
-//
-// This is the SINGLE membership test behind every sourcing predicate. Its SQL
-// twin is bins.SourceableStatusSQL; TestSourceableStatus_GoSQLAgree fails if the
-// two ever part. A reader that needs to be STRICTER composes on top of it rather
-// than restating the whole rule (e.g. `SourceableStatusSQL AND status <> 'staged'`).
+// Sourceable reports whether a bin in this status may be taken for a pickup:
+// available or staged. Staged is in because every arrival off a storage slot
+// is staged (Engine.resolveNodeStaging) and loader and lineside slots source
+// as concrete pickups. It is an allow-list: with no CHECK on the column, a
+// value outside the enum is refused rather than sourceable by default. It is
+// the one membership test under the sourcing predicates; a stricter reader
+// composes on it (SourceableStatusSQL AND status <> 'staged'), and
+// bins.SourceableStatusSQL is its SQL twin (PIN: TestSourceableStatus_GoSQLAgree).
 func (s BinStatus) Sourceable() bool {
 	switch s {
 	case BinStatusAvailable, BinStatusStaged:

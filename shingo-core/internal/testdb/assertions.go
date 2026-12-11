@@ -112,39 +112,16 @@ func RequireBinClaimedBy(t *testing.T, db *store.DB, binID, wantOrderID int64) {
 
 // --- Ledger sweep ---
 
-// AssertNoOrphanedHolds sweeps the WHOLE hold ledger for a hold whose owner is
-// dead: every reservation kind (bin, slot, mouth, occupancy — the last two
-// carrying the lane seam, and a mouth row with mode='dig' IS the lane lock),
-// plus the two hard-claim columns, bins.claimed_by and nodes.claimed_by.
-//
-// ── WHY A SWEEP AND NOT A COUNT ───────────────────────────────────────────
-//
-// The per-resource assertions above answer "is THIS bin free". They are the
-// right shape when a test knows which resource it is about, and the wrong shape
-// for the question the ledger's promise actually makes, which is over the whole
-// table: NOTHING is held by an order that is finished. A test that counts rows
-// for one bin id passes while a mouth row, an occupancy row and a dig lock from
-// the same order sit behind it — and those are exactly the kinds the lane work
-// added, on the paths where an order holds several resources at once.
-//
-// ── THE PREDICATE IS THE REAPER'S ─────────────────────────────────────────
-//
-// Orphaned means the OWNER is terminal or gone, which is the same test
-// reservations.ReapOrphaned applies (store/reservations). Deliberately not "the
-// table is empty": a hold under a live order is sacred no matter how long it has
-// been held — a queued order legitimately waits hours for its source — so
-// a sweep that demanded an empty ledger would fail every scenario that ends with
-// work still in flight, and would therefore be wired into none of them.
-//
-// Sharing the reaper's predicate also makes the assertion say something
-// operationally exact: the reaper would find nothing to do. On the normal path
-// TerminalizeOrder has already released everything in the same transaction as
-// the status write, so the backstop should always be looking at an empty set. A
-// failure here is either a release the chokepoint missed or a hold written
-// outside it.
-//
-// Safe to call from any package's docker tests: testdb.Open gives every test its
-// own database, so the sweep sees this test's rows and nothing else.
+// AssertNoOrphanedHolds sweeps the whole hold ledger for a hold whose owner is
+// terminal or gone: every reservation row (bin, slot, mouth, occupancy; a mouth
+// row with mode 'dig' is the lane lock) and the two hard-claim columns,
+// bins.claimed_by and nodes.claimed_by. A sweep, not a per-resource check,
+// because an order holding several resources at once can leave a mouth,
+// occupancy or dig row behind a freed bin. Orphaned is reservations.
+// ReapOrphaned's predicate: a hold under a live order stands however long it
+// waits, and a failure is a release the terminal path (store.TerminalizeOrder)
+// missed or a hold written outside it. On a database from Open the sweep sees
+// the calling test's rows only.
 func AssertNoOrphanedHolds(t *testing.T, db *store.DB) {
 	t.Helper()
 	dead := "(o.id IS NULL OR o.status IN (" + protocol.TerminalStatusSQLList() + "))"
@@ -212,46 +189,18 @@ func assertNoOrphanedClaims(t *testing.T, db *store.DB, table, dead string) {
 	}
 }
 
-// --- The pointer wedge (contract-v2 clause (iii)) ---
+// --- The pointer wedge ---
 
-// AssertNoPointerWedge sweeps for the shape the whole ownership stream exists to
-// kill: an order still trying to acquire, with a row for a cart (its pointer),
-// holding NEITHER a reservation on it NOR a claim of it.
-//
-// ── WHY THAT SHAPE IS TERMINAL AND SILENT ────────────────────────
-//
-// The row is written at SOFT-RESERVE time, not at claim time, and the scanner
-// routes on it: an order holding a cart goes to dispatchHeldBin, which never
-// re-finds and never re-acquires — by design, because re-finding would shop a
-// second bin. The confirm below it requires a live reservation row for exactly
-// (this order, this bin). So an order in this state confirms by id against a row
-// that is not there, parks under claim-failed, and comes back next tick to do it
-// again. Nothing ages it out (reaping is owner-liveness, never age) and its owner
-// is alive, so no sweep touches it. It waits forever, and the board says
-// "claim-failed", which reads as a race that will resolve.
-//
-// Ownership is written in three books — the reservation ledger, bins.claimed_by,
-// and this pointer — and this is what it looks like when the third disagrees
-// with the other two. It is the only shape of that disagreement that cannot heal
-// itself, which is why it is the one with an assertion.
-//
-// ── SCOPE ─────────────────────────────────────────────
-//
-// The ACQUIRING set only (pending, queued), top-level and plain — the
-// population the scanner's held arm asks (a coordinated order re-allocates on
-// every pass, so a row of its is never a pointer it is stuck on), and the only
-// one for which "has not got its bin yet" is a live claim about the future. A
-// dispatched order legitimately points at a bin it has already handed to a
-// robot; a compound child is the compound's to hold (its
-// claims are written per step, and the last step's write stands); a terminal one
-// is finished and AssertNoOrphanedHolds covers what it left behind.
-//
-// EITHER book clears it. A confirmed hold coincides with a hard claim and the
-// claim can outlive the row (the dig's supersede rewrites the ledger under a
-// claim that stands), so requiring both would report healthy orders.
-//
-// Safe from any package's docker tests: testdb.Open gives every test its own
-// database, so the sweep sees this test's rows and nothing else.
+// AssertNoPointerWedge sweeps for an acquiring order (pending or queued,
+// top-level and plain, the scanner's held-bin population) with a row for a
+// cart, its pointer, holding neither a reservation on it nor a claim of it:
+// the third ownership book disagreeing with the reservation ledger and
+// bins.claimed_by, a write that cleared one and not the other. Its hand then
+// fails the claim seatbelt until Scanner.dispatchHeldBin finds the hold gone
+// and forgets the cart. Either book clears it (a claim can outlive its row: the
+// dig's supersede). A named order's own cart is not asked: it re-holds it.
+// Dispatched orders, compound children and coordinated orders are out of scope.
+// PIN: TestPointerWedge_AssertionCatchesIt
 func AssertNoPointerWedge(t testing.TB, db *store.DB) {
 	t.Helper()
 	rows, err := db.DB.Query(`

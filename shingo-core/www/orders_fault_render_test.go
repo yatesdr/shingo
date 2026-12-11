@@ -21,7 +21,7 @@ func faultRow(t *testing.T, elapsed time.Duration, ref protocol.TermRef) (string
 	since := now.Add(-elapsed)
 	line := protocol.BuildFaultLine(ref, since, since.Add(45*time.Minute), now, noticeAfter)
 
-	order := &domain.Order{ID: 4711, EdgeUUID: "e-4711", StationID: "plant-a.line-1", Status: protocol.StatusFaulted}
+	order := &domain.Order{ID: 4711, EdgeUUID: "e-4711", StationUID: "plant-a.line-1", Status: protocol.StatusFaulted}
 	data := map[string]any{
 		"Page":       "orders",
 		"Orders":     []*domain.Order{order},
@@ -121,7 +121,7 @@ func TestOrdersPage_FaultWithNoClockStillRendersItsSentence(t *testing.T) {
 	line := protocol.BuildFaultLine(protocol.TermRef{}, time.Time{}, time.Time{},
 		time.Date(2026, 8, 22, 14, 0, 0, 0, time.UTC), 60*time.Second)
 
-	order := &domain.Order{ID: 4712, EdgeUUID: "e-4712", StationID: "plant-a.line-1", Status: protocol.StatusFaulted}
+	order := &domain.Order{ID: 4712, EdgeUUID: "e-4712", StationUID: "plant-a.line-1", Status: protocol.StatusFaulted}
 	namer := &fakeNamer{byUID: map[string]string{"plant-a.line-1": "SPRINGFIELD / LINE 1"}}
 	html := renderPageWithNamer(t, "orders.html", namer, map[string]any{
 		"Page":       "orders",
@@ -150,24 +150,21 @@ func TestOrdersPage_HasAFaultedFilterPill(t *testing.T) {
 }
 
 // TestOrderStatusFilters_CoverEveryStatusCoreWrites: the orders board has a
-// chip for every status an order can hold, and only for those.
+// chip for every status an order can hold, and only for those. A gate-staged
+// parent sits at `staged` for the whole of a dig it owns, so a reshuffle in
+// progress is found by its chip. The statuses left out have no writer in Core:
+// `submitted` none, `acknowledged` only an arm of the vendor-status handler
+// (engine/wiring_vendor_status.go) that seerrds.MapState never reaches. When
+// Core writes either, it moves out of this list and gets a chip.
 //
-// The board had none for staged, cancelled or skipped (U4 audit, 2026-10-05):
-// the badge was in the table and there was no way to narrow the board to it. A
-// gate-staged parent sits at `staged` for the whole of a dig it owns, so a
-// reshuffle in progress could be found by no chip at all.
-//
-// The two statuses left out have no writer in Core. `submitted`: no
-// shingo-core code writes it. `acknowledged`: LifecycleService.Acknowledge has
-// one caller (engine/wiring_vendor_status.go), an arm its own comment records as
-// dead because fleet.MapState never yields it. Expiry: when Core writes either,
-// it moves out of this list and gets a chip.
+// Scar: the board had no chip for staged, cancelled or skipped: the badge was
+// in the table and there was no way to narrow the board to it.
 func TestOrderStatusFilters_CoverEveryStatusCoreWrites(t *testing.T) {
 	t.Parallel()
 	noCoreWriter := map[protocol.Status]bool{
 		protocol.StatusSubmitted:    true,
 		protocol.StatusAcknowledged: true,
-		protocol.StatusSourcing:     true, // history only since C1
+		protocol.StatusSourcing:     true, // history only
 	}
 	chips := map[protocol.Status]int{}
 	for _, f := range orderStatusFilters {

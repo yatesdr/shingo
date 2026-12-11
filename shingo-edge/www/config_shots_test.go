@@ -17,7 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/backup"
 	"shingoedge/config"
@@ -25,11 +27,9 @@ import (
 	"shingoedge/internal/testdb"
 )
 
-// config_shots_test.go — the Edge Configuration page (U3) in both themes, at
-// 1360×900 and 800 wide, through the real router over a test config, plus the
-// computed-style table that compares each control on this page with the same
-// control on the Processes Settings tab (U1's proof: one definition, three
-// pages).
+// TestConfigShots photographs the Edge Configuration page in both themes,
+// scheme matched, at 1360×900 and 800 wide over a test config, and fails when
+// a control's judged computed style differs from the Processes Settings tab's:
 //
 //	config-<theme>-1360.png        1360×900, the first screen
 //	config-<theme>-1360-full.png   1360×2600, the whole page
@@ -37,13 +37,12 @@ import (
 //	config-<theme>-800-full.png    800×3400
 //	computed-style.md              the table
 //
-// The scheme is emulated to match the theme (S1 is U1's). Run:
+// CONFIG_SHOTS_PLCS=<n> points WarLink at a fake reporting n PLCs (the chip
+// row wraps at 800 wide); CONFIG_SHOTS_NAME=<name> acks that station name
+// first, so the page shows it beside the uid. Run:
 //
 //	cd shingo-edge && CONFIG_SHOTS_OUT=<dir> go test -tags shots -count=1 \
 //	    -run '^TestConfigShots$' -v ./www/
-//
-// CONFIG_SHOTS_PLCS=<n> points WarLink at a fake that reports n PLCs, so the
-// "PLCs WarLink can see" chip row is full (it wraps at 800 wide).
 func TestConfigShots(t *testing.T) {
 	out := os.Getenv("CONFIG_SHOTS_OUT")
 	if out == "" {
@@ -61,19 +60,14 @@ func TestConfigShots(t *testing.T) {
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, fx, "Press A1")
 	for n, s := range [][3]string{{"Day", "06:00", "14:00"}, {"Swing", "14:00", "22:00"}} {
-		if err := db.UpsertShift(n+1, s[0], s[1], s[2]); err != nil {
-			t.Fatalf("seed shift: %v", err)
-		}
+		testutil.MustNoErr(t, db.UpsertShift(n+1, s[0], s[1], s[2]), "seed shift")
 	}
 
 	// A synthetic, fully set config: every section has something to show.
 	cfgPath := filepath.Join(t.TempDir(), "shingoedge.yaml")
 	cfg := config.Defaults()
 	cfg.StationUID = "stn-5f0c2a9e41d7b3c8"
-	cfg.Namespace = "shots"
-	cfg.LineID = "press400"
 	cfg.Timezone = "America/Chicago"
-	cfg.Messaging.StationID = cfg.StationUID
 	cfg.Messaging.Kafka.Brokers = []string{"kafka-1.invalid:9092", "kafka-2.invalid:9092"}
 	cfg.WarLink = config.WarLinkConfig{Host: "warlink.invalid", Port: 8080, PollRate: 2 * time.Second, Enabled: true, Mode: "poll"}
 	cfg.Backup.Enabled = true
@@ -98,11 +92,15 @@ func TestConfigShots(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	if name, ok := os.LookupEnv("CONFIG_SHOTS_NAME"); ok {
+		eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, DisplayName: &name})
+		if got := eng.StationName(); got != name {
+			t.Fatalf("the engine holds the name %q after an ack naming %q", got, name)
+		}
+	}
 
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	svc := backup.NewService(db, cfg, cfgPath, "shots", t.Logf)
 	_, router, stop := NewRouter(eng, dbg, svc)
 	t.Cleanup(stop)
@@ -198,9 +196,7 @@ localStorage.setItem('theme', %s); location.replace(%s);
 		raw, err := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-first-run",
 			"--no-default-browser-check", "--user-data-dir="+t.TempDir(), "--window-size=1360,900",
 			"--virtual-time-budget=15000", "--dump-dom", u).Output()
-		if err != nil {
-			t.Fatalf("dump-dom: %v", err)
-		}
+		testutil.MustNoErr(t, err, "dump-dom")
 		dom := string(raw)
 		for _, want := range []string{`data-theme="` + theme + `"`, `<h1>Configuration</h1>`, `class="set-savebar"`,
 			`No unsaved changes`, `automatic · `} {
@@ -215,9 +211,7 @@ localStorage.setItem('theme', %s); location.replace(%s);
 		"--no-default-browser-check", "--user-data-dir="+t.TempDir(), "--window-size=1440,900",
 		"--blink-settings=preferredColorScheme=1",
 		"--virtual-time-budget=20000", "--dump-dom", srv.URL+"/__shots/styles").Output()
-	if err != nil {
-		t.Fatalf("styles dump: %v", err)
-	}
+	testutil.MustNoErr(t, err, "styles dump")
 	m := regexp.MustCompile(`(?s)<pre id="out">(.*?)</pre>`).FindStringSubmatch(string(raw))
 	if m == nil || !strings.Contains(m[1], "|") {
 		t.Fatalf("no computed-style table in the probe's DOM:\n%.2000s", raw)
@@ -227,9 +221,7 @@ localStorage.setItem('theme', %s); location.replace(%s);
 		"Chrome headless, light theme, 1440×900, `TestConfigShots` (shots tag). Each row is one control, read with\n" +
 		"getComputedStyle on the Edge Configuration page (`/config`) and on the Processes page's Settings tab\n" +
 		"(`" + d5 + "`). Same = every property listed is equal.\n\n" + table
-	if err := os.WriteFile(filepath.Join(out, "computed-style.md"), []byte(md), 0o644); err != nil {
-		t.Fatalf("write table: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(out, "computed-style.md"), []byte(md), 0o644), "write table")
 	if strings.Contains(table, "| DIFFERS") {
 		t.Errorf("a control differs between the two pages:\n%s", table)
 	}
@@ -333,12 +325,8 @@ func fakeWarlink(t *testing.T, n int) (string, int) {
 	}))
 	t.Cleanup(srv.Close)
 	u, err := url.Parse(srv.URL)
-	if err != nil {
-		t.Fatalf("fake WarLink url: %v", err)
-	}
+	testutil.MustNoErr(t, err, "fake WarLink url")
 	port, err := strconv.Atoi(u.Port())
-	if err != nil {
-		t.Fatalf("fake WarLink port: %v", err)
-	}
+	testutil.MustNoErr(t, err, "fake WarLink port")
 	return u.Hostname(), port
 }

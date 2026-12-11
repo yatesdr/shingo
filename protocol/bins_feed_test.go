@@ -30,10 +30,10 @@ func TestNodeBinsSnapshot_Golden(t *testing.T) {
 		{
 			name: "a watched group with two members and an order on its way to it",
 			v: NodeBinsRow{Node: "KD-1", State: BinsStateGroup, Members: []string{"KD-1.SLOT-A", "KD-1.SLOT-B"},
-				Inbound: []NodeBinsInbound{{OrderUUID: "ord-1", Payload: "PART-A", From: "SMN_A1"}}},
+				Inbound: []NodeBinsInbound{{OrderUUID: "ord-1"}}},
 			want: `{"node":"KD-1","state":"group","members":["KD-1.SLOT-A","KD-1.SLOT-B"],"occupied":false,` +
 				`"manifest_confirmed":false,"stocked":false,"partial":false,` +
-				`"inbound":[{"order_uuid":"ord-1","payload":"PART-A","from":"SMN_A1"}]}`,
+				`"inbound":[{"order_uuid":"ord-1"}]}`,
 		},
 		{
 			name: "a stocked tote cart",
@@ -51,12 +51,12 @@ func TestNodeBinsSnapshot_Golden(t *testing.T) {
 			v: NodeBinsRow{
 				Node: "SMN_A3", State: BinsStateOccupied, Occupied: true, Bins: 2, BinID: 29, BinLabel: "KD-9",
 				BinTypeCode: "KD", PayloadCode: "PART-A", Epoch: 7, Stocked: true, Partial: true, UOPCapacity: 40,
-				Inbound: []NodeBinsInbound{{OrderUUID: "ord-2", BinType: "KD", Payload: "PART-A", From: "SM-1.L1"}},
+				Inbound: []NodeBinsInbound{{OrderUUID: "ord-2"}},
 			},
 			want: `{"node":"SMN_A3","state":"occupied","occupied":true,"bins":2,"bin_id":29,"bin_label":"KD-9",` +
 				`"bin_type_code":"KD","payload_code":"PART-A","manifest_confirmed":false,"epoch":7,"stocked":true,` +
 				`"partial":true,"uop_capacity":40,` +
-				`"inbound":[{"order_uuid":"ord-2","bin_type":"KD","payload":"PART-A","from":"SM-1.L1"}]}`,
+				`"inbound":[{"order_uuid":"ord-2"}]}`,
 		},
 		{
 			name: "a full with its count as of the push",
@@ -122,32 +122,6 @@ func TestNodeBinsSnapshot_Golden(t *testing.T) {
 	}
 }
 
-// BinWatch on the ack: absent from a Core without the feed (nil), "" when Core
-// holds no list for the Edge, the digest when it holds one. The rest of the
-// ack's bytes are untouched by the field.
-func TestEdgeHeartbeatAck_BinWatchGolden(t *testing.T) {
-	t.Parallel()
-	none, held := "", "0123456789abcdef"
-	const head = `{"station_id":"edge.a","server_ts":"0001-01-01T00:00:00Z","feeds":{},"claims":{}`
-	for _, tc := range []struct {
-		name     string
-		binWatch *string
-		want     string
-	}{
-		{"a Core without the bins feed", nil, head + `}`},
-		{"no list held", &none, head + `,"bin_watch":""}`},
-		{"a list held", &held, head + `,"bin_watch":"0123456789abcdef"}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ack := EdgeHeartbeatAck{StationID: "edge.a", Feeds: map[string]string{}, Claims: map[string]string{}, BinWatch: tc.binWatch}
-			if got := renderTwice(t, ack); got != tc.want {
-				t.Errorf("rendered\n  %s\nwant\n  %s", got, tc.want)
-			}
-		})
-	}
-}
-
 // digestTwice takes a digest twice and fails when the two differ.
 func digestTwice(t *testing.T, f func() (string, error)) string {
 	t.Helper()
@@ -191,7 +165,7 @@ func TestNodeBinsDigest_Golden(t *testing.T) {
 	row2 := NodeBinsRow{Node: "SMN_A2", State: BinsStateEmpty}
 	const list = "49a5c6a5e2c14030" // BinWatchDigest of the two names
 	snap := NodeBinsSnapshot{ListDigest: list, Rows: []NodeBinsRow{row1, row2}}
-	// {"list_digest":"49a5c6a5e2c14030","rows":[{"node":"SMN_A1","state":"occupied","occupied":true,"bins":1,
+	// {"list_digest":<list>,"rows":[{"node":"SMN_A1","state":"occupied","occupied":true,"bins":1,
 	//   "bin_id":27,"bin_label":"TOTE-1","bin_type_code":"TOTE","payload_code":"PART-A","manifest_confirmed":false,
 	//   "epoch":2,"stocked":true,"partial":false},
 	//  {"node":"SMN_A2","state":"empty","occupied":false,"manifest_confirmed":false,"stocked":false,"partial":false}],
@@ -259,7 +233,7 @@ func TestNodeBinsDigest_Golden(t *testing.T) {
 		"partial":             changed(func(r *NodeBinsRow) { r.Partial = true }),
 		"members":             changed(func(r *NodeBinsRow) { r.Members = []string{"SMN_A1.X"} }),
 		"an order inbound": changed(func(r *NodeBinsRow) {
-			r.Inbound = []NodeBinsInbound{{OrderUUID: "ord-1", Payload: "PART-A", From: "SM-1"}}
+			r.Inbound = []NodeBinsInbound{{OrderUUID: "ord-1"}}
 		}),
 		"another list": {ListDigest: "4f53cda18c2baa0c", Rows: snap.Rows},
 		"no list":      {Rows: snap.Rows},

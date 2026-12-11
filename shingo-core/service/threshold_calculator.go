@@ -1,9 +1,5 @@
-// threshold_calculator.go — Core port of the UOP-threshold replenishment
-// calculator (loader refactor: thresholds and their suggestion math move to
-// Core-owned config). The pure formula is identical to the Edge original
-// (shingo-edge/service/threshold_calculator.go); the difference is the input
-// source — Core's order_history (Postgres lead-time helpers) instead of the
-// Edge SQLite.
+// threshold_calculator.go: the UOP-threshold replenishment calculator, over
+// Core's order_history lead-time helpers.
 //
 //	INPUTS  cycle_seconds, l1_queue, l1_transit, l2_load, l2_transit,
 //	        market_to_cell, safety_factor (default 1.5)
@@ -11,13 +7,10 @@
 //	                             / cycle) * safety)
 //	        cell_reorder = ceil((market_to_cell / cycle) * safety)
 //
-// No clamps — the formula output is returned verbatim; min-stock floors and
-// over-capacity callouts are UI concerns. No JS copy of the formula exists;
-// the page asks for it through www/handlers_loader.go.
-//
-// Core has no payload_catalog/cycle_seconds (an Edge concept), so CycleSeconds
-// is supplied by the caller (the modal already does). When it is 0 the formula
-// guards return zero outputs rather than dividing by zero.
+// The output is returned verbatim, unclamped: min-stock floors and
+// over-capacity callouts are the page's. The page asks for the formula through
+// www/handlers_loader.go and keeps no copy. CycleSeconds comes from the caller;
+// at 0 the formula returns zero outputs rather than dividing by zero.
 
 package service
 
@@ -128,9 +121,9 @@ func (s *ThresholdCalculatorService) Calculate(req CalculateRequest) (CalculateR
 	if v, err := orders.MedianL2LoadSeconds(db, req.PayloadCode, req.DateRange); err == nil {
 		in.L2LoadSeconds = v
 	}
-	// L2 (store) transit was keyed on the plain-store family, removed here — no
-	// store orders exist, so this auto-fetch always returned 0. L2TransitSeconds
-	// stays an operator-editable modal input, now defaulting to 0.
+	// L2 (store) transit is not fetched: the plain-store family it was keyed on
+	// is gone, so L2TransitSeconds is an operator-editable modal input,
+	// defaulting to 0.
 	if v, err := orders.P95MarketToCellSeconds(db, req.PayloadCode, req.DateRange); err == nil {
 		in.MarketToCellSeconds = v
 	}
@@ -139,9 +132,8 @@ func (s *ThresholdCalculatorService) Calculate(req CalculateRequest) (CalculateR
 
 	dateRangeDays := max(int(req.DateRange.End.Sub(req.DateRange.Start).Hours()/24), 1)
 	samplesL1, _ := orders.CountCompletedOrdersInWindow(db, "retrieve_empty", "confirmed", req.PayloadCode, req.DateRange)
-	// L2 (store) coverage was keyed on the removed plain-store family — no store
-	// deliveries exist, so this count was always 0. Kept as 0 so confidence scoring
-	// is unchanged (store never contributed a positive coverage sample).
+	// L2 (store) coverage stays 0, the plain-store family being gone, so
+	// confidence scoring takes no store sample.
 	samplesL2 := 0
 	samplesRetrieve, _ := orders.CountCompletedOrdersInWindow(db, "retrieve", "delivered", req.PayloadCode, req.DateRange)
 
@@ -160,12 +152,12 @@ func (s *ThresholdCalculatorService) Calculate(req CalculateRequest) (CalculateR
 	}, nil
 }
 
-// inParts converts the formula's answer to parts, once (owner, 2026-11-19: a
-// threshold is typed and stored in parts). The modal's cycle is one assembly
-// cycle (the page prefills it at the running rate's seconds per part × the
-// ratio), so the formula counts assembly cycles, UoP, and a part used ratio a
-// cycle needs ratio times as many. At a ratio of 1 the answer is as it was.
-// Pinned by TestInParts.
+// inParts converts the formula's answer to parts, once, since a threshold is
+// typed and stored in parts. The modal's cycle is one assembly cycle (the page
+// prefills it at the running rate's seconds per part × the ratio), so the
+// formula counts assembly cycles, UoP, and a part used ratio a cycle needs
+// ratio times as many. At a ratio of 1 the answer is unchanged.
+// PIN: TestInParts
 func inParts(out ThresholdCalculatorOutputs, ratio int) ThresholdCalculatorOutputs {
 	if ratio > 1 {
 		out.L1Threshold *= ratio

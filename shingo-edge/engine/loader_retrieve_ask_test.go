@@ -161,9 +161,7 @@ func pushLoader(t *testing.T, id string, windows []string, inbound string) *doma
 	}
 	l, err := domain.NewSharedWindowLoader(domain.LoaderID(id), domain.RoleProduce, domain.ReplenishmentOperator,
 		ws, []domain.PayloadCode{"P1"}, domain.WithInboundSource(inbound))
-	if err != nil {
-		t.Fatalf("build loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build loader")
 	return l
 }
 

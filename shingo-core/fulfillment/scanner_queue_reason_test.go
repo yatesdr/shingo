@@ -15,33 +15,27 @@ import (
 var (
 	errFleet = errors.New("fleet create failed")
 	errClaim = errors.New("claim race")
-	// errReserve is a GENUINE slot-contention refusal, wrapping the sentinel the
-	// reserve arm tags contention with. It used to be a bare errors.New, which is
-	// what let a hard database error read as contention: every failure classified
-	// the same way, so a test that injected "anything at all" and asserted
-	// "slot-reserved" was passing on the defect.
+	// errReserve is a genuine slot-contention refusal, wrapping the sentinel the
+	// reserve arm tags contention with, so a test injecting it asserts the
+	// contended cause on the real classification, not on any error at all.
 	errReserve = fmt.Errorf("%w: another order holds it", dispatch.ErrSlotContended)
 	// errReserveRead is the OTHER shape at the same door: the reserve could not be
 	// evaluated at all. Nothing is known about the slot.
 	errReserveRead = fmt.Errorf("count bins at LINE-D: %w", dispatch.ErrSlotUnreadable)
 )
 
-// TestScanner_RequeuePaths_SetQueueCode covers the four requeue paths that used
-// to call lifecycle.Queue() with NO queue-reason write, leaving a stale reason
-// on the row. Each must now park the order under a structured queue code so the
-// operator/analytics see the current cause, not whatever was there before.
+// TestScanner_RequeuePaths_SetQueueCode pins that each requeue path parks the
+// order under a structured queue code for its own cause:
+//   - fleet dispatch failure (plain and held-bin) → fleet_unavailable
+//   - claim contention requeue                   → waiting_for_material
+//   - destination slot reserve conflict          → waiting_for_slot
 //
-// The paths:
-//   - fleet dispatch failure (plain + held-bin)  → fleet_unavailable
-//   - claim contention requeue                    → waiting_for_material
-//   - destination slot reserve conflict           → waiting_for_slot
+// The two fleet arms assert the door (Dispatcher.DemoteAfterFleetRefusal), not
+// the store: the scanner names the wait, and that the name reaches the row is the
+// door's own test (dispatch/fleet_demote_docker_test.go).
 //
-// THE TWO FLEET ARMS ASSERT THE DOOR, not the store. A fleet refusal goes
-// through one place now (Dispatcher.DemoteAfterFleetRefusal), which writes the
-// cause in the same breath as it takes the armor off and demotes the paper — the
-// scanner's part is to NAME the wait and hand it over. So what these two prove
-// is that the scanner still names it correctly; that the name reaches the row is
-// the door's own test (dispatch/fleet_demote_docker_test.go).
+// Scar: four requeue paths once parked with no queue-reason write, leaving the
+// previous wait's reason on the row.
 func TestScanner_RequeuePaths_SetQueueCode(t *testing.T) {
 	t.Parallel()
 
@@ -131,18 +125,10 @@ func TestScanner_RequeuePaths_SetQueueCode(t *testing.T) {
 		}
 	})
 
-	// --- An UNREADABLE destination is not a contended one ---
-	//
-	// THE LIVE MIS-CLASSIFICATION. Both scanner sites derived this cause
-	// themselves, from the same four lines: unresolved-group if
-	// IsSyntheticUnresolved, otherwise slot-contended. So a failed database read
-	// — the count, the reserve write, the settle read — parked as "the
-	// destination slot is contended", which sends an operator to a slot that is
-	// probably empty, to wait for a carrier that is not there, on a wait that
-	// will not clear until a database does.
-	//
-	// TEST-CERTIFIED, NOT RUN-CERTIFIED: a hard DB error is not producible by any
-	// fixture, which is why this seam exists at all.
+	// --- An unreadable destination is not a contended one ---
+	// A failed read parks under the reserve verdict's own cause, not "the slot is
+	// contended". No fixture produces a hard DB error, which is why this seam
+	// exists.
 	t.Run("unreadable destination is not contention", func(t *testing.T) {
 		f := newFakeStore()
 		order := seedQueuedRetrieve(f, 14, "LINE-E")

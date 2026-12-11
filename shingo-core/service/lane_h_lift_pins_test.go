@@ -4,6 +4,7 @@ package service
 
 import (
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -14,9 +15,9 @@ import (
 	"shingocore/store/nodes"
 )
 
-// Lane H, DECISIONS D11 — the generation ends at the lift, not the release.
-// Unit pins for Core's half of both mechanisms: (i) the release's stream fence
-// and the old-Edge bump it keeps, (ii) the applier's time rule at the lift.
+// The generation ends at the lift, not the release. Unit pins for Core's half
+// of both mechanisms: the release's stream fence and the bump it keeps for a
+// release the Edge could not fence, and the applier's time rule at the lift.
 // The two-book pins are integration/scenarios/carrier_handoff*_test.go.
 
 func ledgerOps(t *testing.T, db *store.DB, binID int64, op string) int {
@@ -34,12 +35,12 @@ func liftNetDelta(binID, epoch, seq int64, delta int, net int64, start time.Time
 	}
 }
 
-// TestRelease_FencedReleaseSkipsALatePreReleaseDelta — D11 (i), DESIGN-H
-// §11(b). The station flushed seq 2 before the release and the drainer
-// delivers it after; the release declared its count as of seq 2 plus one
-// unflushed tick. Without the fence, seq 2 lands on the declared count (a
-// double subtraction). With it: no bump, seq 2 is at or below high water and
-// skipped, and the next window applies only the tick after the declaration.
+// TestRelease_FencedReleaseSkipsALatePreReleaseDelta: the station flushed seq
+// 2 before the release and the drainer delivers it after; the release declared
+// its count as of seq 2 plus one unflushed tick. Without the fence, seq 2
+// lands on the declared count (a double subtraction). With it: no bump, seq 2
+// is at or below high water and skipped, and the next window applies only the
+// tick after the declaration.
 func TestRelease_FencedReleaseSkipsALatePreReleaseDelta(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -85,10 +86,100 @@ func TestRelease_FencedReleaseSkipsALatePreReleaseDelta(t *testing.T) {
 	}
 }
 
-// TestRelease_UnfencedReleaseStillBumps — D11 (i). A release the Edge could
-// not fence (no carrier bound, the bound carrier not the released one, a
-// failed statement) carries none, and Core keeps the bump and announcement in
-// the release's transaction: with no fence there is no other way to stop the
+// TestRelease_ADeltaWaitingBehindAFencedRelease runs
+// TestRelease_FencedReleaseSkipsALatePreReleaseDelta's books with the delta's
+// apply started while the release's transaction is open, on a second
+// connection; a third transaction holds the bin row to force the order. The
+// apply reads its cursor through a join and locks only the bin row
+// (uop.readBinScope), so the count must be what the two give one after the
+// other: 94 for a window at or below the fence, 92 for one past it.
+//   - At or below the fence: green; the claim's own statement refuses it.
+//   - Past the fence, Core's cursor behind it: RED, 88, the draws between the
+//     stale cursor and the fence taken twice. Skipped unless
+//     SHINGO_KNOWN_RED=1; its precondition, a second inbound reader of the
+//     orders topic, is written at the skip.
+func TestRelease_ADeltaWaitingBehindAFencedRelease(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	manifest := announcingService(db)
+	deltas := NewInventoryDeltaService(db, manifest, EpochAnnounce{Topic: announceTopic, CoreStation: "core.test"})
+	now := time.Now().UTC()
+
+	// lockWaiters is how many of this database's connections wait on a lock.
+	lockWaiters := func() int {
+		var n int
+		testutil.MustNoErr(t, db.DB.QueryRow(`SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n), "lock waiters")
+		return n
+	}
+
+	for _, tc := range []struct {
+		name, label string
+		seq         int64
+		delta       int
+		net         int64
+		wantSkipped bool
+		want        int
+		knownRed    bool
+	}{
+		{"a window at or below the fence is skipped", "BIN-BEHIND-AT", 2, -3, -5, true, 94, false},
+		{"a window past the fence applies only what is past it", "BIN-BEHIND-PAST", 3, -2, -8, false, 92, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Precondition of the red case: two inbound readers applying the orders
+			// topic at once, which one reader per topic rules out
+			// (TestCoreReadsTheOrdersTopicOnOneReader, engine). Fix the apply's cursor
+			// read if a second reader is ever added: that pin fails first.
+			if tc.knownRed && os.Getenv("SHINGO_KNOWN_RED") == "" {
+				t.Skip("docket B18 red pin, red until the apply reads its cursor after the bin row is locked; run with SHINGO_KNOWN_RED=1")
+			}
+			bin := createTestBin(t, db, sd.LineNode.ID, tc.label, "PART-A", 100)
+			order := createTestOrder(t, db, sd.StorageNode.ID)
+			claimBinForTest(t, db, bin.ID, order.ID)
+			e := binEpoch(t, db, bin.ID)
+			testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(pinStation, liftNetDelta(bin.ID, e, 1, -2, -2, now)), "seq 1")
+
+			holder, err := db.Begin()
+			testutil.MustNoErr(t, err, "begin the holder")
+			defer holder.Rollback()
+			_, err = holder.Exec(`SELECT 1 FROM bins WHERE id=$1 FOR UPDATE`, bin.ID)
+			testutil.MustNoErr(t, err, "hold the bin row")
+
+			// The operator declares 94 as of seq 2 and one unflushed tick (net -6).
+			declared := 94
+			released := make(chan error, 1)
+			go func() {
+				released <- manifest.SyncOrClearForReleasedFenced(bin.ID, order.ID, &declared,
+					protocol.DispositionReleasePartial, "operator",
+					&ReleaseFence{Station: pinStation, ReleaseFence: protocol.ReleaseFence{BinID: bin.ID, Epoch: e, AsOfSeq: 2, AsOfNet: -6, AsOfAt: now.Add(2 * time.Second)}})
+			}()
+			testutil.EventuallyWithInterval(t, 5*time.Millisecond, 10*time.Second, func() bool { return lockWaiters() == 1 })
+			applied := make(chan error, 1)
+			go func() {
+				applied <- deltas.ApplyBinUOPDelta(pinStation, liftNetDelta(bin.ID, e, tc.seq, tc.delta, tc.net, now.Add(time.Duration(tc.seq-1)*time.Second)))
+			}()
+			testutil.EventuallyWithInterval(t, 5*time.Millisecond, 10*time.Second, func() bool { return lockWaiters() == 2 })
+			testutil.MustNoErr(t, holder.Commit(), "let go of the bin row")
+
+			testutil.MustNoErr(t, <-released, "the fenced release")
+			applyErr := <-applied
+			t.Logf("the apply that waited answered: %v", applyErr)
+			if skipped := errors.Is(applyErr, ErrInventoryDeltaSkipped); skipped != tc.wantSkipped || (applyErr != nil && !skipped) {
+				t.Errorf("the apply that waited behind the release: err = %v, want skipped=%v", applyErr, tc.wantSkipped)
+			}
+			if got := binRemaining(t, db, bin.ID); got != tc.want {
+				t.Errorf("uop_remaining = %d, want %d: the apply's read began before the release committed and used the cursor "+
+					"of before it; read the cursor after the bin row is locked (uop.readBinScope)", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRelease_UnfencedReleaseStillBumps: a release the Edge could not fence
+// (no carrier bound, the bound carrier not the released one, a failed
+// statement) carries none, and Core keeps the bump and announcement in the
+// release's transaction: with no fence there is no other way to stop the
 // pre-release deltas landing on the declaration a second time. A fence for a
 // generation the bin is no longer at counts as none.
 func TestRelease_UnfencedReleaseStillBumps(t *testing.T) {
@@ -96,9 +187,8 @@ func TestRelease_UnfencedReleaseStillBumps(t *testing.T) {
 	db := testDB(t)
 	sd := testdb.SetupStandardData(t, db)
 	manifest := announcingService(db)
-	// CONVERTED (Lane 0 item 5): the announcement is addressed like the landing,
-	// and LINE-1 was claimed by no station on a plant with no registered Edge, so
-	// it went to nobody; pinStation claims the seat.
+	// The announcement is addressed like the landing, so the seat is one
+	// pinStation claims.
 	claimSeat(t, db, "PROC-NOFENCE", pinStation, sd.LineNode.Name)
 
 	for _, tc := range []struct {
@@ -127,15 +217,15 @@ func TestRelease_UnfencedReleaseStillBumps(t *testing.T) {
 	}
 }
 
-// TestApplier_AfterTheLiftATimeRule — D11 (ii), R4. The lift of a streamed
-// carrier ends its generation and stamps lifted_at. A window of the ended
-// generation that started before the lift applies onto the carrier (the count
-// is continuous across the lift); one that started at or after it is refused
-// as after_lift: one ledger row, no exception, no anomaly, no refresh. A window
-// at the new generation that starts after the lift, while the carrier is in
-// transit, is refused the same way. Landed at the next seat, the stamp stays
-// and the ended generation's post-lift window is still refused, and the next
-// seat's own window at the new generation applies (decision 44b).
+// TestApplier_AfterTheLiftATimeRule: the lift of a streamed carrier ends its
+// generation and stamps lifted_at. A window of the ended generation that
+// started before the lift applies onto the carrier (the count is continuous
+// across the lift); one that started at or after it is refused as after_lift:
+// one ledger row, no exception, no anomaly, no refresh. A window at the new
+// generation that starts after the lift, while the carrier is in transit, is
+// refused the same way. Landed at the next seat, the stamp stays and the ended
+// generation's post-lift window is still refused, and the next seat's own
+// window at the new generation applies.
 func TestApplier_AfterTheLiftATimeRule(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -205,10 +295,10 @@ func TestApplier_AfterTheLiftATimeRule(t *testing.T) {
 		t.Errorf("the lift broadcast %d uop_adjustment(s); its announcement is the pickup (named exception)", len(adj))
 	}
 
-	// A landed cart (decision 44b): the arrival keeps the stamp, the close of
-	// the generation the lift ended. A post-lift window of that generation is
-	// still not the cart's; at the next seat, its own stream at the new
-	// generation applies — the current-generation refusal holds only in transit.
+	// A landed cart: the arrival keeps the stamp. A post-lift window of the
+	// generation the lift ended is still not the cart's; at the next seat its own
+	// stream at the new generation applies, the current-generation refusal
+	// holding only in transit.
 	next := liftPinSeat(t, db, "LINE2-IN-LIFT")
 	if _, err := binSvc.ApplyArrival(bin.ID, next, false, nil, order.ID); err != nil {
 		t.Fatalf("arrival: %v", err)
@@ -240,11 +330,11 @@ func liftPinSeat(t *testing.T, db *store.DB, name string) int64 {
 	return n.ID
 }
 
-// TestApplier_APreLiftWindowAppliesAfterTheLanding — decision 44b. A window of
-// the generation a seat lift ended, started before the lift, is the lifted
-// cart's whenever it reaches Core: after the cart is set down in storage, and
-// after a storage lift (which ends no generation and keeps the stamp) and a
-// second set-down. It applies at E−1 each time; nothing drops as stale.
+// TestApplier_APreLiftWindowAppliesAfterTheLanding: a window of the generation
+// a seat lift ended, started before the lift, is the lifted cart's whenever it
+// reaches Core: after the cart is set down in storage, and after a storage
+// lift (which ends no generation and keeps the stamp) and a second set-down.
+// It applies at E−1 each time; nothing drops as stale.
 func TestApplier_APreLiftWindowAppliesAfterTheLanding(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -292,11 +382,10 @@ func TestApplier_APreLiftWindowAppliesAfterTheLanding(t *testing.T) {
 	}
 }
 
-// TestApplier_ALateDrawIsBookedAtTheLiftsNode — v175. A window of the
-// generation a seat lift ended, started before the lift, is booked on the
-// ledger at the node the cart was lifted from, whether it reaches Core while
-// the cart is in the air or after it is set down elsewhere. Before, its row
-// named where the bin stood when the window applied: _TRANSIT, or the node it
+// TestApplier_ALateDrawIsBookedAtTheLiftsNode: a window of the generation a
+// seat lift ended, started before the lift, is booked on the ledger at the
+// node the cart was lifted from, whether it reaches Core while the cart is in
+// the air or after it is set down elsewhere, not at _TRANSIT or the node it
 // landed at.
 func TestApplier_ALateDrawIsBookedAtTheLiftsNode(t *testing.T) {
 	t.Parallel()
@@ -342,11 +431,11 @@ func TestApplier_ALateDrawIsBookedAtTheLiftsNode(t *testing.T) {
 	}
 }
 
-// TestApplier_AfterAResetAtTheNextSeatALateWindowDrops — decision 44b. Any bump
-// other than a lift clears the stamp (bumpEpochRaw): after the cart lands at
-// the next seat and a reset there starts another generation, a late window of
-// the next seat's generation is a reset's, not the lift's, and drops as stale
-// with the epoch refresh — it is not refused as after the lift.
+// TestApplier_AfterAResetAtTheNextSeatALateWindowDrops: any bump other than a
+// lift clears the stamp (bumpEpochRaw), so after the cart lands at the next
+// seat and a reset there starts another generation, a late window of the next
+// seat's generation is a reset's, not the lift's, and drops as stale with the
+// epoch refresh; it is not refused as after the lift.
 func TestApplier_AfterAResetAtTheNextSeatALateWindowDrops(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -397,9 +486,39 @@ func TestApplier_AfterAResetAtTheNextSeatALateWindowDrops(t *testing.T) {
 	}
 }
 
-// TestLift_AStorageLiftEndsNoGeneration — D11 (i) scope: a bin lifted from a
-// storage slot that no station streamed is not bumped (three statements for
-// no reader, DESIGN-H §11(c)).
+// TestLift_OffAGroupsChildEndsTheGenerationOnlyWhereAStationPublishesIt: the
+// lift reads the landing's not-a-seat judgement (bins.LiftToTransitTx's
+// streamed), so a lift off a group's child a station publishes ends the
+// bin's generation (a seat lift), and a lift off the child nobody claims ends
+// none (the storage-slot guard). Budgets, exact: 8 statements off the
+// published child (the lift's 5, the lifted ledger row, and the boundary's
+// exception read and write), 5 off the other.
+func TestLift_OffAGroupsChildEndsTheGenerationOnlyWhereAStationPublishesIt(t *testing.T) {
+	t.Parallel()
+	g := newGroupSeats(t, "syn-seat-lift")
+	svc := NewBinService(g.cdb, announcingService(g.cdb))
+	for _, c := range []groupChild{
+		{name: "published child", node: g.published, seat: true, budget: 8},
+		{name: "child nobody claims", node: g.unclaimed, seat: false, budget: 5},
+	} {
+		bin := createTestBin(t, g.db, c.node.ID, c.node.Name+"-BIN", "PART-A", 60)
+		order := createTestOrder(t, g.db, g.sd.StorageNode.ID)
+		claimBinForTest(t, g.db, bin.ID, order.ID)
+		g.counter.Reset()
+		l, err := svc.Lift(bin.ID, PickupNotice{Station: g.a, OrderUUID: c.node.Name + "-ORDER", OrderID: order.ID, Location: c.node.Name})
+		testutil.MustNoErr(t, err, c.name+": the lift")
+		cost, why := g.counter.Count(), testutil.StatementBreakdown(g.counter.Statements())
+		if l.Bumped != c.seat {
+			t.Errorf("%s %s: the lift ended a generation = %v, want %v", c.name, c.node.Name, l.Bumped, c.seat)
+		}
+		if cost != c.budget {
+			t.Errorf("%s %s: the lift cost %d statements, want exactly %d\n%s", c.name, c.node.Name, cost, c.budget, why)
+		}
+	}
+}
+
+// TestLift_AStorageLiftEndsNoGeneration: a bin lifted from a storage slot no
+// station streamed is not bumped, three statements for no reader.
 func TestLift_AStorageLiftEndsNoGeneration(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

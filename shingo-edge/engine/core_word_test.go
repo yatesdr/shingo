@@ -13,6 +13,7 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"sort"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/orders"
@@ -171,7 +173,7 @@ func TestCoreWord_APlainOrderFollowsCoresVersionsEndToEnd(t *testing.T) {
 	id := r.leg(uuid, protocol.StatusSubmitted)
 
 	_, err := r.eng.ApplyOrderProjection(protocol.OrderProjection{OrderUUID: uuid, OrderType: protocol.OrderTypeRetrieve,
-		Status: string(protocol.StatusPending), StationID: "edge.test", Quantity: 1, SourceNode: "SRC",
+		Status: string(protocol.StatusPending), Quantity: 1, SourceNode: "SRC",
 		DeliveryNode: "TEST-NODE", PayloadCode: "PART-M", Version: 1})
 	testutil.MustNoErr(t, err, "Core's echo of the order")
 	r.at("the projection", id, protocol.StatusPending, 1)
@@ -206,10 +208,10 @@ func TestCoreWord_APlainOrderFollowsCoresVersionsEndToEnd(t *testing.T) {
 
 	// Core queues order.delivered before its status write, so it lands first:
 	// the facts are written and wait for Core's delivered.
-	bin, uop, code := int64(77), 30, "PART-M"
+	bin := int64(77)
 	at := time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)
 	r.h.HandleOrderDelivered(wire, &protocol.OrderDelivered{OrderUUID: uuid, DeliveredAt: at, BinID: &bin,
-		UOPRemaining: &uop, BinPayloadCode: &code, DeltaEpoch: 4, DeliveryNode: "TEST-NODE", LandingSent: true})
+		DeliveryNode: "TEST-NODE", LandingSent: true})
 	if o := r.at("order.delivered", id, protocol.StatusInTransit, 3); o.BinID == nil || *o.BinID != bin {
 		t.Errorf("after order.delivered the row's bin is %v, want %d", o.BinID, bin)
 	}
@@ -238,11 +240,9 @@ func TestCoreWord_APlainOrderFollowsCoresVersionsEndToEnd(t *testing.T) {
 		t.Fatalf("%d delivered events, want 1", len(r.delivered))
 	}
 	d := r.delivered[0]
-	if d.OrderID != id || d.BinID == nil || *d.BinID != bin || d.BinUOP == nil || *d.BinUOP != uop ||
-		d.BinPayloadCode == nil || *d.BinPayloadCode != code || d.BinEpoch != 4 || !d.LandingSent {
-		t.Errorf("the delivered event carries order %d, bin %v, uop %v, payload %v, epoch %d, landing %v; "+
-			"want order %d and the envelope's bin %d, uop %d, %s, epoch 4, landing sent",
-			d.OrderID, d.BinID, d.BinUOP, d.BinPayloadCode, d.BinEpoch, d.LandingSent, id, bin, uop, code)
+	if d.OrderID != id || d.BinID == nil || *d.BinID != bin || !d.FromNotice {
+		t.Errorf("the delivered event carries order %d, bin %v, from a notice %v; want order %d, the envelope's bin %d, from the notice",
+			d.OrderID, d.BinID, d.FromNotice, id, bin)
 	}
 	if got := r.receipts(); len(got) != 1 || got[0].OrderUUID != uuid || got[0].FinalCount != 1 {
 		t.Errorf("order.receipt rows %+v, want the operator's one, count 1", got)
@@ -332,10 +332,10 @@ func TestCoreWord_DeliveredFollowOnsRunOnceWhicheverHalfLandsFirst(t *testing.T)
 			}
 			r.live(uuid, protocol.StatusInTransit, 3)
 
-			bin, uop := int64(41), 12
+			bin := int64(41)
 			envelope := func() {
 				r.h.HandleOrderDelivered(wire, &protocol.OrderDelivered{OrderUUID: uuid,
-					DeliveredAt: time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC), BinID: &bin, UOPRemaining: &uop, DeltaEpoch: 2})
+					DeliveredAt: time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC), BinID: &bin})
 			}
 			tell := func() {
 				r.update(protocol.OrderUpdate{OrderUUID: uuid, Status: string(protocol.StatusDelivered), Version: 4})
@@ -371,8 +371,8 @@ func TestCoreWord_DeliveredFollowOnsRunOnceWhicheverHalfLandsFirst(t *testing.T)
 			r.at("the end", id, want, 4)
 			expectRows(t, "history", r.history(id), history)
 			if len(r.delivered) != 1 || r.delivered[0].BinID == nil || *r.delivered[0].BinID != bin ||
-				r.delivered[0].BinUOP == nil || *r.delivered[0].BinUOP != uop || r.delivered[0].BinEpoch != 2 {
-				t.Errorf("delivered events %+v, want one carrying bin %d, uop %d, epoch 2", r.delivered, bin, uop)
+				!r.delivered[0].FromNotice {
+				t.Errorf("delivered events %+v, want one carrying bin %d, from the notice", r.delivered, bin)
 			}
 			receipts := r.receipts()
 			switch {
@@ -462,6 +462,23 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 			wantHold:   domain.ReorderHoldPaused,
 			wantDetail: fleet,
 		},
+		{
+			// The failed event carries the code the tell carries, and only that
+			// one: order.error's code is the same failure's and writes nothing.
+			name: "order.update failed with Core's code",
+			end: func(r *wordRig) {
+				r.update(protocol.OrderUpdate{OrderUUID: "end-leg", Status: string(protocol.StatusFailed), Version: 5,
+					ErrorCode: string(protocol.TermNoBin), Detail: "complex order 9 has no source pickup"})
+			},
+			envelope: func(r *wordRig) {
+				r.h.HandleOrderError(wire, &protocol.OrderError{OrderUUID: "end-leg", ErrorCode: string(protocol.TermNoBin),
+					Detail: "complex order 9 has no source pickup"})
+			},
+			wantStatus: protocol.StatusFailed,
+			wantEvents: []string{"status in_transit->failed", "completed", "failed no_bin"},
+			wantHold:   domain.ReorderHoldPaused,
+			wantDetail: "complex order 9 has no source pickup",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -519,13 +536,15 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 	})
 }
 
-// TestCoreWord_AnOperatorsCancelCoreStillHoldsLiveIsSentAgain: the operator
-// aborts and the row ends cancelled. A newer word of Core's that the order is
-// live means Core has not acted on the cancel (it may be lost): the row stays
-// cancelled and the cancel goes again, with the abort's reason. A reconcile
-// says the same at the version already applied, so it sends again too; a live
-// tell at that version does not. Core's cancelled ends it: nothing more, no
-// toast, no hold.
+// TestCoreWord_AnOperatorsCancelCoreStillHoldsLiveIsSentAgain: the operator's
+// cancel of a row whose status is Core's word asks Core: the
+// row stays live with its cancel sent. A newer live word of Core's is the
+// cancel's ordinary crossing (the cancel is still ahead on the outbox, which
+// never expires or dead-letters it): it moves the row and sends nothing. A
+// reconcile that finds Core holding the order live once the cancel is older
+// than an ask's life sends it again, with its reason, asking. Core's
+// cancelled ends it: no toast, no hold. A row ended at the tap is
+// resendCancel's (TestCoreWord_ACancelEndedAtTheTapIsSentAgainOnALiveWord).
 func TestCoreWord_AnOperatorsCancelCoreStillHoldsLiveIsSentAgain(t *testing.T) {
 	t.Parallel()
 	r := newWordRig(t)
@@ -534,44 +553,79 @@ func TestCoreWord_AnOperatorsCancelCoreStillHoldsLiveIsSentAgain(t *testing.T) {
 	id := r.leg(uuid, protocol.StatusDispatched)
 	r.live(uuid, protocol.StatusInTransit, 2)
 
-	testutil.MustNoErr(t, r.eng.OrderManager().AbortOrderWithReason(id, reason), "the operator's abort")
-	r.expect("the abort", "status in_transit->cancelled", "completed")
-	expectCancels(t, "the abort", r.cancels(), uuid, reason, 1)
+	testutil.MustNoErr(t, r.eng.OrderManager().CancelOrderWithReason(id, reason), "the operator's cancel")
+	if o := r.at("the cancel", id, protocol.StatusInTransit, 2); !o.CancelSent {
+		t.Errorf("after the cancel the row reads cancel sent %v, want sent", o.CancelSent)
+	}
+	r.expect("the cancel", "touched")
+	expectCancels(t, "the cancel", r.cancels(), uuid, reason, 1)
+	if c := r.cancels()[0]; !c.Intent {
+		t.Errorf("the cancel %+v does not ask", c)
+	}
 
 	r.update(protocol.OrderUpdate{OrderUUID: uuid, Status: string(protocol.StatusInTransit), Version: 3, RobotID: "AMB-2"})
-	if o := r.at("in_transit v3", id, protocol.StatusCancelled, 3); o.RobotID != "" {
-		t.Errorf("Core's word on the cancelled row wrote robot %q", o.RobotID)
+	if o := r.at("in_transit v3", id, protocol.StatusInTransit, 3); o.RobotID != "AMB-2" || !o.CancelSent {
+		t.Errorf("Core's live word left robot %q, cancel sent %v; want AMB-2 and the cancel still out", o.RobotID, o.CancelSent)
 	}
-	r.expect("in_transit v3")
-	expectCancels(t, "in_transit v3", r.cancels(), uuid, reason, 2)
+	r.expect("in_transit v3", "touched")
+	expectCancels(t, "in_transit v3", r.cancels(), uuid, reason, 1)
 
 	r.update(protocol.OrderUpdate{OrderUUID: uuid, Status: string(protocol.StatusInTransit), Version: 3})
-	r.at("a repeated in_transit v3", id, protocol.StatusCancelled, 3)
-	expectCancels(t, "a repeated in_transit v3", r.cancels(), uuid, reason, 2)
+	r.at("a repeated in_transit v3", id, protocol.StatusInTransit, 3)
+	expectCancels(t, "a repeated in_transit v3", r.cancels(), uuid, reason, 1)
 
 	r.snapshot(protocol.OrderStatusSnapshot{OrderUUID: uuid, Status: string(protocol.StatusInTransit), Version: 3})
-	r.at("the reconcile at v3", id, protocol.StatusCancelled, 3)
+	expectCancels(t, "a reconcile while the cancel is young", r.cancels(), uuid, reason, 1)
+	// The cancel went out before an outage: older than an ask's whole life.
+	_, err := r.db.DB.Exec(`UPDATE orders SET cancel_intent = json_set(cancel_intent, '$.sent_at', '2026-11-25T12:00:00Z') WHERE id = ?`, id)
+	testutil.MustNoErr(t, err, "age the cancel")
+	r.snapshot(protocol.OrderStatusSnapshot{OrderUUID: uuid, Status: string(protocol.StatusInTransit), Version: 3})
+	r.at("the reconcile at v3", id, protocol.StatusInTransit, 3)
 	r.expect("the reconcile at v3")
-	expectCancels(t, "the reconcile at v3", r.cancels(), uuid, reason, 3)
+	expectCancels(t, "the reconcile at v3", r.cancels(), uuid, reason, 2)
+	if c := r.cancels()[1]; !c.Intent {
+		t.Errorf("the copy %+v does not ask", c)
+	}
 
 	r.update(protocol.OrderUpdate{OrderUUID: uuid, Status: string(protocol.StatusInTransit), Version: 2})
-	expectCancels(t, "an older in_transit v2", r.cancels(), uuid, reason, 3)
+	expectCancels(t, "an older in_transit v2", r.cancels(), uuid, reason, 2)
 
 	r.update(protocol.OrderUpdate{OrderUUID: uuid, Status: string(protocol.StatusCancelled), Version: 4, Detail: reason})
 	r.h.HandleOrderCancelled(wire, &protocol.OrderCancelled{OrderUUID: uuid, Reason: reason})
 	r.at("Core's cancelled v4", id, protocol.StatusCancelled, 4)
-	r.expect("Core's cancelled v4")
-	expectCancels(t, "Core's cancelled v4", r.cancels(), uuid, reason, 3)
+	r.expect("Core's cancelled v4", "status in_transit->cancelled", "completed")
+	expectCancels(t, "Core's cancelled v4", r.cancels(), uuid, reason, 2)
 	if len(r.toasts) != 0 {
 		t.Errorf("toasts %q on the operator's own cancel, want none", r.toasts)
 	}
 	if got := r.hold(); got != domain.ReorderHoldNone {
-		t.Errorf("the position holds %q, want none: the abort holds nothing and Core's echo is not an end", got)
+		t.Errorf("the position holds %q, want none: the door holds nothing for a cancel no person asked", got)
 	}
 	expectRows(t, "history", r.history(id), []string{
 		"dispatched->in_transit: core: in_transit (version 2)",
 		"in_transit->cancelled: " + reason,
 	})
+}
+
+// TestCoreWord_ACancelEndedAtTheTapIsSentAgainOnALiveWord: a cancel of an
+// order no versioned word of Core's had reached ends the row at the tap (the
+// one door's old body). Core's first versioned word that the order is live
+// finds the row ended: the row stays cancelled and the cancel goes again
+// with the reason the row ended on (resendCancel).
+func TestCoreWord_ACancelEndedAtTheTapIsSentAgainOnALiveWord(t *testing.T) {
+	t.Parallel()
+	r := newWordRig(t)
+	const uuid = "tap-ended-leg"
+	reason := protocol.CancelReasonAcceptHalfSwap
+	id := r.leg(uuid, protocol.StatusDispatched)
+
+	testutil.MustNoErr(t, r.eng.OrderManager().CancelOrderWithReason(id, reason), "the cancel of an unversioned row")
+	r.at("the cancel", id, protocol.StatusCancelled, 0)
+	expectCancels(t, "the cancel", r.cancels(), uuid, reason, 1)
+
+	r.update(protocol.OrderUpdate{OrderUUID: uuid, Status: string(protocol.StatusInTransit), Version: 1})
+	r.at("Core's first word", id, protocol.StatusCancelled, 1)
+	expectCancels(t, "Core's first word", r.cancels(), uuid, reason, 2)
 }
 
 // TestCoreWord_AnOperatorsConfirmHoldsCoresDelivered: the operator confirms a
@@ -764,7 +818,7 @@ func TestCoreWord_AVersionedProjectionGoesThroughTheApplier(t *testing.T) {
 	const waitText = "no bin of PART-N in AMR Supermarket"
 	projection := func(uuid string, status protocol.Status, version int64) protocol.OrderProjection {
 		return protocol.OrderProjection{OrderUUID: uuid, OrderType: protocol.OrderTypeRetrieve, Status: string(status),
-			StationID: "edge.test", Quantity: 3, SourceNode: "SRC-2", DeliveryNode: "TEST-NODE",
+			Quantity: 3, SourceNode: "SRC-2", DeliveryNode: "TEST-NODE",
 			PayloadCode: "PART-N", PayloadDesc: "part N", Version: version}
 	}
 
@@ -844,21 +898,274 @@ func TestCoreWord_AVersionedProjectionGoesThroughTheApplier(t *testing.T) {
 		const uuid = "projected-cancelled-leg"
 		id := r.leg(uuid, protocol.StatusDispatched)
 		r.live(uuid, protocol.StatusInTransit, 3)
-		testutil.MustNoErr(t, r.eng.OrderManager().AbortOrderWithReason(id, "aborted by operator"), "the operator's abort")
+		// The cancel asks Core and the row stays live; it went
+		// out before an outage, older than an ask's whole life.
+		testutil.MustNoErr(t, r.eng.OrderManager().CancelOrderWithReason(id, "cancelled by operator"), "the operator's cancel")
+		_, err := r.db.DB.Exec(`UPDATE orders SET cancel_intent = json_set(cancel_intent, '$.sent_at', '2026-11-25T12:00:00Z') WHERE id = ?`, id)
+		testutil.MustNoErr(t, err, "age the cancel")
 		r.events = nil
-		ended, before := r.row(id), r.history(id)
+		asked, before := r.row(id), r.history(id)
 
-		_, err := r.eng.ApplyOrderProjection(projection(uuid, protocol.StatusInTransit, 3))
+		_, err = r.eng.ApplyOrderProjection(projection(uuid, protocol.StatusInTransit, 3))
 		testutil.MustNoErr(t, err, "a pushed projection at v3")
-		expectCancels(t, "a pushed projection at v3", r.cancels(), uuid, "aborted by operator", 1)
+		expectCancels(t, "a pushed projection at v3", r.cancels(), uuid, "cancelled by operator", 1)
 
 		r.eng.HandleUnlistedOrders([]protocol.OrderProjection{projection(uuid, protocol.StatusInTransit, 3)})
-		if after := r.row(id); !reflect.DeepEqual(after, ended) {
-			t.Errorf("the Unlisted projection changed the cancelled row: status %s at %d, quantity %d, payload %q; want %s at %d, %d, %q",
-				after.Status, after.CoreVersion, after.Quantity, after.PayloadCode, ended.Status, ended.CoreVersion, ended.Quantity, ended.PayloadCode)
+		if after := r.row(id); after.Status != asked.Status || after.CoreVersion != asked.CoreVersion ||
+			after.Quantity != asked.Quantity || after.PayloadCode != asked.PayloadCode || !after.CancelSent {
+			t.Errorf("the Unlisted projection changed the asked row: status %s at %d, quantity %d, payload %q, cancel sent %v; want %s at %d, %d, %q, sent",
+				after.Status, after.CoreVersion, after.Quantity, after.PayloadCode, after.CancelSent,
+				asked.Status, asked.CoreVersion, asked.Quantity, asked.PayloadCode)
 		}
 		r.expect("the Unlisted projection")
 		expectRows(t, "history", r.history(id), before)
-		expectCancels(t, "the Unlisted projection", r.cancels(), uuid, "aborted by operator", 2)
+		expectCancels(t, "the Unlisted projection", r.cancels(), uuid, "cancelled by operator", 2)
 	})
+}
+
+// askCancelByHand writes a cancel this station asked onto the row, as the
+// cancel door writes it (orders.cancel_intent), for the readers' pins.
+func (r *wordRig) askCancelByHand(id int64, by, env string) {
+	r.t.Helper()
+	raw, err := domain.CancelIntent{Reason: "cancelled by operator", By: by, Env: env,
+		SentAt: "2026-11-25T12:00:00Z"}.Encode()
+	testutil.MustNoErr(r.t, err, "encode the cancel")
+	_, err = r.db.DB.Exec(`UPDATE orders SET cancel_intent = ? WHERE id = ?`, raw, id)
+	testutil.MustNoErr(r.t, err, "write the cancel")
+}
+
+// TestCoreWord_TheStationsOwnCancelIsNotCoresToast: Core's word that cancels a
+// row carrying the cancel this station asked (unanswered) is the station's
+// cancel ended, not Core's: no "Core cancelled" toast, and the hold is the
+// asker's (orders coreEnded). A person's (the Orders page) pauses the position
+// there; the Edge's own doors hold nothing. The completion event names who
+// asked, for the keep-staged kick. A cancel Core refused, then cancelled on its
+// own, is Core's again; and a row with no cancel asked is today's.
+func TestCoreWord_TheStationsOwnCancelIsNotCoresToast(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, by   string
+		refused    bool
+		asked      bool
+		wantToasts int
+		wantHold   domain.ReorderHold
+		wantNote   string
+		wantBy     string
+	}{
+		{name: "a person's cancel", asked: true, by: domain.CancelByPerson, wantHold: domain.ReorderHoldPaused,
+			wantNote: "a person cancelled order %d", wantBy: domain.CancelByPerson},
+		{name: "a deciding flow's cancel", asked: true, by: domain.CancelByDecided, wantBy: domain.CancelByDecided},
+		{name: "another door's cancel", asked: true},
+		{name: "a cancel Core refused, then Core's own", asked: true, refused: true, wantToasts: 1,
+			wantHold: domain.ReorderHoldPaused, wantNote: "Core cancelled order %d (fleet stop)"},
+		{name: "no cancel asked", wantToasts: 1, wantHold: domain.ReorderHoldPaused,
+			wantNote: "Core cancelled order %d (fleet stop)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newWordRig(t)
+			var by []string
+			r.eng.Events.Subscribe(func(evt Event) {
+				if c, ok := evt.Payload.(OrderCompletedEvent); ok {
+					by = append(by, c.CancelBy)
+				}
+			})
+			id := r.leg("asked-leg", protocol.StatusInTransit)
+			r.live("asked-leg", protocol.StatusInTransit, 2)
+			if tc.asked {
+				r.askCancelByHand(id, tc.by, "env-1")
+			}
+			if tc.refused {
+				_, err := r.db.DB.Exec(`UPDATE orders SET cancel_intent = json_set(cancel_intent, '$.refused', 'set down') WHERE id = ?`, id)
+				testutil.MustNoErr(t, err, "refuse the cancel")
+			}
+
+			r.update(protocol.OrderUpdate{OrderUUID: "asked-leg", Status: string(protocol.StatusCancelled), Version: 3,
+				Detail: "fleet stop"})
+
+			o := r.at("Core's cancelled", id, protocol.StatusCancelled, 3)
+			if o.CancelIntent != "" {
+				t.Errorf("the ended row keeps cancel_intent %q, want it cleared with the terminal", o.CancelIntent)
+			}
+			if len(r.toasts) != tc.wantToasts {
+				t.Errorf("toasts %q, want %d", r.toasts, tc.wantToasts)
+			}
+			rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
+			testutil.MustNoErr(t, err, "the runtime row")
+			note := ""
+			if tc.wantNote != "" {
+				note = fmt.Sprintf(tc.wantNote, id)
+			}
+			if rt.ReorderHold != tc.wantHold || rt.ReorderHoldNote != note {
+				t.Errorf("the position holds %q %q, want %q %q", rt.ReorderHold, rt.ReorderHoldNote, tc.wantHold, note)
+			}
+			if !slices.Equal(by, []string{tc.wantBy}) {
+				t.Errorf("the completion named who asked %q, want [%q]", by, tc.wantBy)
+			}
+		})
+	}
+}
+
+// TestCoreWord_ANotFoundToTheCancelEndsTheRow: Core's not_found answer to the
+// cancel this station asked (its CorID the cancel's envelope) ends the row
+// here, cancelled "Core holds no such order", since no word of Core's will; a
+// not_found answering another envelope changes nothing on the versioned row.
+func TestCoreWord_ANotFoundToTheCancelEndsTheRow(t *testing.T) {
+	t.Parallel()
+	r := newWordRig(t)
+	id := r.leg("nf-leg", protocol.StatusInTransit)
+	r.live("nf-leg", protocol.StatusInTransit, 2)
+	r.askCancelByHand(id, domain.CancelByPerson, "env-1")
+
+	r.h.HandleOrderError(&protocol.Envelope{CorID: "env-0"}, &protocol.OrderError{OrderUUID: "nf-leg",
+		ErrorCode: "not_found", Detail: "order not found or access denied"})
+	r.at("a not_found of another envelope", id, protocol.StatusInTransit, 2)
+
+	r.h.HandleOrderError(&protocol.Envelope{CorID: "env-1"}, &protocol.OrderError{OrderUUID: "nf-leg",
+		ErrorCode: "not_found", Detail: "order not found or access denied"})
+	o := r.row(id)
+	if o.Status != protocol.StatusCancelled || o.CancelIntent != "" {
+		t.Errorf("after the not_found of its cancel the row reads %s with %q, want cancelled and no intent", o.Status, o.CancelIntent)
+	}
+	h := r.history(id)
+	if len(h) == 0 || h[len(h)-1] != "in_transit->cancelled: "+orders.CoreHoldsNoSuchOrderDetail {
+		t.Errorf("history %q, want it to end in_transit->cancelled: %s", h, orders.CoreHoldsNoSuchOrderDetail)
+	}
+	rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
+	testutil.MustNoErr(t, err, "the runtime row")
+	if rt.ReorderHold != domain.ReorderHoldPaused || rt.ReorderHoldNote != fmt.Sprintf("a person cancelled order %d", id) {
+		t.Errorf("the position holds %q %q, want the person's pause", rt.ReorderHold, rt.ReorderHoldNote)
+	}
+}
+
+// TestCoreWord_ARefusalWritesOnlyTheSentence: Core's "cannot" to the cancel
+// this station asked (order.error cancel_refused_set_down or
+// cancel_refused_ended, its CorID the cancel's envelope) writes Core's sentence
+// onto the cancel and nothing else: the status stays Core's, no history row,
+// no toast, no hold; Core's own word then moves the row. A refusal of another
+// envelope, or the identical one again (Core resends it for a redelivered
+// cancel), changes nothing and announces nothing; neither fails the order, which
+// an order.error with another code does on a row with no versioned word.
+func TestCoreWord_ARefusalWritesOnlyTheSentence(t *testing.T) {
+	t.Parallel()
+	for _, code := range []string{protocol.CancelRefusedSetDown, protocol.CancelRefusedEnded} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+			r := newWordRig(t)
+			id := r.leg("refused-leg", protocol.StatusInTransit)
+			r.live("refused-leg", protocol.StatusInTransit, 2)
+			r.askCancelByHand(id, domain.CancelByPerson, "env-1")
+			before := len(r.history(id))
+			const sentence = "Not cancelled: its cart was set down at TEST-NODE on 2026-11-25 at 12:00. Confirm it at the station."
+
+			r.h.HandleOrderError(&protocol.Envelope{CorID: "env-0"}, &protocol.OrderError{OrderUUID: "refused-leg",
+				ErrorCode: code, Detail: "stale"})
+			if o := r.row(id); o.CancelRefused != "" || !o.CancelSent {
+				t.Errorf("a refusal of another envelope: the row reads sent=%v refused=%q, want it still sent", o.CancelSent, o.CancelRefused)
+			}
+			refusal := &protocol.OrderError{OrderUUID: "refused-leg", ErrorCode: code, Detail: sentence}
+			r.h.HandleOrderError(&protocol.Envelope{CorID: "env-1"}, refusal)
+			// Core sends its refusal again when the same envelope is delivered
+			// twice (it keeps no record of one): the identical second changes
+			// nothing and announces nothing.
+			events, updated := len(r.events), r.row(id).UpdatedAt
+			r.h.HandleOrderError(&protocol.Envelope{CorID: "env-1"}, refusal)
+			if len(r.events) != events || !r.row(id).UpdatedAt.Equal(updated) {
+				t.Errorf("the identical second refusal fired %q and wrote the row, want a no-op", r.events[events:])
+			}
+
+			o := r.at("the refusal", id, protocol.StatusInTransit, 2)
+			if o.CancelSent || o.CancelRefused != sentence {
+				t.Errorf("after the refusal the row reads sent=%v refused=%q, want refused %q", o.CancelSent, o.CancelRefused, sentence)
+			}
+			if h := r.history(id); len(h) != before {
+				t.Errorf("the refusal wrote history %q, want none", h[before:])
+			}
+			r.update(protocol.OrderUpdate{OrderUUID: "refused-leg", Status: string(protocol.StatusDelivered), Version: 3})
+			if o := r.at("Core's delivered", id, protocol.StatusDelivered, 3); o.CancelRefused != sentence {
+				t.Errorf("after Core's delivered the row reads refused %q, want Core's sentence still", o.CancelRefused)
+			}
+			if len(r.toasts) != 0 {
+				t.Errorf("toasts %q, want none", r.toasts)
+			}
+			rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
+			testutil.MustNoErr(t, err, "the runtime row")
+			if rt.ReorderHold != "" {
+				t.Errorf("the position holds %q after a refused cancel, want nothing: no pause names a cancel that did not happen", rt.ReorderHold)
+			}
+		})
+	}
+}
+
+// TestCoreWord_AReconcileSendsAnUnansweredCancelAgain: a reconcile's word (the
+// boot or gap snapshot) that finds Core holding live an order whose asked
+// cancel is unanswered and older than an ask's life sends the cancel again,
+// with its reason and its actor and asking as the first did; the cancel's
+// envelope moves to the copy. A live tell, a young cancel, a refused one and a
+// row with none send nothing.
+func TestCoreWord_AReconcileSendsAnUnansweredCancelAgain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		young     bool
+		refused   bool
+		asked     bool
+		reconcile bool
+		want      int
+	}{
+		{name: "a reconcile, an old unanswered cancel", asked: true, reconcile: true, want: 1},
+		{name: "a live tell", asked: true},
+		{name: "a young cancel", asked: true, young: true, reconcile: true},
+		{name: "a refused cancel", asked: true, refused: true, reconcile: true},
+		{name: "no cancel asked", reconcile: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newWordRig(t)
+			id := r.leg("resend-leg", protocol.StatusStaged)
+			r.live("resend-leg", protocol.StatusStaged, 2)
+			if tc.asked {
+				in := domain.CancelIntent{Reason: protocol.CancelReasonLineIdle, Actor: protocol.CancelActorEdge, Env: "env-1",
+					SentAt: "2026-11-25T12:00:00Z"}
+				// Young is stamped here, on the clock the resend reads, and not
+				// when the parent test starts: a parallel subtest can wait longer
+				// than the resend's 35 s for a slot under load, and a stamp taken
+				// before that wait reads old.
+				if tc.young {
+					in.SentAt = clock.Now().UTC().Format(time.RFC3339Nano)
+				}
+				if tc.refused {
+					in.Refused = "set down"
+				}
+				raw, err := in.Encode()
+				testutil.MustNoErr(t, err, "encode")
+				_, err = r.db.DB.Exec(`UPDATE orders SET cancel_intent = ? WHERE id = ?`, raw, id)
+				testutil.MustNoErr(t, err, "write the cancel")
+			}
+
+			if tc.reconcile {
+				r.snapshot(protocol.OrderStatusSnapshot{OrderUUID: "resend-leg", Status: string(protocol.StatusStaged), Version: 2})
+			} else {
+				r.update(protocol.OrderUpdate{OrderUUID: "resend-leg", Status: string(protocol.StatusStaged), Version: 3})
+			}
+
+			envs := r.queued(protocol.TypeOrderCancel)
+			if len(envs) != tc.want {
+				t.Fatalf("queued %d order.cancel, want %d", len(envs), tc.want)
+			}
+			if tc.want == 0 {
+				return
+			}
+			var c protocol.OrderCancel
+			testutil.MustNoErr(t, envs[0].DecodePayload(&c), "decode the copy")
+			if c.Reason != protocol.CancelReasonLineIdle || c.Actor != protocol.CancelActorEdge || !c.Intent {
+				t.Errorf("the copy is %+v, want the line idle reason, the Edge's actor, asking", c)
+			}
+			in, err := domain.DecodeCancelIntent(r.row(id).CancelIntent)
+			testutil.MustNoErr(t, err, "decode the cancel")
+			if in == nil || in.Env != envs[0].ID || in.SentAt != "2026-11-25T12:00:00Z" {
+				t.Errorf("the cancel after the copy is %+v, want its envelope the copy's %s and its clock the tap's", in, envs[0].ID)
+			}
+		})
+	}
 }

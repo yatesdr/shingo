@@ -16,16 +16,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// THE WATCH ALSO SEES WHAT A LIVE ORDER CARRIES (watchOrderDeck). A bin a live
-// order has lifted sits at _TRANSIT, claimed by that order; the watch records
-// its deck going loaded and the first at-rest empty reading after it, and
-// places nothing while the order runs. When the order ends without arriving,
-// that set-down is where the bin went (placeStrandedBin).
-//
-// SPR 2026-10-08, bin 135: lifted at SMN_0013 by order 7699, set back down on
-// SMN_0013 before the order was cancelled; the cancel read the robot as busy and
-// declined, and every later sweep read it somewhere else. The slot looked empty
-// and the next order was sent into a tote.
+// The watch also sees what a live order carries (watchOrderDeck): it records
+// the deck going loaded and the first at-rest empty reading after it, places
+// nothing while the order runs, and if the order ends without arriving that
+// set-down is where the bin went (placeStrandedBin).
 
 // liveOrderCarries puts the seeded bin under its order while the order runs:
 // the order live and the bin claimed by it, as handlePickupBlockCompleted
@@ -48,8 +42,13 @@ func orderEnds(t *testing.T, db *store.DB, bin *bins.Bin, ord *orders.Order) {
 	testutil.MustNoErr(t, err, "claim released")
 }
 
-// The set-down during the order decides, not where the robot is at the end:
-// the robot has driven on to a charger and reads busy with another task.
+// TestStrandedTransit_ASetDownDuringTheOrderIsWhereTheBinWent pins that the
+// set-down the watch saw during the order decides, not where the robot is at
+// the end: here it has driven on to a charger and reads busy with another task.
+//
+// Scar: SPR bin 135 was set back on its slot before its order was cancelled;
+// the cancel read the robot as busy and declined, every later sweep read it
+// elsewhere, the slot looked empty, and the next order was sent into a tote.
 func TestStrandedTransit_ASetDownDuringTheOrderIsWhereTheBinWent(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -217,11 +216,13 @@ func TestStrandedTransit_ASetDownOntoAStaleRecordEvictsIt(t *testing.T) {
 	}
 }
 
-// SPR 2026-10-08, CARRIER-0010. A cancelled order left the bin riding AMR-06,
-// and the deck emptied in an aisle Core cannot name. The bin is stranded there
-// and taken off the deck. The robot's next job, a lift and a set-down at a slot,
-// is that job's bin and never this one's: it used to be credited to it,
-// because a decline left the bin recorded on a deck seen empty.
+// TestCarriedBin_AnAisleSetDownStrandsAndTheRobotsNextJobIsNotThisBin pins
+// that a carried bin whose deck empties in an aisle Core cannot name is
+// stranded there and taken off the deck, so the robot's next job (a lift and
+// a set-down at a slot) is that job's bin and not this one's.
+//
+// Scar: at SPR a decline left a cancelled order's bin recorded on a deck read
+// empty, and the robot's next job was credited to it.
 func TestCarriedBin_AnAisleSetDownStrandsAndTheRobotsNextJobIsNotThisBin(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

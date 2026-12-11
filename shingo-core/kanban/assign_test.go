@@ -11,7 +11,7 @@ import (
 
 // assign_test.go — the walk that tells each cart at an unloader's windows what to
 // go back as, on lines built by hand. The counts that feed it are the keeper's own
-// and are pinned against a database in engine/unloader_lines_docker_test.go.
+// and are tested against a database in engine/unloader_lines_docker_test.go.
 
 func cart(node, binType string, full bool, totes ...int) protocol.NodeBinsRow {
 	r := protocol.NodeBinsRow{Node: node, Occupied: true, BinTypeCode: binType}

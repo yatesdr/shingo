@@ -36,11 +36,9 @@ type LaneWindow struct {
 	// exists to remove -- so it travels with every window rather than being
 	// recoverable from a second query nobody makes.
 	Days int
-	// Robots is the widest single day's robot count, not a sum. The same robot
-	// driving a lane on Monday and Tuesday is one robot, and adding the daily
-	// counts would report two. BoardLane has carried this field since the
-	// board shipped; it read zero because this query never selected the
-	// column.
+	// Robots is the widest single day's robot count, not a sum: the same
+	// robot driving a lane on Monday and Tuesday is one robot.
+	// PIN: TestLaneWindows_RobotsIsTheWidestDayNotASum
 	Robots int
 	// Versions is how many distinct geometry versions the window spans. More
 	// than one means the lane was EDITED inside it, so a single number over
@@ -61,18 +59,12 @@ func (w LaneWindow) PercentileEstimate(p float64) (float64, bool) {
 	return w.Hist.PercentileEstimate(p)
 }
 
-// LaneWindows sums lane_confidence_daily over [from, to) — day-grained, so
-// `to` is exclusive and a caller asking for "the last 7 days" passes tomorrow.
-//
-// AGGREGATED IN GO, NOT IN SQL, and the reason is the histogram: Postgres has
-// no element-wise array sum without an extension or a hand-rolled aggregate,
-// and a hand-rolled one would be a second implementation of the merge that
-// could disagree with Hist.Merge. One merge, in one language, used by both the
-// daily path and the windowed path.
-//
-// The row count is bounded by lanes x days — 212 x 30 at Springfield, ~1060 x
-// 30 at the 5x map — so this is tens of thousands of rows, not the millions the
-// raw table holds. That difference is the whole point.
+// LaneWindows sums lane_confidence_daily over [from, to), day-grained, so `to`
+// is exclusive and "the last 7 days" passes tomorrow. Aggregated in Go, since
+// Postgres has no element-wise array sum without an extension, and a
+// hand-rolled one would be a second merge that could disagree with
+// Hist.Merge. The rows number lanes times days, tens of thousands at most.
+// PIN: TestLaneWindows_SumsDaysAndAgreesWithTheReadings
 func LaneWindows(db *sql.DB, from, to time.Time) (map[string]*LaneWindow, error) {
 	rows, err := db.Query(
 		`SELECT day, area_name, lane, version_id, samples, samples_good,
@@ -232,18 +224,12 @@ func parsePGInt32Array(s string) []int32 {
 	return out
 }
 
-// AreaWindow is one declared zone's distribution over a window.
-//
-// SEPARATE FROM THE POLYGONS ON PURPOSE. A zone's STATISTICS come from the
-// roll-up, which attributes readings by the id the robot reports; its SHAPE
-// comes from the .smap. Those arrive on different transports with different
-// gates, so a zone can have numbers and no outline, or an outline and no
-// numbers, and both are real states a reader needs to tell apart.
-//
-// The first is not hypothetical: it is every plant between the confidence
-// collection starting and the first successful map fetch. Keying the zone
-// panel to geometry would leave those numbers written and unread — which is
-// the defect this whole line of work exists to remove.
+// AreaWindow is one declared zone's distribution over a window, apart from the
+// polygons: its statistics come from the roll-up, by the id the robot reports,
+// and its shape from the .smap, on another transport, so a zone can have
+// numbers and no outline (every plant before its first map fetch) or an
+// outline and no numbers.
+// PIN: TestAreaWindows_ReadableWithoutAnyGeometry
 type AreaWindow struct {
 	Name            string
 	Hist            Hist
@@ -350,9 +336,8 @@ func LaneWindowBetween(db *sql.DB, area, lane string, from, to time.Time) (*Lane
 		if err := rows.Scan(&day, &samples, &good, &sentinel, &nrobots, &hist); err != nil {
 			return nil, err
 		}
-		_ = nrobots // robots_seen has no proportions, so the "5 of 6 in common"
-		// clause the plan asks for cannot be built from it -- see the grain
-		// decision in §9. Read and discarded rather than silently unselected.
+		_ = nrobots // robots_seen holds no proportions, so a "5 of 6 robots in
+		// common" clause cannot be built from it: read and discarded.
 		w.Samples += samples
 		w.SamplesGood += good
 		w.SentinelSamples += sentinel
@@ -370,14 +355,9 @@ func LaneWindowBetween(db *sql.DB, area, lane string, from, to time.Time) (*Lane
 	return w, nil
 }
 
-// PlantWindowBetween is the same sum over EVERY lane, which is the baseline the
-// annotation is required to carry.
-//
-// WITHOUT IT A LANE TAKES CREDIT FOR THE WEATHER. A lane that rose 0.09 while
-// the whole plant rose 0.08 has not improved by 0.09; it has improved by 0.01.
-// Eleven characters on the face of the annotation defeat an entire class of
-// false attribution, which is why the plan makes this mandatory rather than a
-// toggle.
+// PlantWindowBetween is the same sum over every lane: the baseline a change
+// annotation carries, so a lane does not take credit for the weather (a lane
+// that rose 0.09 while the plant rose 0.08 improved by 0.01).
 func PlantWindowBetween(db *sql.DB, from, to time.Time) (*LaneWindow, error) {
 	rows, err := db.Query(
 		`SELECT samples, samples_good, sentinel_samples, coalesce(conf_hist, '{}')

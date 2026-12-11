@@ -1,6 +1,6 @@
 # Bin Loader / Unloader
 
-Verified against: 4f4870c3
+Verified against: c5e85be2
 
 This document covers the bin loader and unloader: the forklift-worked staging points where material enters and
 leaves the AMR system. Loaders bring material in (an operator fills empties); unloaders take it out (an operator
@@ -13,7 +13,7 @@ to ask and runs the operator's panel.
 
 ### The loader aggregate
 
-A loader is one `bin_loaders` row on Core (columns: [data-model.md](data-model.md#core-bin_loaders)):
+A loader is one `bin_loaders` row on Core (columns: [baseline.sql](../shingo-core/store/schema/baseline.sql)):
 
 - `role` is `produce` (a **loader**: the operator fills empties, full bins leave) or `consume` (an **unloader**:
   the operator empties fulls, empty bins leave) — the two values of `protocol.ClaimRole`.
@@ -43,8 +43,9 @@ A loader is one `bin_loaders` row on Core (columns: [data-model.md](data-model.m
 
 Its homes are `bin_loader_homes` rows (a window or a dedicated position; `UNIQUE(position_node_id)`, so a node
 belongs to at most one loader; `home_kind` for a dedicated home with no part). A loader's carrier mix
-(`bin_loader_quotas`, how many of each bin type it wants) and each window's capability set
-(`bin_loader_home_bin_types`; a window with none takes any type) stay on Core, where dispatch's finder reads them.
+(`bin_loader_quotas`, how many of each bin type it wants) stays on Core, where dispatch's finder reads it. What each
+window can take is its node's Allowed Bin Types (`node_bin_types`), the one carrier list the loader page reads and
+writes and every carrier pick asks (`binresolver.CarrierAllowedAt`); a window with none takes any type.
 The `min_stock` columns are dormant.
 
 The Edge holds a read-only projection: `node.list_response` carries `Loaders []LoaderInfo` (`BuildLoaderInfos`)
@@ -191,6 +192,51 @@ An order a claim sends straight to a loader window (a changeover's retrieve, a c
 - **The unloader's U1:** `offerUnloaderFulls` sends one ask per unloader, naming the parts it serves in order, origin `side_cycle`, and does not wait; until Core answers, the unloader's first window on this Edge carries a pending note on the board. Its triggers are a produce release carrying `capture_lineside` (`MaybeCreateUnloaderFullIn`, from the release commit), the auto_push re-pull of the node's own unloader (`rePushOwnUnloader` / `rePushOwnUnloaderIfUncovered`: CLEAR, PUSH EMPTY, the U2's pickup, and the U2's landing as a fallback), and the startup sweep (`SweepPushUnloaders`). An unloader with no inbound source, or with no window on this Edge (`ownWindow`), is not asked for.
 
 **Local pre-checks.** Three checks skip a U1 ask when the Edge's order table already shows Core would order nothing: `unloaderPullsCovered` (one SQLite read), its use at CLEAR, PUSH EMPTY and the U2's landing (`rePushOwnUnloaderIfUncovered`), and the release's local-first check in `MaybeCreateUnloaderFullIn`. They are exact in one direction only: covered means Core's answer orders nothing, because the Edge's rows are a subset of Core's; uncovered (or an unreadable order list) means Core decides. The U2's pickup asks without one: the window is free there, and only Core can see it.
+
+---
+
+## Parking at a dedicated loader
+
+The park side of a dedicated-positions loader is the inverse of its source side: every set-down a trip makes at a
+member is placed by `placeForDedicatedLoader` (`shingo-core/dispatch/loader_place.go`), on the same Core
+representation the source side pools, so a parked partial is re-sourced by the same pool. It walks the trip's
+set-downs in plan order and asks each one at a member the same question (`placeSetDown`), reading no trip role and
+no wait. A set-down not at a member is not touched, and neither is one the group pick placed
+(`TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup`). Core is the one authority: the Edge authors each set-down
+at the node its claim names, and Core moves it in the plan the pass sends and the stored one (`setParkDestination`,
+through `repoint`).
+
+At a member, set-down *i*:
+
+1. The cart is the one that step carries (`carrierPayloadFor`), not the trip's first lift
+   (`TestLoaderPark_TheCartOfTheStep`).
+2. A pinned home takes a cart of its part only (`homeAcceptsCarrier`), else `placeMismatchedCarrier`: its own home
+   when free, else on (`TestPlaceForDedicatedLoader_WrongPayloadCarrier_RoutesToOwnHome`). This is a backstop: the
+   Edge authors the destination from the style requested, not the carrier lifted, and Core is the one place that
+   holds both facts.
+3. The spot is clear when the one credit (`plan.Planner.ClearAtStep`) says so: the slot book at step *i* leaves
+   nothing there (this trip's own earlier lifts credited), or leaves one cart the live swap sibling lifts there
+   (`TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields`). A lift sent at dispatch is stamped, so Core holds the
+   release until the lift (`TestLoaderPark_AStampedReturnIsSentOnTheLift`); a sibling standing on the spot first is
+   credited and not stamped. An unreadable slot book or sibling reads as not clear.
+4. No other order holds the spot by reservation or hard claim (`LoaderMembersForPlacement`, one read per
+   set-down), or is in flight to it.
+5. Else `placeForLoader`: another free home of the part, a free buffer the trip does not already set down at
+   (`TestLoaderPlacementPicks`), the vacated slot for the plan's last drop (`placeVacated`), else the order waits.
+
+**The last branch is a wait.** A set-down with nowhere to go queues the order (`CauseLoaderParkNoSlot`), and the
+scanner places it again every pass until a home or buffer frees
+(`TestPlaceForDedicatedLoader_ForeignCarrier_BufferFull_Waits`). Dispatching onto an occupied home would evict the
+occupant's record, or leave the robot standing at the home holding its bin. No code in dispatch reads
+`bin_loaders.outbound_dest`: fulls leave by order.
+
+**Never 2N.** Placement consults the Core in-flight authority (`CheckDropoffCapacity`, the count restock gates on),
+never a count of its own, and adds no slot claim. Committing the home does not by itself make the order in flight: in
+flight means holding a claimed bin (`orders.InFlightForDropoffSQL`), and the claim lands later in the same pass, so a
+later restock sees it and yields, and a restock that got there first is seen and yielded to
+(`TestPlaceForDedicatedLoader_Race_RestockInFlight_AllYieldBuffer`). A lost race requeues. The spot a set-down names
+is read at its step, through the slot book (`plan.BinsAtStep`); a buffer the walk falls back to is read now with the
+full `CheckDropoffCapacity`, because a buffer legitimately holds a parked partial.
 
 ---
 

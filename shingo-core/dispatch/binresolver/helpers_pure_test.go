@@ -16,6 +16,13 @@ func TestBinUnavailableReason_Available(t *testing.T) {
 	}
 }
 
+// TestBinUnavailableReason_Claimed pins that a claimed bin is refused with a
+// reason, which is how an operator learns why a bin at the right node was
+// skipped.
+//
+// Scar: a line bin once stood visibly at its node with a matching payload and
+// the claim failed with no log saying why: only a payload mismatch was logged,
+// so a claimed_by or status refusal was silent.
 func TestBinUnavailableReason_Claimed(t *testing.T) {
 	t.Parallel()
 	claimedBy := int64(42)
@@ -108,8 +115,8 @@ func TestBestStorageCandidate_Single(t *testing.T) {
 	}
 }
 
-// Resolve-around ranker semantics (owner rulings: depth always respected;
-// compatibility is an equal-depth tiebreak only).
+// Resolve-around is an equal-depth tiebreak: depth outranks it, and it outranks
+// the emptiest.
 
 func TestBestStorageCandidate_ResolveAround_EqualDepthPrefersCompatible(t *testing.T) {
 	t.Parallel()
@@ -159,8 +166,8 @@ func TestBestStorageCandidate_ResolveAround_CompatBeatsEmptiest(t *testing.T) {
 
 func TestBestStorageCandidate_ResolveAround_OffIsByteIdentical(t *testing.T) {
 	t.Parallel()
-	// With the arm off, every candidate's laneCompatible is false, so ranking must
-	// fall through to the historical depth→count order exactly as before.
+	// With the arm off, every candidate's laneCompatible is false, so ranking
+	// falls through to depth, then count.
 	deep := &nodes.Node{Name: "LANE-DEEP"}
 	shallowEmpty := &nodes.Node{Name: "LANE-SHALLOW-EMPTY"}
 	candidates := []storageCandidate{
@@ -169,5 +176,59 @@ func TestBestStorageCandidate_ResolveAround_OffIsByteIdentical(t *testing.T) {
 	}
 	if got := bestStorageCandidate(candidates); got.Name != "LANE-DEEP" {
 		t.Errorf("got %q, want LANE-DEEP (arm off → depth packing unchanged)", got.Name)
+	}
+}
+
+// retrievable is a bin the group scan's slot-child predicate takes for PART-A
+// under the zero carrier rule, so each pin below moves one field off it.
+func retrievable() *bins.Bin {
+	return &bins.Bin{ID: 1, Status: domain.BinStatusAvailable, PayloadCode: "PART-A",
+		ManifestConfirmed: true, UOPRemaining: 5, UOPCapacity: 10}
+}
+
+// TestIsBinAvailableForRetrieve_RefusesALockedBin pins that the group scan
+// refuses a locked bin at selection, not only at the claim.
+//
+// Scar: a locked bin once passed selection, took a soft reservation (Acquire
+// asks no lock) and failed the hard claim's locked=false CAS. The order
+// requeued as claim-failed, and the reservation, never released, hid the bin
+// from every reader that excludes pending holds until the order ended.
+func TestIsBinAvailableForRetrieve_RefusesALockedBin(t *testing.T) {
+	t.Parallel()
+	if !isBinAvailableForRetrieve(retrievable(), "PART-A", domain.BinTypeRule{}, domain.Anyone) {
+		t.Fatal("the unlocked fixture bin is refused: the fixture no longer isolates the lock")
+	}
+	b := retrievable()
+	b.Locked = true
+	if isBinAvailableForRetrieve(b, "PART-A", domain.BinTypeRule{}, domain.Anyone) {
+		t.Error("a locked bin is a retrieve candidate")
+	}
+}
+
+// TestIsBinAvailableForRetrieve_AStrangersHoldRefusesItsHolderDoesNot pins the
+// owner-aware reservation arm: a pending reservation refuses every asker but
+// the order holding it, and domain.Anyone holds none.
+//
+// Scar: owner-blind, the arm refused an order the bin it had itself reserved
+// on every re-resolve; left out, it handed back a bin another order had
+// planned for, the reserve conflicted, and the order parked as though it had
+// lost a race while a free bin stood beside it.
+func TestIsBinAvailableForRetrieve_AStrangersHoldRefusesItsHolderDoesNot(t *testing.T) {
+	t.Parallel()
+	holder := int64(7)
+	b := retrievable()
+	b.HasPendingReservation, b.PendingReservedBy = true, &holder
+	for _, c := range []struct {
+		name  string
+		asker domain.DigAsker
+		want  bool
+	}{
+		{"its holder", domain.DigAsker{OrderID: holder, LaneOwner: holder}, true},
+		{"another order", domain.DigAsker{OrderID: 8, LaneOwner: 8}, false},
+		{"nobody in particular", domain.Anyone, false},
+	} {
+		if got := isBinAvailableForRetrieve(b, "PART-A", domain.BinTypeRule{}, c.asker); got != c.want {
+			t.Errorf("%s: available = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

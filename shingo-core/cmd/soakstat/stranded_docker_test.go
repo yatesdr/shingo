@@ -30,17 +30,20 @@ func withCause(t *testing.T, db *store.DB, id int64, cause string) {
 	testutil.MustNoErr(t, err, "write the cause")
 }
 
-// TestStranded_AFrozenPlantFails: main's 2026-10-05 jam in small, read from a
-// dump (no live clock, so "now" is the newest history row). A dig parent waits
-// on its leg, the leg dwells with no slot, and a material wait nobody holds,
-// all quiet for 40 sim-minutes, and no work progressed at their nodes in the
-// last 10: stranded, with no releaser, so the run fails. The order that wrote
-// the newest row is live and not in the table.
+// TestStranded_AFrozenPlantFails: a jam in small, read from a dump (no live
+// clock, so "now" is the newest history row). A dig parent waits on its leg,
+// the leg dwells with no slot, and a material wait nobody holds, all quiet for
+// 40 sim-minutes with no work at their nodes in the last 10: stranded, with no
+// releaser, so the run fails; the order that wrote the newest row is live and
+// not in the table. Then: a chain that reaches a live order has a releaser
+// pending, and a wait for a resource has one only when a live order brings it
+// (an empty to the market; a swap leg's supply), not work beside it.
 //
-// Then: a stranded waiter whose chain reaches a live order has a releaser
-// pending. A material wait nobody holds has one only while work progresses at
-// its own nodes or groups (read on the live sim clock): a shuttle elsewhere is
-// not its releaser, as main's market cluster stood a day beside one.
+// Scar: a demo plant on main jammed for a day, 23 orders frozen behind one dig
+// leg with nowhere to park, beside a loop that completed every two minutes;
+// and a run's line 2 stopped with three orders waiting for an empty in its
+// market while partial bins shuttled through it, read as pending by a rule
+// that credited any work at the waiter's nodes.
 func TestStranded_AFrozenPlantFails(t *testing.T) {
 	t.Parallel()
 	testdb.DisableWedgeSweep(t, "seeds history rows at chosen times")
@@ -105,12 +108,8 @@ func TestStranded_AFrozenPlantFails(t *testing.T) {
 	})
 
 	// A wait for a resource has a releaser only when something live will put
-	// that resource there (the orc's ruling on the D2 after, §2.3): work moving
-	// at the waiter's node is not enough. Line 2 of that run stopped with three
-	// orders waiting for an empty in its market, beside orders shuttling partial
-	// bins through the same market, and the old rule read them as pending.
-	// Converted from "work progressing at its node": RED at 9a34f135 on the
-	// first read.
+	// that resource there: work moving at the waiter's market (a full leaving,
+	// a partial coming back) is not enough.
 	t.Run("a wait for an empty: only an order bringing an empty releases it", func(t *testing.T) {
 		t.Parallel()
 		db := testdb.Open(t)
@@ -152,9 +151,8 @@ func TestStranded_AFrozenPlantFails(t *testing.T) {
 		}
 	})
 
-	// A swap pair waits as one: the evac leg's wait is its supply leg's empty.
-	// Line 2's 552 (an empty from the market) and 553 (the weld's full, waiting
-	// on it). RED at 9a34f135: both read as pending beside the market's work.
+	// A swap pair waits as one: the evac leg's wait is its supply leg's empty,
+	// and work at the market brings neither.
 	t.Run("a swap pair waits for its supply leg's empty", func(t *testing.T) {
 		t.Parallel()
 		db := testdb.Open(t)

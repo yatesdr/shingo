@@ -1,111 +1,92 @@
 package harness
 
 import (
-	"sync"
 	"testing"
 	"time"
 
 	"shingo/protocol"
 
 	coremessaging "shingocore/messaging"
-	"shingocore/service"
-	corestore "shingocore/store"
 
-	edgeengine "shingoedge/engine"
+	edgeharness "shingoedge/testharness"
 )
 
-// BinsPush stands in for Core's bins feed in a scenario that runs no
-// heartbeater and no feed push: it builds, from Core's database, the snapshot
-// Core answers the Edge's watch list with (CoreDataService.NodeBinsRows, the
-// rows Core's feed builder reads), applies it to the Edge as the copy, and
-// takes the heartbeat ack that confirms it, so the Edge's decisions read a
-// table they may decide from (engine BinsActable).
-//
-// WHEN: on every Bus pump (Bus.SetBinsPush), after the messages are delivered,
-// as Core's push follows the change that moved a bin; and on a short ticker,
-// for what a scenario writes to Core directly. The Edge's decisions read the
-// table, never Core, so a scenario that changes Core and acts on the Edge at
-// once acts on the table as a plant Edge would, up to one tick behind.
-type BinsPush struct {
+// BinsFeed is Core's bins feed as a plant runs it, for a scenario whose Core
+// subscribes the feed and routes bins.watch and edge.heartbeat
+// (testharness.NewCore with its feed hooks): the Edge sends its watch list,
+// Core answers with a snapshot (HandleBinWatch) and pushes after the changes
+// it is told of (BinsChanged, BinsOrderStarted, BinsOrderEnded), and Core's
+// heartbeat ack keeps the Edge's copy actable (engine.ActableAckWithin).
+// Nothing waits on Core's push timer: after every pump the Bus runs what is
+// armed (FlushPushes) and pumps what it sent, and heartbeats again once
+// heartbeatEvery of wall time has passed. A fixture's own write, which Core is
+// not told of, reaches the Edge when the scenario calls Bus.PushBins.
+type BinsFeed struct {
 	t    *testing.T
 	core *coremessaging.CoreDataService
-	edge *edgeengine.Engine
-	mu   sync.Mutex
-	// asks is the ask kinds the push's ack says Core answers (AnswerAsks):
-	// none until a scenario wires Core's asks (the scenarios' registerAsks).
-	asks []string
-	// stop ends the ticker, once (Stop, and the test's cleanup).
-	stop     func()
-	stopOnce sync.Once
+	edge *edgeharness.Edge
+	bus  *Bus
+	beat time.Time
 }
 
-// Stop ends the push's ticker now: a scenario that restarts its Edge stops the
-// push to the Edge it stopped. The test's cleanup stops it otherwise.
-func (p *BinsPush) Stop() { p.stopOnce.Do(p.stop) }
+// heartbeatEvery is the heartbeater's interval (shingoedge messaging
+// NewHeartbeater).
+const heartbeatEvery = 60 * time.Second
 
-// AnswerAsks makes every later ack say Core answers kinds, as a Core whose
-// ask server answers them does, and acks once now.
-func (p *BinsPush) AnswerAsks(kinds []string) {
-	p.mu.Lock()
-	p.asks = kinds
-	p.mu.Unlock()
-	p.Push()
-}
-
-// StartBinsPush pushes coreDB's bins to edge now and every interval until the
-// test ends.
-func StartBinsPush(t *testing.T, coreDB *corestore.DB, edge *edgeengine.Engine, interval time.Duration) *BinsPush {
+// StartBinsFeed puts bus on Core's real bins feed: the Edge sends its watch
+// list and a heartbeat, and the snapshot and the ack land. It fails the test
+// when the Edge's copy is not then actable.
+func StartBinsFeed(t *testing.T, bus *Bus, core *coremessaging.CoreDataService, edge *edgeharness.Edge) *BinsFeed {
 	t.Helper()
-	p := &BinsPush{t: t, core: coremessaging.NewCoreDataService(coreDB, nil, service.EpochAnnounce{}), edge: edge}
-	p.Push()
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		tick := time.NewTicker(interval)
-		defer tick.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-tick.C:
-				p.Push()
-			}
-		}
-	}()
-	p.stop = func() { close(stop); <-done }
-	t.Cleanup(p.Stop)
-	return p
+	f := &BinsFeed{t: t, core: core, edge: edge, bus: bus}
+	bus.feed = f
+	if err := edge.SendBinWatch(); err != nil {
+		t.Fatalf("harness: the Edge's watch list: %v", err)
+	}
+	f.heartbeat()
+	bus.PumpAll()
+	if ok, why := edge.Engine.BinsActable(); !ok {
+		t.Fatalf("harness: the Edge's bins copy is not actable after its boot (%s): Core must route %s and %s, "+
+			"subscribe the feed (testharness.HookBinsFeed) and answer the asks (HookAskKinds)",
+			why, protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat)
+	}
+	return f
 }
 
-// Push builds and applies one snapshot for the Edge's current watch list. A
-// failed build logs and leaves the copy as it was.
-func (p *BinsPush) Push() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	names := p.edge.StationService().WatchedBinNodes()
-	if names == nil {
-		names = []string{}
+func (f *BinsFeed) heartbeat() {
+	f.t.Helper()
+	if err := f.edge.Heartbeat(); err != nil {
+		f.t.Fatalf("harness: the Edge's heartbeat: %v", err)
 	}
-	listDigest, err := protocol.BinWatchDigest(names)
-	if err != nil {
-		p.t.Logf("bins push: watch digest: %v", err)
-		return
+	f.beat = time.Now()
+}
+
+// settle runs what Core has armed and pumps what it sent, until a flush runs
+// nothing, a heartbeat first when one is due; pump false runs the pushes and
+// leaves what they sent in Core's outbox (PumpEdgeOutbox). It returns the
+// messages it delivered.
+func (f *BinsFeed) settle(pump bool) int {
+	n := 0
+	if pump && time.Since(f.beat) >= heartbeatEvery {
+		f.heartbeat()
+		n += f.bus.pumpBoth()
 	}
-	rows, err := p.core.NodeBinsRows(names)
-	if err != nil {
-		p.t.Logf("bins push: rows: %v", err)
-		return
+	for i := 0; i < 100; i++ {
+		ran := f.core.FlushPushes()
+		if ran == 0 || !pump {
+			return n
+		}
+		n += f.bus.pumpBoth()
 	}
-	snap := protocol.NodeBinsSnapshot{ListDigest: listDigest, Rows: rows, Groups: []protocol.NodeBinsGroup{}}
-	if snap.Digest, err = protocol.NodeBinsDigest(snap); err != nil {
-		p.t.Logf("bins push: digest: %v", err)
-		return
+	panic("harness: Core's bins pushes did not settle after 100 flushes (a push that arms another?)")
+}
+
+// republish is Bus.PushBins on the real feed: the watch list again, and its
+// snapshot pumped.
+func (f *BinsFeed) republish() {
+	f.t.Helper()
+	if err := f.edge.SendBinWatch(); err != nil {
+		f.t.Fatalf("harness: the Edge's watch list: %v", err)
 	}
-	if err := p.edge.ApplyNodeBinsSnapshot(snap); err != nil {
-		p.t.Logf("bins push: apply: %v", err)
-		return
-	}
-	feeds := p.edge.FeedDigests()
-	p.edge.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: feeds, BinWatch: &listDigest, Asks: p.asks})
+	f.bus.PumpAll()
 }

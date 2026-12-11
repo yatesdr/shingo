@@ -1,13 +1,24 @@
 package www
 
 import (
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"shingo/protocol"
+	"shingo/protocol/testutil"
+	"shingoedge/config"
 	"shingoedge/domain"
+	"shingoedge/engine"
+	"shingoedge/internal/testdb"
 	"shingoedge/store/catalog"
 	"shingoedge/store/processes"
 )
@@ -58,9 +69,7 @@ func TestApiConfig_ListProcesses_CoreBoardsIsEveryPositionALoaderWindow(t *testi
 	cookie := authCookie(t, h)
 	loader, err := domain.NewSharedWindowLoader(domain.LoaderID("LD-BOARDS"), domain.RoleConsume,
 		domain.ReplenishmentOperator, []domain.Window{{Node: "LDW_001"}, {Node: "LDW_002"}}, nil)
-	if err != nil {
-		t.Fatalf("NewSharedWindowLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewSharedWindowLoader")
 	h.engine.(*stubEngine).loaders = oneLoader{l: loader}
 
 	loaderLine := seedProcess(t, db, "CoreBoards Loader")
@@ -108,9 +117,7 @@ func TestApiConfig_ListProcesses_CoreAddedAndRemoved(t *testing.T) {
 	cookie := authCookie(t, h)
 	loader, err := domain.NewSharedWindowLoader(domain.LoaderID("LD-CHANGES"), domain.RoleProduce,
 		domain.ReplenishmentOperator, []domain.Window{{Node: "LCW_001"}, {Node: "LCW_003"}, {Node: "LCW_002"}}, []domain.PayloadCode{"PART-LC"})
-	if err != nil {
-		t.Fatalf("NewSharedWindowLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewSharedWindowLoader")
 	h.engine.(*stubEngine).loaders = oneLoader{l: loader}
 
 	changed := seedProcess(t, db, "Changes Loader")
@@ -172,9 +179,7 @@ func TestApiConfig_CreateProcess(t *testing.T) {
 
 	// Verify DB state
 	p, err := db.GetProcess(result["id"])
-	if err != nil {
-		t.Fatalf("GetProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcess")
 	if p.Name != "TestLine" {
 		t.Errorf("process name: got %q, want %q", p.Name, "TestLine")
 	}
@@ -212,17 +217,15 @@ func TestApiConfig_CreateProcess_NameTaken(t *testing.T) {
 		t.Errorf("a taken name answered %+v", got)
 	}
 	list, err := db.ListProcesses()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if len(list) != 1 {
 		t.Errorf("a refused create left %d processes, want 1", len(list))
 	}
 }
 
 // A rename to a taken name writes NOTHING: the counter and identity edit runs
-// before the name's, so a refusal found only at the name's write left the
-// identity switched and the name as it was.
+// before the name's, so the name is checked first (NameTaken); a refusal found
+// only at the name's write would leave the identity switched.
 func TestApiConfig_UpdateProcess_NameTakenWritesNothing(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
@@ -243,9 +246,7 @@ func TestApiConfig_UpdateProcess_NameTakenWritesNothing(t *testing.T) {
 		t.Errorf("a taken name answered %+v", got)
 	}
 	p, err := db.GetProcess(pid)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if p.Name != "Press 7" || p.Description != "test process" || p.IdentityNone {
 		t.Errorf("a refused rename wrote: name %q, description %q, identity_none %v", p.Name, p.Description, p.IdentityNone)
 	}
@@ -273,9 +274,7 @@ func TestApiConfig_UpdateProcess(t *testing.T) {
 
 	// Verify DB state
 	p, err := db.GetProcess(pid)
-	if err != nil {
-		t.Fatalf("GetProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcess")
 	if p.Name != "Updated" {
 		t.Errorf("process name: got %q, want %q", p.Name, "Updated")
 	}
@@ -293,8 +292,8 @@ func TestApiConfig_DeleteProcess(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
 
-	// Verify DB state
-	_, err := db.GetProcess(pid)
+	// Verify DB state: a tombstone stays, and no door acts on it.
+	_, err := db.GetLiveProcess(pid)
 	if err == nil {
 		t.Error("expected error getting deleted process")
 	}
@@ -316,18 +315,14 @@ func TestApiConfig_SetActiveStyle(t *testing.T) {
 
 	// Verify DB state
 	activeID, err := db.GetActiveStyleID(pid)
-	if err != nil {
-		t.Fatalf("GetActiveStyleID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetActiveStyleID")
 	if activeID == nil || *activeID != sid {
 		t.Errorf("active_style_id: got %v, want %d", activeID, sid)
 	}
 }
 
 // The admin style flip is a cutover: the pile at the process's node is
-// stranded with its qty.
-// Flipped under change #2: the flip used to leave the pile active, still
-// stamped with the outgoing style.
+// stranded with its qty, not left active under the outgoing style.
 func TestApiConfig_SetActiveStyleStrandsThePiles(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
@@ -337,16 +332,12 @@ func TestApiConfig_SetActiveStyleStrandsThePiles(t *testing.T) {
 	pid := seedProcess(t, db, "PileFlipLine")
 	fromID := seedStyle(t, db, "PileFlipFrom", pid)
 	toID := seedStyle(t, db, "PileFlipTo", pid)
-	if err := db.SetActiveStyle(pid, &fromID); err != nil {
-		t.Fatalf("SetActiveStyle: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &fromID), "SetActiveStyle")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: pid, CoreNodeName: "PILE-FLIP-SEAT", Code: "PF1",
 		Name: "PILE-FLIP-SEAT", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("CreateProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcessNode")
 	if _, err := db.CaptureLinesideBucket(nodeID, "SYN-PART-1", 9); err != nil {
 		t.Fatalf("CaptureLinesideBucket: %v", err)
 	}
@@ -355,9 +346,7 @@ func TestApiConfig_SetActiveStyleStrandsThePiles(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 
 	rows, err := db.ListLinesideBuckets(nodeID)
-	if err != nil {
-		t.Fatalf("ListLinesideBuckets: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLinesideBuckets")
 	if len(rows) != 1 || rows[0].State != "stranded" || rows[0].Qty != 9 {
 		t.Errorf("piles after the flip = %+v, want one stranded pile of 9", rows)
 	}
@@ -425,9 +414,7 @@ func TestApiConfig_StylesCRUD(t *testing.T) {
 
 	// Verify DB
 	s, err := db.GetStyle(styleID)
-	if err != nil {
-		t.Fatalf("GetStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetStyle")
 	if s.Name != "Red Widget" {
 		t.Errorf("style name: got %q, want %q", s.Name, "Red Widget")
 	}
@@ -469,34 +456,26 @@ func TestApiConfig_StylesCRUD(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
 
-	// Delete is a RETIREMENT, not a removal, and the two halves of that are
-	// both worth asserting because getting either wrong is silent.
-	//
-	// The row must SURVIVE: GetStyle is how a changeover row, an hourly count
-	// and a reporting point resolve a name they already hold an id for, and a
-	// hard delete is what made those render blank.
+	// Delete is a retirement: the row must survive, because GetStyle is how a
+	// changeover row, an hourly count and a reporting point resolve a name
+	// they hold an id for, and a hard delete renders those blank.
 	s, err = db.GetStyle(styleID)
-	if err != nil {
-		t.Fatalf("retired style must still resolve by id (display joins depend on it): %v", err)
-	}
+	testutil.MustNoErr(t, err, "retired style must still resolve by id (display joins depend on it)")
 	if s.DeletedAt == nil {
 		t.Error("retired style has no deleted_at")
 	}
 
 	// And it must LEAVE the picker.
 	live, err := db.ListStyles()
-	if err != nil {
-		t.Fatalf("ListStyles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStyles")
 	for _, ls := range live {
 		if ls.ID == styleID {
 			t.Errorf("retired style %d is still offered by ListStyles", styleID)
 		}
 	}
 
-	// The name it held is free again. Under the old table-level
-	// UNIQUE(process_id, name) this failed, which is the regression soft delete
-	// would have shipped silently.
+	// The name it held is free again: a name is unique among live styles only
+	// (idx_styles_process_name_live), not among retired ones.
 	resp = doRequest(t, router, "POST", "/api/styles", map[string]any{
 		"name": "Blue Widget", "description": "reborn", "process_id": pid,
 	}, cookie)
@@ -528,12 +507,6 @@ func TestApiConfig_UpdateStyle_MissingProcessID(t *testing.T) {
 	assertStatus(t, resp, http.StatusBadRequest)
 	assertJSONPath(t, resp, "error", "process_id is required")
 }
-
-// ═══════════════════════════════════════════════════════════════════════
-// Style Node Claims — List, Upsert, Delete
-// DB call sites: ListStyleNodeClaims, UpsertStyleNodeClaim,
-//                DeleteStyleNodeClaim
-// ═══════════════════════════════════════════════════════════════════════
 
 // ═══════════════════════════════════════════════════════════════════════
 // Payload Catalog — List
@@ -572,7 +545,7 @@ func TestApiConfig_ListPayloadCatalog(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// PLC / WarLink — ListPLCs, WarLinkStatus, SyncCoreNodes, SyncPayloadCatalog
+// Syncs and the Kafka test — SyncCoreNodes, SyncPayloadCatalog,
 // apiTestKafka (validation)
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -594,6 +567,82 @@ func TestApiConfig_SyncPayloadCatalog(t *testing.T) {
 	resp := doRequest(t, router, "POST", "/api/payload-catalog/sync", nil, cookie)
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
+}
+
+// TestApiConfig_SyncBeforeTheSyncsAreWired: until main.go wires the
+// heartbeater's two syncs (cmd/shingoedge setupKafkaSubscribers, once messaging
+// connects; never, on an Edge with no broker configured), both Sync doors
+// refuse 503 with the Edge's sentence for a hook not wired and ask nothing.
+// Once wired, each answers ok and asks once. A real engine, never started:
+// the stub above always answers as wired.
+func TestApiConfig_SyncBeforeTheSyncsAreWired(t *testing.T) {
+	t.Parallel()
+	cfg := config.Defaults()
+	cfg.StationUID = "sync.edge"
+	eng := engine.New(engine.Config{AppConfig: cfg, DB: testdb.Open(t), LogFunc: func(string, ...any) {}})
+	h := &Handlers{engine: eng, orchestration: eng, sessions: newSessionStore(""), eventHub: NewEventHub(),
+		stationViews: newStationViewGroup()}
+	r := chi.NewRouter()
+	r.Post("/api/core-nodes/sync", h.apiSyncCoreNodes)
+	r.Post("/api/payload-catalog/sync", h.apiSyncPayloadCatalog)
+	for _, door := range []struct {
+		path, refused string
+		wire          func(func() error)
+	}{
+		{"/api/core-nodes/sync", "the heartbeater is not running (messaging not connected yet): no node list request sent",
+			eng.SetNodeSyncFunc},
+		{"/api/payload-catalog/sync", "the heartbeater is not running (messaging not connected yet): no catalog request sent",
+			eng.SetCatalogSyncFunc},
+	} {
+		t.Run(door.path, func(t *testing.T) {
+			resp := doRequest(t, r, "POST", door.path, nil, nil)
+			assertStatus(t, resp, http.StatusServiceUnavailable)
+			assertJSONPath(t, resp, "error", door.refused)
+
+			asked := 0
+			door.wire(func() error { asked++; return nil })
+			resp = doRequest(t, r, "POST", door.path, nil, nil)
+			assertStatus(t, resp, http.StatusOK)
+			assertJSONPath(t, resp, "status", "ok")
+			if asked != 1 {
+				t.Errorf("wired: the door asked the heartbeater %d times, want 1", asked)
+			}
+		})
+	}
+}
+
+// TestProcessesPage_TheCatalogSyncSaysItWasRequested: the Processes page's
+// Sync from Core says what the door's ok means, that the Edge asked Core for
+// the catalog; the catalog arrives with Core's answer, later, so the notice
+// does not say it has come.
+func TestProcessesPage_TheCatalogSyncSaysItWasRequested(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile(filepath.Join("static", "js", "pages", "processes-desktop.js"))
+	testutil.MustNoErr(t, err, "read processes-desktop.js")
+	s := strings.ReplaceAll(string(src), "\r\n", "\n")
+	start := strings.Index(s, "\nasync function syncCatalog(")
+	if start < 0 {
+		t.Fatal("syncCatalog not found in processes-desktop.js: this pin lost its input; name the function that sends POST /api/payload-catalog/sync")
+	}
+	body := s[start+1:]
+	if end := strings.Index(body, "\n}\n"); end >= 0 {
+		body = body[:end]
+	}
+	// The ok sentence: the one notice syncCatalog sets that is not the reset.
+	var said []string
+	for _, m := range regexp.MustCompile(`S\.settingsNotice = '([^']*)'`).FindAllStringSubmatch(body, -1) {
+		if m[1] != "" {
+			said = append(said, m[1])
+		}
+	}
+	if len(said) != 1 {
+		t.Fatalf("syncCatalog sets %d non-empty S.settingsNotice sentences, want 1, its ok sentence: this pin lost its input; its body:\n%s",
+			len(said), body)
+	}
+	if notice := strings.ToLower(said[0]); !strings.Contains(notice, "requested") || strings.Contains(notice, "synced") {
+		t.Errorf("syncCatalog's ok sentence is %q: want it to say the sync was requested, not that the catalog was synced; "+
+			"the door's ok means the Edge asked Core, and the catalog arrives with Core's answer", said[0])
+	}
 }
 
 func TestApiConfig_TestKafka_EmptyBroker(t *testing.T) {
@@ -685,9 +734,7 @@ func TestApiConfig_GetCoreNodes_LoaderWindowIsShared(t *testing.T) {
 
 	loader, err := domain.NewSharedWindowLoader(domain.LoaderID("LD-SHARED"), domain.RoleConsume,
 		domain.ReplenishmentOperator, []domain.Window{{Node: "SMN_001"}}, nil)
-	if err != nil {
-		t.Fatalf("NewSharedWindowLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewSharedWindowLoader")
 	stub := h.engine.(*stubEngine)
 	stub.core = map[string]protocol.NodeInfo{
 		"SMN_001": {Name: "SMN_001", NodeType: "storage"},
@@ -713,11 +760,9 @@ func TestApiConfig_GetCoreNodes_LoaderWindowIsShared(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// Config endpoints — UpdateMessaging, UpdateStationID,
-// UpdateAutoConfirm, UpdateWarLink
-// Re-pointed by U3 at the one save door, PUT /api/config, each posting its
-// old body as that door's section; the assertions are the same (lead ruling
-// L5 keeps `status` and the top-level `error` on the new door).
+// Config endpoints — UpdateMessaging, UpdateAutoConfirm, UpdateWarLink
+// Each posts its body as a section of the one save door, PUT /api/config,
+// which keeps `status` and the top-level `error`.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestApiConfig_UpdateMessaging(t *testing.T) {
@@ -733,26 +778,14 @@ func TestApiConfig_UpdateMessaging(t *testing.T) {
 	assertJSONPath(t, resp, "status", "ok")
 }
 
-func TestApiConfig_UpdateStationID(t *testing.T) {
-	t.Parallel()
-	h, router := newAdminRouter(t)
-	cookie := authCookie(t, h)
-
-	// E1 check: the legacy station_id alone is still accepted.
-	body := map[string]any{"station": map[string]string{"station_id": "plant-a.line-1"}}
-	resp := doRequest(t, router, "PUT", "/api/config", body, cookie)
-	assertStatus(t, resp, http.StatusOK)
-	assertJSONPath(t, resp, "status", "ok")
-}
-
 func TestApiConfig_UpdateAutoConfirm(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
 	cookie := authCookie(t, h)
 
-	// Auto-confirm is in the Station section, which carries the Station UID
-	// (a station post with neither id is refused, E1).
-	body := map[string]any{"station": map[string]any{"station_uid": "test.station", "auto_confirm": true}}
+	// Auto-confirm is in the Station section, which the page sends with no
+	// Station UID (the uid is not set on this page).
+	body := map[string]any{"station": map[string]any{"auto_confirm": true}}
 	resp := doRequest(t, router, "PUT", "/api/config", body, cookie)
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
@@ -817,9 +850,7 @@ func TestApiConfig_ChangePassword(t *testing.T) {
 
 	// Verify DB: hash should have changed
 	u, err := db.GetAdminUser("testadmin")
-	if err != nil {
-		t.Fatalf("GetAdminUser: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetAdminUser")
 	if u.PasswordHash == "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy" {
 		t.Error("password hash should have changed after update")
 	}
@@ -905,4 +936,28 @@ func TestApiConfig_BadPathParams(t *testing.T) {
 
 func itoa(v int64) string {
 	return strconv.FormatInt(v, 10)
+}
+
+// TestApiConfig_GetCoreNodes_ClaimedElsewhere: what the pickers are told of a
+// node Core marks as claimed by another station: that station, as Core named
+// it.
+func TestApiConfig_GetCoreNodes_ClaimedElsewhere(t *testing.T) {
+	t.Parallel()
+	h, router := newAdminRouter(t)
+	cookie := authCookie(t, h)
+
+	var node protocol.NodeInfo
+	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"name":"CT-N1","node_type":"","claimed_by":"Line B"}`), &node), "decode")
+	h.engine.(*stubEngine).core = map[string]protocol.NodeInfo{node.Name: node}
+
+	resp := doRequest(t, router, "GET", "/api/core-nodes", nil, cookie)
+	assertStatus(t, resp, http.StatusOK)
+	var rows []struct {
+		Name      string `json:"name"`
+		ClaimedBy string `json:"claimed_by"`
+	}
+	decodeJSON(t, resp, &rows)
+	if len(rows) != 1 || rows[0].ClaimedBy != "Line B" {
+		t.Errorf("rows = %+v, want CT-N1 claimed by Line B", rows)
+	}
 }

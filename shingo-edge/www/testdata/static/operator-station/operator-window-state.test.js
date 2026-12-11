@@ -2,9 +2,8 @@
 //
 // Pins cardModel + headerModel for BOTH roles and the encoded incident cases, so the
 // state machine can be refactored underneath without silently changing what the board
-// shows or which tap fires. Runs under plain Node (no npm): strips `export` and loads
-// the module in a vm. Exit 0 = pass, 1 = any failure. Run via the Go wrapper
-// operator_window_state_test.go.
+// shows or which tap fires. A case of TestJSUnits: the module loads in a vm,
+// its `export`s stripped.
 
 'use strict';
 
@@ -95,7 +94,7 @@ eq(headerModel(entry('produce', { payload: 'BRKT' }, [])).text, 'LOADED', 'produ
 eq(headerModel(entry('produce', null, [])).text, 'AWAITING BIN', 'produce idle: header');
 
 // 8. Agnostic blank-payload empty: an empty + untagged demand lights every payload
-//    (plant 2026-06-01). Card for an arbitrary code reads LOAD-now, not QUEUED.
+//    Card for an arbitrary code reads LOAD-now, not QUEUED.
 (function () {
     const e = entry('produce', 'empty', [{ status: 'in_transit', payload_code: '' }]);
     const c = card(e, 'BRKT');
@@ -124,7 +123,7 @@ eq(headerModel(entry('produce', null, [])).text, 'AWAITING BIN', 'produce idle: 
     eq(c.action, 'unload', 'consume loaded: action');
 })();
 
-// 11. Empty bin parked at a consumer → SWAP (NOT a produce-style LOAD) — plant 2026-06-02.
+// 11. Empty bin parked at a consumer → SWAP (NOT a produce-style LOAD).
 (function () {
     const c = card(entry('consume', 'empty', []), 'ASSY');
     eq(c.statusText, 'SWAP', 'consume empty: status is SWAP not LOAD');
@@ -256,7 +255,7 @@ function homeEntry(role, coreNode, orders) {
     return e;
 }
 
-// 24. A U2 still tagged with a part (one filed before the Edge stopped naming it)
+// 24. A U2 still tagged with a part (as an older Edge filed it)
 //     lights that part's card; it lights a sibling part's card too, because the
 //     move is this node's carrier leaving whatever it was tagged.
 (function () {
@@ -300,8 +299,7 @@ function homeEntry(role, coreNode, orders) {
 // 28. A home's empty is held by its clear's rows (a blank move off it, the parent
 //     home to home) but not by the line's demand riding on it: a queued move
 //     that names its part and goes to the line holds nothing until Core issues
-//     it, so the empty loads (SPR 2026-10-28: such a move hid the LOAD and the
-//     line waited on a load nobody was shown).
+//     it, so the empty loads.
 (function () {
     const held = orders => { const e = homeEntry('produce', 'SMN_H1', orders); e.bin_state = { occupied: true, payload_code: '' }; return e; };
     const demand = { status: 'queued', order_type: 'move', payload_code: 'BRKT', source_node: 'SMN_H1', delivery_node: 'LINE-1' };

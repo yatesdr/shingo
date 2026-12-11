@@ -2,7 +2,7 @@
 //
 // One draft, one Save: settingsPage tracks each section, sends the dirty ones
 // in ONE PUT /api/config, and draws the server's field errors under their
-// rows. What is not a setting is its own button and never touches the draft:
+// rows. What is not a setting is its own button and leaves the draft alone:
 // Test connection (POST /api/config/test-database), Send a test (the two
 // /config/test-* doors, with the draft's mail settings), Change password
 // (POST /config/password). Each of those answers beside its own field, so
@@ -41,14 +41,15 @@ function setSeg(key, value) {
     });
 }
 
-// A row that is off hides what depends on it (rule 7), computed from state.
+// A row that is off hides what depends on it (the guide's rule 7), computed
+// from state.
 function refreshShown() {
     root.querySelectorAll('[data-shown-by]').forEach((row) => {
         row.hidden = !sw(row.dataset.shownBy);
     });
 }
 
-// --- lists (rule 9; C1: read from the rows on the page, never by index) ------
+// --- lists (the guide's rule 9: read from the rows on the page, not by index)
 
 function listRow(kind, value) {
     const row = document.createElement('div');
@@ -102,9 +103,9 @@ function addRow(containerID, kind) {
     row.querySelector('input').focus();
 }
 
-// --- secrets (rule 8; C4) ---------------------------------------------------
+// --- secrets (the guide's rule 8) ------------------------------------------
 
-// A password box is never filled: blank keeps the saved one. Remove marks it
+// A password box is not filled: blank keeps the saved one. Remove marks it
 // to be cleared on Save; typing a new one undoes the mark.
 function secretState(name) {
     const inp = root.querySelector('[data-secret="' + name + '"]');
@@ -122,7 +123,7 @@ function writeSecret(name, st) {
     if (btn) btn.hidden = st.clear;
 }
 
-// --- durations (rule 5) -------------------------------------------------------
+// --- durations (the guide's rule 5) -----------------------------------------
 
 function durErr(errors, key, text, required) {
     const d = durationFromText(text);

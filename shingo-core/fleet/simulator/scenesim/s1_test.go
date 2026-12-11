@@ -7,12 +7,10 @@ import (
 	"shingocore/fleet"
 )
 
-// S1 — the two wound reproductions. These are the measuring stick for the lane
-// seam fixes (stages 5–6): today, with NO gate and NO deepest-first discipline,
-// each wound reproduces and its checker fires. The assertions are INVERTED (◆):
-// they assert the wound is PRESENT under today's behavior, so CI stays green
-// while the red evidence is actively proven. When the fix lands, flip each to
-// assert the checker stays CLEAN — that is the green measuring stick.
+// S1: the two lane wounds, reproduced with the mouth gate off (the sim's
+// default), each firing its checker. The assertions are inverted (◆): they
+// assert the wound is present, so a green run proves it still reproduces.
+// s2_test.go is the gated twin, where each turns clean.
 
 func hasChecker(vs []Violation, name string) bool {
 	for _, v := range vs {
@@ -67,8 +65,8 @@ func TestS1_HeadOnDeadlock(t *testing.T) {
 	sim.ReleaseWait("swap-1")
 	vio = append(vio, ticksCollect(sim, 80)...)
 
-	// ◆ INVERTED: today (no gate) this deadlocks. Flip to assert-clean when the
-	// mouth gate lands (stages 5–6 / S2-green).
+	// ◆ Inverted: with the gate off this deadlocks
+	// (TestS2_HeadOnGreenWithMouthGate is the gated twin).
 	if !hasChecker(vio, "no-deadlock") {
 		t.Fatal("expected a head-on deadlock under today's behavior (no gate); none detected")
 	}
@@ -77,10 +75,10 @@ func TestS1_HeadOnDeadlock(t *testing.T) {
 	}
 }
 
-// TestS1_EntryOrderAirBubble reproduces the §13.4 wound: two inbound stores bind
-// slots at sourcing, but the SHALLOW one enters first and drops its bin, walling
-// off the DEEP one's bound slot. Nobody steals it; the deep store can never reach
-// its slot. The reachability checker fires.
+// TestS1_EntryOrderAirBubble reproduces the entry-order air bubble: two inbound
+// stores bind slots at sourcing, but the shallow one enters first and drops its
+// bin, walling off the deep one's bound slot. Nobody steals it; the deep store
+// can never reach its slot. The reachability checker fires.
 func TestS1_EntryOrderAirBubble(t *testing.T) {
 	sc := plantScene(t)
 	sim := New(sc, Options{Watchdog: 400})
@@ -96,8 +94,8 @@ func TestS1_EntryOrderAirBubble(t *testing.T) {
 	_ = sim.Submit("DEEP", storeReq("deep-1", "LINE-IN", "A1-S2"), false)
 	vio = append(vio, ticksCollect(sim, 100)...)
 
-	// ◆ INVERTED: today (no deepest-first discipline) the deep bind is walled.
-	// Flip to assert-clean when deepest-first parking lands (stage 5 / S2-green).
+	// ◆ Inverted: with no deepest-first discipline the deep bind is walled
+	// (TestS2_AirBubbleGreenWithDeepestFirst is the gated twin).
 	if !hasChecker(vio, "reachability") {
 		t.Fatal("expected the deep bind to be walled off (air bubble) under today's behavior; none detected")
 	}

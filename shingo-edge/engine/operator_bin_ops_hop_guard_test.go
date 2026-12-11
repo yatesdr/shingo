@@ -1,5 +1,5 @@
 // operator_bin_ops_hop_guard_test.go — regression tests for the Hopkinsville
-// press-index guards on the bin load/count path (hop A1, 2026-07-23).
+// press-index guards on the bin load/count path.
 package engine
 
 import (
@@ -12,10 +12,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestLoadBin_RejectsStampOnPairedNode is the hop A1 regression: LOAD refuses to
-// stamp a part number onto a press-index paired / on-deck position (those hold
-// empties only). The guard runs before the manual_swap/claim gates, so the
-// operator gets the clear on-deck message, and Core is never asked to stamp.
+// TestLoadBin_RejectsStampOnPairedNode is the Hopkinsville regression: LOAD
+// refuses to stamp a part number onto a press-index paired / on-deck position
+// (those hold empties only). The guard runs before the manual_swap/claim gates,
+// so the operator gets the clear on-deck message, and Core is never asked to
+// stamp.
+//
+// Scar: at Hopkinsville a LOAD stamped a part on the on-deck positions of two
+// index presses. The evac legs cleared the presses, but the index legs then read
+// the stamped on-deck bins as unavailable and the swap hung. LOAD must not stamp
+// a part on a node another claim names as its paired position.
 func TestLoadBin_RejectsStampOnPairedNode(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -45,5 +51,8 @@ func TestLoadBin_RejectsStampOnPairedNode(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "on-deck") {
 		t.Errorf("LoadBin error = %q, want the clear on-deck / paired-position message", err.Error())
+	}
+	if want := "Load the part at the core (front) position it pairs with instead"; !strings.Contains(err.Error(), want) {
+		t.Errorf("LoadBin error = %q, want it to send the part to %q", err.Error(), want)
 	}
 }

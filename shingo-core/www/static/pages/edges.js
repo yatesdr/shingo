@@ -1,18 +1,15 @@
-// edges.js — rename an enrolled station from the Stations page.
+// edges.js — the Stations page acts: rename a station, name one that
+// introduced itself, remove a stale one.
 //
-// THIS IS THE ONLY WRITE ON THE PAGE, AND IT WRITES ONE COLUMN. The rename goes
-// to POST /api/edges/rename?uid=<uid>, which is registry.SetDisplayName — one
-// UPDATE against edge_registry.display_name. Nothing else moves: not the uid,
-// not the rows on orders / mission_telemetry / outbox that carry it, not the
-// consumer group, not the wire address. That is why the button is safe to put
-// in front of an operator, and it is the whole reason display_name was split
-// off the identity in v66.
-//
-// The uid is deliberately not editable here. It is not a name, and there is no
-// re-issue endpoint on Core by design — replacement hardware takes the EXISTING
-// uid off this page and into the new Pi's shingoedge.yaml.
+// THE RENAME WRITES ONE COLUMN: POST /api/edges/rename?uid=<uid> is
+// registry.SetDisplayName, one UPDATE of edge_registry.display_name. The uid,
+// the rows on orders / mission_telemetry / outbox that carry it, the consumer
+// group and the wire address do not move, which is why the button is safe in
+// front of an operator. The uid is not editable here: it is not a name, and
+// Core has no re-issue endpoint; replacement hardware takes the existing uid
+// off this page into the new Pi's shingoedge.yaml.
 
-import { prompt as uiPrompt } from '/static/shared/layer.js';
+import { confirm as uiConfirm, prompt as uiPrompt } from '/static/shared/layer.js';
 import { toast } from '/static/shared/notice.js';
 import { apiPost } from '/static/app.js';
 
@@ -36,7 +33,7 @@ async function renameEdge(btn) {
 
   const trimmed = next.trim();
   if (!trimmed) {
-    toast('Name cannot be empty', 'error');
+    toast('Name cannot be empty', 'warning');
     return;
   }
   if (trimmed === current) return;
@@ -76,7 +73,7 @@ async function claimEdge(btn) {
 
   const trimmed = name.trim();
   if (!trimmed) {
-    toast('Give it a name, or cancel if this replaces an existing station', 'error');
+    toast('Give it a name, or cancel if this replaces an existing station', 'warning');
     return;
   }
 
@@ -92,7 +89,31 @@ async function claimEdge(btn) {
   }
 }
 
+// removeEdge takes a stale station off: its claims, its feeds state and its
+// row. The button is drawn on a stale row, and the server refuses any other.
+async function removeEdge(btn) {
+  const row = rowFor(btn);
+  if (!row || !row.uid) return;
+
+  const name = (row.nameEl && row.nameEl.textContent.trim()) || row.uid;
+  if (!await uiConfirm('Remove ' + name + '? Its claims and name go; history stays.',
+    { ok: 'Remove station' })) return;
+
+  btn.disabled = true;
+  try {
+    await apiPost('/api/edges/remove?uid=' + encodeURIComponent(row.uid), {});
+    // Reloaded, not edited in place: the flags on the rows of the other
+    // stations named the claims of this one.
+    window.location.reload();
+  } catch (e) {
+    toast('Remove failed: ' + e, 'error');
+    btn.disabled = false;
+  }
+}
+
 document.addEventListener('click', (ev) => {
+  const remove = ev.target.closest('[data-action="removeEdge"]');
+  if (remove) { ev.preventDefault(); removeEdge(remove); return; }
   const rename = ev.target.closest('[data-action="renameEdge"]');
   if (rename) { ev.preventDefault(); renameEdge(rename); return; }
   const claim = ev.target.closest('[data-action="claimEdge"]');

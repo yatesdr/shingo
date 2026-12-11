@@ -1,37 +1,16 @@
 // handlers_config_save.go — the Edge Configuration page's one save door,
-// PUT /api/config (U3, ruling R4), and the restart notice it shares with the
-// page render.
-//
-// ONE SAVE PATH. The seven per-item doors this replaces each mutated the live
-// config and then wrote the file, and six of them requested a backup: a page
-// save touching three sections was three writes and three backups, and a bad
-// value refused half-way left the live config already changed. Here, under
-// the config's save mutex (also taken by adoptPlantTimezone in
-// cmd/shingoedge): copy the live config → apply the posted sections to the
-// copy → validate → (backups: test new storage) → write the file once → swap
-// the copy into the live config field by field → apply what applies live →
-// request ONE backup. Any error before the write: nothing is written and the
-// live config is untouched. Only the posted sections are applied to the copy,
-// and the copy is taken inside the mutex, so two people saving different
-// sections both land.
-//
-// THE ANSWER keeps the legacy keys beside the new ones (lead ruling L5):
+// PUT /api/config, and the restart notice it shares with the page render.
+// A save writes the file once and requests one backup; an error before the
+// write leaves the file and the live config untouched (apiSaveConfig). The
+// answer keeps the legacy keys beside the new ones:
 //
 //	200 {"ok":true, "status":"ok", "applied":[…], "restart":[…], "failed":[…]}
 //	400 {"ok":false, "error":"<first message>", "errors":{"<field>":"<msg>"}}
 //
-// `restart` is the whole restart notice (every restart-only field whose live
-// value differs from what the process booted with), not just this save's.
-// `failed` names a live apply that did not take after the file was written
-// (the file stays). `simulated` names an apply the sim skips on purpose (E4).
-//
-// Live vs restart-only (U3): brokers (ReconnectKafka), the PLC link
-// (ApplyWarLinkConfig), backups (the service reads the live config) and
-// auto-confirm (read at use) apply live. Station UID, Plant timezone and the
-// Core address apply after a restart. The Station UID is still swapped into
-// the live config: some readers take it live (cfg.StationID()), the rest hold
-// the boot value, so it runs split until the restart, and leaving it out of
-// the swap would make the next save write the old one back.
+// `restart` is the whole notice (the plant timezone waits for a restart);
+// `failed`, a live apply that did not take; `simulated`, one the sim skips.
+// The uid is the box's (main.ensureIdentity); another is refused (applyStation).
+// PIN: TestPinEdgeConfig_StationID
 
 package www
 
@@ -56,8 +35,7 @@ var configSections = []string{"station", "plc", "messaging", "backups"}
 // Taken once in NewRouter. Nil (handler tests build &Handlers{} directly)
 // means no notice: no snapshot, no notice.
 type configBoot struct {
-	stationID string
-	timezone  string
+	timezone string
 }
 
 func newConfigBoot(cfg *config.Config) *configBoot {
@@ -65,7 +43,7 @@ func newConfigBoot(cfg *config.Config) *configBoot {
 		return nil
 	}
 	c := cfg.Clone()
-	return &configBoot{stationID: c.StationID(), timezone: c.Timezone}
+	return &configBoot{timezone: c.Timezone}
 }
 
 // restartPending lists the restart-only fields whose live value (which equals
@@ -82,9 +60,6 @@ func (h *Handlers) restartPending() []string {
 		return out
 	}
 	c := cfg.Clone()
-	if c.StationID() != h.boot.stationID {
-		out = append(out, "Station UID")
-	}
 	if c.Timezone != h.boot.timezone {
 		out = append(out, "Plant timezone")
 	}
@@ -93,25 +68,22 @@ func (h *Handlers) restartPending() []string {
 
 // ── Wire sections ───────────────────────────────────────────────────────
 
-// stationSection: the Station UID, the plant timezone and auto-confirm.
+// stationSection: the plant timezone and auto-confirm.
 //
-// station_id is the legacy Messaging.StationID, accepted for the migration
-// window only (the page has no field for it): a post with either one is
-// saved, a post with both blank is refused (E1). An absent timezone keeps the
-// saved zone; a blank one is stored blank, which means "take the zone Core
-// offers" (adoptPlantTimezone fills it at the next heartbeat ack). An absent
-// auto_confirm is off, as it was on its own door; the page always sends the
-// section whole.
+// station_uid is read only to refuse a different one (applyStation): the
+// page sends none. An absent timezone keeps the saved zone; a blank one is
+// stored blank, which means "take the zone Core offers" (adoptPlantTimezone
+// fills it at the next heartbeat ack). An absent auto_confirm is off; the
+// page always sends the section whole.
 type stationSection struct {
-	StationUID  string  `json:"station_uid"`
-	StationID   string  `json:"station_id"`
+	StationUID  *string `json:"station_uid"`
 	Timezone    *string `json:"timezone"`
 	AutoConfirm bool    `json:"auto_confirm"`
 }
 
 // plcSection: the WarLink link. As its own door: a blank host, a zero port, a
 // blank poll rate or a blank mode keeps the saved value; an absent enabled is
-// off (L8; the page always sends the section whole).
+// off (the page always sends the section whole).
 type plcSection struct {
 	Host     string `json:"host"`
 	Port     int    `json:"port"`
@@ -120,14 +92,15 @@ type plcSection struct {
 	Mode     string `json:"mode"`
 }
 
-// messagingSection: the Kafka brokers, stored as typed (L8).
+// messagingSection: the Kafka brokers, stored as typed.
 type messagingSection struct {
 	Brokers []string `json:"brokers"`
 }
 
-// backupsSection: automatic backups and their storage. The secret is never
-// rendered (E8, R3): a blank secret_key keeps the saved one, and
+// backupsSection: automatic backups and their storage. The page does not
+// render the secret, so a blank secret_key keeps the saved one, and
 // remove_secret clears it.
+// PIN: TestConfigPage_SecretNeverRendered
 type backupsSection struct {
 	Enabled               bool   `json:"enabled"`
 	ScheduleInterval      string `json:"schedule_interval"`
@@ -186,8 +159,11 @@ func decodeSection(raw json.RawMessage, into any) error {
 
 // apiSaveConfig is PUT /api/config. The steps, in order, each refusing with
 // nothing written: read the body → apply the posted sections to a copy taken
-// under the save mutex → test changed backup storage → write the file → swap
-// the copy in → apply what applies live → request one backup → answer.
+// under the config's save mutex (adoptPlantTimezone takes it too) → test
+// changed backup storage → write the file → swap the copy in → apply what
+// applies live → request one backup → answer. Only the posted sections are
+// applied, to a copy taken inside the mutex, so two people saving different
+// sections both land.
 func (h *Handlers) apiSaveConfig(w http.ResponseWriter, r *http.Request) {
 	raw, errs := readConfigBody(r)
 	if errs.any() {
@@ -317,10 +293,10 @@ func applyConfigSection(draft *config.Config, name string, body json.RawMessage,
 	return nil
 }
 
-// testBackupStorage is E8: enabling with changed storage settings tests the
+// testBackupStorage: enabling with changed storage settings tests the
 // storage first. It returns 0 when there is nothing to test or the test
 // passed, else the refusal's status with the error added to errs. The
-// validation before it has already answered a bad body (L6), so a 501 here
+// validation before it has already answered a bad body, so a 501 here
 // means a valid save that needs a service this process does not have.
 func (h *Handlers) testBackupStorage(ctx context.Context, storageTest *config.BackupS3Config, errs *configErrors) int {
 	if storageTest == nil {
@@ -343,7 +319,7 @@ func (h *Handlers) testBackupStorage(ctx context.Context, storageTest *config.Ba
 // applyConfigLive applies what applies live for the posted sections, after
 // the file is written and the copy swapped in. It names each section as
 // applied, failed (a live apply that did not take; the file stays) or
-// simulated (an apply the sim skips on purpose, E4).
+// simulated (an apply the sim skips on purpose).
 func (h *Handlers) applyConfigLive(cfg *config.Config, posted map[string]bool) (applied, failed, simulated []string) {
 	applied, failed, simulated = []string{}, []string{}, []string{}
 	if posted["station"] {
@@ -376,18 +352,12 @@ func (h *Handlers) applyConfigLive(cfg *config.Config, posted map[string]bool) (
 	return applied, failed, simulated
 }
 
-// applyStation applies the Station section to the draft (E1, the timezone).
+// applyStation applies the Station section to the draft: the timezone and
+// auto-confirm. It never writes the uid; a posted uid other than the one the
+// draft (a copy of the live config) carries is refused.
 func applyStation(draft *config.Config, s stationSection, errs *configErrors) {
-	uid := strings.TrimSpace(s.StationUID)
-	legacy := strings.TrimSpace(s.StationID)
-	if uid == "" && legacy == "" {
-		errs.add("station_uid", "Station UID is required.")
-	}
-	if uid != "" {
-		draft.StationUID = s.StationUID
-	}
-	if legacy != "" {
-		draft.Messaging.StationID = s.StationID
+	if s.StationUID != nil && *s.StationUID != draft.StationUID {
+		errs.add("station_uid", "Station UID is not set on this page.")
 	}
 	if s.Timezone != nil {
 		tz := *s.Timezone
@@ -430,12 +400,12 @@ func applyPLC(draft *config.Config, s plcSection, errs *configErrors) {
 	}
 }
 
-// applyBackups applies the Backups section (E8). It returns the storage to
+// applyBackups applies the Backups section. It returns the storage to
 // test when enabling with changed storage settings, else nil.
 //
 // A blank posted secret is replaced by the saved one BEFORE the enable check
 // and before any test; remove_secret clears it. "Changed storage" compares the
-// whole S3 target, the secret included (lead ruling L7).
+// whole S3 target, the secret included.
 func applyBackups(draft *config.Config, s backupsSection, errs *configErrors) *config.BackupS3Config {
 	saved := draft.Backup.S3
 	interval := config.DefaultBackupScheduleInterval

@@ -17,43 +17,21 @@ import (
 
 // ── THE DROPOFF-CAPACITY GATE, END TO END ─────────────────────────────────
 //
-// reserveComplexDestination is Phase C of DispatchPreparedComplex and it is the
-// arm that was once widened to cover loader homes. That widening reopened a
-// named Springfield incident and was reverted on 2026-08-31 (WALL) without ever
-// reaching origin — dispatch/loader_place.go carries the full argument at the
-// place it matters. The next person who wants
-// to widen this predicate should find a harness here rather than discovering,
-// as we did, that the suite stays green either way.
-//
-// WHAT WAS ALREADY PINNED, so this test says what it adds.
-// TestDispatchPreparedComplex_QueuesOnFullConcreteStorageDropoff (bin_lifecycle_test.go)
-// does drive this phase and asserts the order queues. What it does not ask is
-// anything that distinguishes one refusal from another:
-//
-//	it asserts QueueReason != ""       — any cause passes, including
-//	                                     capacity-check-failed from a read error
-//	it asserts the order stays queued  — but never that it stops being queued
-//
-// The second gap is the one that matters. A gate that queues an order and a gate
-// that queues it FOREVER look identical to that test, and "queues forever" is
-// exactly what the reverted commit did to a loader home: the queued leg went
-// invisible to the replenishment loop's in-flight yield check (a parked leg
-// holds no claimed bin), the loop refilled the home, and the gate refused on the
-// carrier it had caused to be put there. A release arm is the only thing that
-// tells those two apart.
-//
-// So this adds the two halves that discriminate: the CAUSE is dropoff-occupied
-// specifically and carries the count an operator acts on, and the SAME order
-// dispatches once the slot frees, with nothing else changed.
+// reserveComplexDestination is DispatchPreparedComplex's destination phase;
+// dispatch/loader_place.go holds why it does not cover loader homes.
+// TestDispatchPreparedComplex_QueuesOnFullConcreteStorageDropoff asserts the order
+// queues with some reason; this adds what tells refusals apart: the cause is
+// dropoff-occupied specifically, carrying the count an operator acts on, and the
+// same order dispatches once the slot frees, with nothing else changed. A gate
+// that queues an order and one that queues it forever look identical without the
+// release arm.
 
-// occupiedStorageDropoff builds a complex order whose final dropoff is a
-// concrete storage slot under an NGRP with a bin standing on it, plus the line
-// bin its pickup step needs.
-//
-// Concrete-child-of-NGRP is deliberate: the storage rule (storageDropoffOf) is a ROLE test,
-// and a LINE dropoff must classify false or a two-robot supply leg gets held on
-// the node its own sibling evac is coming to clear — the 2b05dce deadlock. This
-// fixture is on the storage side of that line, which is the side that gates.
+// occupiedStorageDropoff builds a complex order whose final dropoff is a concrete
+// storage slot under an NGRP with a bin standing on it, plus the line bin its
+// pickup needs. Concrete-child-of-NGRP is deliberate: the storage rule
+// (storageDropoffOf) is a role test, and a LINE dropoff must classify false or a
+// two-robot supply leg is held on the node its own sibling evac is coming to
+// clear. This fixture is on the side that gates.
 func occupiedStorageDropoff(t *testing.T, db *store.DB, d *Dispatcher, lineNode *nodes.Node, bp *payloads.Payload) (slot *nodes.Node, occupant *bins.Bin, orderUUID string) {
 	t.Helper()
 
@@ -114,9 +92,9 @@ func TestDispatchPreparedComplex_DropoffOccupiedQueuesThenReleases(t *testing.T)
 
 	got, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "re-read order")
-	// PENDING, with the cause on the row. A complex order is born `pending` (C1);
-	// a gate-blocked pass writes the cause and the scanner parks it in `queued`.
-	// No scanner is wired here, so it rests where it was born.
+	// Pending, with the cause on the row: a complex order is born `pending`, a
+	// gate-blocked pass writes the cause, and with no scanner wired here it
+	// rests where it was born.
 	if got.Status != StatusPending {
 		t.Errorf("status = %q, want pending", got.Status)
 	}
@@ -124,12 +102,9 @@ func TestDispatchPreparedComplex_DropoffOccupiedQueuesThenReleases(t *testing.T)
 		t.Errorf("VendorOrderID = %q, want empty — nothing should have reached the fleet", got.VendorOrderID)
 	}
 
-	// THE CAUSE, NOT MERELY "SOME CAUSE". dropoff-occupied and
-	// capacity-check-failed both queue the order and both leave QueueReason
-	// non-empty, and they send an operator to two different places: go and clear
-	// the slot, versus Core could not read the slot at all. A test that accepts
-	// either cannot tell a working gate from a gate that is failing closed on a
-	// broken read.
+	// The cause, not some cause: dropoff-occupied ("clear the slot") and
+	// capacity-check-failed ("Core could not read the slot") both queue the
+	// order and send an operator to different places.
 	if QueueCause(got.QueueCause) != CauseDropoffOccupied {
 		t.Errorf("queue cause = %q, want %q — a bin is physically standing on the slot, which is the "+
 			"one cause that tells an operator to go and move it", got.QueueCause, CauseDropoffOccupied)

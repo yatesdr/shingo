@@ -16,16 +16,15 @@ import (
 	"shingocore/store/reservations"
 )
 
-// overflow_parked_docker_test.go — MG6-1 for a parked push. Intake sends a push
-// to a kanban's overflow when the group is at its level; a push that
-// parked because the overflow had no room either is asked again on every
-// scanner pass, and takes the overflow once it has room, through the one re-aim
-// the reserve makes (the group's resolve, the back-to-group arm). An order a
-// robot has is never re-aimed.
+// The overflow for a parked push. Intake sends a push to a kanban's overflow
+// when the group is at its level; a push that parked because the overflow had
+// no room either is asked again on every scanner pass, and takes the overflow
+// once it has room, through the one re-aim the reserve makes (the group's
+// resolve, the back-to-group arm). An order a robot has is never re-aimed.
 //
-// The sim's shape (round 4, orders 432 and 1251): UNLOADER-A's empty-out met
-// SYN_PRESS_EMPTIES at its level while SYN_MARKET had no slot, parked, and held
-// the unloader's window for 233 sim-min while SYN_MARKET's slots came and went.
+// The sim's shape: an unloader's empty-out met its group at its level while the
+// overflow had no slot, parked, and held the unloader's window for 233 sim-min
+// while the overflow's slots came and went.
 
 // parkedPush is a plain group holding its one position, its overflow with one position a blocker stands on, and a
 // move holding an empty cart at a line, aimed at the group, waiting.
@@ -81,7 +80,7 @@ func newParkedPush(t *testing.T, db *store.DB, pfx string, withOverflow bool) pa
 
 	fx.push = testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = pfx + "-push"
-		o.StationID = "ovp-line"
+		o.StationUID = "ovp-line"
 		o.OrderType = dispatch.OrderTypeMove
 		o.SourceNode = src
 		o.DeliveryNode = fx.group
@@ -118,10 +117,9 @@ func slotRows(t *testing.T, db *store.DB, orderID int64) []string {
 
 // TestOverflow_AParkedPushTakesTheOverflowOnThePassAfterASlotFreesThere: the
 // push parks at its group's level while the overflow is full, and the pass after
-// the overflow's slot frees sends it there and hands it to the fleet.
-//
-// RED at 6235f088: the push stays aimed at the group, queued, for as long as the
-// group holds its level (the overflow was asked at admission only).
+// the overflow's slot frees sends it there and hands it to the fleet. Asked at
+// admission only, the push would stay aimed at the group, queued, for as long
+// as the group holds its level.
 func TestOverflow_AParkedPushTakesTheOverflowOnThePassAfterASlotFreesThere(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -150,8 +148,6 @@ func TestOverflow_AParkedPushTakesTheOverflowOnThePassAfterASlotFreesThere(t *te
 // TestOverflow_APushParkedAtAFullGroupTakesItsOverflowToo: intake takes the
 // overflow for a group that refuses for room either way, at its level or full,
 // so the parked half does too: a group with no level and every position taken.
-//
-// RED at 6235f088, as the level's case.
 func TestOverflow_APushParkedAtAFullGroupTakesItsOverflowToo(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -200,7 +196,7 @@ func TestOverflow_ADispatchedPushIsNeverReAimed(t *testing.T) {
 		fx.away, fx.blocker).Scan(&inFlightBin), "the in-flight carrier")
 	moving := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "OVP2-moving"
-		o.StationID = "ovp-line"
+		o.StationUID = "ovp-line"
 		o.OrderType = dispatch.OrderTypeMove
 		o.SourceNode = "OVP2-AWAY"
 		o.DeliveryNode = fx.group + "-PB"
@@ -286,18 +282,14 @@ func TestOverflow_AParkedPushIsNotPlacedOverItsTypesLevel(t *testing.T) {
 }
 
 // TestOverflow_OnlyAParkedPushPaysPerPass counts one scanner pass's statements
-// with one waiting order (store.OpenCounting; an unstarted engine wired with its
-// dispatcher and scanner alone, so nothing else reads), at the pass after the
-// one that parked it, and pins the cost's SHAPE, not its numbers: the pass's own
-// overhead (P, what a pass costs an order waiting on an occupied line beyond its
-// gate), the capacity gate on the order's group (G) and on the overflow (O),
-// each measured here by calling the gate alone, the overflow's with the cart stated
-// because the arm hands on what the group's gate read of it. A parked
-// order at a group that names no overflow pays P + G + 1: the one read of the
-// overflow's name for the cart's type. With one named and full, P + G + 1 + O: the
-// overflow's own gate, and no resolve. An order waiting on any other cause never asks.
-// Before the shape (edb48c1e), the parked order paid the group's resolve every
-// pass (+8) and, with an overflow named, the overflow's (+12).
+// with one waiting order (store.OpenCounting, an unstarted engine with its
+// dispatcher and scanner alone), the pass after the one that parked it, and
+// pins the cost's SHAPE, not its numbers. P is the pass's own overhead, G the
+// capacity gate on the order's group and O on the overflow (with the cart
+// stated, as the arm hands on what the group's gate read), each measured alone.
+// A parked order at a group naming no overflow pays P + G + 1, the one read of
+// the overflow's name for the cart's type; with one named and full, P + G + 1 +
+// O, and no resolve. An order waiting on any other cause never asks.
 func TestOverflow_OnlyAParkedPushPaysPerPass(t *testing.T) {
 	t.Parallel()
 	type cost struct{ pass, gate, overflow int64 }
@@ -367,7 +359,7 @@ func morePushes(t *testing.T, db *store.DB, pfx string, fx parkedPush, n int) {
 			btID, fmt.Sprintf("%s-CART%d", pfx, i+2), src.ID).Scan(&cart), "a cart")
 		o := testdb.CreateOrder(t, db, func(o *orders.Order) {
 			o.EdgeUUID = fmt.Sprintf("%s-push%d", pfx, i+2)
-			o.StationID = "ovp-line"
+			o.StationUID = "ovp-line"
 			o.OrderType = dispatch.OrderTypeMove
 			o.SourceNode = src.Name
 			o.DeliveryNode = fx.group
@@ -398,11 +390,7 @@ func laneOverflow(t *testing.T, db *store.DB, pfx string, fx parkedPush) string 
 // resolve refuses (each pays its own gate on the group, and nothing for the
 // overflow), and the one ask is there (one parked order at the lane overflow pays
 // more than one at a group naming none). Measured as TestOverflow_OnlyAParkedPushPaysPerPass
-// measures: store.OpenCounting, an unstarted engine with its dispatcher and scanner,
-// the pass after the one that parked them.
-//
-// RED at 8bdd2304: every parked order asked the overflow, and on a lane group the
-// reserve, so each extra order paid the overflow's resolve again.
+// measures, the pass after the one that parked them.
 func TestOverflow_OneOverflowAskPerGroupPerPass(t *testing.T) {
 	t.Parallel()
 	pass := func(t *testing.T, pfx string, lane bool, extra int) int64 {

@@ -13,16 +13,14 @@ import (
 // TestKanbanKeeper_MintsNoAskForATypeNothingOutsideCanSource: a group short of a
 // type that no empty outside the group can supply gets no ask. The episode is
 // kept (the group is short, and says so), but nothing is minted and no
-// position is spoken for.
+// position is spoken for. The keeper's tests that are about asking stand an
+// empty outside the group (mntOutsideEmpty).
 //
-// The keeper used to mint one ask per free typed slot (createAsks: a loop on
-// PlanKanbanSlot, bounded by the slots, never by the source). Each ask is
-// pre-resolved to a position and names it as its delivery, and ResolveStore
-// counts a position with an order inbound as taken, so every ask held its
-// position while it parked for a carrier that does not exist. At a group only
-// an unloader feeds, those are the positions the unloader's empty-out needs.
-// The keeper's tests that are about asking now stand an empty outside the
-// group (mntOutsideEmpty).
+// Scar: the keeper once minted one ask per free typed slot, bounded by the
+// slots and never by the source; each ask named its position as its delivery,
+// which ResolveStore counts as taken, so every ask held a position while it
+// parked for a carrier that did not exist. At a group only an unloader feeds,
+// those are the positions the unloader's empty-out needs.
 func TestKanbanKeeper_MintsNoAskForATypeNothingOutsideCanSource(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

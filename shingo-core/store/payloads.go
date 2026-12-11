@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: payload CRUD lives in store/payloads/. The
+// Delegate file: payload CRUD lives in store/payloads/. The
 // cross-aggregate ListBinTypesForPayload stays here because it bridges the
 // payloads and bins aggregates.
 
@@ -38,7 +38,7 @@ const PayloadAuditEntity = "payload"
 // and one audit_log row about it (PayloadAuditEntity, its id), in one
 // transaction: the payload never stands without the record its readers look
 // for, and a refused write leaves neither. A code another payload holds is
-// payloads.ErrCodeTaken. Pin: TestPayloadService_FloorCreate_OneCommit.
+// payloads.ErrCodeTaken. PIN: TestPayloadService_FloorCreate_OneCommit
 func (db *DB) CreatePayloadWithSetsAudited(p *payloads.Payload, sets payloads.Sets, action, newValue, actor string) error {
 	return payloads.CreateWithSetsAlso(db.DB, p, sets, func(tx *sql.Tx, id int64) error {
 		return audit.Append(tx, PayloadAuditEntity, id, action, "", newValue, actor)
@@ -79,23 +79,12 @@ func (db *DB) ListBinTypeCodesByPayload() (map[int64][]string, error) {
 // LoadBinTypeRule resolves payload_bin_types for ONE payload code into the value
 // the per-bin predicates judge candidates against.
 //
-// ONE QUERY, KEYED ON CODE, and both halves of that matter. On CODE because the
-// dispatch doors hold a payload code and nothing else — resolving the id first
-// would be a second round trip for a rule that is one join away — and keying on
-// code is what helpers.PayloadBinTypeRuleArm already does, so the SQL arm and
-// the Go arm read the same rows the same way. ONCE because the callers run this
-// per DOOR CALL and then judge every candidate bin against the result: reading
-// it inside the predicate would be an N+1 on the dispatch hot path.
-//
-// NO ROWS IS A NIL SET, NOT AN EMPTY ONE — domain.BinTypeRule reads the two
-// differently and the difference is the whole ruling. An unknown payload code
-// is also no rows: a code with no payload row has no bin-type rule to enforce,
-// and refusing every bin because a lookup missed would turn a naming slip into
-// a plant-wide stall.
-//
-// AND WHICH OF THEM ARE TOTE CARRIERS, in the same statement (a join on the
-// type's row), so the rule can say whether a tote carrier may hold the part
-// (BinTypeRule.PermitsATote) without a second read.
+// One query keyed on the code the dispatch doors hold, as
+// helpers.PayloadBinTypeRuleArm keys, read once per door call and then judged
+// per candidate, not per bin. No rows is a nil set, not an empty one, which
+// domain.BinTypeRule reads as "no rule"; an unknown code is no rows too, so a
+// naming slip is not a plant-wide stall. The same statement says which types
+// are tote carriers (BinTypeRule.PermitsATote).
 func (db *DB) LoadBinTypeRule(payloadCode string) (domain.BinTypeRule, error) {
 	if payloadCode == "" {
 		return domain.BinTypeRule{}, nil

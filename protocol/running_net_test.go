@@ -9,9 +9,9 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// The running net on the wire (SYNTH-round2 §3): an optional field on both
-// count messages, omitted when nil so an old Edge's message and a new one with
-// no net are byte-identical, and ignored by a decoder that does not know it.
+// The running net on the wire: an optional field on both count messages,
+// omitted when nil so an old Edge's message and a new one with no net are
+// byte-identical, and ignored by a decoder that does not know it.
 
 // binUOPDeltaBeforeNet is BinUOPDelta as it was before the net: what an old
 // Core decodes a new Edge's message into.
@@ -46,7 +46,7 @@ func TestRunningNet_WireShape(t *testing.T) {
 	withNet.Net = &n
 	with, err := json.Marshal(withNet)
 	testutil.MustNoErr(t, err, "marshal with net")
-	// The per-message cost the synth estimated at ~12 bytes: `,"net":-123456`.
+	// The per-message cost, about 12 bytes: `,"net":-123456`.
 	if got := len(with) - len(without); got != len(`,"net":-123456`) {
 		t.Errorf("net adds %d bytes, want %d", got, len(`,"net":-123456`))
 	}

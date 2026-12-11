@@ -1,7 +1,7 @@
 name: Sharded suite
 
-# ONE SHARDED TEST SUITE, PARAMETERISED. Called by core.yml (twice: the plain
-# docker suite and the -race one) and by edge.yml. Three copies of a
+# ONE SHARDED TEST SUITE, PARAMETERISED. Called by core.yml for its plain and
+# -race docker suites and by edge.yml for its -race suite. Three copies of a
 # plan/shard/record trio is where this stops being duplication you tolerate and
 # starts being three places to fix the next bug in — the shared-postgres step
 # had already been fixed in two places once.
@@ -25,8 +25,9 @@ on:
         description: >
           How many ways to split. There is no value in exceeding the number of
           packages that carry real weight: the floor is the single longest
-          package, so core (49 packages, long tail) takes 6 while edge (three
-          packages are 80% of the work) takes 4.
+          package, so core's race suite (a long tail) takes 6 and its plain
+          suite 3 (core.yml says why), while edge (three packages are 80% of
+          the work) takes 3 and splits the longest one (split-package).
         required: true
         type: number
       test-flags:
@@ -45,6 +46,43 @@ on:
         required: false
         default: false
         type: boolean
+      census:
+        description: >
+          Record the test census (.github/actions/test-census): the suite runs
+          with -json into a file and jq gives the log its text back. Off by
+          default because -json implies -v, which streams every t.Log line:
+          MEASURED 1.9x on dispatch's race shard (143s against 76s without it,
+          ci-speed runs 2026-11-21). Turn it on to show a change to the split
+          runs the same tests.
+        required: false
+        default: false
+        type: boolean
+      build-cache:
+        description: >
+          The flavour of the module's rolling build cache each shard restores
+          (.github/actions/go-build-cache): race for a -race suite, plain
+          otherwise. The module's build job saves it. Blank: none.
+        required: false
+        default: ""
+        type: string
+      split-package:
+        description: >
+          One package run as slices of its tests instead of as one shard's
+          package, when the package alone is longer than every other shard
+          (edge's engine under -race). Blank: no split.
+        required: false
+        default: ""
+        type: string
+      split-ranges:
+        description: >
+          The slices of split-package, as space-separated letter ranges for the
+          character after "Test" ("A-C D-P"). Each range is a slice run with
+          -run '^Test[<range>]', and one more slice runs with -skip over all of
+          them, so every test of the package (Test_x, Test1, examples and fuzz
+          seeds included) runs in exactly one slice.
+        required: false
+        default: ""
+        type: string
 
 jobs:
   plan:
@@ -77,15 +115,38 @@ jobs:
       # stdin so it neither knows nor cares whose packages they are. Running it
       # from edge's directory would mean `go run` reaching across modules,
       # which go.work may tolerate and which there is no reason to rely on.
+      # THE SPLIT PACKAGE IS TAKEN OUT OF THE PACKING and appended as its own
+      # slices, ids 100 and up (digits only: the id is spliced into a database
+      # name). pkgs.txt keeps every package, so record still prunes against the
+      # whole list; it keeps one slice's time for the split package, which
+      # nothing packs while it is split. A split package missing from the list
+      # fails here rather than running nothing.
       - id: plan
+        env:
+          SPLIT_PKG: ${{ inputs.split-package }}
+          SPLIT_RANGES: ${{ inputs.split-ranges }}
         run: |
           set -euo pipefail
           mkdir -p .shard
           ( cd "${{ inputs.module }}" && go list -tags=docker ./... ) > .shard/pkgs.txt
+          if [ -n "$SPLIT_PKG" ]; then
+            grep -qxF "$SPLIT_PKG" .shard/pkgs.txt || { echo "::error::split-package $SPLIT_PKG is not in the module"; exit 1; }
+            [ -n "$SPLIT_RANGES" ] || { echo "::error::split-package $SPLIT_PKG has no split-ranges"; exit 1; }
+          fi
+          grep -vxF "${SPLIT_PKG:-//none//}" .shard/pkgs.txt > .shard/pack.txt
           matrix=$( cd shingo-core && go run ./scripts/shardplan plan \
             -shards ${{ inputs.shards }} \
             -timings "$GITHUB_WORKSPACE/.shard/timings.json" \
-            < "$GITHUB_WORKSPACE/.shard/pkgs.txt" )
+            < "$GITHUB_WORKSPACE/.shard/pack.txt" )
+          if [ -n "$SPLIT_PKG" ]; then
+            id=100 all=""
+            for r in $SPLIT_RANGES; do
+              matrix=$(jq -c --argjson id "$id" --arg p "$SPLIT_PKG" --arg run "^Test[$r]" '. + [{id: $id, pkgs: $p, run: $run}]' <<<"$matrix")
+              all="$all$r"; id=$((id + 1))
+            done
+            matrix=$(jq -c --argjson id "$id" --arg p "$SPLIT_PKG" --arg skip "^Test[$all]" '. + [{id: $id, pkgs: $p, skip: $skip}]' <<<"$matrix")
+          fi
+          echo "$matrix" | jq .
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
       # The record job runs this binary instead of `go run`-ing the source,
@@ -117,9 +178,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # Full history: shingo-core's TestSchemaConvergesAcrossVintages reads
-          # pinned revisions out of git, and a shallow clone fails it with
-          # "invalid object name" rather than skipping it.
+          # Full history: shingo-core's TestSchemaConvergesAcrossVintages and
+          # TestBaselineIsCurrent build Core releases from their tags, and a
+          # shallow clone fails them rather than skipping them.
           fetch-depth: 0
 
       - uses: actions/setup-go@v7
@@ -128,6 +189,12 @@ jobs:
           cache-dependency-path: |
             ${{ inputs.module }}/go.sum
             protocol/go.sum
+
+      - if: inputs.build-cache != ''
+        uses: ./.github/actions/go-build-cache
+        with:
+          module: ${{ inputs.module }}
+          flavour: ${{ inputs.build-cache }}
 
       - if: ${{ inputs.needs-postgres }}
         uses: ./.github/actions/shared-postgres
@@ -143,18 +210,44 @@ jobs:
 
       - name: Test — shard ${{ matrix.shard.id }}
         working-directory: ${{ inputs.module }}
-        # NOT -json, deliberately: shardplan reads plain output too, and a race
-        # report is a multi-page stack dump that JSON would make unreadable on
-        # the one run where somebody has to read it.
+        # Plain text by default, and NOT -json, deliberately: shardplan reads
+        # plain output, and a race report is a multi-page stack dump that JSON
+        # would make unreadable on the one run where somebody has to read it.
+        # With census on: -json into a file (the census's input), and jq turns
+        # it back into the text go test prints (as -v would) for the log and
+        # for shardplan; a line that is not an event (stderr) passes as text.
         #
         # pipefail so `tee` cannot mask a failing exit code. -p 1 because the
         # runner has 2-4 cores and in-package parallelism already uses them.
+        # A split-package slice carries its -run or -skip (the plan job above).
+        env:
+          SLICE_RUN: ${{ matrix.shard.run }}
+          SLICE_SKIP: ${{ matrix.shard.skip }}
+          CENSUS: ${{ inputs.census && '1' || '' }}
         run: |
           set -o pipefail
           mkdir -p ../.shard
-          go test -tags=docker,lockcheck -count=1 -p 1 ${{ inputs.test-flags }} \
-            ${{ matrix.shard.pkgs }} \
-            | tee ../.shard/results-${{ matrix.shard.id }}.log
+          slice=()
+          [ -n "$SLICE_RUN" ] && slice+=(-run "$SLICE_RUN")
+          [ -n "$SLICE_SKIP" ] && slice+=(-skip "$SLICE_SKIP")
+          if [ -n "$CENSUS" ]; then
+            go test -json -tags=docker,lockcheck -count=1 -p 1 ${{ inputs.test-flags }} "${slice[@]}" \
+              ${{ matrix.shard.pkgs }} 2>&1 \
+              | tee ../.shard/results-${{ matrix.shard.id }}.json \
+              | jq -rRj --unbuffered '. as $l | (try fromjson catch {Action: "output", Output: ($l + "\n")})
+                  | select(.Action == "output" or .Action == "build-output") | .Output' \
+              | tee ../.shard/results-${{ matrix.shard.id }}.log
+          else
+            go test -tags=docker,lockcheck -count=1 -p 1 ${{ inputs.test-flags }} "${slice[@]}" \
+              ${{ matrix.shard.pkgs }} \
+              | tee ../.shard/results-${{ matrix.shard.id }}.log
+          fi
+
+      - if: always() && inputs.census
+        uses: ./.github/actions/test-census
+        with:
+          json: .shard/results-${{ matrix.shard.id }}.json
+          name: ${{ inputs.cache-prefix }}${{ matrix.shard.id }}
 
       # always(): a shard that went red still produced timings for whatever ran
       # before it, and losing those would unbalance the next run.

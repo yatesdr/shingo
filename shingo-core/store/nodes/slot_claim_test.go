@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -24,7 +25,7 @@ func mkSlotOrder(t *testing.T, sdb *sql.DB, uuid string) int64 {
 
 // mkSlotHolder is an order that ends the test holding a confirmed slot claim, so
 // it is built as the hand holds it: resting pending with its ask open, the
-// create in flight (C1.5: holds-at-rest exempts an order Core is asking for).
+// create in flight (holds-at-rest exempts an order Core is asking for).
 func mkSlotHolder(t *testing.T, db *store.DB, uuid string) int64 {
 	t.Helper()
 	id := mkSlotOrderAt(t, db.DB, uuid, protocol.StatusPending)
@@ -34,7 +35,7 @@ func mkSlotHolder(t *testing.T, db *store.DB, uuid string) int64 {
 
 func mkSlotOrderAt(t *testing.T, sdb *sql.DB, uuid string, status protocol.Status) int64 {
 	t.Helper()
-	o := &orders.Order{EdgeUUID: uuid, StationID: "edge.1", OrderType: "complex", Status: status, Quantity: 1}
+	o := &orders.Order{EdgeUUID: uuid, StationUID: "edge.1", OrderType: "complex", Status: status, Quantity: 1}
 	if err := orders.Create(sdb, o); err != nil {
 		t.Fatalf("create order %s: %v", uuid, err)
 	}
@@ -50,15 +51,11 @@ func mkSlotNode(t *testing.T, sdb *sql.DB, name string) int64 {
 	return n.ID
 }
 
-// TestClaimSlot_CASSemantics was deleted with nodes.ClaimSlot, and so was
-// TestClaimSlot_RefusesOccupiedSlot: the CAS/owner-idempotency/occupied-refusal behavior
-// now lives on the seatbelted path and is covered by TestConfirmSlotClaim_* below
-// (owner-idempotent heal, refuses-without-reservation, refuses-occupied, one-tx).
+// TestClaimSlot_CASSemantics was deleted with nodes.ClaimSlot; the ConfirmSlotClaim tests cover its rules.
 
-// TestUnclaimOrderSlots releases every slot an order holds — the terminal-cleanup
-// path (mirrors UnclaimOrderBins). Setup uses the sanctioned testdb.ClaimSlotForTest
-// raw claim; the assertion reads claimed_by directly (the deleted ClaimSlot's CAS is
-// no longer available to prove re-claimability).
+// TestUnclaimOrderSlots releases every slot an order holds, as the arrival path
+// does once its bins land. Setup uses the fixture claim testdb.ClaimSlotForTest,
+// and the assertion reads claimed_by directly.
 func TestUnclaimOrderSlots(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -69,9 +66,7 @@ func TestUnclaimOrderSlots(t *testing.T) {
 	testdb.ClaimSlotForTest(t, db, s1, order)
 	testdb.ClaimSlotForTest(t, db, s2, order)
 
-	if err := nodes.UnclaimOrderSlots(db.DB, order); err != nil {
-		t.Fatalf("UnclaimOrderSlots: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.UnclaimOrderSlots(db.DB, order), "UnclaimOrderSlots")
 	for _, id := range []int64{s1, s2} {
 		n, _ := nodes.Get(db.DB, id)
 		if n.ClaimedBy != nil {
@@ -80,8 +75,7 @@ func TestUnclaimOrderSlots(t *testing.T) {
 	}
 }
 
-// TestRace_AcquireSlot_SingleWinner is the Hopkinsville #115/#117 characterization,
-// now at the reservation layer: N orders race to RESERVE the SAME slot
+// TestRace_AcquireSlot_SingleWinner: N orders race to RESERVE the SAME slot
 // concurrently — exactly one wins via uq_reservations_slot_active, the rest get a
 // clean ErrReservationConflict (and re-resolve elsewhere). Run under -race; the slot
 // reservation index is the single-winner guarantee (ClaimSlotTx then confirms it).
@@ -119,8 +113,8 @@ func TestRace_AcquireSlot_SingleWinner(t *testing.T) {
 
 // ── the slot seatbelt (ClaimSlotTx + db.ConfirmSlotClaim) ─────────────────────
 // ClaimSlotTx carries EXISTS(pending slot reservation) on the owner-idempotent CAS +
-// NOT EXISTS bins; ConfirmSlotClaim = claim+confirm in one tx. This is the sole
-// slot-claim path (the un-seatbelted nodes.ClaimSlot was deleted).
+// NOT EXISTS bins; ConfirmSlotClaim = claim+confirm in one tx. It is the
+// slot-claim path.
 
 // TestConfirmSlotClaim_RefusesWithoutReservation: the demoted-CAS seatbelt refuses
 // a slot claim with no pending slot reservation — the slot dual of the bin seatbelt.
@@ -143,16 +137,14 @@ func TestConfirmSlotClaim_RefusesWithoutReservation(t *testing.T) {
 // wedge-heal: a slot already claimed_by the order with its reservation still
 // PENDING (claim committed, confirm didn't) heals on the next ConfirmSlotClaim —
 // owner-idempotent CAS (claimed_by=$order) + the seatbelt satisfied by the pending
-// row. Retains owner-idempotency the brief requires.
+// row.
 func TestConfirmSlotClaim_OwnerIdempotentHeal(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	slot := mkSlotNode(t, db.DB, "CS-HEAL")
 	order := mkSlotHolder(t, db, "cs-heal-o")
 
-	if err := reservations.AcquireSlot(db.DB, order, slot, "test"); err != nil {
-		t.Fatalf("AcquireSlot: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, order, slot, "test"), "AcquireSlot")
 	// Seed the wedge: claim the slot (raw fixture claim) but leave the reservation
 	// pending — claim committed, confirm never ran.
 	testdb.ClaimSlotForTest(t, db, slot, order)
@@ -177,9 +169,7 @@ func TestConfirmSlotClaim_RefusesOccupiedSlot(t *testing.T) {
 	_ = testdb.CreateBinAtNode(t, db, "PART-A", node.ID, "CS-OCC-BIN") // occupy the node
 	order := testdb.CreateOrder(t, db)
 
-	if err := reservations.AcquireSlot(db.DB, order.ID, node.ID, "test"); err != nil {
-		t.Fatalf("AcquireSlot (reserve succeeds on an occupied node — occupancy is not read at reserve): %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, order.ID, node.ID, "test"), "AcquireSlot (reserve succeeds on an occupied node — occupancy is not read at reserve)")
 	if err := db.ConfirmSlotClaim(node.ID, order.ID, nil); err == nil {
 		t.Fatal("ConfirmSlotClaim on an OCCUPIED slot must be refused at confirm (NOT EXISTS bins), got nil")
 	}
@@ -212,8 +202,8 @@ func seatStagingWithBin(t *testing.T, db *store.DB, prefix string, holder, claim
 
 // TestConfirmSlotClaim_ClearsABinThePlanTakesFirst: the order holds the bin on
 // the node for an earlier pickup of its own, so at its dropoff the node is empty
-// — the keep-staged combined shape. Refused at bcbde0d2, where the claim read the
-// node as it stood.
+// — the keep-staged combined shape. A claim that read the node as it stands
+// would refuse it.
 func TestConfirmSlotClaim_ClearsABinThePlanTakesFirst(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -261,12 +251,8 @@ func TestConfirmSlotClaim_RefusesThePlansOwnBinOnceItLosesTheHold(t *testing.T) 
 	order := mkSlotOrder(t, db.DB, "cs-step-lost")
 	other := mkSlotOrder(t, db.DB, "cs-step-lost-other")
 	node, bin := seatStagingWithBin(t, db, "CS-STEP-LOST", order, order)
-	if err := reservations.Release(db.DB, order, bin); err != nil {
-		t.Fatalf("release this order's hold: %v", err)
-	}
-	if err := reservations.Acquire(db.DB, other, other, bin, "test"); err != nil {
-		t.Fatalf("another order takes the bin: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.Release(db.DB, order, bin), "release this order's hold")
+	testutil.MustNoErr(t, reservations.Acquire(db.DB, other, other, bin, "test"), "another order takes the bin")
 
 	if err := db.ConfirmSlotClaim(node, order, []int64{bin}); err == nil {
 		t.Fatal("the claim landed on the strength of a bin this order no longer holds — another order's " +
@@ -292,12 +278,8 @@ func TestConfirmSlotClaim_OneTx(t *testing.T) {
 	}
 
 	// Success path (both the claim and the confirmed reservation land).
-	if err := reservations.AcquireSlot(db.DB, order, slot, "test"); err != nil {
-		t.Fatalf("AcquireSlot: %v", err)
-	}
-	if err := db.ConfirmSlotClaim(slot, order, nil); err != nil {
-		t.Fatalf("ConfirmSlotClaim: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, order, slot, "test"), "AcquireSlot")
+	testutil.MustNoErr(t, db.ConfirmSlotClaim(slot, order, nil), "ConfirmSlotClaim")
 	n, _ := nodes.Get(db.DB, slot)
 	if n.ClaimedBy == nil || *n.ClaimedBy != order {
 		t.Fatalf("success path claimed_by = %v, want order %d (both)", n.ClaimedBy, order)

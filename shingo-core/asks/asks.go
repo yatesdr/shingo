@@ -44,7 +44,7 @@ type Door func(station string, body json.RawMessage) Result
 
 // Store is what the replay needs of Core's database.
 type Store interface {
-	RecordInboundMessage(msgID, msgType, stationID string) (bool, error)
+	RecordInboundMessage(msgID, msgType string) (bool, error)
 	RecordInboundReply(msgID string, outboxID int64) error
 	InboundReply(msgID string) (int64, bool, error)
 	ReplayOutbox(id int64) (bool, error)
@@ -102,7 +102,6 @@ func (s *Server) Handle(env *protocol.Envelope, ask *protocol.EdgeAsk) {
 	s.mu.RUnlock()
 	if !known {
 		s.send(env, ask.Kind, &protocol.EdgeAnswer{Kind: ask.Kind, Status: protocol.AnswerUnknownKind,
-			// OWNER-WORDS
 			Sentence: fmt.Sprintf("Core does not answer %q — nothing was done", ask.Kind)})
 		return
 	}
@@ -134,7 +133,7 @@ func (s *Server) Handle(env *protocol.Envelope, ask *protocol.EdgeAsk) {
 // never recorded (Core stopped between the act and the answer) is acted on
 // again, and the door's own checks refuse what it can tell was done.
 func (s *Server) replayed(env *protocol.Envelope) bool {
-	inserted, err := s.db.RecordInboundMessage(env.ID, protocol.SubjectEdgeAsk, env.Src.Station)
+	inserted, err := s.db.RecordInboundMessage(env.ID, protocol.SubjectEdgeAsk)
 	if err != nil {
 		log.Printf("asks: record ask %s from %s: %v — answering it", env.ID, env.Src.Station, err)
 		return false
@@ -182,7 +181,6 @@ func (s *Server) AnswerExpired(env *protocol.Envelope) {
 		}
 	}
 	s.send(env, ask.Kind, &protocol.EdgeAnswer{Kind: ask.Kind, Status: protocol.AnswerExpired,
-		// OWNER-WORDS
 		Sentence: "the request reached Core too late — nothing was done"})
 }
 

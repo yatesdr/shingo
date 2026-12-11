@@ -5,8 +5,11 @@ package messaging
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -32,24 +35,20 @@ func (r *captureResponder) replyData(env *protocol.Envelope, subject string, pay
 }
 func (r *captureResponder) sendData(subject, stationID string, payload any) {}
 
-// TestNodeListResponse_IncludesNodeGroups verifies that NGRP node groups are
-// included in the node list sync response when their children are assigned to
-// the requesting station.
+// TestNodeListResponse_IncludesNodeGroups pins that NGRP node groups are in
+// the node list sync response when their children are assigned to the
+// requesting station, with each child named "Group.Child".
 //
-// Bug: handleNodeListRequest and ListNodesForStation filter out synthetic/NGRP
-// nodes, so edge stations never receive node group information. Edge has UI
-// support for NGRP (shows "(group)" suffix, expands children), but core never
-// sends them. When the operator hits "Sync Nodes" on edge, NGRP nodes are
-// missing from the dropdown, even though edge can display them.
+// Scar: the station-scoped node list filtered out synthetic and NGRP nodes, so
+// an Edge's "Sync Nodes" never received its groups, though the Edge could show
+// them.
 func TestNodeListResponse_IncludesNodeGroups(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 
 	// NGRP node type is created by migrations — look it up
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	// Create NGRP node (the group container)
 	grpNode := &nodes.Node{
@@ -118,9 +117,7 @@ func TestNodeListResponse_GlobalPath_IncludesNodeGroups(t *testing.T) {
 
 	// NGRP node type is created by migrations — look it up
 	grpType, err := db.GetNodeTypeByCode("NGRP")
-	if err != nil {
-		t.Fatalf("get NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get NGRP type")
 
 	// Create NGRP node
 	grpNode := &nodes.Node{
@@ -177,10 +174,10 @@ func TestNodeListResponse_GlobalPath_IncludesNodeGroups(t *testing.T) {
 // BuildLoaderInfos failure suppresses the node list response entirely.
 //
 // The Loaders field is omitempty, so a loaders-less NodeListResponse is
-// indistinguishable on the Edge from "no loaders configured" — the Edge would
-// call ReplaceCoreLoaders(nil) and truncate all five loader cache tables in a
-// committed transaction. The handler must send NOTHING and let the Edge keep
-// its last-known-good cache until the next tick.
+// indistinguishable on the Edge from "no loaders configured": the Edge would
+// call ReplaceCoreLoaders(nil) and empty every loader cache table in one
+// committed transaction. The handler sends nothing, and the Edge keeps its
+// last-known-good cache until the next tick.
 func TestNodeListResponse_LoaderBuildFailure_SendsNothing(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -237,7 +234,7 @@ func TestHeartbeatAck_CarriesTheConfiguredPlantTimezone(t *testing.T) {
 		svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
 		svc.SetPlantTimezone(configured)
 
-		svc.HandleEdgeHeartbeat(&protocol.Envelope{}, &protocol.EdgeHeartbeat{StationID: "stn-tz-test"})
+		svc.HandleEdgeHeartbeat(feedsPinEnv("stn-tz-test"), &protocol.EdgeHeartbeat{})
 
 		for _, r := range resp.replies {
 			if r.subject != protocol.SubjectEdgeHeartbeatAck {
@@ -263,8 +260,234 @@ func TestHeartbeatAck_CarriesTheConfiguredPlantTimezone(t *testing.T) {
 	}
 }
 
-// TestRegistrationAndAck_NameOnlyAVerifiedEphemeralTopic pins D2's advertising
-// half: the registration reply and every heartbeat ack name the ephemeral
+// TestHeartbeatAck_CarriesTheStationsDisplayName: every ack names the station
+// as Core's registry holds it now, so a rename on Core reaches the Edge on its
+// next heartbeat; a name cleared on Core is sent as "" (Core owns the name, so
+// empty is a value); a station with no row is sent no name at all (nil), so the
+// Edge keeps the one it holds.
+func TestHeartbeatAck_CarriesTheStationsDisplayName(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	const st = "stn-name-test"
+	_, err := db.EnrollEdge(st, "PLANT / EDGE-2")
+	testutil.MustNoErr(t, err, "enroll edge")
+
+	ackName := func(uid string) *string {
+		t.Helper()
+		resp := &captureResponder{}
+		svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
+		svc.HandleEdgeHeartbeat(feedsPinEnv(uid), &protocol.EdgeHeartbeat{})
+		for _, r := range resp.replies {
+			if ack, ok := r.payload.(*protocol.EdgeHeartbeatAck); ok && r.subject == protocol.SubjectEdgeHeartbeatAck {
+				return ack.DisplayName
+			}
+		}
+		t.Fatal("no heartbeat ack was sent")
+		return nil
+	}
+	want := func(uid, name string) {
+		t.Helper()
+		got := ackName(uid)
+		if got == nil || *got != name {
+			t.Errorf("ack display name for %s = %v, want %q", uid, got, name)
+		}
+	}
+
+	want(st, "PLANT / EDGE-2")
+	_, err = db.RenameEdge(st, "PLANT / EDGE-3")
+	testutil.MustNoErr(t, err, "rename")
+	want(st, "PLANT / EDGE-3")
+	_, err = db.RenameEdge(st, "")
+	testutil.MustNoErr(t, err, "clear the name")
+	want(st, "")
+	if got := ackName("stn-name-never-enrolled"); got != nil {
+		t.Errorf("ack display name for a station with no row = %q, want none (nil): Core has no "+
+			"answer for it, and the Edge must keep the name it holds", *got)
+	}
+}
+
+// TestHeartbeatAck_TheOwnedMapPerFamily: a heartbeat that quotes the owned map
+// is answered per family from what Core holds of that station, the digest
+// always and the members only where it differs from the quote, and never with
+// a claims or bin_watch key; a heartbeat with no owned map is answered none.
+// A family the heartbeat leaves off is not answered; one
+// whose read fails is left off; a failed registry write leaves off the two
+// read from the database (claims, cells) and answers the watch list Core holds
+// in memory.
+func TestHeartbeatAck_TheOwnedMapPerFamily(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	const st, bare = "stn-owned-held", "stn-owned-bare"
+	for _, uid := range []string{st, bare} {
+		_, err := db.EnrollEdge(uid, "")
+		testutil.MustNoErr(t, err, "enroll "+uid)
+	}
+	resp := &feedsPinResponder{}
+	svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
+
+	// What Core holds of st: one process's report row, a watch list and a cell
+	// catalog, the last two through their handlers.
+	testutil.MustNoErr(t, db.RecordPlantClaimsReport("OWN-P1", st, "claims-d1", time.Now().UTC()), "record a report row")
+	svc.HandleBinWatch(feedsPinEnv(st), &protocol.BinWatchList{Digest: "watch-d1", Nodes: []string{"OWN-N1"}})
+	svc.HandleEdgeCells(feedsPinEnv(st), &protocol.CellCatalog{Digest: "cells-d1", Cells: []protocol.CellCatalogEntry{
+		{CellLabel: "OWN-PLC", Processes: []protocol.CellProcessBinding{{ProcessID: 1, StyleID: 1, PLCName: "OWN-PLC", TagName: "T"}}},
+	}})
+	heldMembers := map[string]map[string]string{
+		protocol.OwnedClaims:   {"OWN-P1": "claims-d1"},
+		protocol.OwnedBinWatch: {protocol.SingletonMember: "watch-d1"},
+		protocol.OwnedCells:    {protocol.SingletonMember: "cells-d1"},
+	}
+	digestOf := func(members map[string]string) string {
+		t.Helper()
+		d, err := protocol.OwnedDigest(members)
+		testutil.MustNoErr(t, err, "owned digest")
+		return d
+	}
+	holds := map[string]string{}
+	stale := map[string]string{}
+	for _, f := range protocol.AllOwned() {
+		holds[f] = digestOf(heldMembers[f])
+		stale[f] = "stale-" + f
+	}
+	none := digestOf(nil)
+
+	ack := func(uid string, owned map[string]string) *protocol.EdgeHeartbeatAck {
+		t.Helper()
+		resp.events = nil
+		svc.HandleEdgeHeartbeat(feedsPinEnv(uid), &protocol.EdgeHeartbeat{
+			Feeds: map[string]string{protocol.FeedBins: ""}, Owned: owned})
+		for _, e := range resp.events {
+			if a, ok := e.payload.(*protocol.EdgeHeartbeatAck); ok && e.kind == "reply" {
+				return a
+			}
+		}
+		t.Fatalf("no heartbeat ack in %v", resp.trace())
+		return nil
+	}
+	answered := func(a *protocol.EdgeHeartbeatAck) []string {
+		out := []string{}
+		for f := range a.Owned {
+			out = append(out, f)
+		}
+		sort.Strings(out)
+		return out
+	}
+	// Quoting what Core holds: each family converged, its digest alone.
+	a := ack(st, holds)
+	for _, f := range protocol.AllOwned() {
+		if got := a.Owned[f]; got.Digest != holds[f] || got.Members != nil {
+			t.Errorf("converged %s: answered %+v, want digest %s and no members", f, got, holds[f])
+		}
+	}
+	raw, err := json.Marshal(a)
+	testutil.MustNoErr(t, err, "marshal ack")
+	if s := string(raw); strings.Contains(s, `"claims":null`) || strings.Contains(s, `"bin_watch"`) || strings.Contains(s, `"members"`) {
+		t.Errorf("converged: the ack on the wire is %s, want no claims key, no bin_watch and no members", s)
+	}
+
+	// Quoting something else: the members Core holds, family by family.
+	a = ack(st, stale)
+	for _, f := range protocol.AllOwned() {
+		if got := a.Owned[f]; got.Digest != holds[f] || !reflect.DeepEqual(got.Members, heldMembers[f]) {
+			t.Errorf("differs %s: answered %+v, want digest %s and members %v", f, got, holds[f], heldMembers[f])
+		}
+	}
+
+	// A station Core holds nothing of: no members, at the digest of none.
+	a = ack(bare, stale)
+	for _, f := range protocol.AllOwned() {
+		if got, ok := a.Owned[f]; !ok || got.Digest != none || len(got.Members) != 0 {
+			t.Errorf("holds none %s: answered %+v (present %v), want digest %s and no members", f, got, ok, none)
+		}
+	}
+
+	// A family the heartbeat leaves off is not answered; none quoted is an
+	// empty answer, never nil, which would read as a Core without the map.
+	a = ack(st, map[string]string{protocol.OwnedClaims: holds[protocol.OwnedClaims]})
+	if got := answered(a); !reflect.DeepEqual(got, []string{protocol.OwnedClaims}) {
+		t.Errorf("one family quoted: answered %v, want only %s", got, protocol.OwnedClaims)
+	}
+	if a = ack(st, map[string]string{}); a.Owned == nil || len(a.Owned) != 0 {
+		t.Errorf("an empty owned map: answered %v, want {} (not nil)", a.Owned)
+	}
+
+	// No owned map: no answer.
+	if a = ack(st, nil); a.Owned != nil {
+		t.Errorf("no owned map: answered %v, want nil", a.Owned)
+	}
+
+	// A failed read leaves its family off; a failed registry write leaves off
+	// both families read from the database.
+	hideTable(t, db, "edge_cells")
+	if got := answered(ack(st, holds)); !reflect.DeepEqual(got, []string{protocol.OwnedBinWatch, protocol.OwnedClaims}) {
+		t.Errorf("cells unreadable: answered %v, want bins.watch and claims", got)
+	}
+	hideTable(t, db, "edge_registry")
+	if got := answered(ack(st, holds)); !reflect.DeepEqual(got, []string{protocol.OwnedBinWatch}) {
+		t.Errorf("registry write failed: answered %v, want bins.watch alone", got)
+	}
+}
+
+// TestHandleEdgeCells_TheCatalogIsTheStationsWholeSet: an edge.cells is the
+// sending station's whole catalog. Its cells are the station's, live; a cell it
+// no longer names goes stale; an empty catalog leaves none live, which the
+// register (non-empty gate) cannot do. The station is the envelope's, and
+// another station's cells are not touched; a message with no sender keeps
+// nothing.
+func TestHandleEdgeCells_TheCatalogIsTheStationsWholeSet(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	svc := NewCoreDataService(db, &captureResponder{}, service.EpochAnnounce{})
+	from := func(st string) *protocol.Envelope {
+		return &protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: st}}
+	}
+	cell := func(label string, proc int64) protocol.CellCatalogEntry {
+		return protocol.CellCatalogEntry{CellLabel: label,
+			Processes: []protocol.CellProcessBinding{{ProcessID: proc, StyleID: 1, PLCName: label, TagName: "T"}}}
+	}
+	live := func(st string) []string {
+		t.Helper()
+		cells, err := db.ListEdgeCells(st)
+		testutil.MustNoErr(t, err, "list edge cells")
+		var out []string
+		for _, c := range cells {
+			if !c.Stale {
+				out = append(out, c.CellLabel)
+			}
+		}
+		return out
+	}
+	want := func(st string, labels ...string) {
+		t.Helper()
+		if got := live(st); strings.Join(got, ",") != strings.Join(labels, ",") {
+			t.Errorf("%s's live cells = %v, want %v", st, got, labels)
+		}
+	}
+
+	svc.HandleEdgeCells(from("stn-cells-a"), &protocol.CellCatalog{Cells: []protocol.CellCatalogEntry{cell("PLC-1", 1), cell("PLC-2", 2)}})
+	svc.HandleEdgeCells(from("stn-cells-b"), &protocol.CellCatalog{Cells: []protocol.CellCatalogEntry{cell("PLC-9", 9)}})
+	want("stn-cells-a", "PLC-1", "PLC-2")
+	want("stn-cells-b", "PLC-9")
+
+	svc.HandleEdgeCells(from("stn-cells-a"), &protocol.CellCatalog{Cells: []protocol.CellCatalogEntry{cell("PLC-2", 2)}})
+	want("stn-cells-a", "PLC-2")
+	svc.HandleEdgeCells(from("stn-cells-a"), &protocol.CellCatalog{Cells: []protocol.CellCatalogEntry{}})
+	want("stn-cells-a")
+	want("stn-cells-b", "PLC-9")
+
+	// No sender: no station to apply it to, so nothing is kept, not even as
+	// the cells of station "".
+	svc.HandleEdgeCells(from(""), &protocol.CellCatalog{Cells: []protocol.CellCatalogEntry{cell("PLC-0", 3)}})
+	var unnamed int
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM edge_cells WHERE station_uid = ''`).Scan(&unnamed), "count cells of no station")
+	if unnamed != 0 {
+		t.Errorf("an edge.cells with no sender left %d cells under station \"\", want none", unnamed)
+	}
+	want("stn-cells-b", "PLC-9")
+}
+
+// TestRegistrationAndAck_NameOnlyAVerifiedEphemeralTopic pins the ephemeral
+// topic's advertising: the registration reply and every heartbeat ack name the
 // topic the messaging client verified, read at send time, and name nothing
 // when it verified none or none is wired. Nothing named is no key at all on
 // the wire, so an ack to an older Edge is the ack it always got.
@@ -272,7 +495,7 @@ func TestRegistrationAndAck_NameOnlyAVerifiedEphemeralTopic(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	const st = "stn-eph-test"
-	_, err := db.EnrollEdge(st, "", st)
+	_, err := db.EnrollEdge(st, "")
 	testutil.MustNoErr(t, err, "enroll edge")
 
 	named := func(wire bool, verified string) (reg *protocol.EdgeRegistered, hb *protocol.EdgeHeartbeatAck) {
@@ -282,8 +505,8 @@ func TestRegistrationAndAck_NameOnlyAVerifiedEphemeralTopic(t *testing.T) {
 		if wire {
 			svc.SetEphemeralTopic(func() string { return verified })
 		}
-		svc.HandleEdgeRegister(registerEnv(st), &protocol.EdgeRegister{StationID: st, Hostname: "h", Version: "v"})
-		svc.HandleEdgeHeartbeat(&protocol.Envelope{}, &protocol.EdgeHeartbeat{StationID: st, Feeds: map[string]string{}})
+		svc.HandleEdgeRegister(registerEnv(st), &protocol.EdgeRegister{Hostname: "h", Version: "v"})
+		svc.HandleEdgeHeartbeat(feedsPinEnv(st), &protocol.EdgeHeartbeat{Feeds: map[string]string{}})
 		for _, r := range resp.replies {
 			switch p := r.payload.(type) {
 			case *protocol.EdgeRegistered:

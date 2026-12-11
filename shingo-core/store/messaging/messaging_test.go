@@ -18,9 +18,7 @@ func TestCoverage_OutboxCRUD(t *testing.T) {
 	messaging.EnqueueOutbox(db.DB, "shingo.dispatch", []byte(`{"test":2}`), "order.update", "line-2")
 
 	msgs, err := messaging.ListPendingOutbox(db.DB, 10)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(msgs) != 2 {
 		t.Fatalf("len = %d, want 2", len(msgs))
 	}
@@ -58,18 +56,14 @@ func TestCoverage_OutboxDeadLetterReplay(t *testing.T) {
 	}
 
 	dead, err := messaging.ListDeadLetterOutbox(db.DB, 10)
-	if err != nil {
-		t.Fatalf("list dead letters: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list dead letters")
 	if len(dead) != 1 {
 		t.Fatalf("dead letters = %d, want 1", len(dead))
 	}
 
 	testutil.MustNoErr(t, messaging.RequeueOutbox(db.DB, dead[0].ID), "requeue")
 	pending, err := messaging.ListPendingOutbox(db.DB, 10)
-	if err != nil {
-		t.Fatalf("list pending after requeue: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list pending after requeue")
 	if len(pending) != 1 {
 		t.Fatalf("pending after requeue = %d, want 1", len(pending))
 	}

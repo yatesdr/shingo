@@ -8,8 +8,6 @@ import (
 // AdminService owns admin-user CRUD and auth-time lookups. The only
 // admin operations that exist on edge today are for the local setup
 // page; production operator HMI does not require login.
-//
-// Phase 6.2′ extracted this from named methods on *engine.Engine.
 type AdminService struct {
 	db *store.DB
 }

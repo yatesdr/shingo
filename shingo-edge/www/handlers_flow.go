@@ -1,6 +1,7 @@
 // handlers_flow.go — the flow composer's endpoints: preview a draft flow,
-// save it, mint a style from a recipe and parts, and ask Core for a new part,
-// all on the shop-floor group beside the changeover routes.
+// save it, mint a style from a recipe and parts, and ask Core for a new part.
+// Preview, mint and new part sit on the shop-floor group beside the changeover
+// routes; save sits behind admin auth (router.go).
 //
 // The engine does the work (engine.PreviewFlow / SaveFlow / MintStyle /
 // CreatePart); this file maps a request body to a request, an error to a
@@ -19,25 +20,21 @@ import (
 	"shingoedge/engine"
 )
 
-// flowPreviewBody is POST /api/processes/{id}/flow/preview.
-//
-// NO replace_all. A body carries the WHOLE flow for its style — a
-// target-style claim absent from cells is a deletion — which is what all six
-// producers on this tree already sent. See engine.FlowPreviewRequest for why
-// the option was worse than useless: it was the one path on which a preview
-// and the save that followed it validated different sets.
-//
-// taken_off names the parts the engineer took off this flow in the draft, so
-// the unplaced-part finding does not read them as lost. Request-only: it is
-// not stored and not on the station poll. See engine.FlowPreviewRequest.
+// flowPreviewBody is POST /api/processes/{id}/flow/preview. A body carries
+// the whole flow for its style: a target-style claim absent from cells is a
+// deletion, so a preview and the save after it validate the same set
+// (engine.FlowPreviewRequest). taken_off names the parts the engineer took
+// off this flow in the draft, so the unplaced-part finding does not read
+// them as lost; it is request-only, not stored and not on the station poll.
 type flowPreviewBody struct {
 	ToStyleID int64             `json:"to_style_id"`
 	Cells     []domain.FlowCell `json:"cells"`
 	TakenOff  []string          `json:"taken_off"`
-	// THE MINT FORM (pick-a-part U3): a recipe and parts instead of a style
+	// THE MINT FORM: a recipe and parts instead of a style
 	// and cells — the same body flow/mint takes (composer-model.js
-	// mintBody). preset_id or parts set means this form, and the other three
-	// are ignored: the mint plan decides the style and the cells. preset_id 0
+	// mintBody). preset_id, parts or style_id set means this form, and
+	// to_style_id, cells and taken_off are ignored: the mint plan decides the
+	// style and the cells. preset_id 0
 	// with parts is the station asking about parts that already run in a style
 	// (the plan resolves them before it needs a recipe).
 	PresetID  int64             `json:"preset_id"`
@@ -54,20 +51,20 @@ type flowPreviewBody struct {
 // optional: when set it names the operator station the desktop is looking
 // at, and the handler refuses one that is not this process's; zero or absent
 // is a process with no screen yet. It is never authorship — called_by is the
-// session's person (R1), not the station's name.
+// session's person, not the station's name.
 type flowSaveBody struct {
 	ToStyleID   int64             `json:"to_style_id"`
 	Cells       []domain.FlowCell `json:"cells"`
 	Fingerprint string            `json:"fingerprint"`
 	StationID   int64             `json:"station_id"`
 	// SourcePresetID / SourcePresetVersion mark this save as an APPLY of a
-	// preset (U10). Both or neither. The SHAPE still arrives as cells like any
-	// other save — there is no apply endpoint, and this is the only way a
-	// preset reaches a style, which is what makes "never a save without its
-	// preview" true by construction.
+	// preset. Both or neither. The SHAPE still arrives as cells like any
+	// other save: there is no apply endpoint, so the desktop previews an
+	// applied preset as it previews any edit. (A mint, flow/mint, is the
+	// floor's way from a recipe to a new style.)
 	//
 	// These two are provenance, not authorship: `source` and `called_by` stay
-	// the handler's (R1). A body naming a preset is saying which shape it
+	// the handler's. A body naming a preset is saying which shape it
 	// applied, not who it is.
 	SourcePresetID      int64 `json:"source_preset_id"`
 	SourcePresetVersion int   `json:"source_preset_version"`
@@ -80,9 +77,9 @@ type flowSaveBody struct {
 // ErrRunningPositionMove is one of the 409s — it is a conflict with the state
 // of the press, like the other two, and the engineer reads it by name because
 // it says which position is running and which they were trying to move it to.
-// ErrStyleAlreadyRunning stays on the list: owner ruling R3 took it out of the
-// composer's save and preview, and planChangeover still raises it for a
-// changeover TO the running style, which remains nonsense.
+// ErrStyleAlreadyRunning is the planner's refusal of a changeover to the
+// running style (planChangeoverFrom). PreviewFlow answers the running style
+// with Running set and plans nothing, so the composer's doors should not see it.
 func writeFlowRefusal(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, engine.ErrStyleAlreadyRunning), errors.Is(err, engine.ErrChangeoverActive),
@@ -109,17 +106,11 @@ func (h *Handlers) apiPreviewFlow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// ?preflight=1 is the confirm sheet asking Core about the parts — one
-	// request, at the step before the robots move. The edit loop's previews
-	// (a new one every 400 ms) do not ask, and the desktop never does: it
-	// does not read the answer. See engine.flowPreflight.
-	//
-	// ?steps=1 asks for every cell's steady-state legs as Core would receive
-	// them (engine.FlowPreview.Steady). Not on the mint form.
-	//
-	// r.Context() travels, so a preview whose operator has left the screen
-	// stops at the next phase boundary instead of finishing a plan and a Core
-	// call for nobody.
+	// ?preflight=1 is the confirm sheet asking Core about the parts, once,
+	// before the robots move (engine.flowPreflight); edit previews and the
+	// desktop do not ask. ?steps=1 asks for every cell's steady-state legs
+	// (engine.FlowPreview.Steady), not on the mint form. r.Context() travels,
+	// so a preview whose operator left stops at the next phase boundary.
 	preq := engine.FlowPreviewRequest{
 		ToStyleID: body.ToStyleID, Cells: body.Cells, TakenOff: body.TakenOff,
 		Preflight: r.URL.Query().Get("preflight") == "1",
@@ -177,15 +168,11 @@ func (h *Handlers) apiSaveFlow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// THE STATION IS OPTIONAL. A body that names one still has to name a
-	// real station of THIS process — a desktop looking at one press and
-	// saving into another is refused here, before the engine runs. A body
-	// that names none saves: nothing below reads the station (the author is
-	// the session's person, and engine.SaveFlow takes no station), and a
-	// process has no screen until someone hangs one on it, which is after
-	// its first style is set up, not before. Refusing that save made the
-	// screen a prerequisite of the setup it is part of.
-	// TestFlowSave_AProcessWithNoScreenSavesItsFirstStyle pins both halves.
+	// The station is optional. One a body names must be a station of this
+	// process (a desktop saving into another press is refused before the
+	// engine runs); a body naming none saves, since nothing below reads the
+	// station and a process may have no screen while its first style is set up.
+	// PIN: TestFlowSave_AProcessWithNoScreenSavesItsFirstStyle
 	if body.StationID != 0 {
 		station, err := h.engine.StationService().Get(body.StationID)
 		if err != nil || station == nil {
@@ -197,17 +184,13 @@ func (h *Handlers) apiSaveFlow(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// WHO SAVED THIS — decided here, from the signed-in caller, and never
-	// from the body (owner ruling R1). The route is behind login: only the
-	// desktop saves a flow, so the author is the session's person, whichever
-	// screen (if any) the desktop was looking at.
-	//
-	// This is the routing set's rule applied to a second write. A body that
-	// declared its own source would be a page deciding authorship, and
-	// flowSaveBody deliberately has nowhere to put one.
+	// Who saved this is decided here, from the signed-in caller, never from
+	// the body: the route is behind login, so the author is the session's
+	// person, and flowSaveBody has nowhere to put a source (the routing
+	// set's rule).
 	calledBy, _ := h.sessions.getUser(r)
 	source := domain.ClaimSourceAdmin
-	// PRESET PROVENANCE, WHEN THIS SAVE IS AN APPLY (U10). Both or neither: a
+	// PRESET PROVENANCE, WHEN THIS SAVE IS AN APPLY. Both or neither: a
 	// row that says "preset 42, version nothing" is provenance nobody can
 	// read, and half-writing it is worse than not recording it.
 	var presetID *int64
@@ -244,14 +227,11 @@ func (h *Handlers) apiSaveFlow(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// The same three things an admin claim write does, once for the whole
-	// flow: a backup, the boards, and ONE per-process publish so Core's
-	// mirror carries the new rows.
-	//
-	// BOTH ARE COALESCED. A preset applied to forty parts is forty saves, one
-	// after the other: the publish rides the spec-change doorbell, and the
-	// boards' refresh is the /api write's nudge (nudgeAfterWrite), one per
-	// burst (EventHub.Nudge).
+	// What an admin claim write does, once for the whole flow: a backup, the
+	// boards, and one per-process publish so Core's mirror carries the new
+	// rows. A preset applied to forty parts is forty saves: the publish rides
+	// the spec-change doorbell and the boards' refresh is the write's nudge
+	// (nudgeAfterWrite), each coalesced per burst.
 	h.requestBackup("flow-saved")
 	h.requestSpecChangePublish(processID)
 	writeJSON(w, result)
@@ -275,15 +255,14 @@ func writeMintRefusal(w http.ResponseWriter, err error) bool {
 }
 
 // apiMintFlow is POST /api/processes/{id}/flow/mint: a style from (recipe,
-// parts), resolved or minted (pick-a-part U3). The body is
-// composer-model.js's mintBody — recipe, parts in tap order, station, and the
-// Positions screen's moves if any. Never cells.
-//
-// The station resolves the same way flow/save does, and the source and
-// called_by come from the caller, never the body (owner ruling R1). A station
-// on a cell whose HMI setup is off is refused (403) any mint that would write
-// — engine.gateRefusal; opening a style by style_id writes nothing and
-// is not gated.
+// parts), resolved or minted. The body is composer-model.js's mintBody —
+// recipe, parts in tap order, station, and the Positions screen's moves if
+// any; never cells. Unlike flow/save, the station is required and must be this
+// process's (stationOfProcess). The source and called_by come from the caller,
+// never the body: the signed-in person, else the station's name. A station's
+// mint on a cell whose HMI setup is off is refused (403) when it would write
+// (engine.gateRefusal); opening a style by style_id writes nothing and is not
+// gated.
 func (h *Handlers) apiMintFlow(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
 	if err != nil {

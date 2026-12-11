@@ -8,27 +8,16 @@ import (
 	"shingo/shared/scripts/internal/docindex"
 )
 
-// DOCS (-docs). The in-scope markdown docs (shared/scripts/internal/docindex
-// says which, and how a doc is read) are read in place of Go comments: their
-// prose, their inline code and their fenced blocks, each a block at a time so
-// a wrapped gravestone phrase is read whole. A citation in a doc is what it
-// is in a comment, by the same rules, and resolves the same way, subtests
-// included.
-//
-// A -RUN ARGUMENT IS A REGEX, AND IS JUDGED AS ONE. A doc tells its reader
-// to run `go test -run 'A|B/case'`, and a renamed B leaves the command
-// running nothing for that half without a word. After -run, -run=,
-// -test.run or -test.run= (bare, '…' or "…"), the argument up to its first
-// top-level `/` (go test's subtest separator) is split on its top-level `|`,
-// and each alternative must match the name of at least one Test, Fuzz,
-// Benchmark or Example function in the five modules: Go regexp, unanchored,
-// as go test matches. A name inside the argument is judged by this rule only,
-// not also as a bare citation.
-//
-// Not judged: an argument that is a placeholder (`<pattern>`, `$RUN`, one
-// that starts with `-`); and another command's -run flag (`simcalc -run
-// 400m`), which is any -run with neither `go test` (or a `.test` binary)
-// before it on its command line nor a test-shaped name in its argument.
+// DOCS (-docs). The in-scope markdown docs (internal/docindex) are read in
+// place of Go comments, prose, inline code and fenced blocks a block at a
+// time, by the same citation rules. A go test -run argument (after -run,
+// -run=, -test.run or -test.run=) is judged as the regex it is: up to its
+// first top-level `/`, each top-level `|` alternative must match some Test,
+// Fuzz, Benchmark or Example name in the five modules, unanchored, so a renamed
+// test cannot leave half a command running nothing. A placeholder (`<pattern>`,
+// `$RUN`, a leading `-`) is not judged, nor another command's -run (one with no
+// `go test` or `.test` binary before it and no test-shaped name in it).
+// PIN: TestRunArgs_Shapes, TestScanDocs_Fixture
 var (
 	runFlagRe  = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])-(?:test\.)?run(?:=|[ \t]+)`)
 	testNameRe = regexp.MustCompile(`(?:Test|Fuzz|Benchmark|Example)(?:[A-Z0-9_(]|$)`)

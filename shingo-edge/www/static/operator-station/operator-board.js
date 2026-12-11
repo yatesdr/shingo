@@ -5,11 +5,9 @@
 // The board is drawn in bands: the top line, the board bar, the status row and
 // one section per zone. A band is rebuilt only when what it draws changed (its
 // model output and its share of the fit); every other band keeps its nodes
-// and listeners. Pinned by operator-loader-station.test.js ("A band is
-// replaced only when what it draws changed").
+// and listeners. PIN: TestJSUnits/operator-loader-station.test.js (section 12)
 //
-// Every tap goes through the acts its caller hands in (operator-render.js),
-// the same panels the old boards opened, so a tap posts what it posted.
+// Every tap goes through the acts its caller hands in (operator-render.js).
 
 import { el } from './operator-util.js';
 import { boardModel, boardViewport, fitBoard, statusRowLayout, GEOM } from './operator-board-model.js';
@@ -18,9 +16,8 @@ import { boardModel, boardViewport, fitBoard, statusRowLayout, GEOM } from './op
 let showAll = false;
 let partialsOpen = false;
 // opened: the zones (by key) opened past the fit by their "+N more": every card
-// drawn in place and the board scrolls (SPR 2026-11-18: "+4 more" under Bring
-// partials home jumped to Show all, which drew the four as plain cards among
-// every spot).
+// drawn in place and the board scrolls, not Show all, which draws them as plain
+// cards among every spot. PIN: TestJSUnits/operator-loader-station.test.js
 let opened = {};
 // statusOpen: the board's status row (a loader's cells, an unloader's presses)
 // opened from its folded line.
@@ -144,6 +141,27 @@ function lessCard(key, acts) {
 }
 
 // ── the bands ────────────────────────────────────────────────────────────────
+
+// buildBanner draws the stage-2 running banner (stageTwoBanner): one chip per
+// line and the bin type its running payload uses, a waiting line's tag amber
+// at its chip's edge. A changeover in flight rides as incoming chips beside
+// the running ones, and the label names it. Display-only: nothing here taps.
+function buildBanner(rows) {
+    const bar = el('div', { className: 'os-s2b' });
+    const changing = rows.some(function (r) { return r.incoming; });
+    bar.appendChild(el('span', { className: 'os-s2b-label' + (changing ? ' os-s2b-label--changing' : ''),
+        textContent: changing ? 'CHANGE OVER IN PROGRESS' : 'RUNNING' }));
+    rows.forEach(function (r) {
+        const chip = el('span', { className: 'os-s2b-chip' + (r.incoming ? ' os-s2b-chip--incoming' : '') });
+        chip.appendChild(el('span', { className: 'os-s2b-chip-line', textContent: r.line }));
+        chip.appendChild(el('span', { className: 'os-s2b-chip-dot', textContent: '·' }));
+        chip.appendChild(el('span', { className: 'os-s2b-chip-type', textContent: r.carrier }));
+        if (r.incoming) chip.appendChild(el('span', { className: 'os-s2b-chip-in', textContent: 'incoming' }));
+        if (r.waiting) chip.appendChild(el('span', { className: 'os-s2b-chip-wait', textContent: 'waiting' }));
+        bar.appendChild(chip);
+    });
+    return bar;
+}
 
 function buildTop(m, acts) {
     const top = el('div', { className: 'os-pc-top' });
@@ -273,9 +291,11 @@ function buildCells(cells, layout, rowsPerTile, open, acts) {
     return wrap;
 }
 
+// buildPresses is an unloader board's status band: the lines it serves, under
+// the word "Lines". The loader board's band (buildCells) keeps "Cells".
 function buildPresses(p, layout, open, acts) {
     const wrap = el('div', { className: 'os-pc-status' });
-    wrap.appendChild(buildStatusBar('Presses', pressItems(p), open, acts));
+    wrap.appendChild(buildStatusBar('Lines', pressItems(p), open, acts));
     if (!open) return wrap;
     const row = el('div', { className: 'os-pc-tiles' });
     row.style.setProperty('--os-pc-tile-cols', String(layout.columns || 1));
@@ -372,9 +392,8 @@ export function renderBoard(grid, view, viewport, acts, when, sign) {
     const status = m.cells || m.presses;
     // The status row (a loader's cells, an unloader's presses) is one folded
     // line (GEOM.statusFold) to the fit: the board is the work. Opened, its
-    // tiles draw under the line and the board scrolls to the work below them,
-    // laid out as it was (SPR 2026-10-28: on a 10-inch tablet the cells took a
-    // third of the screen; the presses row stayed open until it was folded too).
+    // tiles draw under the line and the board scrolls to the work below them.
+    // PIN: TestJSUnits/operator-loader-station.test.js (section 16)
     const statusAt = function () { return status ? GEOM.statusFold : 0; };
     // The board grows with the screen (boardViewport): operator.css draws
     // every size at --os-pc-scale, and the fit and the status row lay out in
@@ -409,7 +428,11 @@ export function renderBoard(grid, view, viewport, acts, when, sign) {
     if (less.some(Boolean)) grid.classList.add('os-pc-zoneopen'); else grid.classList.remove('os-pc-zoneopen');
     if (status && statusOpen) grid.classList.add('os-pc-cellsopen'); else grid.classList.remove('os-pc-cellsopen');
 
-    const bands = [{ key: 'top', inputs: [m.title, m.words, m.tileCount, showAll, m.sign], build: function () { return buildTop(m, acts); } }];
+    const bands = [];
+    if (m.banner) {
+        bands.push({ key: 'banner', inputs: [m.banner], build: function () { return buildBanner(m.banner); } });
+    }
+    bands.push({ key: 'top', inputs: [m.title, m.words, m.tileCount, showAll, m.sign], build: function () { return buildTop(m, acts); } });
     if (m.bar) {
         bands.push({ key: 'bar', inputs: [m.bar, m.bar.buttons.map(function (b) { return acts.busy(b.act); })],
             build: function () { return buildBar(m.bar, acts); } });

@@ -24,12 +24,9 @@ type DigAsker struct {
 }
 
 // Anyone is the asker for a question with no particular order behind it.
-//
-// It is excluded by every dig — order ids are never zero, so both comparisons
-// in ExcludedBy fail open to "excluded". That is deliberate and it is what
-// makes adopting this predicate safe: a call site that has no order in hand
-// keeps exactly the owner-blind behaviour it had before, and only the sites
-// that thread a real asker change.
+// Every dig excludes it (an order id is not zero, so both comparisons in
+// ExcludedBy fail open to "excluded"), so a call site with no order in hand
+// gets the owner-blind answer.
 var Anyone = DigAsker{}
 
 // AskerFor builds the asker for an order and the order that owns lane locks on
@@ -42,20 +39,13 @@ func AskerFor(orderID, laneOwner int64) DigAsker {
 }
 
 // Owns reports whether orderID is this asker — itself, or the order that holds
-// lane locks on its behalf.
-//
-// IT IS THE POSITIVE SPELLING, AND IT IS THE ONE THE COMPARISON LIVES IN.
-// ExcludedBy is written in terms of it rather than beside it, so the pair
-// cannot drift the way the three readers above did.
-//
-// The two questions are duals and both are asked. ExcludedBy asks it of a DIG
-// row about an order that wants the lane ("does this excavation keep me out");
-// Owns asks it of an ORDINARY row about the dig being raised ("is this hold one
-// of the rescue's own"). Same comparison, opposite direction of travel.
-//
-// orderID == 0 owns nothing: Anyone (the zero asker) must match no row, or an
-// owner-blind call site would silently start exempting rows whose owner failed
-// to read.
+// lane locks on its behalf. It is the positive spelling, and the comparison
+// lives here: ExcludedBy is written in terms of it, so the pair cannot drift.
+// ExcludedBy asks it of a dig row about an order that wants the lane ("does
+// this excavation keep me out"); Owns asks it of an ordinary row about the
+// dig being raised ("is this hold one of the rescue's own"). orderID 0 owns
+// nothing: Anyone must match no row, or an owner-blind call site would exempt
+// rows whose owner failed to read.
 func (a DigAsker) Owns(orderID int64) bool {
 	if orderID == 0 {
 		return false

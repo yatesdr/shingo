@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // gosrcWriteTree writes files (slash path → content) under a fresh root.
@@ -13,12 +15,8 @@ func gosrcWriteTree(t *testing.T, files map[string]string) string {
 	root := t.TempDir()
 	for p, body := range files {
 		abs := filepath.Join(root, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(abs), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(abs, []byte(body), 0o644), "")
 	}
 	return root
 }
@@ -61,8 +59,11 @@ type Tracker interface {
 type Engine struct {
 	cfg     *config.Config
 	keeper  *Keeper
-	tracker Tracker
-	stop    chan struct{}
+	tracker  Tracker
+	stop     chan struct{}
+	loops    goGroup
+	jobs     jobList
+	blocking *Blocking
 }
 
 func (e *Engine) Start() {
@@ -74,6 +75,47 @@ func (e *Engine) Start() {
 	e.tracker.Start()
 	e.subscribe(func() { go e.perEvent() })
 	go e.sweepLoop(e.cfg.Staging.SweepInterval)
+	e.loops.spawn(e.spawnedLoop)
+	e.loops.spawn(func() { e.blocking.Run(context.Background()) })
+	e.loops.spawn(func() { <-e.stop })
+	e.jobs.spawn(e.queuedLoop)
+}
+
+// goGroup is a tracked goroutine group: spawn runs fn as a goroutine.
+type goGroup struct{}
+
+func (g *goGroup) spawn(fn func()) { go fn() }
+
+// jobList is not a goroutine group: its spawn only keeps fn.
+type jobList struct{ kept []func() }
+
+func (j *jobList) spawn(fn func()) { j.kept = append(j.kept, fn) }
+
+// queuedLoop loops, and nothing Start calls runs it.
+func (e *Engine) queuedLoop() {
+	for range time.Tick(tickInterval) {
+	}
+}
+
+// spawnedLoop ticks on a constant, through the group.
+func (e *Engine) spawnedLoop() {
+	for range time.Tick(tickInterval) {
+	}
+}
+
+// Blocking is a keeper whose Run is the loop itself.
+type Blocking struct{}
+
+// Run ticks until ctx is cancelled.
+func (b *Blocking) Run(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // tickLoop ticks on a constant.
@@ -154,9 +196,7 @@ func (k *Keeper) Run(ctx context.Context) {
 // what cadence, and what must not be one.
 func TestLoops_ReadsEveryLaunchShape(t *testing.T) {
 	rows, err := loopsInventory(gosrcWriteTree(t, loopsFixture), "m/engine")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got := map[string]loopsRow{}
 	var order []string
 	for _, r := range rows {
@@ -169,6 +209,8 @@ func TestLoops_ReadsEveryLaunchShape(t *testing.T) {
 		{"Keeper.Run", "Engine.Start", "30s"},
 		{"Tracker.Start", "Engine.Start", "set by the implementation"},
 		{"sweepLoop", "Engine.Start", "config `staging.sweep_interval`"},
+		{"spawnedLoop", "Engine.Start", "2s (`tickInterval`)"},
+		{"Blocking.Run", "Engine.Start", "1m"},
 	}
 	for _, w := range want {
 		r, ok := got[w.name]
@@ -183,7 +225,7 @@ func TestLoops_ReadsEveryLaunchShape(t *testing.T) {
 			t.Errorf("%s: no doc sentence", w.name)
 		}
 	}
-	for _, not := range []string{"oneShot", "perEvent", "Engine.Start"} {
+	for _, not := range []string{"oneShot", "perEvent", "queuedLoop", "Engine.Start"} {
 		if _, ok := got[not]; ok {
 			t.Errorf("%s is in the inventory; it is not a background loop", not)
 		}

@@ -1,17 +1,9 @@
-// Package telemetry holds mission-event + mission_telemetry persistence
-// for shingo-core.
-//
-// Phase 5 of the architecture plan moved mission events, telemetry rows,
-// filter + stats queries out of the flat store/ package and into this
-// sub-package. The outer store/ keeps one-line delegate methods on
-// *store.DB; callers name telemetry.Event and its siblings directly.
-//
-// Stage 2A.2 lifted the Event, Mission, Filter, and Stats structs into
-// shingocore/domain so www handlers + service callers can construct
-// query filters and reference response shapes without importing this
-// persistence sub-package. The aliases below preserve every existing
-// telemetry.X identifier; this file remains the only place
-// SQL-touching code for these tables lives.
+// Package telemetry holds mission-event and mission_telemetry persistence for
+// shingo-core: the SQL for these tables lives here. Its Event, Mission, Filter
+// and Stats types live in shingocore/domain, so www handlers and services can
+// build filters and read response shapes without importing this package; the
+// aliases here keep every telemetry.X name. The outer store keeps one-line
+// delegate methods on *store.DB.
 package telemetry
 
 import (
@@ -24,13 +16,11 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingocore/domain"
+	"shingocore/store/internal/helpers"
 )
 
-// Event, Mission, Filter, and Stats are the telemetry data types. The
-// structs live in shingocore/domain (Stage 2A.2); these aliases keep
-// the unprefixed telemetry.X names used by every read helper, scan
-// function, and Insert/List call site in this package, plus the
-// outer store/ re-exports and the www handlers + service callers.
+// Event, Mission, Filter and Stats alias the shingocore/domain types (see the
+// package doc).
 type (
 	Event   = domain.TelemetryEvent
 	Mission = domain.TelemetryMission
@@ -82,11 +72,11 @@ func InsertEvent(db *sql.DB, e *Event) error {
 	// order_history INSERTs.
 	_, err := db.Exec(`INSERT INTO mission_events
 		(order_id, vendor_order_id, old_state, new_state, robot_id,
-		 robot_x, robot_y, robot_angle, robot_battery, robot_station,
+		 robot_x, robot_y, robot_angle, robot_battery, rds_station,
 		 blocks_json, errors_json, detail, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 		e.OrderID, e.VendorOrderID, e.OldState, e.NewState, e.RobotID,
-		e.RobotX, e.RobotY, e.RobotAngle, e.RobotBattery, e.RobotStation,
+		e.RobotX, e.RobotY, e.RobotAngle, e.RobotBattery, e.RDSStation,
 		e.BlocksJSON, e.ErrorsJSON, e.Detail, clock.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("insert mission event: %w", err)
@@ -97,7 +87,7 @@ func InsertEvent(db *sql.DB, e *Event) error {
 // ListEvents returns all mission-event rows for the given order.
 func ListEvents(db *sql.DB, orderID int64) ([]*Event, error) {
 	rows, err := db.Query(`SELECT id, order_id, vendor_order_id, old_state, new_state,
-		robot_id, robot_x, robot_y, robot_angle, robot_battery, robot_station,
+		robot_id, robot_x, robot_y, robot_angle, robot_battery, rds_station,
 		blocks_json, errors_json, detail, created_at
 		FROM mission_events WHERE order_id=$1 ORDER BY created_at`, orderID)
 	if err != nil {
@@ -109,7 +99,7 @@ func ListEvents(db *sql.DB, orderID int64) ([]*Event, error) {
 	for rows.Next() {
 		e := &Event{}
 		err := rows.Scan(&e.ID, &e.OrderID, &e.VendorOrderID, &e.OldState, &e.NewState,
-			&e.RobotID, &e.RobotX, &e.RobotY, &e.RobotAngle, &e.RobotBattery, &e.RobotStation,
+			&e.RobotID, &e.RobotX, &e.RobotY, &e.RobotAngle, &e.RobotBattery, &e.RDSStation,
 			&e.BlocksJSON, &e.ErrorsJSON, &e.Detail, &e.CreatedAt)
 		if err != nil {
 			return nil, err
@@ -121,25 +111,22 @@ func ListEvents(db *sql.DB, orderID int64) ([]*Event, error) {
 
 // UpsertMission inserts or updates a mission_telemetry summary row.
 func UpsertMission(db *sql.DB, t *Mission) error {
-	// robot_alarms_json (Q-026) is a JSONB column; coalesce the zero value to
+	// robot_alarms_json is a JSONB column; coalesce the zero value to
 	// an empty array so callers that don't set it still produce valid JSON.
 	robotAlarms := t.RobotAlarmsJSON
 	if robotAlarms == "" {
 		robotAlarms = "[]"
 	}
-	// created_at explicit from clock.Now(), for the reason InsertEvent states one
-	// function up: a DDL NOW() stamps the DATABASE's wall clock, and every other
-	// row this one is read beside — orders, order_history, mission_events — is
-	// stamped with the app clock. Under the sim's fast-forward clock the two are
-	// months apart, so a telemetry row lands in a different year from the order
-	// it describes and every duration computed across the pair is nonsense.
+	// created_at from clock.Now(), as InsertEvent's: the app clock stamps every
+	// row this one is read beside, and a DDL NOW() would stamp the database's
+	// (months apart under the sim's fast-forward clock).
 	_, err := db.Exec(`INSERT INTO mission_telemetry
-		(order_id, vendor_order_id, robot_id, station_id, order_type,
+		(order_id, vendor_order_id, robot_id, station_uid, order_type,
 		 source_node, delivery_node, terminal_state,
 		 vendor_created, vendor_completed, core_created, core_completed,
 		 duration_ms, vendor_duration_ms,
-		 blocks_json, errors_json, warnings_json, notices_json, robot_alarms_json, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+		 blocks_json, errors_json, warnings_json, notices_json, robot_alarms_json, created_at, requested_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 		ON CONFLICT (order_id) DO UPDATE SET
 		 robot_id=EXCLUDED.robot_id, terminal_state=EXCLUDED.terminal_state,
 		 vendor_created=EXCLUDED.vendor_created, vendor_completed=EXCLUDED.vendor_completed,
@@ -148,11 +135,11 @@ func UpsertMission(db *sql.DB, t *Mission) error {
 		 blocks_json=EXCLUDED.blocks_json, errors_json=EXCLUDED.errors_json,
 		 warnings_json=EXCLUDED.warnings_json, notices_json=EXCLUDED.notices_json,
 		 robot_alarms_json=EXCLUDED.robot_alarms_json`,
-		t.OrderID, t.VendorOrderID, t.RobotID, t.StationID, t.OrderType,
+		t.OrderID, t.VendorOrderID, t.RobotID, t.StationUID, t.OrderType,
 		t.SourceNode, t.DeliveryNode, t.TerminalState,
 		t.VendorCreated, t.VendorCompleted, t.CoreCreated, t.CoreCompleted,
 		t.DurationMS, t.VendorDurationMS,
-		t.BlocksJSON, t.ErrorsJSON, t.WarningsJSON, t.NoticesJSON, robotAlarms, clock.Now().UTC())
+		t.BlocksJSON, t.ErrorsJSON, t.WarningsJSON, t.NoticesJSON, robotAlarms, clock.Now().UTC(), t.RequestedBy)
 	if err != nil {
 		return fmt.Errorf("upsert mission telemetry: %w", err)
 	}
@@ -161,7 +148,7 @@ func UpsertMission(db *sql.DB, t *Mission) error {
 
 // GetMission returns the mission_telemetry summary for an order.
 func GetMission(db *sql.DB, orderID int64) (*Mission, error) {
-	row := db.QueryRow(`SELECT id, order_id, vendor_order_id, robot_id, station_id, order_type,
+	row := db.QueryRow(`SELECT id, order_id, vendor_order_id, robot_id, station_uid, requested_by, order_type,
 		source_node, delivery_node, terminal_state,
 		vendor_created, vendor_completed, core_created, core_completed,
 		duration_ms, vendor_duration_ms,
@@ -172,15 +159,13 @@ func GetMission(db *sql.DB, orderID int64) (*Mission, error) {
 
 // scanMission reads one mission_telemetry row.
 //
-// robot_alarms_json is in this list because it was written by UpsertMission
-// and absent here, so GetMission and ListMissions never returned it and the
-// detail page could not show the alarm even when one was captured. That is
-// the Q-026 signal the failure Pareto classifies first — on a FAILED mission
-// the causal fault is still active on the robot.
+// It reads robot_alarms_json, so GetMission and ListMissions return the alarm
+// for the detail page: on a failed mission the causal fault is still active on
+// the robot, and it is the signal the failure Pareto classifies first.
 func scanMission(row interface{ Scan(...any) error }) (*Mission, error) {
 	t := &Mission{}
 	var robotAlarms sql.NullString
-	err := row.Scan(&t.ID, &t.OrderID, &t.VendorOrderID, &t.RobotID, &t.StationID, &t.OrderType,
+	err := row.Scan(&t.ID, &t.OrderID, &t.VendorOrderID, &t.RobotID, &t.StationUID, &t.RequestedBy, &t.OrderType,
 		&t.SourceNode, &t.DeliveryNode, &t.TerminalState,
 		&t.VendorCreated, &t.VendorCompleted, &t.CoreCreated, &t.CoreCompleted,
 		&t.DurationMS, &t.VendorDurationMS,
@@ -212,25 +197,19 @@ type ListRow struct {
 }
 
 // missionListCols is the mission_telemetry column list scanMission reads.
-const missionListCols = `id, order_id, vendor_order_id, robot_id, station_id, order_type,
+const missionListCols = `id, order_id, vendor_order_id, robot_id, station_uid, requested_by, order_type,
 		source_node, delivery_node, terminal_state,
 		vendor_created, vendor_completed, core_created, core_completed,
 		duration_ms, vendor_duration_ms,
 		blocks_json, errors_json, warnings_json, notices_json, robot_alarms_json, created_at`
 
-// ListMissions returns the Missions list for the filter, plus the unpaginated
-// total count: every mission_telemetry row matching it, and — first, newest
-// created first — every order still in flight that has no summary yet.
-//
-// In-flight orders are the non-terminal set the rest of Core calls active
-// (protocol.TerminalStatusSQLList, as orders.ListActive). They join the list
-// only when the window reaches now: an order in flight is in any window that
-// ends at the present, and in none that ended before it. A state filter is
-// a vendor terminal word, so it excludes them. Station and robot filter both
-// halves alike.
-//
-// Two queries, as before the in-flight half existed: one count, one page. The
-// order status rides in on a join, never a per-row read.
+// ListMissions returns the Missions list for the filter and the unpaginated
+// total: every mission_telemetry row matching it and, first, newest created
+// first, every order still in flight with no summary yet. In flight is the
+// non-terminal set (protocol.TerminalStatusSQLList, as orders.ListActive), and
+// joins only when the window reaches now. A state filter is a vendor terminal
+// word, so it excludes them; station and robot filter both halves. Two queries,
+// a count and a page; the order status rides in on a join.
 func ListMissions(db *sql.DB, f Filter) ([]*ListRow, int, error) {
 	where, args := buildWhere(f)
 	live, liveArgs := buildLiveWhere(f, len(args))
@@ -256,7 +235,7 @@ func ListMissions(db *sql.DB, f Filter) ([]*ListRow, int, error) {
 	if live != "" {
 		query += `
 		UNION ALL
-		SELECT 0, o.id, o.vendor_order_id, o.robot_id, o.station_id, o.order_type,
+		SELECT 0, o.id, o.vendor_order_id, o.robot_id, o.station_uid, o.requested_by, o.order_type,
 		       o.source_node, o.delivery_node, '',
 		       NULL::timestamptz, NULL::timestamptz, o.created_at, NULL::timestamptz,
 		       0::bigint, 0::bigint,
@@ -265,7 +244,7 @@ func ListMissions(db *sql.DB, f Filter) ([]*ListRow, int, error) {
 		  FROM orders o` + live
 	}
 	query += fmt.Sprintf(`
-		ORDER BY 13 DESC NULLS FIRST, 12 DESC LIMIT $%d OFFSET $%d`, len(args)+1, len(args)+2)
+		ORDER BY 14 DESC NULLS FIRST, 13 DESC LIMIT $%d OFFSET $%d`, len(args)+1, len(args)+2)
 	args = append(args, limit, f.Offset)
 
 	rows, err := db.Query(query, args...)
@@ -279,7 +258,7 @@ func ListMissions(db *sql.DB, f Filter) ([]*ListRow, int, error) {
 		r := &ListRow{}
 		var robotAlarms sql.NullString
 		t := &r.Mission
-		if err := rows.Scan(&t.ID, &t.OrderID, &t.VendorOrderID, &t.RobotID, &t.StationID, &t.OrderType,
+		if err := rows.Scan(&t.ID, &t.OrderID, &t.VendorOrderID, &t.RobotID, &t.StationUID, &t.RequestedBy, &t.OrderType,
 			&t.SourceNode, &t.DeliveryNode, &t.TerminalState,
 			&t.VendorCreated, &t.VendorCompleted, &t.CoreCreated, &t.CoreCompleted,
 			&t.DurationMS, &t.VendorDurationMS,
@@ -311,7 +290,7 @@ func buildLiveWhere(f Filter, n int) (string, []any) {
 	var args []any
 	if f.StationID != "" {
 		n++
-		conds = append(conds, fmt.Sprintf("o.station_id=$%d", n))
+		conds = append(conds, fmt.Sprintf("o.%s=$%d", helpers.RequesterColumn(f.StationID), n))
 		args = append(args, f.StationID)
 	}
 	if f.RobotID != "" {
@@ -366,7 +345,7 @@ func GetStats(db *sql.DB, f Filter) (*Stats, error) {
 	return s, nil
 }
 
-// GetStatsV2 computes the corrected dashboard mission stats (plan §3.A / §8 #5).
+// GetStatsV2 computes the dashboard mission stats.
 // COUNTS (confirmed/failed/cancelled/skipped + success_rate) come from the
 // orders table — the complete terminal record, including failures that never
 // became a robot mission — via order_outcome.go. success_rate is
@@ -396,12 +375,10 @@ func GetStatsV2(db *sql.DB, f Filter) (*StatsV2, error) {
 		s.SuccessRate = float64(s.Confirmed) / float64(denom) * 100
 	}
 
-	// Durations from mission_telemetry. AvgDuration/P50/P95 are lead time
-	// (created→terminal); AvgExecution is assignment→completion the tile
-	// headlines (Q-031). Filter each metric INDEPENDENTLY so a nonpositive lead
-	// (the dev sim's clock-drifted durations) doesn't suppress the execution
-	// average, and vice-versa. exec_ms is computed once per row in the derived
-	// table.
+	// Durations from mission_telemetry: AvgDuration/P50/P95 are lead time,
+	// AvgExecution is assignment to completion. Each metric filters its own
+	// non-positive values, so one does not suppress the other; exec_ms is
+	// computed once per row in the derived table.
 	where, args := buildWhere(f)
 	durQuery := fmt.Sprintf(`SELECT
 		COALESCE(AVG(duration_ms) FILTER (WHERE duration_ms > 0), 0)::BIGINT,
@@ -429,7 +406,7 @@ func buildWhere(f Filter) (string, []any) {
 	}
 
 	if f.StationID != "" {
-		add("station_id=$%d", f.StationID)
+		add(helpers.RequesterColumn(f.StationID)+"=$%d", f.StationID)
 	}
 	if f.RobotID != "" {
 		add("robot_id=$%d", f.RobotID)

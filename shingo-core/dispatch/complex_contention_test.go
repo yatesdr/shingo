@@ -35,7 +35,7 @@ func TestReserveComplexPlan_ConcurrentContention(t *testing.T) {
 	mkOrder := func(uuid string) *orders.Order {
 		o := &orders.Order{
 			EdgeUUID:     uuid,
-			StationID:    "line-1",
+			StationUID:   "line-1",
 			OrderType:    OrderTypeComplex,
 			Status:       StatusQueued,
 			Quantity:     1,
@@ -72,7 +72,7 @@ func TestReserveComplexPlan_ConcurrentContention(t *testing.T) {
 			defer wg.Done()
 			<-ready // released simultaneously to maximise the race window
 			plan := BuildComplexPlan(steps)
-			_, outcomes[i], errs[i] = d.allocator.reserveComplexPlan(order, plan)
+			_, outcomes[i], errs[i] = d.allocator.reserveComplexPlan(order, plan, d.db)
 		}()
 	}
 	close(ready)

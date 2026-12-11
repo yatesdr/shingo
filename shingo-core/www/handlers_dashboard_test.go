@@ -85,7 +85,7 @@ func TestHandleDashboard_ReflectsActiveOrderCount(t *testing.T) {
 	// Seed a pending order.
 	o := &orders.Order{
 		EdgeUUID:   "dash-order-1",
-		StationID:  "line-1",
+		StationUID: "line-1",
 		OrderType:  "move",
 		Status:     "pending",
 		Quantity:   1,
@@ -103,9 +103,7 @@ func TestHandleDashboard_ReflectsActiveOrderCount(t *testing.T) {
 
 	// Cross-check via the engine: active order count should include our seed.
 	active, err := db.ListActiveOrders()
-	if err != nil {
-		t.Fatalf("list active orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list active orders")
 	found := false
 	for _, a := range active {
 		if a.ID == o.ID {
@@ -125,15 +123,15 @@ func truncate(s string, n int) string {
 }
 
 // TestHandleDashboard_ActiveOrderRow pins what one row of the Active Orders
-// table says. U4: it names the route (From → Line → To), prints the payload
-// once and stamps Created to the second, as the orders board does — one
-// partial for both.
+// table says: it names the route (From → Line → To), prints the payload once
+// and stamps Created to the second, as the orders board does: one partial for
+// both.
 func TestHandleDashboard_ActiveOrderRow(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForPages(t)
 
 	o := &orders.Order{
-		EdgeUUID: "dash-row-1", StationID: "line-1", OrderType: "complex",
+		EdgeUUID: "dash-row-1", StationUID: "line-1", OrderType: "complex",
 		Status: "in_transit", Quantity: 1, SourceNode: "UTN_014", ProcessNode: "ALN_003",
 		DeliveryNode: "UTN_013", PayloadCode: "SHIM", PayloadDesc: "SHIM (dev)",
 	}

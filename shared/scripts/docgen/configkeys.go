@@ -1,19 +1,11 @@
 package main
 
-// configkeys.go — the configuration key tables: every yaml key a module's
-// Config accepts, with its type, its shipped default and its field comment.
-//
-// Two sources, because neither holds the whole row. The DEFAULT exists only at
-// run time (config.Defaults() builds it), so each module renders it into a
-// committed snapshot, config/defaults.snapshot.txt, guarded by that module's
-// own TestDefaultsSnapshotIsCurrent; this reads the snapshot's [FIELDS]
-// section for key and default. The TYPE and the DESCRIPTION are in the source,
-// so the struct tree under `type Config struct` is read as AST for the yaml
-// path, the field's type and its doc comment.
-//
-// The two must name the same keys. A key in one and not the other is a stale
-// snapshot (or a walk that has drifted from the renderer's), and it is an
-// error rather than a quietly partial table.
+// configkeys.go: the configuration key tables, every yaml key a module's
+// Config accepts with its type, shipped default and field comment. The default
+// exists only at run time, so it is read from the module's committed
+// config/defaults.snapshot.txt (held by its TestDefaultsSnapshotIsCurrent);
+// the type and description are read from `type Config struct` as AST. A key in
+// one source and not the other is an error, not a quietly partial table.
 
 import (
 	"fmt"

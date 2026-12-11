@@ -8,9 +8,8 @@ import "strings"
 //   - fileFilter: nil if no --log-debug found; empty slice for all subsystems;
 //     non-empty for specific subsystems
 //
-// This handles the custom flag format because Go's standard flag package
-// always requires a value argument, but we want bare --log-debug to mean
-// "all subsystems".
+// A bare --log-debug means "all subsystems". Core's and the Edge's parseFlags
+// call it before flag.Parse and hand flag the filtered args.
 func ParseDebugFlag(args []string) (filtered []string, fileFilter []string) {
 	var filter []string
 	found := false

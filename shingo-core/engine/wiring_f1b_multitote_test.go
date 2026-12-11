@@ -7,46 +7,34 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 )
 
-// F1b — multi-tote adoption repro.
-//
-// A two-robot consume swap delivers with TWO order_bins: a SUPPLY bin dropped
-// AT the consuming (process) node, and an EVAC bin picked up FROM it and driven
-// out to the supermarket. order.BinID names the bin CLAIMED at the process node
-// — for a swap that is the EVAC bin (picked up there), NOT the supply bin that
-// stays and is consumed. The supply bin is identified only by its per-bin
-// dest_node in order_bins (== order.ProcessNode).
-//
-// Pre-F1b, handleOrderDelivered ships BinID=nil for any multi-bin order, so the
-// supply bin's id never rides the delivered envelope and Edge can never bind it:
-// consume ticks pile in pending_uop_delta and the tile drains while Core holds
-// the delivered value. This is the SNF3/CARRIER-0024 stranding.
-//
+// The multi-cart delivered notice. A two-robot consume swap delivers with TWO
+// carts: a SUPPLY bin dropped AT the consuming (process) node, and an EVAC bin
+// picked up FROM it and driven out. order.delivered must carry the supply bin,
+// the cart the plan sets down at the process node (deliveredCart), or the Edge
+// never binds it: consume ticks pile in pending_uop_delta and the tile drains
+// while Core holds the delivered value.
+
 // findDeliveredEnvelope drains the outbox and returns the single OrderDelivered
 // message Core enqueued for the order under test.
 func findDeliveredEnvelope(t *testing.T, db *store.DB) *protocol.OrderDelivered {
 	t.Helper()
 	rows, err := db.ListPendingOutbox(50)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	var found *protocol.OrderDelivered
 	for _, row := range rows {
 		if row.MsgType != protocol.TypeOrderDelivered {
 			continue
 		}
 		env := &protocol.Envelope{}
-		if err := json.Unmarshal(row.Payload, env); err != nil {
-			t.Fatalf("decode outbox envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(row.Payload, env), "decode outbox envelope")
 		var d protocol.OrderDelivered
-		if err := env.DecodePayload(&d); err != nil {
-			t.Fatalf("decode OrderDelivered payload: %v", err)
-		}
+		testutil.MustNoErr(t, env.DecodePayload(&d), "decode OrderDelivered payload")
 		if found != nil {
 			t.Fatalf("more than one OrderDelivered enqueued; test expects exactly one")
 		}
@@ -98,9 +86,7 @@ func dispatchMultiToteSwap(t *testing.T, db *store.DB, eng *Engine, sim *simulat
 
 	// Sanity: this is genuinely the multi-tote shape.
 	orderBins, err := db.ListOrderBins(order.ID)
-	if err != nil {
-		t.Fatalf("list order bins: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list order bins")
 	if len(orderBins) < 2 {
 		t.Fatalf("expected >= 2 order_bins (multi-tote), got %d", len(orderBins))
 	}
@@ -155,21 +141,9 @@ func TestF1b_MultiToteDelivered_ShipsConsumingBin(t *testing.T) {
 	if delivered.BinDestNode != lineNodeName {
 		t.Errorf("delivered.BinDestNode = %q, want the consuming node %q", delivered.BinDestNode, lineNodeName)
 	}
-	// The count snapshot must be for the SELECTED (supply) bin, present so Edge
-	// seeds the runtime cache from it rather than a role default.
-	if delivered.UOPRemaining == nil {
-		t.Errorf("delivered.UOPRemaining = nil, want the supply bin's count snapshot")
-	}
-	// And WHAT the carrier is, off the same row and at the same moment. The
-	// Edge has no bins table, so without this it infers the carrier's identity
-	// from the requested style's claim — right only until a changeover moves a
-	// cell on while a carrier is still standing on it.
-	if delivered.BinPayloadCode == nil {
-		t.Errorf("delivered.BinPayloadCode = nil, want the supply bin's payload. It rides the " +
-			"same bin row as UOPRemaining and DeltaEpoch and was being dropped on the line " +
-			"that kept them.")
-	} else if supplyBin, err := db.GetBin(supplyBinID); err == nil && *delivered.BinPayloadCode != supplyBin.PayloadCode {
-		t.Errorf("delivered.BinPayloadCode = %q, want the SELECTED (supply) bin's payload %q",
-			*delivered.BinPayloadCode, supplyBin.PayloadCode)
+	// landing_sent stays on the wire while a v0.19.0 Edge is at the floor:
+	// without it that Edge binds from order.delivered.
+	if !delivered.LandingSent {
+		t.Errorf("delivered.LandingSent = false: a v0.19.0 Edge would bind from this message")
 	}
 }

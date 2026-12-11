@@ -16,30 +16,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// kanban_keeper_campaign_docker_test.go — the MG2 sim campaign, as scripted runs.
-//
-// ── WHAT THESE PROVE, AND WHAT THEY DO NOT ────────────────────────────────
-//
-// PROVE: the level keeper's arithmetic and its two edges, against a REAL
-// Postgres, through the real store queries, driven by the real KanbanKeeper over
-// a real Engine. Every count the subtraction depends on is computed by the same
-// SQL production runs. Where a scenario is about the keeper deciding something,
-// that decision is the real one.
-//
-// DO NOT PROVE: fleet behaviour. Carrier ARRIVAL is staged by writing the bin
-// where a delivered carrier would be, rather than by driving a robot through
-// the simulator to put it there. That is deliberate and it is the honest
-// boundary: what the keeper does with a carrier that arrived is Core logic;
-// whether a robot can get it there is a dispatch question with its own tests
-// and its own soak. A scenario written to prove both would prove neither well,
-// and would fail for dispatch reasons while claiming to measure the keeper.
-//
-// The campaign document records which scenario is which, and what a scripted
-// run at this grain leaves for the floor.
-//
-// EVIDENCE IS LOGGED, NOT INFERRED. Every scenario prints the subtraction it
-// observed at each step, so a run's output IS the record: `go test -v` output
-// pastes into the campaign doc without anybody re-deriving numbers by hand.
+// The level keeper's sim campaign, as scripted runs. They hold the keeper's
+// arithmetic and its two edges against a real Postgres, through the real store
+// queries, driven by the real KanbanKeeper over a real Engine: every count the
+// subtraction depends on is the SQL production runs. They do not hold fleet
+// behaviour: a carrier's ARRIVAL is staged by writing the bin where a delivered
+// one would be, since whether a robot gets it there is a dispatch question with
+// its own tests, and a scenario that mixed the two would fail for dispatch
+// reasons while claiming to measure the keeper. Every scenario logs the
+// subtraction it observed at each step, so `go test -v` output is the record.
 
 // ── the rig ─────────────────────────────────────────────────────────────────
 
@@ -338,7 +323,7 @@ func TestCampaign_S4_DigChildDoesNotInflateAsked(t *testing.T) {
 	}
 	parent := roots[0]
 	child := &orders.Order{
-		EdgeUUID: "cmp-s4-dig-child", StationID: "test-core",
+		EdgeUUID: "cmp-s4-dig-child", StationUID: "test-core",
 		OrderType: protocol.OrderTypeMove, Status: protocol.StatusQueued,
 		Quantity: 1, OriginID: origin, ParentOrderID: &parent.ID,
 	}
@@ -382,15 +367,11 @@ func TestCampaign_S5_RestartInBothWindows(t *testing.T) {
 			ar.Created, shortOrigin(ar.OriginID), ar.Asked, shortOrigin(a.OriginID), a.Created)
 	}
 
-	// ── Window B: an episode open with NO asks against it — the keeper died
-	// between the INSERT and the pre-resolve loop. The restarted keeper must
-	// finish the job rather than mint a second episode.
-	// order_history has an FK onto orders, so the audit rows go first, and so
-	// does what the asks took when they sourced the outside empty (its hold and
-	// the claims on it and on the slot). Erasing them is right for this fixture
-	// rather than a workaround: the window being staged is one where the asks
-	// were never created, and an order that was never created has no history
-	// and holds nothing.
+	// ── Window B: an episode open with NO asks against it (the keeper died
+	// between the INSERT and the pre-resolve loop): the restarted keeper must
+	// finish the job, not mint a second episode. The asks' history (an FK) and
+	// holds go first: in the window staged the asks were never created, so they
+	// have no history and hold nothing.
 	for _, q := range []string{
 		`DELETE FROM order_history WHERE order_id IN (SELECT id FROM orders WHERE origin_id = $1)`,
 		`DELETE FROM reservations WHERE order_id IN (SELECT id FROM orders WHERE origin_id = $1)`,

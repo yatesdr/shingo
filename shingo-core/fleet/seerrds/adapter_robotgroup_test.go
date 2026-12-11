@@ -34,10 +34,10 @@ func captureSetOrder(t *testing.T) (*httptest.Server, func() rds.SetOrderRequest
 }
 
 // TestCreateOrder_StampsRobotGroup pins the robot-group wire contract on the
-// unified create primitive: the RobotGroup on the request must land in
-// rds.SetOrderRequest.Group (SEER's robot-dispatch group). Empty → omitted, so
-// SEER keeps its default robot assignment (backward-compatible). Covers both
-// lifecycles (Complete true/false) since they share one /setOrder call now.
+// create: the RobotGroup on the request lands in rds.SetOrderRequest.Group
+// (SEER's robot-dispatch group), and an empty one is omitted, so SEER keeps
+// its default assignment. It covers both lifecycles (Complete true and
+// false), which share one /setOrder call.
 func TestCreateOrder_StampsRobotGroup(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -78,12 +78,10 @@ func TestCreateOrder_StampsRobotGroup(t *testing.T) {
 	}
 }
 
-// TestCreateOrder_ThreadsKeyRoute pins the keyRoute conduit on the unified create
-// primitive: a KeyRoute on the request must land in rds.SetOrderRequest.KeyRoute
-// (SEER's create-time robot-routing hint), and an unset KeyRoute must stay empty
-// (json:"keyRoute,omitempty" omits it on the wire — no regression; empty keyRoute
-// == SEER auto-picks, today's behavior). The populator (filling KeyRoute from each
-// node's designated LMs) is a separate follow-on; this pins only the conduit.
+// TestCreateOrder_ThreadsKeyRoute pins the keyRoute conduit on the create: a
+// KeyRoute on the request lands in rds.SetOrderRequest.KeyRoute in order, and
+// a nil or empty one is omitted on the wire, so SEER picks. What fills it is
+// dispatch's (TestDispatchDirect_CarriesTheOrdersKeyRoute).
 func TestCreateOrder_ThreadsKeyRoute(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -127,9 +125,8 @@ func TestCreateOrder_ThreadsKeyRoute(t *testing.T) {
 }
 
 // TestCreateOrder_ThreadsKeyTask pins the keyTask conduit: a KeyTask on the
-// request must land verbatim in rds.SetOrderRequest.KeyTask (the manual's literal
-// "load"/"unload" robot-selection hint), and an empty KeyTask must stay empty
-// (json:"keyTask,omitempty" omits it on the wire — no regression).
+// request lands verbatim in rds.SetOrderRequest.KeyTask ("load" or "unload"),
+// and an empty one is omitted on the wire.
 func TestCreateOrder_ThreadsKeyTask(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

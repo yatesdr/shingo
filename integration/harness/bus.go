@@ -12,19 +12,11 @@ import (
 	coremessaging "shingocore/store/messaging"
 )
 
-// Bus routes protocol envelopes between an Edge and a Core that the
-// caller has already wired up. The Bus owns the in-memory publishers and
-// the pump methods; it does NOT own the engines, dispatchers, or DBs —
-// callers construct those however they want (production constructors,
-// test fixtures, etc.) and hand them to NewBus.
-//
-// Why caller-constructs: Edge's testEngineDB and Core's testdb.Open live
-// in their respective `_test.go` files and `internal/` packages, neither
-// reachable from this module. Rather than refactor those exposures, the
-// Bus accepts whatever the caller stands up. Future scenario tests can
-// use whichever setup pattern matches their needs (production
-// constructors with empty config, or a future shingo-{edge,core}/
-// testharness package, etc.).
+// Bus routes protocol envelopes between an Edge and a Core that the caller
+// has already built. The Bus owns the in-memory publishers and the pumps; the
+// engines, dispatchers and databases are the caller's (most scenarios build
+// them with shingoedge/testharness and shingocore/testharness), so the Bus
+// does not depend on how a scenario stands its sides up.
 type Bus struct {
 	t *testing.T
 
@@ -41,8 +33,9 @@ type Bus struct {
 	edgePub *memPublisher
 	corePub *memPublisher
 
-	// bins, when set, pushes Core's bins to the Edge after every pump.
-	bins *BinsPush
+	// feed, when set, runs Core's own bins pushes after every pump
+	// (StartBinsFeed).
+	feed *BinsFeed
 }
 
 // EdgeSide collects the Edge-process objects the Bus needs to route
@@ -53,8 +46,8 @@ type EdgeSide struct {
 	// structurally.
 	EdgeStore EdgeOutboxOps
 
-	// EdgeIngestor receives messages from Core. Caller wraps an
-	// EdgeHandler with protocol.NewIngestor(handler, nil).
+	// EdgeIngestor receives messages from Core: an ingestor whose Dispatch
+	// reaches the Edge's handlers (shingoedge/testharness Edge.Ingestor).
 	EdgeIngestor *protocol.Ingestor
 }
 
@@ -64,8 +57,8 @@ type CoreSide struct {
 	// *shingocore/store.DB directly.
 	CoreStore CoreOutboxOps
 
-	// CoreIngestor receives messages from Edge. Caller wraps a
-	// CoreHandler with protocol.NewIngestor(handler, nil).
+	// CoreIngestor receives messages from Edge: an ingestor whose Dispatch
+	// reaches Core's handlers (shingocore/testharness Core.Ingestor).
 	CoreIngestor *protocol.Ingestor
 }
 
@@ -119,66 +112,73 @@ func NewBus(t *testing.T, edge EdgeSide, core CoreSide) *Bus {
 }
 
 // PumpEdgeOutbox drains Edge's outbox once, delivering each message to
-// Core's ingestor synchronously. Returns count delivered.
-//
-// Use when the test cares about ordering: e.g. "after the operator's
-// release, exactly one OrderRelease envelope reaches Core." For
-// "let everything settle" assertions, prefer PumpAll.
+// Core's ingestor synchronously, and returns the count it took (pump). On a
+// bins feed it then runs Core's armed pushes and leaves what they send in
+// Core's outbox. Use it when the test cares about ordering ("after the
+// operator's release, exactly one OrderRelease reaches Core"); to let
+// everything settle, use PumpAll.
 func (b *Bus) PumpEdgeOutbox() int {
 	b.t.Helper()
 	n := pump(b.edgeOut, b.edgePub, "edge→core")
-	b.pushBins()
+	if b.feed != nil {
+		b.feed.settle(false)
+	}
 	return n
 }
 
-// SetBinsPush makes every pump end with p's push of Core's bins to the Edge,
-// as Core's bins push follows the change that moved a bin (BinsPush).
-func (b *Bus) SetBinsPush(p *BinsPush) { b.bins = p }
-
-// PushBins pushes Core's bins to the Edge now: for a scenario that changed
-// Core's bins directly (a fixture write), as Core's push would follow it.
-func (b *Bus) PushBins() { b.pushBins() }
-
-func (b *Bus) pushBins() {
-	if b.bins != nil {
-		b.bins.Push()
+// PushBins brings Core's bins to the Edge now, for a scenario that changed
+// Core's bins directly (a fixture write) and so told Core's feed nothing: the
+// Edge sends its watch list again and Core answers it with a fresh snapshot
+// (BinsFeed). A Bus not on the feed has nothing to push and fails the test.
+func (b *Bus) PushBins() {
+	b.t.Helper()
+	if b.feed == nil {
+		b.t.Fatal("harness: PushBins on a Bus with no bins feed (StartBinsFeed)")
 	}
+	b.feed.republish()
 }
 
 // PumpAll drains both directions until both outboxes are empty in the
-// same iteration. Catches reply chains: if Core enqueues a reply while
-// processing an inbound message, that reply gets delivered in the next
-// iteration. Returns total messages delivered. Panics on deadlock (the
-// guard is 100 iterations).
+// same iteration, then settles the bins feed when the Bus is on one. It
+// catches reply chains: a reply Core enqueues while handling an inbound
+// message is delivered on the next iteration. It returns the messages
+// delivered, and panics when 100 iterations do not settle (pumpAll).
 func (b *Bus) PumpAll() int {
 	b.t.Helper()
-	n := pumpAll(b.edgeOut, b.edgePub, b.coreOut, b.corePub, 100)
-	b.pushBins()
+	n := b.pumpBoth()
+	if b.feed != nil {
+		n += b.feed.settle(true)
+	}
 	return n
 }
 
-// EdgeFailNext arms the Edge → Core publisher to fail its next
-// Publish call once. Used by tests that verify retry behavior on
-// the Edge outbox without needing real Kafka.
+// pumpBoth drains both directions until both are quiet (pumpAll).
+func (b *Bus) pumpBoth() int {
+	return pumpAll(b.edgeOut, b.edgePub, b.coreOut, b.corePub, 100)
+}
+
+// RewriteCoreToEdge hands every later Core → Edge message to f, and the
+// Edge's ingestor the bytes f returns. A scenario reads what Core sent there,
+// or stands in for an older Core by taking out what that Core does not send.
+// Call it from the goroutine that pumps.
+func (b *Bus) RewriteCoreToEdge(f func(raw []byte) []byte) {
+	b.t.Helper()
+	b.corePub.rewrite = f
+}
+
+// EdgeFailNext arms the Edge → Core publisher to fail its next Publish call
+// once, for a test of the Edge outbox's retry without Kafka
+// (TestBus_FailNext_IncrementsRetries).
 func (b *Bus) EdgeFailNext(err error) {
 	b.t.Helper()
 	b.edgePub.FailNext(err)
 }
 
-// =============================================================================
-// Outbox adapters
-// =============================================================================
-//
-// Both Edge and Core expose `ListPendingOutbox` / `AckOutbox` / etc. on
-// their respective *store.DB types, but with different message struct
-// types (Edge: messaging.Message value, Core: *messaging.OutboxMessage
-// pointer). The adapters translate each side's specific shape into the
-// unified outbox.Store interface that the pump function consumes.
-//
-// Production has the same pattern (shingoedge/messaging.edgeOutboxStore
-// and shingocore/messaging's equivalent) — but those adapters are
-// unexported. We re-implement the trivial mapping rather than promote
-// the production types, keeping the production API surface unchanged.
+// Outbox adapters. Each side's *store.DB lists its outbox in its own message
+// type (the Edge a Message value, Core an *OutboxMessage pointer); an adapter
+// maps one to the outbox.Store that pump reads. Production's adapters
+// (shingoedge/messaging edgeOutboxStore, shingocore/messaging coreOutboxStore)
+// are unexported, so the mapping is repeated here rather than exported.
 
 type edgeOutboxAdapter struct {
 	ops EdgeOutboxOps

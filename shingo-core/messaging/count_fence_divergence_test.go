@@ -10,20 +10,16 @@ import (
 	"shingocore/store/payloads"
 )
 
-// THE FENCED COUNT AGREES WITH THE REPORT AT THE SAME SEQ (the record-count
-// fence meets lane A's classifier, which compares a count only when Core's
-// last_seq equals the report's FlushedSeq).
-//
-// Core holds 140 after seq 1 (net -10). The operator counts 100 while seq 2
-// (-5, net -15) is in flight. Core writes 100 with the fence {net -10, seq 1};
-// the station rebases: 100 + (-15 - -10) + 0 = 95. Its report at flushed seq 2
-// while Core is still at last_seq 1 is in flight and compares nothing; once
-// seq 2 lands Core reads 100 + (-15 - -10) = 95, the report at seq 2 agrees,
-// and no episode opens.
-//
-// The control is the pre-fence station, which writes Core's 100 as is: its
-// report at seq 2 says 100 against Core's 95, and the classifier opens a count
-// episode. That is the P0f divergence, and it is what the fence removes.
+// TestLinesideDivergence_FencedCountAgreesAtTheSameSeq pins that the fenced
+// count agrees with the report at the same seq (the classifier compares a
+// count only when Core's last_seq equals the report's FlushedSeq). Core holds
+// 140 after seq 1 (net -10); the operator counts 100 while seq 2 (-5, net -15)
+// is in flight. Core writes 100 fenced at {net -10, seq 1} and the station
+// rebases to 100 + (-15 - -10) = 95; its report at seq 2 compares nothing
+// until seq 2 lands, then agrees with Core's 95. The control, a station
+// without the fence, writes Core's 100 as is: its report at seq 2 says 100
+// against Core's 95, and a count episode opens, the divergence the fence
+// removes.
 func TestLinesideDivergence_FencedCountAgreesAtTheSameSeq(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -49,8 +45,8 @@ func TestLinesideDivergence_FencedCountAgreesAtTheSameSeq(t *testing.T) {
 			testutil.MustNoErr(t, err, "read bin")
 			res, err := bins.RecordCount(b, 100, "operator-under-test")
 			testutil.MustNoErr(t, err, "RecordCount")
-			if res.AsOfNet == nil || *res.AsOfNet != -10 || res.AsOfSeq == nil || *res.AsOfSeq != 1 || res.AsOfStation != r.station {
-				t.Fatalf("fence = {%v, %v, %q}, want {-10, 1, %s}", res.AsOfNet, res.AsOfSeq, res.AsOfStation, r.station)
+			if net, seq, st := res.FenceFor(r.station); net == nil || *net != -10 || seq == nil || *seq != 1 || st != r.station {
+				t.Fatalf("fence = {%v, %v, %q}, want {-10, 1, %s}", net, seq, st, r.station)
 			}
 
 			// The station's report at flushed seq 2, before Core has seq 2.

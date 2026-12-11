@@ -1,8 +1,13 @@
+// Package simwarlink is the sim's fake WarLink. FakeClient (sim builds only)
+// is a plc.WarlinkClient anchored on the discovery handshake (ListPLCs and
+// ListTags), so the real plc.Manager poll pipeline runs against it unchanged:
+// poll loop → ListTags → cache → pollReportingPoint → CalculateDelta → the
+// counter snapshot and EmitCounterDelta. It has no SSE stream: the sim polls,
+// and OpenEventStream returns a reader that never delivers. The line model
+// (Line and the MES slots) carries no build tag: it is pure (no clock, no I/O,
+// no lock), so a docker-tagged scenario with a clock of its own drives the
+// same line semantics FakeClient ticks.
 package simwarlink
-
-// This file carries no build tag: the line model is pure (no clock, no I/O, no
-// lock), so a run with a clock of its own (a docker-tagged scenario) can drive
-// the same line semantics the sim-tagged FakeClient ticks.
 
 // Line is one process's line in the fake PLC. A load enters at the station
 // (the station counter clicks) and leaves as a counted part depth loads later
@@ -12,8 +17,8 @@ package simwarlink
 // count out under the new identity. A pause stops loading until it is
 // resumed; the line counts out meanwhile.
 //
-// A Line is not safe for concurrent use; FakeClient guards each one with its
-// own lock.
+// A Line is not safe for concurrent use; FakeClient guards every line with
+// its one lock (FakeClient.mu).
 type Line struct {
 	depth    int
 	per      int64

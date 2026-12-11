@@ -1,20 +1,8 @@
-// V2 sim gate — same-bin-type press-index changeover, end to end.
-//
-// The case Fix A exists for: a press-index changeover where from- and to-style
-// share a bin type NEVER fans out (binTypesDiffer false → the per-position
-// diff pass skips), so the paired position owns no task, no order, and — before
-// participants — appeared nowhere and was gated by nothing. The index motion
-// then places a bin on a position that unrelated dispatch could also fill: the
-// two-bins-on-one-node family, and the reason HK operators fork-trucked positions.
-//
-// Pass conditions (SYNTH-plan §2 mapping, V2):
-//  1. indexed_over participant rows exist for the paired position;
-//  2. intake is REFUSED at the paired position for the whole changeover window;
-//  3. an unrelated node on the same process still accepts orders — the
-//     Springfield non-regression;
-//  4. the position renders as a CHILD tile (child_of_node set) — the mechanism by
-//     which the board suppresses its release button;
-//  5. cutover completes, and the position's gate REOPENS after it.
+// A same-bin-type press-index changeover, end to end. When the from- and
+// to-style share a bin type the per-position diff pass skips the paired
+// position, so it owns no task and no order; the index motion still places a
+// bin on it, which unrelated dispatch could also fill. The changeover makes the
+// position an indexed_over participant of the press's task instead.
 //
 //go:build docker
 
@@ -25,6 +13,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/service"
 	"shingoedge/store/processes"
@@ -34,6 +23,16 @@ import (
 	edgeorders "shingoedge/orders"
 )
 
+// TestScenario_V2_SameBinTypePressIndex_EndToEnd: indexed_over participant
+// rows exist for the paired position; intake is refused there for the whole
+// changeover window; an unrelated node on the same process still accepts
+// orders; the position renders as a child tile (child_of_node set), by which
+// the board suppresses its release button; and the cutover completes and the
+// position's gate reopens after it.
+//
+// Scar: with no participant row the position appeared nowhere and was gated by
+// nothing, and two bins landed on one node: at Hopkinsville operators moved
+// positions by fork truck.
 func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 	t.Parallel()
 	const stationID = "edge.test"
@@ -47,59 +46,45 @@ func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 
 	// ── Seed: press (stationed) + paired position (row, NO station) + bystander ──
 	processID, err := edge.DB.CreateProcess("V2-PROC", "same-bin-type press-index", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	opStationID, err := edge.DB.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "V2-ST", Name: "V2 Station", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	pressID, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &opStationID,
 		CoreNodeName: "PLN-V2-A", Code: "V2A", Name: "V2 Press", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create press node: %v", err)
-	}
-	// The paired position: a process_nodes row exists (the HK shape after
-	// ensurePressIndexBackNode) but carries NO station of its own.
+	testutil.MustNoErr(t, err, "create press node")
+	// The paired position: a process_nodes row with NO station of its own.
 	positionID, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "PLN-V2-B", Code: "V2B", Name: "V2 Press Position", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create position node: %v", err)
-	}
-	// The bystander: same process, not in the changeover — the loader class
-	// the Springfield field report is about.
+	testutil.MustNoErr(t, err, "create position node")
+	// The bystander: same process, not in the changeover (a loader at
+	// Springfield is the case).
 	bystanderID, err := edge.DB.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &opStationID,
 		CoreNodeName: "SMN-V2-L", Code: "V2L", Name: "V2 Loader", Sequence: 3, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create bystander node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create bystander node")
 
 	fromStyleID, err := edge.DB.CreateStyle("V2-From", "from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := edge.DB.CreateStyle("V2-To", "to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
-	if err := edge.DB.SetActiveStyle(processID, &fromStyleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
+	testutil.MustNoErr(t, edge.DB.SetActiveStyle(processID, &fromStyleID), "set active style")
 
-	// Press-index claims on the press, both styles, DIFFERENT payloads that the
-	// stub Core reports as the SAME bin type — the no-fan-out case.
+	// Press-index claims on the press, both styles, DIFFERENT payloads the stub
+	// Core reports as the SAME bin type: the no-fan-out case. Produce, as a
+	// produce press shifts empties, right for either part; a consume press
+	// changing part is planned position by position
+	// (TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift).
 	for _, c := range []processes.NodeClaimInput{
 		{
 			StyleID: fromStyleID, CoreNodeName: "PLN-V2-A",
-			Role: "consume", SwapMode: "two_robot_press_index",
+			Role: "produce", SwapMode: "two_robot_press_index",
 			PayloadCode: "V2-OLD-PART", UOPCapacity: 100,
 			PairedCoreNode:      "PLN-V2-B",
 			InboundSource:       "V2-SRC",
@@ -107,7 +92,7 @@ func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 		},
 		{
 			StyleID: toStyleID, CoreNodeName: "PLN-V2-A",
-			Role: "consume", SwapMode: "two_robot_press_index",
+			Role: "produce", SwapMode: "two_robot_press_index",
 			PayloadCode: "V2-NEW-PART", UOPCapacity: 100,
 			PairedCoreNode:      "PLN-V2-B",
 			InboundSource:       "V2-SRC",
@@ -126,15 +111,11 @@ func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 
 	// ── Start ──
 	changeover, err := edge.Engine.StartProcessChangeover(processID, toStyleID, "test", "V2 scenario")
-	if err != nil {
-		t.Fatalf("start press-index changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start press-index changeover")
 
 	// (1) indexed_over rows exist, position owned by the press's task.
 	parts, err := edge.DB.ListChangeoverParticipants(changeover.ID)
-	if err != nil {
-		t.Fatalf("list participants: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list participants")
 	var positionPart *domain.Participant
 	for i := range parts {
 		if parts[i].CoreNodeName == "PLN-V2-B" {
@@ -165,9 +146,7 @@ func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 
 	// (4) the position renders as a CHILD tile on the press's station.
 	view, err := service.NewStationService(edge.DB).BuildView(context.Background(), opStationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	var positionView *domain.StationNodeView
 	for i := range view.Nodes {
 		if view.Nodes[i].Node.ID == positionID {
@@ -187,9 +166,7 @@ func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 
 	// ── Drive the press's work terminal, then cut over ──
 	tasks, err := edge.DB.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tasks")
 	if len(tasks) == 0 {
 		t.Fatal("no tasks created")
 	}
@@ -208,9 +185,7 @@ func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 	}
 
 	// (5) cutover completes…
-	if err := edge.Engine.CompleteProcessProductionCutover(processID); err != nil {
-		t.Fatalf("cutover blocked: %v", err)
-	}
+	testutil.MustNoErr(t, edge.Engine.CompleteProcessProductionCutover(processID), "cutover blocked")
 	// GetActiveProcessChangeover excludes completed/cancelled rows, so the
 	// completed cutover reads back as "no active changeover".
 	if still, _ := edge.DB.GetActiveProcessChangeover(processID); still != nil {

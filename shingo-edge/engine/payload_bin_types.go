@@ -3,9 +3,8 @@ package engine
 import "shingo/protocol"
 
 // SetPayloadBinTypes caches the payload→dunnage mapping delivered by Core on
-// each NodeListResponse. Called from the node-list-response handler alongside
-// SetCoreNodes. In-memory only: the catalog is tiny (~2–10 rows) and is
-// re-delivered on every node-list sync, so no SQLite backing is needed.
+// each NodeListResponse, from ApplyNodeList beside SetCoreNodes. In memory
+// only: Core re-delivers it on every node-list sync.
 func (e *Engine) SetPayloadBinTypes(entries []protocol.PayloadBinTypeInfo) {
 	e.payloadBinTypesMu.Lock()
 	e.payloadBinTypes = entries
@@ -99,23 +98,18 @@ func (e *Engine) BinTypeForPayload(payloadCode string) string {
 }
 
 // partPermitsCarrier is Core's carrier rule for a part, asked over the catalog
-// Core sends with the node list: may a carrier of this type hold the part. It is
-// the question Core's pickup asks (domain.BinTypeRule.Permits), asked the same
-// way:
+// Core sends with the node list: may a carrier of this type hold the part. It
+// asks it the way Core's pickup does (domain.BinTypeRule.Permits):
 //
 //   - a part with carriers listed may ride only those, and a part may list
 //     several (payload_bin_types is many to many);
-//   - a part with none listed may ride anything. That is Core's reading, not
-//     the Edge's: the table is sparsely filled, and an unlisted part is not
-//     refused anywhere.
+//   - a part with none listed may ride anything. That is Core's reading: the
+//     table is sparsely filled, and an unlisted part is refused nowhere.
 //
-// No catalog, and a carrier the read did not name, answer true: no judgement.
-// The first is an Edge that has not heard from Core since it started, or a
-// node list Core sent without the catalog because its own read failed; the
-// second is a bin Core did not name the type of. Either way Core still judges
-// the pickup. The direction is the safe one: an empty kept that Core will not
-// lift waits at the pickup, where a person sees it; an empty sent back that
-// Core would have taken is a robot trip the Edge invented.
+// No catalog (none heard since start, or Core's own read failed) and a carrier
+// the read did not name both answer true, and Core still judges the pickup. An
+// empty kept that Core will not lift waits where a person sees it; an empty
+// sent back that Core would have taken is a robot trip the Edge invented.
 func partPermitsCarrier(catalog []protocol.PayloadBinTypeInfo, part, carrier string) bool {
 	if carrier == "" {
 		return true

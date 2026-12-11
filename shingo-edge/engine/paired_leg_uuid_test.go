@@ -68,7 +68,7 @@ func assertMutuallyPaired(t *testing.T, reqs []protocol.ComplexOrderRequest) {
 func TestApplyProducePlan_BothLegsGoOutPaired(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)
@@ -77,11 +77,11 @@ func TestApplyProducePlan_BothLegsGoOutPaired(t *testing.T) {
 
 	plan := &ProducePlan{
 		Dispatch: &SwapDispatch{
-			CycleMode:     protocol.SwapModeTwoRobotPressIndex,
-			ProcessNode:   claim.CoreNodeName,
-			StepsA:        []protocol.ComplexOrderStep{{Action: "pickup", Node: "MARKET"}, {Action: "dropoff", Node: "INDEX-B"}},
-			DeliveryNodeA: "INDEX-B",
-			StepsB:        []protocol.ComplexOrderStep{{Action: "pickup", Node: claim.CoreNodeName}, {Action: "dropoff", Node: "MARKET"}},
+			ProcessNode: claim.CoreNodeName,
+			Orders: []SwapOrder{
+				{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: "MARKET"}, {Action: "dropoff", Node: "INDEX-B"}}, DeliveryNode: "INDEX-B"},
+				{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: claim.CoreNodeName}, {Action: "dropoff", Node: "MARKET"}}},
+			},
 		},
 	}
 
@@ -92,17 +92,13 @@ func TestApplyProducePlan_BothLegsGoOutPaired(t *testing.T) {
 	_ = nodeID
 }
 
-// THE CHANGEOVER PATH, which needed it more: it created the supply with an
-// empty sibling and then stamped the evac with a uuid READ BACK from the
-// database, so a swap's pairing also depended on that refetch succeeding.
-//
-// Driven end-to-end through StartProcessChangeover rather than by calling the
-// applier directly — the planner decides which leg is built first, and the
-// ordering is precisely the thing under test.
-//
-// A two_robot changeover: the clear-then-fill pair Core runs as one job. This
-// used the single-robot fixture until that shape was recognised as a relay,
-// which goes to Core unpaired — see relay_pair_test.go.
+// THE CHANGEOVER PATH: a two_robot changeover, the clear-then-fill pair Core
+// runs as one job, mints both uuids before either create, so neither leg's
+// pairing depends on a refetch. Driven end to end through
+// StartProcessChangeover rather than the applier, because the planner decides
+// which leg is built first and the ordering is the thing under test. A
+// single-robot shape is a relay, which goes to Core unpaired
+// (relay_pair_test.go).
 func TestChangeoverApplier_BothLegsGoOutPaired(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

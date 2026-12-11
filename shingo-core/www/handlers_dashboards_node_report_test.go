@@ -21,22 +21,12 @@ import (
 	"shingocore/store/payloads"
 )
 
-// Characterization tests for apiDashboardNodeReport (handlers_dashboards.go).
-//
-// This endpoint had no test of any kind. It is registered OUTSIDE the auth
-// group (router.go) because the chromeless kiosk page polls it, so it is
-// public, and it feeds a wall display at Springfield.
-//
-// The assertions below are deliberately about the TRANSIT KEYING as much as the
-// row shape. Both branches of this handler build their order lookups keyed by
-// order id and index them with bin.ClaimedBy, which is a claiming ORDER id. They
-// were once keyed by bin id, and because both are dense small integers the
-// lookup never failed loudly — it answered about whichever order happened to
-// share a number with the bin, and every transit row's destination and robot was
-// drawn from an unrelated order and rendered as authoritative.
-//
-// The fixture therefore forces bin.ID != order.ID. Without that the test passes
-// under either keying and pins nothing.
+// Characterization tests for apiDashboardNodeReport (handlers_dashboards.go),
+// a public endpoint (outside the auth group, router.go) the chromeless kiosk
+// polls for a wall display. Both branches build their order lookups keyed by
+// order id and index them with bin.ClaimedBy, a claiming ORDER id; the fixture
+// forces bin.ID != order.ID, since under either keying the test would pass and
+// pin nothing.
 
 type nodeReportResp struct {
 	LoaderName string `json:"loader_name"`
@@ -97,13 +87,13 @@ func nodeReportFixture(t *testing.T, h *Handlers, db *store.DB, tag string) (das
 	testdb.CreateBinAtNode(t, db, payload.Code, posA.ID, tag+"-PARKED")
 
 	// Burn bin ids so the transit bin cannot share an id with its order. Without
-	// this the bin-keyed and order-keyed lookups agree and the test pins nothing.
+	// this the bin-keyed and order-keyed lookups agree and the test holds nothing.
 	for i := 0; i < 3; i++ {
 		testdb.CreateBinAtNode(t, db, payload.Code, sd.StorageNode.ID, tag+"-FILLER-"+string(rune('A'+i)))
 	}
 
 	order := &orders.Order{
-		EdgeUUID: tag + "-ORD", StationID: "st-1", OrderType: "retrieve",
+		EdgeUUID: tag + "-ORD", StationUID: "st-1", OrderType: "retrieve",
 		Status: "in_transit", PayloadCode: payload.Code,
 		DeliveryNode: posB.Name, SourceNode: sd.StorageNode.Name,
 		Quantity: 1,
@@ -189,8 +179,12 @@ func TestApiDashboardNodeReport_HomesRowsAndCounts(t *testing.T) {
 	}
 }
 
-// The keying pin. A transit row's destination, source and robot must come from
-// the order that CLAIMS the bin.
+// TestApiDashboardNodeReport_TransitReadsTheClaimingOrder pins that a transit
+// row's destination, source and robot come from the order that CLAIMS the bin.
+//
+// Scar: the lookups were keyed by bin id, and since bin and order ids are both
+// dense small integers the lookup never failed loudly: every transit row drew
+// its destination and robot from whichever order shared a number with the bin.
 func TestApiDashboardNodeReport_TransitReadsTheClaimingOrder(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -220,13 +214,14 @@ func TestApiDashboardNodeReport_TransitReadsTheClaimingOrder(t *testing.T) {
 	}
 }
 
-// THE SCOPING PIN. A trip whose destination names none of the loader's own
-// nodes is somebody else's material, whatever its payload says: the old
-// payload-only filter put every full bin of a bound payload on the wall
+// TestApiDashboardNodeReport_TransitScopesToTheLoadersOwnNodes pins that a
+// trip whose destination names none of the loader's own nodes is somebody
+// else's material, whatever its payload says: same payload, same fullness,
+// same claiming shape, and the destination alone keeps it off the board.
+//
+// Scar: a payload-only filter put every full bin of a bound payload on the wall
 // wherever it was going, and every empty in the plant on every wall, so a
-// stage-1 FG dashboard banner-popped an unrelated utility node (SPR
-// 2026-10-12). Same payload, same fullness, same claiming shape - only the
-// destination differs, and that alone must keep it off the board.
+// stage-1 FG dashboard at Springfield banner-popped an unrelated utility node.
 func TestApiDashboardNodeReport_TransitScopesToTheLoadersOwnNodes(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -239,7 +234,7 @@ func TestApiDashboardNodeReport_TransitScopesToTheLoadersOwnNodes(t *testing.T) 
 	stranger := &nodes.Node{Name: "NRS-UNRELATED-UTN", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(stranger), "create the unrelated node")
 	strayOrder := &orders.Order{
-		EdgeUUID: "NRS-STRAY", StationID: "st-1", OrderType: "retrieve",
+		EdgeUUID: "NRS-STRAY", StationUID: "st-1", OrderType: "retrieve",
 		Status: "in_transit", PayloadCode: "NRS-PART",
 		DeliveryNode: stranger.Name, SourceNode: "NRS-MKT",
 		Quantity: 1,

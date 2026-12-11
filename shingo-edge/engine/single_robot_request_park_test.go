@@ -14,17 +14,14 @@ import (
 	"shingoedge/orders"
 )
 
-// A PARK SET DOWN AFTER THE CANCEL'S READ.
-//
-// A cancelled single-robot changeover finishes the parked bin's trip from what
-// Core says stands on outbound staging at the cancel. The cancel to Core is
-// queued, the read is not: a robot still carrying the line's bin can set it down
-// on outbound staging after the read answered empty, and nothing then moves it.
-// Every later single-robot swap at the line parks there and waits behind it.
-//
+// A PARK SET DOWN AFTER THE CANCEL'S READ. A cancelled single-robot changeover
+// finishes the parked bin's trip from what Core says stands on outbound staging
+// at the cancel; the cancel to Core is queued, the read is not, so a robot
+// still carrying the line's bin can set it down there after the read answered
+// empty, and every later single-robot swap at the line would park behind it.
 // So a single-robot request asks about the claim's outbound staging in the
-// node-bins read it already makes, and a bin standing there, with nothing of the
-// line's coming for it, gets the same plain move on to the outbound destination
+// node-bins read it already makes, and a bin standing there, with nothing of
+// the line's coming for it, gets a plain move on to the outbound destination
 // before the swap is built.
 
 const ksOut = "KS-OUT"

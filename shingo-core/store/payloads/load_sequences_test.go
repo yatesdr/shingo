@@ -4,6 +4,7 @@ package payloads_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"shingo/protocol/testutil"
@@ -12,14 +13,9 @@ import (
 	"shingocore/store/payloads"
 )
 
-// These tests OWN the v50 migration (authored elsewhere, verified here against
-// the F4c C1 spec): the advanced_load_sequence column defaults to empty, the
-// load_sequences registry exists, and it is seeded with the child-cart sequence
-// in the evidence-doc order.
-
 // TestPayload_AdvancedLoadSequenceDefaultsEmpty pins the "empty = normal load"
 // contract at the storage layer: a payload created without the field round-trips
-// as an empty string (never NULL — the column is NOT NULL DEFAULT ”).
+// as an empty string, not NULL (the column is NOT NULL with an empty default).
 func TestPayload_AdvancedLoadSequenceDefaultsEmpty(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t).DB
@@ -57,8 +53,8 @@ func TestPayload_AdvancedLoadSequenceRoundTrips(t *testing.T) {
 	}
 }
 
-// TestLoadSequences_Seeded pins the v50 seed: the registry has "Child cart
-// interlock" mapped to the four evidence-doc task names, in order.
+// TestLoadSequences_Seeded pins the baseline's seed: the registry maps "Child
+// cart interlock" to its four task names, in order.
 func TestLoadSequences_Seeded(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t).DB
@@ -84,6 +80,36 @@ func TestLoadSequences_Seeded(t *testing.T) {
 	if !found {
 		t.Errorf("ListLoadSequenceNames = %v, want it to include the seeded sequence", names)
 	}
+}
+
+// TestLoadSequences_TheSeedLiftsAtItsLoadAndTheCheckHoldsTheIndex: the seeded
+// "Child cart interlock" lifts at index 2, its "load", as GetLoadSequence reads
+// it, and load_sequences_lift_at_in_task_names refuses an index outside
+// task_names (4 on a four-name sequence, and -1) while a legal one lands. No Go
+// code writes this table; an engineer edits it by hand, so the CHECK is the
+// guard.
+func TestLoadSequences_TheSeedLiftsAtItsLoadAndTheCheckHoldsTheIndex(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t).DB
+
+	seq, err := payloads.GetLoadSequence(db, "Child cart interlock")
+	testutil.MustNoErr(t, err, "get seeded sequence")
+	if seq == nil {
+		t.Fatal("seeded sequence 'Child cart interlock' missing")
+	}
+	if seq.LiftAt != 2 || seq.TaskNames[seq.LiftAt] != "load" {
+		t.Errorf("the seed lifts at %d of %v, want 2, its load", seq.LiftAt, seq.TaskNames)
+	}
+
+	for _, bad := range []int{4, -1} {
+		_, err := db.Exec(`UPDATE load_sequences SET lift_at = $1 WHERE name = 'Child cart interlock'`, bad)
+		if err == nil || !strings.Contains(err.Error(), "load_sequences_lift_at_in_task_names") {
+			t.Errorf("lift_at %d on a four-name sequence: %v, want the CHECK's refusal", bad, err)
+		}
+	}
+	// A legal index lands, so the refusals above are the CHECK's and nothing else's.
+	_, err = db.Exec(`UPDATE load_sequences SET lift_at = 3 WHERE name = 'Child cart interlock'`)
+	testutil.MustNoErr(t, err, "lift_at 3, the last name")
 }
 
 // TestGetLoadSequence_Unknown pins that an unregistered name is (nil, nil) — a

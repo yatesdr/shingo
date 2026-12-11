@@ -5,33 +5,29 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
-// The fixture is a trimmed slice of Springfield's real SPRAMRMAP, pulled
-// 2026-08-06 via Robokit #4011. All eleven areas and all seventy-one
-// reflectors are kept verbatim because they ARE the finding; the drivable
-// network is reduced to one curve of each class, and both scan clouds to
-// three points each so the trap they set is still testable.
+// load reads the fixture, a trimmed slice of Springfield's SPRAMRMAP pulled
+// through Robokit #4011. All eleven areas and seventy-one reflectors are kept
+// verbatim, as they are the finding; the drivable network is cut to one curve
+// of each class, and both scan clouds to three points each, so the trap they
+// set is still testable.
 func load(t *testing.T) *Map {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.FromSlash("testdata/spramrmap-trimmed.json"))
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read fixture")
 	m, err := Parse(raw)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse")
 	return m
 }
 
-// THE FINDING, pinned against the real map.
-//
-// Nine ReflectorArea polygons declare reflector localization and contain zero
-// reflectors between them. 849 of 850 no-estimate readings at Springfield
-// fall inside them. If this test ever fails because a count moved off zero,
-// somebody installed reflectors and that is the best possible reason for a
-// red build.
+// TestParse_NineReflectorAreasHoldNoReflectors pins the finding against the
+// map: nine ReflectorArea polygons declare reflector localization and hold no
+// reflectors between them, and nearly every no-estimate reading at
+// Springfield fell inside them. A count moving off zero means someone
+// installed reflectors, the best reason for a red build.
 func TestParse_NineReflectorAreasHoldNoReflectors(t *testing.T) {
 	m := load(t)
 
@@ -108,18 +104,13 @@ func TestParse_AreaClassesMatchTheAlarmText(t *testing.T) {
 	}
 }
 
-// THE TRAP. rssiPosList is the scan cloud, not the reflector list.
-//
-// The Robokit protocol PDF places its "Reflector point array" comment
-// ambiguously between rssi_pos_list and reflector_pos_list. Reading the wrong
-// one reports 3,067 reflectors in a plant that has 71 — and would make nine
-// empty polygons look fully equipped, which is the exact opposite of the
-// finding.
+// TestParse_ScanCloudIsNotTheReflectorList pins that rssiPosList, the scan
+// cloud, is not read as the reflector list. The Robokit protocol document
+// labels the two ambiguously; reading the wrong one reports 3,067 reflectors
+// in a plant with 71, and makes nine empty polygons look equipped.
 func TestParse_ScanCloudIsNotTheReflectorList(t *testing.T) {
 	raw, err := os.ReadFile(filepath.FromSlash("testdata/spramrmap-trimmed.json"))
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read fixture")
 	// The fixture keeps three rssiPosList entries precisely so this can be
 	// asserted rather than assumed.
 	if !contains(raw, []byte("rssiPosList")) {
@@ -127,9 +118,7 @@ func TestParse_ScanCloudIsNotTheReflectorList(t *testing.T) {
 			"guard is untested")
 	}
 	m, err := Parse(raw)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse")
 	if len(m.Reflectors) != 71 {
 		t.Errorf("reflectors = %d, want 71 — anything larger means rssiPosList "+
 			"or normalPosList leaked into the reflector list", len(m.Reflectors))

@@ -153,7 +153,6 @@
             "swap_mode": "two_robot_press_index",
             "payload_code": "PART-2",
             "paired_core_node": "POS_B2",
-            "second_paired_core_node": "POS_B3",
             "inbound_source": "GRP_A",
             "outbound_destination": "DST_1"
           },
@@ -269,7 +268,6 @@
             "swap_mode": "two_robot_press_index",
             "payload_code": "PART-2",
             "paired_core_node": "POS_B2",
-            "second_paired_core_node": "POS_B3",
             "inbound_source": "GRP_A",
             "outbound_destination": "DST_1",
             "changeover_evac_nodes": [

@@ -15,20 +15,11 @@ import (
 // store itself, with the reads that no release inside the pass can change
 // memoised — the group's properties and declared level, each lane's and slot's
 // declared payloads and carrier types, the bins on a node, and an order's
-// carrier — and the group's SLOT STATE read once (nodes.GroupSlotState).
-//
-// THE GROUP'S SLOT STATE ONCE PER EVENT (RULINGS-C2c-run-through §3.3: "the
-// per-pass cache serves every waiter after the first at 0 reads"). The store
-// selector's questions name the asker (its own claim, row, delivery and dig are
-// exempt), so they used to be read per waiter: the group's children
-// (ListChildNodesUnlocked), each lane's store slot (one StoreSlotsInGroup per
-// owner), its slots and bin count, and the paper on it (PaperSlotsInGroup).
-// They are answered from one read of the group with every party named, per
-// asker in memory. A release inside the pass takes a slot and moves no bin; it
-// is written into the read (NoteReleased, NoteGivenBack), so the next waiter
-// sees it with no statement.
-//
-// A fresh one per pass, so nothing outlives the mutex it was read under.
+// carrier — and the group's slot state (nodes.GroupSlotState), read once with
+// every party named, so each waiter after the first asks its per-asker store
+// questions at no statement. A release inside the pass is written into the read
+// (NoteReleased, NoteGivenBack). A fresh one per pass, so nothing outlives the
+// mutex it was read under.
 type GroupPassReads struct {
 	*DB
 	groupID   int64

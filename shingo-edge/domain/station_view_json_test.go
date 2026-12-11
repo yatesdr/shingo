@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestStationNodeView_JSONShape pins the station's JSON for a tile: a loader
@@ -18,13 +20,9 @@ func TestStationNodeView_JSONShape(t *testing.T) {
 	keys := func(v any) map[string]json.RawMessage {
 		t.Helper()
 		raw, err := json.Marshal(v)
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal")
 		var m map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &m); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(raw, &m), "unmarshal")
 		return m
 	}
 
@@ -90,9 +88,7 @@ func TestStationNodeView_JSONShape(t *testing.T) {
 
 	// The Production page's {{json .BinState}}: the count, as it always was.
 	raw, err := json.Marshal(bin)
-	if err != nil {
-		t.Fatalf("marshal bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal bin")
 	if !strings.Contains(string(raw), `"uop_remaining":0`) || strings.Contains(string(raw), "stocked") {
 		t.Errorf("NodeBinState marshals %s; the Production page reads uop_remaining and nothing else changes", raw)
 	}

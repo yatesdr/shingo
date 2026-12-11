@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/payloads"
@@ -39,9 +40,7 @@ func TestFIFO_PicksOldestAcrossLanes(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveRetrieve(group, "P1", reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Bin != binB || got.Node != slotB {
 		t.Fatalf("FIFO should pick lane-B's older bin; got bin=%d node=%s", got.Bin.ID, got.Node.Name)
 	}
@@ -110,9 +109,7 @@ func TestFIFO_SkipsLockedLanes(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveRetrieve(group, "P1", reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Bin != newerInOpen {
 		t.Fatal("FIFO must skip locked lane even when it holds the older bin")
 	}
@@ -148,9 +145,7 @@ func TestCOST_PrefersAccessibleOverOlderBuried(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveRetrieve(group, "P1", reservations.Anyone, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Bin != acc {
 		t.Fatalf("COST must prefer accessible bin; got bin %d", got.Bin.ID)
 	}
@@ -247,9 +242,7 @@ func TestLKND_PrefersConsolidationOverEmptier(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != match {
 		t.Fatalf("LKND should prefer consolidation candidate, got %s", got.Node.Name)
 	}
@@ -274,9 +267,7 @@ func TestLKND_EmptiestWhenNoMatch(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != slotB {
 		t.Fatalf("LKND tie-break must pick emptier lane; got %s", got.Node.Name)
 	}
@@ -285,8 +276,8 @@ func TestLKND_EmptiestWhenNoMatch(t *testing.T) {
 // LKND packs to the back: among equal-consolidation lanes it prefers the
 // deeper (further-back) lane — even when that lane is NOT the emptiest. This
 // is the "packing happens even on LKND" rule: depth wins ahead of the
-// emptiest-lane tiebreak. (Lanes with no configured depth stay at 0, so the
-// old emptiest-first behavior is preserved for them — see EmptiestWhenNoMatch.)
+// emptiest-lane tiebreak. (Lanes with no configured depth stay at 0 and rank
+// emptiest-first: TestLKND_EmptiestWhenNoMatch.)
 func TestLKND_PacksDeepestLaneAheadOfEmptiest(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -299,16 +290,14 @@ func TestLKND_PacksDeepestLaneAheadOfEmptiest(t *testing.T) {
 	f.children[group.ID] = []*nodes.Node{front, back}
 	f.storeSlot[front.ID] = slotInLane(100, "front-slot")
 	f.storeSlot[back.ID] = slotInLane(101, "back-slot")
-	// front is emptier than back — old LKND would pick front. Depth packing
+	// front is emptier than back, which wins on count alone. Depth packing
 	// overrides: the deeper (back) lane wins despite holding more bins.
 	f.laneBinCounts[front.ID] = 0
 	f.laneBinCounts[back.ID] = 2
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node.Name != "back-slot" {
 		t.Fatalf("LKND should pack the deeper lane (back-slot); got %s", got.Node.Name)
 	}
@@ -332,9 +321,7 @@ func TestLKND_SkipsLaneWithPayloadMismatch(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node.Name != "o-slot" {
 		t.Fatalf("LKND should skip restricted lane; got %s", got.Node.Name)
 	}
@@ -356,9 +343,7 @@ func TestLKND_SkipsBinTypeMismatch(t *testing.T) {
 	want := int64(7)
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "", KnownBinType(want), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != open {
 		t.Fatalf("LKND should skip bin-type-mismatched child; got %s", got.Node.Name)
 	}
@@ -383,9 +368,7 @@ func TestDPTH_LanesBeatDirectChildren(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != laneSlot {
 		t.Fatalf("DPTH should pick the lane slot, got %s", got.Node.Name)
 	}
@@ -401,14 +384,12 @@ func TestDPTH_FallsBackToDirectChild(t *testing.T) {
 	lane := laneChild(10, "full-lane")
 	direct := directChild(11, "direct")
 	f.children[group.ID] = []*nodes.Node{lane, direct}
-	// No storeSlot fixture for 'full-lane' -> FindStoreSlotInLane errors.
+	// No storeSlot fixture for 'full-lane' -> FindStoreSlotInLaneExcluding errors.
 	f.binCounts[direct.ID] = 0
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if got.Node != direct {
 		t.Fatalf("DPTH should fall back to direct child; got %s", got.Node.Name)
 	}
@@ -481,9 +462,6 @@ func TestClassifyEmpty_Transient_WhenGroupStructurallyCapable(t *testing.T) {
 	}
 }
 
-// Wrap-chain coverage for *BuriedError moved to
-// dispatch.TestClassifyResolutionError_ChainWalking in v7 — see
-// complex_test.go. That test exercises the same wrap shape but
-// through the unified classifyResolutionError() rather than open-
-// coded errors.Is + errors.As, so a change to the detection
-// mechanism trips a single failure point instead of two.
+// Wrap-chain coverage for *BuriedError is
+// dispatch.TestClassifyResolutionError_ChainWalking, through the one
+// classifyResolutionError.

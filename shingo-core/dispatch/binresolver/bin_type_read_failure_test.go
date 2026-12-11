@@ -7,36 +7,15 @@ import (
 	"shingocore/store/bins"
 )
 
-// bin_type_read_failure_test.go — the disposition of an unreadable
-// node_bin_types list on the dispatch store-slot path.
-//
-// THE BUG THIS PINS was one condition doing two jobs:
-//
-//	if err != nil || len(bts) == 0 { return true }
-//
-// A list that could not be READ and a list that is EMPTY are different facts,
-// and only one of them means "no restriction". Conflating them made a database
-// fault open every node to every carrier for as long as the read kept failing —
-// the direction that puts a bin somewhere it physically does not fit, and the
-// one an operator has no way to see, because the refusal that should have
-// happened simply did not.
-//
-// The two halves are asserted separately below so a future edit cannot restore
-// the conflation and still pass: one test fixes the error and varies nothing
-// else, the other fixes the empty list and varies nothing else.
-//
-// NOT IN SCOPE, and deliberately: engine.binTypeRefusal's bin_type_mode arm.
-// That reader answers the stranded-transit inference path's question, carries
-// the `specific`-with-none-assigned refusal on purpose, and its own comment
-// records the decision that dispatch keeps its current reading. See
-// binTypeAllowed's doc comment.
+// bin_type_read_failure_test.go: binTypeAllowed's dispositions, each asserted
+// apart so no edit can merge two and still pass. An unreadable node_bin_types
+// list refuses, an empty one allows, a nil carrier type allows, and a declared
+// set is respected; each test fixes one input and varies nothing else.
 
 func ptrTo[T any](v T) *T { return &v }
 
-// TestBinTypeAllowed_NilTypeAllows pins the guard that used to live at four call
-// sites as `if binTypeID != nil`. Folding it into the predicate is only safe if
-// nil still means "narrow nothing" — the reading every untyped resolve in the
-// plant depends on.
+// TestBinTypeAllowed_NilTypeAllows pins that a nil carrier type narrows
+// nothing, the reading every untyped resolve depends on.
 func TestBinTypeAllowed_NilTypeAllows(t *testing.T) {
 	t.Parallel()
 
@@ -52,6 +31,14 @@ func TestBinTypeAllowed_NilTypeAllows(t *testing.T) {
 	}
 }
 
+// TestBinTypeAllowed_ReadFailureRefuses pins that a list that could not be
+// read is not an empty list: the carrier is refused, and the store resolver
+// moves to the next slot.
+//
+// Scar: one condition once did two jobs, so a database fault opened every node
+// to every carrier for as long as the read failed, unseen by any operator:
+//
+//	if err != nil || len(bts) == 0 { return true }
 func TestBinTypeAllowed_ReadFailureRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -68,10 +55,9 @@ func TestBinTypeAllowed_ReadFailureRefuses(t *testing.T) {
 	}
 }
 
-// TestBinTypeAllowed_EmptyListAllows is the arm that must NOT move with it.
-// node_bin_types is a restriction, not a whitelist that defaults closed — it is
-// empty at Springfield, where 41 of 52 physical nodes declare nothing at all.
-// Failing closed on an empty list would close every default slot in the plant.
+// TestBinTypeAllowed_EmptyListAllows is the arm that does not move with it:
+// node_bin_types is a restriction, not a whitelist that defaults closed, and
+// failing closed on an empty list would close every undeclared slot.
 func TestBinTypeAllowed_EmptyListAllows(t *testing.T) {
 	t.Parallel()
 

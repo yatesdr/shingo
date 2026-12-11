@@ -16,10 +16,8 @@ import (
 	"shingocore/store/orders"
 )
 
-// c2b_proof_pins_docker_test.go — the two defects C2b's proof runs found
-// (2026-10-07, packed and fleet-refusal after 71effbef).
-//
-// Source: RULINGS-C2b-sims-two-defects-2026-10-07.md, rulings 4 and 5.
+// Pins on a group pickup that loses its bin, and on a refused gated order
+// sent again with one lane wait per gated entry.
 
 // newProofDispatcher is a dispatcher with the REAL resolver over backend: both
 // pins turn on a group being re-asked, which a nil resolver cannot answer.
@@ -68,20 +66,16 @@ func pickupNode(t *testing.T, o *orders.Order) (node, group string) {
 	return "", ""
 }
 
-// Ruling 4 — a pickup resolved from a group is re-chosen when its slot no
-// longer holds a bin it can take.
+// TestC2bPin_AGroupPickupWhoseBinIsTakenIsReChosen: a pickup resolved from a
+// group is re-chosen when its slot no longer holds a bin it can take. Fixture:
+// a group of two lanes, each with a full; intake resolves the pickup to one and
+// a stranger claims that bin; a pass or two later the order is sent from the
+// other. A group with no bin left is a capacity wait under the group's cause.
+// A pickup the Edge named (no group) is not re-chosen: it waits on its bin.
 //
-// Order 229 (packed after 71effbef): a swap's full pickup from SYN_STAMP was
-// resolved to LSD_002; a dig leg claimed the bin there 19 ms before the swap's
-// reserve; the plan kept LSD_002 for ever. Replay re-resolves only a step still
-// NAMING the group, and the supply widen skips a synthetic anchor, so nothing
-// re-asked: 3,650 reserve misses in 14 minutes while the order held line 1's
-// carrier.
-//
-// The fixture: a group of two lanes, each with a full. Intake resolves the
-// pickup to one of them; a stranger then claims that bin. A dispatch pass or two
-// later the order must be sent from the other one. And a pickup the Edge NAMED
-// (no group) is not re-chosen: it waits on its bin.
+// Scar: replay re-resolved only a step still naming the group and the supply
+// widen skips a synthetic anchor, so nothing re-asked: 3,650 reserve misses in
+// 14 minutes while the order held line 1's carrier.
 func TestC2bPin_AGroupPickupWhoseBinIsTakenIsReChosen(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -124,7 +118,7 @@ func TestC2bPin_AGroupPickupWhoseBinIsTakenIsReChosen(t *testing.T) {
 	}
 
 	// A group with no bin left is a capacity wait under the group's cause: never
-	// a fail, and never a hold on the slot it lost.
+	// a fail, and no hold on the slot it lost.
 	dryGroup, da, db2 := proofGroup(t, db, "C2BP3")
 	d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
 		OrderUUID: "c2bp3", PayloadCode: "PART-X", Quantity: 1, ProcessNode: line.Name,
@@ -175,17 +169,13 @@ func nodeID(t *testing.T, db *store.DB, name string) int64 {
 	return n.ID
 }
 
-// Ruling 5, the shape the first fix missed — a refused gated order whose pickup
-// is then re-chosen into ANOTHER gated lane is sent with one lane wait, for the
-// lane it enters now.
+// TestC2bPin_ARefusedGatedOrderWhosePickupMovesLaneIsSentWithOneWait: a
+// refused gated order whose pickup is then re-chosen into another gated lane is
+// sent with one lane wait, for the lane it enters now.
 //
-// Fleet-refusal after 62666564, order 46: the supply's plan was persisted as
-// [wait LS_C8, pickup LSC_026 (group SYN_COMP), …] and the create refused. On
-// the retry LSC_026's bin was taken, the pickup went back to its group
-// and came back as LSC_028 in another lane. A splice that kept
-// the wait it recognised kept LS_C8's, inserted the new lane's in front of the
-// pickup, and the check failed the order (invalid_steps); the evac was cancelled
-// with it.
+// Scar: a splice that kept the wait it recognised kept the old lane's wait and
+// inserted the new lane's in front of the pickup, and the check failed the
+// order (invalid_steps); its evac was cancelled with it.
 func TestC2bPin_ARefusedGatedOrderWhosePickupMovesLaneIsSentWithOneWait(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -224,8 +214,8 @@ func TestC2bPin_ARefusedGatedOrderWhosePickupMovesLaneIsSentWithOneWait(t *testi
 	}
 	taken, err := db.ListBinsByNode(nodeID(t, db, chosen))
 	testutil.MustNoErr(t, err, "list the chosen slot's bins")
-	// The refused supply keeps its paper as a pending row (Q6); the run's bin was
-	// taken from under it all the same, which the fixture does by hand.
+	// The refused supply keeps its paper as a pending row; its bin is taken from
+	// under it all the same, which the fixture does by hand.
 	sup := prReloadUUID(t, db, "c2bp4-supply")
 	testutil.MustNoErr(t, db.ReleaseReservation(sup.ID, taken[0].ID), "give up the supply's pending row")
 	stranger := testdb.CreateOrder(t, db, func(s *orders.Order) { s.EdgeUUID = "c2bp4-stranger" }, testdb.FleetHas("sg-c2bp4-stranger"))
@@ -259,17 +249,15 @@ func TestC2bPin_ARefusedGatedOrderWhosePickupMovesLaneIsSentWithOneWait(t *testi
 	}
 }
 
-// Ruling 5 — a gated complex order the fleet refuses is sent again on the next
-// pass, with one lane wait per gated entry, and its swap partner is never
-// cancelled for the refusal.
+// TestC2bPin_ARefusedGatedComplexOrderIsSentAgainWithOneWait: a gated complex
+// order the fleet refuses is sent again on the next pass with one lane wait per
+// gated entry, and its swap partner is not cancelled for the refusal. The valve
+// persists the spliced plan before the create and the refusal re-queues the
+// order with its paper, so the retry splices a plan already carrying the wait.
 //
-// Fleet-refusal after 71effbef: 23 orders failed invalid_steps on the retry and
-// 12 partners were cancelled with them. The valve persists the spliced plan
-// before the create (persist-before-create); Q6 re-queues the refused order with
-// its paper, so the retry splices a plan already carrying the wait, inserts a
-// second in front of the first, and assertEachWaitGatesItsEntry finds a wait
-// whose next step is the other wait's map point. At the base it is red at the
-// refusal itself: the refused create failed the order (fleet_failed).
+// Scar: the retry once inserted a second wait in front of the first, and
+// assertEachWaitGatesItsEntry failed 23 orders invalid_steps, cancelling 12
+// partners with them.
 func TestC2bPin_ARefusedGatedComplexOrderIsSentAgainWithOneWait(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -4,29 +4,17 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
-// manager_create_origin_test.go — what an order this Edge authored records
-// about the demand that asked for it.
-//
-// Every create door takes an Origin and is compile-forced to name one (see the
-// Origin type). Until the column list named them, what a door did with it was
-// send it up the wire on the OrderRequest and nothing else, so the Edge asked
-// Core to remember the attribution and did not remember it itself.
-//
-// The gap was invisible on the simple types, because Core projects those back
-// and the projection carries the origin home — the Edge looked attributed
-// because Core told it what it had just told Core. It was never invisible on
-// complex orders: they are not projected, they are 69% of Springfield's Edge
-// orders, and their attribution lived on Core alone.
-//
-// The three doors are three signatures over ONE insert, which is why these run
-// as a table rather than as one test for the path somebody happened to be
-// looking at.
+// The tests in this file pin what an order this Edge authored records on its
+// own row about the demand that asked for it (Origin), not only on the wire. A
+// complex order is not projected back by Core, so without the row's columns its
+// attribution would live on Core alone. The three doors are three signatures
+// over one insert, so they run as one table.
 
 // createDoor is one of the three ways this Edge brings an order row into
-// existence. Named by what a caller does, not by the function, because the
-// three functions are three signatures over one INSERT.
+// existence, named by what a caller does.
 type createDoor struct {
 	name   string
 	create func(t *testing.T, m *Manager, origin Origin) (int64, string)
@@ -40,9 +28,7 @@ func createDoors() []createDoor {
 				t.Helper()
 				o, err := m.CreateRetrieveOrder(RetrieveSpec{Empty: true, Quantity: 1, Delivery: "LINE-1",
 					Source: "EMPTY-MARKET", Payload: "PART-A", Origin: origin})
-				if err != nil {
-					t.Fatalf("create retrieve order: %v", err)
-				}
+				testutil.MustNoErr(t, err, "create retrieve order")
 				return o.ID, o.UUID
 			},
 		},
@@ -51,9 +37,7 @@ func createDoors() []createDoor {
 			create: func(t *testing.T, m *Manager, origin Origin) (int64, string) {
 				t.Helper()
 				o, err := m.CreateMoveOrder(nil, 1, "HOLD-1", "LINE-1", false, origin)
-				if err != nil {
-					t.Fatalf("create move order: %v", err)
-				}
+				testutil.MustNoErr(t, err, "create move order")
 				return o.ID, o.UUID
 			},
 		},
@@ -66,9 +50,7 @@ func createDoors() []createDoor {
 					{Action: protocol.ActionDropoff, Node: "EMPTY-MARKET"},
 				}
 				o, err := m.CreateComplexOrder(nil, 1, "EMPTY-MARKET", "LINE-1", steps, origin)
-				if err != nil {
-					t.Fatalf("create complex order: %v", err)
-				}
+				testutil.MustNoErr(t, err, "create complex order")
 				return o.ID, o.UUID
 			},
 		},
@@ -89,9 +71,7 @@ func TestCreate_AuthoredByIsEdgeOnEveryDoor(t *testing.T) {
 			id, _ := door.create(t, mgr, Attached("episode-authored-by"))
 
 			row, err := db.GetOrder(id)
-			if err != nil {
-				t.Fatalf("read back: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read back")
 			if row.AuthoredBy != "edge" {
 				t.Errorf("authored_by = %q, want \"edge\" — this station created the order", row.AuthoredBy)
 			}
@@ -116,9 +96,7 @@ func TestCreate_AttachedOriginOnTheRow(t *testing.T) {
 			id, _ := door.create(t, mgr, Attached(episode))
 
 			row, err := db.GetOrder(id)
-			if err != nil {
-				t.Fatalf("read back: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read back")
 			if row.OriginID != episode {
 				t.Errorf("origin_id = %q, want %q — the order was created to serve that episode", row.OriginID, episode)
 			}
@@ -148,9 +126,7 @@ func TestCreate_NoDemandOriginOnTheRow(t *testing.T) {
 			id, _ := door.create(t, mgr, NoDemand())
 
 			row, err := db.GetOrder(id)
-			if err != nil {
-				t.Fatalf("read back: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read back")
 			if row.OriginID != "" {
 				t.Errorf("origin_id = %q, want \"\" — a no_demand order has no episode", row.OriginID)
 			}

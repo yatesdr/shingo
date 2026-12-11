@@ -168,9 +168,7 @@ func TestDoor_SerializesOperatorAndMonitor(t *testing.T) {
 	eng.cutoverMu.Unlock()
 	wg.Wait()
 
-	if opErr != nil {
-		t.Fatalf("operator CUTOVER: %v", opErr)
-	}
+	testutil.MustNoErr(t, opErr, "operator CUTOVER")
 	co := changeoverRow(t, db, coID)
 	if co.State != domain.ChangeoverCompleted || (co.TriggeredBy != triggeredManual && co.TriggeredBy != triggeredAutoCATID) {
 		t.Fatalf("row = %s by %q, want completed by one of the two", co.State, co.TriggeredBy)
@@ -312,9 +310,7 @@ func TestStart_RacingTheSwitchLeavesTheStartItsRow(t *testing.T) {
 	if !ranInside {
 		t.Fatalf("the switch did not run while the start ordered its legs (switch: %v): the race is not exercised", switchErr)
 	}
-	if switchErr != nil {
-		t.Fatalf("the switch to the target: %v", switchErr)
-	}
+	testutil.MustNoErr(t, switchErr, "the switch to the target")
 	if startErr != nil || co == nil || co.ToStyleID != to || co.State != domain.ChangeoverCompleted {
 		t.Errorf("start = %+v, %v; want its own row back, completed by the switch", co, startErr)
 	}

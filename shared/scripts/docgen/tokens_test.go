@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 const tokensFixture = `/* --ghost: #000; a declaration in a comment is not one */
@@ -27,9 +29,7 @@ const tokensFixture = `/* --ghost: #000; a declaration in a comment is not one *
 func TestTokens_ThemesSideBySide(t *testing.T) {
 	root := gosrcWriteTree(t, map[string]string{"shared/tokens.css": tokensFixture})
 	got, err := tokensThemes(root, "shared/tokens.css")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, w := range []string{
 		"| `--bg` | `var(--elev-base)` | `#0d1117` |",
 		"| `--gap` | `calc(var(--sp-1) * 2)` | — |",
@@ -65,9 +65,7 @@ func TestTokens_OneBlockAndRefusals(t *testing.T) {
 // the guide's prose once quoted wrong, are what the table says.
 func TestTokens_TheRealSheet(t *testing.T) {
 	got, err := tokensThemes(repoRoot, "shared/tokens.css")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if !strings.Contains(got, "| `--text-muted` | `#68717a` | `#8b949e` |\n") {
 		t.Errorf("--text-muted row is not #68717a / #8b949e:\n%s", got)
 	}

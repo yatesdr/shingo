@@ -7,28 +7,20 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/messaging"
 	"shingocore/store"
 	"shingocore/store/demands"
 )
 
-// demand_stale_station_test.go — what a SILENT EDGE does to the demand Core is
-// already holding for it.
-//
+// What a silent Edge does to the demand Core already holds for it: nothing.
 // Core holds the last information it had and reconciles when the Edge comes
-// back. `demand_registry` is Core's own derivation from Core's own loader
-// aggregate — the Edge pushes no claim config over the wire — so an Edge going
-// quiet is not evidence that any of it changed, and Core deleting it on the
-// strength of that silence invents a config withdrawal that nobody performed.
-// The demand it ends may still have robots driving orders against it.
-//
-// These tests drive the REAL stale pass (messaging.CoreHandler.SweepStaleEdges)
-// rather than a local copy of its body, because a copy pins the copy. The
-// handler is built WITHOUT a threshold monitor on purpose: the monitor wire on
-// this path exists only to tell the monitor about a registry wipe, so a test
-// that installed it would be pinning the very thing being removed. A nil
-// monitor is a supported configuration of the handler either way.
+// back. demand_registry is Core's own derivation from its own loader aggregate
+// (the Edge pushes no claim config), so an Edge going quiet is no evidence any
+// of it changed, and the demand may still have robots driving orders against
+// it. The tests drive the real stale pass (messaging.CoreHandler's
+// SweepStaleEdges), not a copy of its body, which would test only the copy.
 
 // staleSweep runs one production stale-edge pass: mark every edge that has
 // missed its window, and notify it. A one-minute threshold with the fixtures
@@ -42,12 +34,12 @@ func staleSweep(t *testing.T, db *store.DB) {
 }
 
 // registryRows counts what Core still believes about a station's replenishment
-// config. Zero is the state this lane exists to stop producing, so the count
-// has to be read rather than inferred from something downstream of it.
+// config. Zero is the state a stale pass must not produce, so the count is read
+// rather than inferred from something downstream of it.
 func registryRows(t *testing.T, db *store.DB, stationID string) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM demand_registry WHERE station_id = $1`,
+	if err := db.QueryRow(`SELECT COUNT(*) FROM demand_registry WHERE station_uid = $1`,
 		stationID).Scan(&n); err != nil {
 		t.Fatalf("count demand_registry rows for %s: %v", stationID, err)
 	}
@@ -61,7 +53,7 @@ func registryRows(t *testing.T, db *store.DB, stationID string) int {
 func staleNotifications(t *testing.T, db *store.DB, stationID string) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM outbox WHERE msg_type = $1 AND station_id = $2`,
+	if err := db.QueryRow(`SELECT COUNT(*) FROM outbox WHERE msg_type = $1 AND dst_station = $2`,
 		"data."+protocol.SubjectEdgeStale, stationID).Scan(&n); err != nil {
 		t.Fatalf("count stale notifications for %s: %v", stationID, err)
 	}
@@ -90,27 +82,25 @@ func monitorHoldsBinding(m *ThresholdMonitor, b thresholdEntry) bool {
 		return false
 	}
 	for _, e := range entries {
-		if e.StationID == b.stationID && e.CoreNodeName == b.coreNodeName {
+		if e.StationUID == b.stationID && e.CoreNodeName == b.coreNodeName {
 			return true
 		}
 	}
 	return false
 }
 
-// A SILENT EDGE IS NOT A WITHDRAWN CONFIG.
+// TestStaleStation_KeepsRegistryEpisodeAndOrders: a silent Edge is not a
+// withdrawn config. With an open threshold episode and a live order against it,
+// the station stops heartbeating: the pass marks the edge stale and announces
+// it, and that is all. The rows, the monitor's bindings, the open episode and
+// the order's demand all stay, through repeated sweeps. The episode count is
+// the measure, as the failure is an oscillator (mint, close, re-arm, mint) that
+// a count of open episodes alone reads as healthy.
 //
-// The station has an open threshold episode and a live order running against
-// it. It then stops heartbeating — which says nothing whatsoever about its
-// loader config, because that config is Core's own derivation from Core's own
-// aggregate and the Edge never had a say in it.
-//
-// So the pass marks the edge stale and announces it, and that is all. The rows
-// stay, the monitor's bindings stay, the episode stays open, and the order that
-// is already moving material keeps the demand it belongs to. Sweeping
-// repeatedly changes none of it: the count is the measurement, because the
-// failure this pins against is an oscillator — mint, close, re-arm, mint — and
-// counting only OPEN episodes would report a perfectly healthy plant while it
-// ran.
+// Scar: the stale pass also emptied the station's demand_registry, long after
+// the demand-signal path that read it was deleted. The monitor's next pass then
+// closed the open demand threshold_removed while its orders still drove robots
+// at the loader, and an engine copy of the pass's body kept the suite green.
 func TestStaleStation_KeepsRegistryEpisodeAndOrders(t *testing.T) {
 	t.Parallel()
 
@@ -176,17 +166,13 @@ func TestStaleStation_KeepsRegistryEpisodeAndOrders(t *testing.T) {
 	}
 }
 
-// THE RECONCILE, AND IT IS A NO-OP WHEN NOTHING MOVED.
-//
-// The Edge comes back and HandleEdgeRegister re-derives the station's registry
-// from the aggregate and resyncs the monitor. The aggregate did not change
-// while the station was down, so the derived rows are identical — and the
-// demand that was open before the outage is the SAME demand, not a new one.
-//
-// The origin id is the assertion that matters. A close-and-reopen across an
-// outage would split one demand into two rows and reset its clock, which is
-// exactly the reading an operator would use to decide the line had been short
-// twice.
+// TestStaleStation_ReRegisterUnchangedKeepsTheSameEpisode: the reconcile is a
+// no-op when nothing moved. The Edge comes back and HandleEdgeRegister
+// re-derives the station's registry from the aggregate and resyncs the
+// monitor; the aggregate did not change, so the rows are identical and the
+// demand open before the outage is the SAME demand. The origin id is the
+// assertion: a close-and-reopen would split one demand into two rows and reset
+// its clock, which an operator would read as the line short twice.
 func TestStaleStation_ReRegisterUnchangedKeepsTheSameEpisode(t *testing.T) {
 	t.Parallel()
 
@@ -264,15 +250,13 @@ func TestStaleStation_ThresholdEditedWhileDownClosesAsChanged(t *testing.T) {
 	// The edit, as loader_service.rederive performs it: the aggregate's new
 	// value is derived into the registry and the change list drives the monitor.
 	changes, err := db.SyncDemandRegistry(b.stationID, []demands.RegistryEntry{{
-		StationID:             b.stationID,
+		StationUID:            b.stationID,
 		CoreNodeName:          b.coreNodeName,
 		Role:                  protocol.ClaimRoleConsume,
 		PayloadCode:           payload,
 		ReplenishUOPThreshold: 60,
 	}})
-	if err != nil {
-		t.Fatalf("re-derive with the edited threshold: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-derive with the edited threshold")
 	m.OnThresholdChanges(changes)
 
 	got := mustGetOrigin(t, db, originID)
@@ -294,17 +278,13 @@ func TestStaleStation_ThresholdEditedWhileDownClosesAsChanged(t *testing.T) {
 	}
 }
 
-// RETIRING THE LOADER IS THE ONE THING THAT DOES END THE DEMAND.
-//
-// This is the case the stale-edge wipe used to imitate, and the difference is
-// the whole lane: here a person actually removed the config, so the episode
-// ends and the reason says which fact it was — the binding went away, not the
-// denominator moved and not the line got its material.
-//
-// ONCE. A withdrawn config is one ending, and `closed_by=notification` is what
-// makes the sweep's share of the closing measurable: if the edit leaves the
-// close to the sweep, the demand surface cannot tell a plant whose notification
-// paths all work from one where they have silently stopped firing.
+// TestStaleStation_LoaderRetiredWhileDownClosesAsRemovedOnce: retiring the
+// loader does end the demand, since a person removed the config. The episode
+// ends once, and its reason says the binding went away (not the denominator
+// moved, not the line got its material). `closed_by=notification` makes the
+// sweep's share of closing measurable: if the edit left the close to the sweep,
+// the demand surface could not tell a plant whose notification paths work from
+// one where they have silently stopped.
 func TestStaleStation_LoaderRetiredWhileDownClosesAsRemovedOnce(t *testing.T) {
 	t.Parallel()
 
@@ -328,9 +308,7 @@ func TestStaleStation_LoaderRetiredWhileDownClosesAsRemovedOnce(t *testing.T) {
 	// aggregate no longer produces an entry for this station, and the change
 	// list carries the binding's disappearance to the monitor.
 	changes, err := db.SyncDemandRegistry(b.stationID, nil)
-	if err != nil {
-		t.Fatalf("re-derive after retiring the loader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-derive after retiring the loader")
 	m.OnThresholdChanges(changes)
 
 	rows := episodesForPayload(t, db, payload)

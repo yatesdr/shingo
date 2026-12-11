@@ -13,17 +13,19 @@ import (
 )
 
 // fold_pins_test.go — what one single-window auto_push stage-1 cycle costs Core.
-// At f9a854cb it was 4 node-bins reads, three of which pulled nothing: CLEAR's
-// hadBin pre-read, the CLEAR gate, and a produce release's read while the next
-// full was already in flight. Only the pickup gate pulls. The node-bins door is
-// gone and the U1 is Core's to order, so the cost is in loader retrieve asks:
-// the CLEAR and release gates check the order table first
-// (unloaderPullsCovered) and ask nothing when it says Core would order nothing.
+// Only the pickup gate pulls. There is no node-bins door and the U1 is Core's to
+// order, so the cost is in loader retrieve asks: the CLEAR and release gates
+// check the order table first (unloaderPullsCovered) and ask nothing when it
+// says Core would order nothing.
 
 // TestPinFold_SingleWindowCycleReads: full on N → CLEAR → U2 lifts the carrier
 // (the pickup gate asks for the next full) → an upstream produce release of the
 // same payload → the U2 lands. One ask in the cycle, the pickup's, and no
-// node-bins read. At f9a854cb: CLEAR 2, pickup 1, release 1, landing 0 reads = 4.
+// node-bins read.
+//
+// Scar: the cycle cost 4 node-bins reads, three of which pulled nothing:
+// CLEAR's hadBin pre-read, the CLEAR gate, and a produce release's read while
+// the next full was already in flight.
 func TestPinFold_SingleWindowCycleReads(t *testing.T) {
 	t.Parallel()
 	f := newCycleUnloader(t, "FLD")
@@ -63,8 +65,8 @@ func TestPinFold_SingleWindowCycleReads(t *testing.T) {
 // TestPinFold_SingleWindowPushEmptyReads: PUSH EMPTY at a single-window
 // auto_push unloader. The tap reads the window from the bins table (it must
 // refuse a full carrier; site 5 of the reads, no node-bins read since); the gate
-// counts the tapped window held, is covered, and asks nothing. At f9a854cb the
-// gate read Core too and pulled nothing — the carrier is resident.
+// counts the tapped window held, is covered, and asks nothing: the carrier is
+// resident.
 func TestPinFold_SingleWindowPushEmptyReads(t *testing.T) {
 	t.Parallel()
 	f := newCycleUnloader(t, "FLP")
@@ -83,9 +85,8 @@ func TestPinFold_SingleWindowPushEmptyReads(t *testing.T) {
 }
 
 // TestPinFold_ProduceRelease: MaybeCreateUnloaderFullIn for one payload.
-// Covered (a full-in of that payload already in flight): no ask, nothing ordered
-// (at f9a854cb it read Core and fired nothing). Uncovered: one ask, and Core
-// orders the full.
+// Covered (a full-in of that payload already in flight): no ask, nothing
+// ordered. Uncovered: one ask, and Core orders the full.
 func TestPinFold_ProduceRelease(t *testing.T) {
 	t.Parallel()
 	t.Run("covered", func(t *testing.T) {
@@ -192,9 +193,11 @@ func TestPinFold_ClearAgainstTodaysCoreResponse(t *testing.T) {
 }
 
 // TestPinFold_ClearWhenThePreReadFails: node-bins would fail (Core answers 500)
-// while the clear itself commits. The U2 is created. At f9a854cb the pre-read's
-// failure read as "no bin", so NO U2 was created for a carrier Core had just
-// cleared — it stranded at the window until someone tapped PUSH EMPTY.
+// while the clear itself commits. The U2 is created.
+//
+// Scar: ClearBin read node-bins before the clear to learn whether a bin stood
+// there. An unreachable read answered "no bin", the clear committed anyway, and
+// the cleared carrier got no U2. The clear's own answer now carries the payload.
 func TestPinFold_ClearWhenThePreReadFails(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

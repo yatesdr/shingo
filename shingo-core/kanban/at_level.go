@@ -30,25 +30,16 @@ func (e *atLevelError) Is(target error) bool { return target == ErrAtLevel }
 func RefusedAtLevel(group string) error { return &atLevelError{group: group} }
 
 // AtLevel is the level question with the counts supplied: is a group whose declared
-// levels are levels at its level for the cart stated, when count answers how many
-// empties of a type it holds at a height and row the want of a type's tops & bottoms
-// row (false when it has none). typeID and state say what the cart is: nil for a type
-// that could not be named, blank state for a type named with no cart. Pure, so the
-// capacity gate and the resolver's store ask this function and not a copy of it. The
-// resolver passes the group as it stands, or as it will stand once a committed lift
-// has emptied one child.
-//
-// A KNOWN TYPE IS JUDGED ON ITS OWN LINE, an unknown one on the group total: an
-// untyped push has done nothing to deserve one satisfied type fencing every other.
-//
-// TWO LINES PER TYPE, AND NEITHER TAKES THE OTHER'S ROOM. A cart stated at 0 with no
-// part (tops & bottoms) is judged on the type's tops & bottoms line: the carts at 0
-// of the type in the group (count at TopsAndBottomsOnly) against the row's want. A
-// type the group keeps with no such row refuses it; a type the group declares no level
-// of does not, as on the stack line. Every other cart, and a type named with no cart,
-// is judged on the stack line: the empties of the type at no height said, which leaves
-// tops & bottoms out (domain.Height.Admits), against the level. The row is read only
-// for a cart at 0. Pin: TestAtLevel_TwoLinesPerType.
+// levels are levels at its level for the cart stated? count answers how many empties of a
+// type it holds at a height, row the want of a type's tops & bottoms row (false when it
+// has none). typeID and state say what the cart is: nil for a type that could not be
+// named, blank state for a type named with no cart. The capacity gate and the resolver's
+// store both ask it, the group as it stands or once a committed lift has emptied a child.
+// A known type is judged on its own line, an unknown one on the group total, and a type
+// the group declares no level of is never at its level. A cart at 0 with no part is judged
+// on its type's tops & bottoms row (refused when it has none), every other on the stack
+// line, and neither takes the other's room.
+// PIN: TestAtLevel_TwoLinesPerType.
 func AtLevel(levels []TypeLevel, typeID *int64, state protocol.CarrierState,
 	count func(binTypeCode string, h domain.Height) (int, error),
 	row func(binTypeID int64) (want int, ok bool, err error)) (bool, error) {

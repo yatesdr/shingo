@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// The property shapes the plants' scene copies hold (2026-11-17), with the
-// rest of a location's properties beside them.
+// TestScenePoint_BinTasks reads the property shapes the plants' scene copies
+// hold, with the rest of a location's properties beside them.
 func TestScenePoint_BinTasks(t *testing.T) {
 	t.Parallel()
 	keyed := `[{"key":"points","type":"json","stringValue":"[{\"x\":1,\"y\":2}]"},` +
