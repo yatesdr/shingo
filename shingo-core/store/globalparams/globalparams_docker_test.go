@@ -13,11 +13,11 @@ import (
 	globalparamsstore "shingocore/store/globalparams"
 )
 
-// TestSavePullKeepsLatestOnly pins the owner's 2026-12-11 retention ruling:
-// the tab is a verification tool, so the store keeps ONE row per robot —
-// the latest pull. Three saves for the same vehicle (the third with an
-// EARLIER stamp, so clock order cannot masquerade as replace order) must
-// leave one row, and it must carry the newest INSERT's values.
+// TestSavePullKeepsLatestOnly pins the no-history decision: the tab is a
+// verification tool, so the store keeps ONE row per robot — the latest
+// pull. Three saves for the same vehicle (the third with an EARLIER
+// stamp, so clock order cannot masquerade as replace order) must leave
+// one row, and it must carry the newest INSERT's values.
 func TestSavePullKeepsLatestOnly(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -35,8 +35,8 @@ func TestSavePullKeepsLatestOnly(t *testing.T) {
 		}), "save new "+v)
 		// The newest INSERT carries the EARLIEST stamp: replace semantics
 		// follow INSERT order, never the wall clock, so a backward clock
-		// step cannot resurrect a stale pull (round 1, indigo-kestrel #2,
-		// subsumed by one-row-per-robot).
+		// step cannot resurrect a stale pull (subsumed by one row per
+		// robot).
 		testutil.MustNoErr(t, globalparamsstore.SavePull(ctx, db.DB, globalparamsstore.Pull{
 			Vehicle: v, PulledAt: old.Add(-time.Hour), RawSHA: "newest-insert",
 			Params: []byte(`[{"plugin":"MoveFactory","param":"newest-by-insert"}]`),

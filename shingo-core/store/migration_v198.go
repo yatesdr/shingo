@@ -7,27 +7,14 @@ import (
 	"shingocore/store/schema"
 )
 
-// v198 - the Device Config pull store becomes latest-only.
-//
-// The owner's 2026-12-11 retention ruling, applied to v184's table —
-// DEPLOYED 2026-11-20 and live at the plants since, so unlike v197 (born
-// with the shape) this is a real migration: each robot keeps only its
-// LATEST pull. The tabs are verification tools; previous pulls serve
-// nothing either one renders ("I don't want to keep previous data... it
-// is the practice of storing unneeded data that I don't want").
-//
-// The DELETE prunes the history the live period accumulated (max(id) per
-// vehicle = the newest INSERT = the row the tab serves today); the unique
-// index then pins one-row-per-robot, which the store's upsert targets;
-// the v184 vehicle_time index is dropped — with one row per vehicle it is
-// dead weight on every write. The v2/v3 between-pull diff the old
-// comments kept history for never shipped and is foreclosed by the
-// ruling.
-//
-// Down restores the append-only SHAPE, not the pruned rows (the v190
-// convention): the unique index goes, the vehicle_time index returns. The
-// pruned history is not recoverable — that is the point.
-//
+// v198 - the Device Config pull store becomes latest-only: the owner's
+// no-history decision on v184's DEPLOYED table (unlike v197, born with
+// the shape, this prunes what the live period accumulated — max(id) per
+// vehicle is the row the tab serves today). The unique index pins
+// one-row-per-robot for the store's upsert; the vehicle_time index goes,
+// dead weight at one row per vehicle. Down restores the append-only
+// SHAPE, not the pruned rows (the v190 convention). The between-pull
+// diff the old comments kept history for never shipped and is foreclosed.
 // PIN: TestSavePullKeepsLatestOnly (store/deviceconfig, docker).
 func v198Up(tx *sql.Tx) error {
 	for _, s := range []string{

@@ -27,7 +27,7 @@ import (
 // engine and a REAL Postgres (the house convention: no handrolled mocks
 // where the interfaces already exist). The fleet is the simulator wrapped
 // with the one capability under test, answering the sanitized live fixture
-// — the #11400 shape measured at both plants 2026-12-10.
+// — the #11400 shape measured at both plants.
 
 // fakeGlobalParamsFleet implements fleet.GlobalParamsReader over the
 // simulator backend, recording relay starts and optionally blocking inside
@@ -265,7 +265,7 @@ func TestGlobalParamsPull_SingleFlight(t *testing.T) {
 // TestGlobalParamsView_SkipsACorruptRow: one robot's stored params fail to
 // decode (out-of-band corruption — the app's own writes always marshal), and
 // the GET still serves the tab with the good robot's column rather than
-// 500ing for every user (round 1, indigo-kestrel #3).
+// 500ing for every user.
 func TestGlobalParamsView_SkipsACorruptRow(t *testing.T) {
 	h, db, sim := testHandlersWithGlobalParamsFleet(t)
 	sim.raw = globalParamsFixture(t)

@@ -2,34 +2,12 @@
 // #1400 returns (RoboShop's Parameter Configuration), flattens it into
 // comparison rows, and answers the two comparisons the Robots page's Global
 // Parameter tab renders: value vs the robot's OWN default, and value vs a
-// chosen master robot.
-//
-// It mirrors deviceconfig: a top-level package owning a vendor robot
-// artifact's shape so neither rds (the wire) nor www (the page) has to.
-// www, engine and service import no shingocore/rds; only the seerrds adapter
-// talks to it.
-//
-// The parse target is measured live, read-only, at both plants
-// 2026-12-10 (projects/global-param-comparison-2026-12-10/evidence — the
-// standard-format record this package implements):
-//
-//   - The #11400 response is `{<plugin>: {<param>: {value, defaultValue,
-//     minValue, maxValue, desc, group, advanced, type}}} + create_on + ret_code`.
-//     A plugin MAY be null (measured on the fixture: OpticalMotionCapture,
-//     RFIDSensor, SoundPlayer and TaskManager are the four null keys of its
-//     26 top-level keys) — null is a plugin with no params, not an error.
-//   - Springfield AMR-02/03 (SJV-SW600, v3.4.8.0011): 552 params over 20
-//     non-null plugins, ~100 KB, ~0.5 s through the relay. Same param set on
-//     Hopkinsville's W1500SL on the same firmware — the two models share the
-//     global-parameter surface; only firmware diverges it (AMR-01 on
-//     v3.4.8.6111: 561 params, 22/13 presence diffs vs the fleet).
-//   - Param names are unique across plugins for 549 of 552 params; only
-//     ModbusIP (×2) and ModbusPort (×3) collide, so the display shows the
-//     plugin qualifier ONLY on colliding names (the deviceconfig
-//     disambiguation rule: the qualifier reappears only when needed).
-//   - No credential-keyed param was measured on either model (checked
-//     password/passwd/pwd/secret/token/密码). Sanitize is kept anyway — it is
-//     the family's discipline, not evidence of a live key.
+// chosen master robot. It mirrors deviceconfig: a top-level package owning
+// a vendor artifact's shape so neither rds nor www has to.
+// The #11400 response is `{<plugin>: {<param>: {value, defaultValue,
+// minValue, maxValue, desc, group, advanced, type}}} + envelope keys; a
+// plugin may be null, and names are unique but for few Modbus collisions
+// (v197's comment carries the live measurements).
 package globalparams
 
 import (
@@ -43,8 +21,8 @@ import (
 )
 
 // FloatTolerance is the absolute tolerance for FLOAT/DOUBLE equality in the
-// modified and master comparisons. Measured (2026-12-10, both plants): the
-// worst value-vs-default noise is 1.0e-5 (MaxSpinRotAcc — one firmware build
+// modified and master comparisons. Measured at both plants: the worst
+// value-vs-default noise is 1.0e-5 (MaxSpinRotAcc — one firmware build
 // truncates 30 to five decimals, 29.99999; the other carries
 // 29.999999999999996) while the smallest deliberate modification is 6.0e-2
 // (ObsExpansion 0.1 → 0.04). 1e-4 sits a decade above the noise and three
@@ -104,15 +82,10 @@ func (r Row) Modified() bool {
 // measured null plugins) are skipped by shape, not by an allowlist, because
 // the plugin set varies by firmware. WITHIN a plugin, entries parse
 // PER-ENTRY: one malformed entry (a firmware writing `"advanced": 0`, a
-// non-object value) costs THAT param, never its whole plugin — round 1,
-// indigo-kestrel #1: the whole-plugin drop was silent per-plugin data loss
-// behind a 200. The skipped count is returned so the pull handler can log
-// it; nothing else silently vanishes.
-//
-// A body with no parameters at all is rejected: the relay's bare-envelope
-// failure mode (a 56-byte {"code":0}) would otherwise parse as an empty set
-// and be stored as "this robot has no parameters" (the GeneralRobokitAPI
-// size floor catches the usual case; this is the belt under it).
+// non-object or null value) costs THAT param, never its whole plugin; the
+// skipped count is returned so the pull handler can log it. A body with no
+// parameters at all is rejected: the relay's bare-envelope failure mode (a
+// 56-byte {"code":0}) would otherwise parse as an empty set.
 func Parse(raw []byte) (set Set, skippedEntries int, err error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &top); err != nil {
@@ -130,10 +103,10 @@ func Parse(raw []byte) (set Set, skippedEntries int, err error) {
 		}
 		params := make(map[string]Entry, len(entries))
 		for name, entryBody := range entries {
-			// A literal null entry is a no-op into a struct field (encoding/
-			// json), which would keep a ghost row with empty value/default —
-			// skip it and count it, same as a malformed entry (round 2,
-			// indigo-kestrel #4).
+			// A literal null entry is a no-op into a struct field
+			// (encoding/json), which would keep a ghost row with empty
+			// value/default — skip it and count it, same as a malformed
+			// entry.
 			if string(entryBody) == "null" {
 				skippedEntries++
 				continue

@@ -3,8 +3,7 @@
 // (globalparams_tab_jsrules_test.go), the plantclock convention. Exit 0 on
 // pass.
 //
-// WHY THIS FILE EXISTS (verification round 1, convergent: slate-wolverine
-// F1, amber-kestrel F8, indigo-kestrel #4): the tab's comparison is
+// WHY THIS FILE EXISTS: the tab's comparison is
 // client-side by design (the master dropdown must not refetch), so the row
 // filter, red-beats-blue, the "(Default)" drift marker and the JS mirror
 // of globalparams.Equal live where no Go test can reach them. This file
@@ -64,7 +63,7 @@ let st = tab.cellState(row('0.33', '1.0'), row('0.33', '1.0'), { compared: false
 eq('modified cell is plain', st.cls, '');
 eq('modified cell shows the value', st.text, '0.33');
 
-// at own default, no Compare: blue, shows the DEFAULT (round 1, amber F5:
+// at own default, no Compare: blue, shows the DEFAULT (
 // the spec's "at-default cells show the row's stored defaultValue").
 st = tab.cellState(row('1.0', '1.0'), row('1.0', '1.0'), { compared: false, isMaster: false });
 eq('at-default cell is blue', st.cls, 'dc-cell dc-blue');
@@ -78,7 +77,7 @@ eq('manual red shows the bare value', st.text, '0.33');
 
 // Compare, drift: at own default AND differs from master (the
 // FG_ALAWYS_REPLAN shape) — red BEATS blue, and the value carries
-// "(Default)" inline (round 1, resolved #19).
+// "(Default)" inline.
 st = tab.cellState(row('True', 'True', 'bool'), row('False', 'False', 'bool'), { compared: true, isMaster: false });
 eq('drift cell is red, not blue (red beats blue)', st.cls, 'dc-cell dc-red');
 eq('drift red carries the (Default) marker', st.text, 'True (Default)');
@@ -99,17 +98,16 @@ eq('robot-has-master-lacks shows the value', st.text, '0.33');
 st = tab.cellState(null, row('5.0', '3.0'), { compared: false, isMaster: false });
 eq('absent without Compare is grey', st.cls, 'gp-absent');
 
-// The master's own cell never reds against itself. NOTE (round 2,
-// indigo-kestrel #2): through the real call shape this vector is vacuous —
+// The master's own cell never reds against itself. NOTE: through the real
+// call shape this vector is vacuous —
 // the renderer passes the SAME row object as r and m for the master's
 // column, so equal(r, m) holds by data identity; the isMaster flag in
 // cellState is kept defensive, and this vector documents that defense.
 st = tab.cellState(row('0.33', '1.0'), row('0.33', '1.0'), { compared: true, isMaster: true });
 eq('the master column never reds', st.cls, '');
 
-// Pending and no-value: the yellow family (round 1, amber F1 — a robot not
-// yet pulled must be visible, not missing). PENDING BEATS RED (round 2,
-// indigo-kestrel #8): a pending cell stays yellow even in Compare mode —
+// Pending and no-value: the yellow family (a robot not
+// yet pulled must be visible, not missing). PENDING BEATS RED (: a pending cell stays yellow even in Compare mode —
 // cellState checks pending before the compared branch, and this vector is
 // what pins that order.
 st = tab.cellState(null, null, { compared: false, isMaster: false, pending: true });
@@ -121,8 +119,8 @@ st = tab.cellState(null, null, { compared: false, isMaster: false, noValue: true
 eq('no-value cell is yellow', st.cls, 'dc-cell dc-yellow');
 eq('no-value cell renders the dash', st.text, '—');
 
-// The known JS/Go parse divergence, PINNED as shipped (round 2,
-// indigo-kestrel #5): parseFloat accepts trailing garbage where Go's
+// The known JS/Go parse divergence, PINNED as shipped: parseFloat accepts
+// trailing garbage where Go's
 // ParseFloat fails into string comparison, so '30abc' compares equal to
 // '30' here and unequal in Go — unreachable through the stored path
 // (ValueString emits canonical numbers), documented rather than fixed;
@@ -167,14 +165,14 @@ eq('robot-lacks-master-has shows the row (Compare)',
         rows([['AMR-01', null], ['AMR-02', row('0.33', '1.0')]]),
         masterRow('AMR-02', row('0.33', '1.0')), true), true);
 
-// Mismatch rows are a Compare-mode view (ruling R1): the same presence
+// Mismatch rows are a Compare-mode view: the same presence
 // diff, no Compare, nothing modified — no row.
-eq('presence diff hides without Compare (ruling R1)',
+eq('presence diff hides without Compare',
     tab.rowShows(
         rows([['AMR-01', row('True', 'True', 'bool')], ['AMR-02', null]]),
         masterRow('AMR-02', null), false), false);
 
-// Round 2, convergent F-A: a NO-DATA robot (pending, failed, or never
+// A NO-DATA robot (pending, failed, or never
 // pulled) never enters the row filter's rows map — the fixed visibleRows
 // builds the map from data-bearing columns only. The two shapes that used
 // to fabricate rows: a master with data and NO other data-bearing robot

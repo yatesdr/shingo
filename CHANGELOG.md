@@ -279,7 +279,6 @@ Deploy: Core v185; no Edge install (the Edges are unchanged). A Core not yet on 
 Deploy: no migration. Core and Edge both carry it (a shared stylesheet), in either order; only Core's pages change.
 
 - The Orders table no longer runs off the right side of its card: a cancelled or failed order's one-line reason held the Status column at full width and pushed Robot, Created and Actions past the edge. The reason line still ends in "…" with the whole of it on hover, and a row that still cannot fit now scrolls sideways inside the card. The Bins page's anomaly note and the Missions page's label column use the same one-line cut, so a long note or fault name no longer widens those tables either
->>>>>>> origin/main
 
 ## v0.17.2 — 2026-11-20
 

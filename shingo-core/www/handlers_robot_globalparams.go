@@ -21,14 +21,10 @@ import (
 // requireAuth with the robot controls, because it drives real robot traffic
 // through the relay. Unlike the Device Config tab, the MATRIX IS NOT
 // COMPUTED HERE — the master is a client-side dropdown and switching it must
-// not refetch (the project's settled spec), so the GET ships the (value,
-// own-default) pairs and the browser renders the states. The pull response
-// carries the SAME row shape, so a row that lands mid-pull renders
-// incrementally without a reload.
-//
-// READ-ONLY: no set/save/restore handler exists and none is added — the
-// #4100/4101/4102 write family stays unwrapped (the June incident's
-// discipline: shingo adds a view, not another write path onto the robots).
+// not refetch, so the GET ships the (value, own-default) pairs and the
+// browser renders the states; the pull response carries the SAME row shape,
+// so a row that lands mid-pull renders incrementally. READ-ONLY: no
+// set/save/restore handler exists — the write family stays unwrapped.
 
 // apiRobotGlobalParams is GET /api/robots/global-params: the union view over
 // every robot's latest stored pull. A robot never pulled has no column and
@@ -66,7 +62,7 @@ func (h *Handlers) apiRobotGlobalParams(w http.ResponseWriter, r *http.Request) 
 	sort.Strings(extra)
 	vehicles = append(vehicles, extra...)
 	// Column order is the fleet's natural order — AMR-02 before AMR-10 — the
-	// deviceconfig lesson from the first live sitting (2026-11-20).
+	// deviceconfig lesson from its first live sitting.
 	sort.Slice(vehicles, func(i, j int) bool { return vehicleLess(vehicles[i], vehicles[j]) })
 
 	// Fleet is every robot the cache lists — the PULL LOOP's walk list, so a
@@ -108,8 +104,7 @@ func contains(xs []string, s string) bool {
 // The gap paces STARTS, not completions — two tabs (or two users, one per
 // tab) can hold two relay calls in flight at once; the single-flight
 // mutexes are per tab, so the overlap is cross-tab only, and it is accepted
-// (round 1, slate-wolverine F7 / indigo-kestrel #7: recorded here so the
-// next reader does not re-derive it).
+// (recorded here so the next reader does not re-derive it).
 var globalParamsPullMu sync.Mutex // one pull end-to-end, process-wide
 
 // apiRobotGlobalParamsPull is POST /api/robots/global-params/pull
@@ -158,8 +153,8 @@ func (h *Handlers) apiRobotGlobalParamsPull(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if skipped > 0 {
-		// Per-entry parse (round 1, indigo-kestrel #1): a malformed entry
-		// costs one param, not one plugin — but it is never silent.
+		// Per-entry parse: a malformed entry costs one param, not one
+		// plugin — but it is never silent.
 		noun := "entries"
 		if skipped == 1 {
 			noun = "entry"
@@ -169,23 +164,17 @@ func (h *Handlers) apiRobotGlobalParamsPull(w http.ResponseWriter, r *http.Reque
 	}
 
 	// CREDENTIALS NEVER REACH DISK — the family discipline. No
-	// credential-keyed param has been measured on either model (2026-12-10,
-	// both plants, both models: zero hits); the guard is for the day one
+	// credential-keyed param has been measured on either model (both
+	// plants, both models: zero hits); the guard is for the day one
 	// appears, and the measured fact is in the domain package's comment so
 	// nobody mistakes the guard for evidence.
 	globalparams.Sanitize(set)
 	rows := set.Rows()
 
-	// The full set is stored — option B: a parameter that differs between
-	// robots only through firmware-default drift is at its own default on
-	// every robot and would leave no trace in a modified-only store (the
-	// live case was FG_ALAWYS_REPLAN). Filtering to modified rows happens
-	// in the page, never here.
-	//
-	// The save runs on a cancel-proof context: the relay call is already
-	// paid for by the time we get here, and a client that disconnected
-	// mid-pull must not throw the answer away (round 1, indigo-kestrel #6;
-	// the deviceconfig twin shares the shape — noted for its own stream).
+	// The FULL set is stored — option B: firmware-default drift leaves no
+	// trace in a modified-only store; the page filters, never here. The
+	// save runs on a cancel-proof context: the relay call is already paid
+	// for, and a disconnecting client must not throw the answer away.
 	pulledAt := time.Now()
 	sum := sha256.Sum256(raw)
 	if err := h.engine.GlobalParamsService().SavePull(

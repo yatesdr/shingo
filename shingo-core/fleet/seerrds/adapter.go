@@ -280,7 +280,7 @@ func (a *Adapter) DownloadRobotMap(vehicleID, mapName string) ([]byte, error) {
 const modelFetchTimeout = 30 * time.Second
 
 // paramsFetchTimeout is what one #1400 global-parameter fetch is allowed.
-// Measured live 2026-12-10 at both plants: ~0.5 s, ~100 KB. Ten times the
+// Measured live at both plants: ~0.5 s, ~100 KB. Ten times the
 // measurement, same headroom rule as the model — a slow robot answers, a
 // capped timeout would turn a working pull into a robot fault.
 const paramsFetchTimeout = 10 * time.Second

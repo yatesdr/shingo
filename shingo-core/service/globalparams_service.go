@@ -44,9 +44,9 @@ func (s *GlobalParamsService) SavePull(ctx context.Context, vehicle, rawSHA stri
 // built from. A robot whose stored row fails to decode is SKIPPED with a
 // log line, not failed over the whole tab: the app's own writes always
 // marshal cleanly, so a bad row is out-of-band corruption, and one robot's
-// corruption must not blank the page for every user (round 1,
-// indigo-kestrel #3 — the tab's degradation philosophy: 501 is degraded,
-// not papered over; a vanished column is degraded too).
+// corruption must not blank the page for every user (the tab's degradation
+// philosophy: 501 is degraded, not papered over; a vanished column is
+// degraded too).
 func (s *GlobalParamsService) LatestPulls(ctx context.Context) (map[string]globalparams.Pull, error) {
 	rows, err := s.db.LatestGlobalParamsPulls(ctx)
 	if err != nil {

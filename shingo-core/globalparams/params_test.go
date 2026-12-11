@@ -9,10 +9,10 @@ import (
 )
 
 // The fixture is a REAL #1400 response — Springfield AMR-02, SJV-SW600,
-// v3.4.8.0011, pulled read-only 2026-12-10 through the RDS relay — with its
+// v3.4.8.0011, pulled read-only through the RDS relay — with its
 // four RFC1918 values rewritten to TEST-NET 192.0.2.x (the plant-addresses
 // rule the deviceconfig fixtures follow). The census pins are the numbers
-// measured live that day: 552 params, 20 non-null plugins, 22 modified from
+// measured live: 552 params, 20 non-null plugins, 22 modified from
 // default. Same param surface measured on Hopkinsville's W1500SL on the same
 // firmware; AMR-01 on v3.4.8.6111 measured 561 (firmware diverges the set,
 // the model does not).
@@ -56,7 +56,7 @@ func TestParse_Census(t *testing.T) {
 }
 
 // TestParse_RejectsEmptyBody: the relay can answer HTTP 200 with a bare
-// status envelope (measured at Springfield 2026-08-07); GeneralRobokitAPI's
+// status envelope (measured at Springfield); GeneralRobokitAPI's
 // size floor catches the usual case, and this is the belt under it — an
 // empty or scalar-only body must not parse as "a robot with no parameters".
 func TestParse_RejectsEmptyBody(t *testing.T) {
@@ -71,8 +71,7 @@ func TestParse_RejectsEmptyBody(t *testing.T) {
 	}
 }
 
-// TestParse_PerEntrySkipping pins round 1 indigo-kestrel #1 and round 2
-// indigo-kestrel #3/#4: one malformed entry (a firmware writing "advanced"
+// TestParse_PerEntrySkipping: one malformed entry (a firmware writing "advanced"
 // as 0/1, a non-object entry, a literal null) costs THAT param — never its
 // whole plugin — the skip is counted, never silent, a plugin whose every
 // entry fails vanishes while others survive, and a body where everything
@@ -119,7 +118,7 @@ func TestParse_PerEntrySkipping(t *testing.T) {
 // TestParse_AllBadBodyStillErrors pins the belt under the per-entry skip:
 // a body whose plugins all fail entirely (or hold no good entry) is an
 // error carrying the skip count — never "a robot with no parameters"
-// stored silently (round 2, indigo-kestrel #3b).
+// stored silently.
 func TestParse_AllBadBodyStillErrors(t *testing.T) {
 	_, _, err := Parse([]byte(`{"MoveFactory": {"a": 5, "b": 6}, "NetProtocol": {"c": 7}}`))
 	if err == nil {
@@ -216,8 +215,8 @@ func TestRows_DeterministicOrder(t *testing.T) {
 }
 
 // TestSanitize_FingerprintsCredentialKeys: no credential-keyed param exists
-// in the measured sets of either model (2026-12-10, both plants — the guard
-// is for the day one appears), so this test writes one and proves the
+// in the measured sets of either model (both plants — the guard is for
+// the day one appears), so this test writes one and proves the
 // discipline: the value never reaches the rows as itself, and the
 // fingerprint still compares.
 func TestSanitize_FingerprintsCredentialKeys(t *testing.T) {

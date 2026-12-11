@@ -316,18 +316,14 @@ type DeviceConfigReader interface {
 
 // GlobalParamsReader fetches one robot's global parameter set verbatim
 // (RoboKit #1400 through the RDS relay) — the set the Robots page's Global
-// Parameter tab compares.
-//
-// Optional, with DeviceConfigReader's charter exactly: one named robot, on
-// demand, never a poll. A backend without it (the simulator) has no global
-// parameter pull, and the tab's Pull button gates on the type assertion
-// rather than the page guessing.
-//
-// Returns the bytes the robot sent, unaltered. THE CALLER SANITIZES BEFORE
-// STORING (the family discipline; no credential-keyed param has been
-// measured on either model, but the guard is the point). READ-ONLY, and
-// there is deliberately no writer sibling: the tab is a view, never another
-// write path onto the robots (June-incident discipline).
+// Parameter tab compares. Optional, with DeviceConfigReader's charter
+// exactly: one named robot, on demand, never a poll. A backend without it
+// (the simulator) has no global parameter pull, and the tab's Pull button
+// gates on the type assertion rather than the page guessing.
+// Returns the bytes the robot sent, unaltered — THE CALLER SANITIZES
+// BEFORE STORING (the family discipline). READ-ONLY, and there is
+// deliberately no writer sibling: the tab is a view, never another write
+// path onto the robots.
 type GlobalParamsReader interface {
 	ReadGlobalParams(vehicleID string) ([]byte, error)
 }

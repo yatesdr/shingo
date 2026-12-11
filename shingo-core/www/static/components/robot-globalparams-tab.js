@@ -27,7 +27,7 @@
 // appear INCREMENTALLY during a pull — each POST returns that robot's full
 // set and the table re-renders as the fleet is walked, columns for robots
 // not yet pulled showing pending cells. Mismatch rows are a Compare-mode
-// view (Eric's ruling R1): a pull resets the gate and the master to the
+// view (Eric's decision): a pull resets the gate and the master to the
 // first robot that pulled.
 //
 // Float equality mirrors the Go rule (globalparams.Equal) and is PINNED
@@ -35,8 +35,7 @@
 // by robot-globalparams-tab.test.js under node (the plantclock convention),
 // because a silent edit here would change the tab's semantics with no
 // failing Go test: the comparison rules live where only the JS guards can
-// see them (verification round 1, slate-wolverine F1 / amber-kestrel F8 /
-// indigo-kestrel #4).
+// see them.
 //
 // Pull: the browser loops robots 200 ms apart, one POST each (the server
 // enforces the gap too — a server property, not client goodwill). The Pull
@@ -48,7 +47,7 @@
 // --dc-* tokens (the Phase 6 convention — no JS-built stylesheet:
 // css_collision_drift_test.go cannot see one), plus the dc-table's sticky
 // thead and frozen first column (the floor rules the Device Config tab
-// earned on its first live sitting — verification round 1, slate F5).
+// earned on its first live sitting).
 import { escapeHtml } from '/static/shared/dom.js';
 import { send } from '/static/shared/http.js';
 import { plantDate } from '/static/components/plantclock.js';
@@ -66,7 +65,7 @@ let view = null;
 const perRobot = new Map();
 // attempted: robots this pull loop has tried (successful or failed) — they
 // keep a column after the pull so the operator sees WHO failed, not just
-// who succeeded (round 1, amber F1: a failed robot must not vanish).
+// who succeeded (a failed robot must not vanish).
 const attempted = new Set();
 let pulling = false;
 let master = '';      // the chosen master vehicle ("" until a pull/GET sets the default)
@@ -148,7 +147,7 @@ export async function loadGlobalParams() {
   // A master whose column vanished since the last load (a failed re-pull,
   // the corrupt-row skip, a robot removed from the fleet) is stale: reset
   // to the first pulled robot and drop the gate, or every row would
-  // mismatch against no-data (round 2, amber F-A scenario 3).
+  // mismatch against no-data.
   if (master && view.vehicles && !view.vehicles.includes(master)) {
     master = view.vehicles[0] || '';
     compared = false;
@@ -181,7 +180,7 @@ export async function pullFleetGlobalParams() {
       await new Promise(res => setTimeout(res, 200)); // pacing; the server enforces it too
     }
     // Every pull RESETS the default master to the first robot that pulled
-    // and re-latches Compare off (ruling R1: mismatch rows are a
+    // and re-latches Compare off (mismatch rows are a
     // Compare-mode view).
     if (firstPulled) { master = firstPulled; compared = false; }
     line('Pull complete');
@@ -203,7 +202,7 @@ export function toggleAdvancedGlobalParams(el) {
 // pullAllowed is the double gate: the page says this visitor may drive robot
 // traffic (data-can-pull, signed in) AND the fleet backend can pull
 // (can_pull). Device Config's pattern — a signed-out visitor must not get a
-// button whose loop is twelve 401s ending "Pull complete" (round 1, amber F3).
+// button whose loop is twelve 401s ending "Pull complete".
 function pullAllowed() {
   const el = root();
   return !!(view && view.can_pull && el && el.dataset.canPull === '1');
@@ -239,7 +238,7 @@ function ingestPullRows(body) {
   view.pulled_at[body.vehicle] = body.pulled_at;
   if (!view.vehicles.includes(body.vehicle)) view.vehicles.push(body.vehicle);
   // Natural order holds mid-pull too: AMR-03 pulled after AMR-10 still
-  // renders left of it (round 1, slate F4 — the server sorts the GET, the
+  // renders left of it (the server sorts the GET, the
   // incremental merge used to append).
   view.vehicles.sort(vehicleLess);
 }
@@ -302,8 +301,8 @@ function rowList() {
 function visibleRows(columns) {
   return rowList().filter(([k, meta]) => {
     if (meta.advanced && !showAdvanced) return false;
-    // Only DATA-BEARING columns enter the row filter (round 2, convergent
-    // F-A: a pending or failed robot has no perRobot map, and a null row
+    // Only DATA-BEARING columns enter the row filter: a
+    // pending or failed robot has no perRobot map, and a null row
     // in rowShows means "pulled and the param is missing" — feeding a
     // no-data column as null made Compare fabricate a mismatch row for
     // every param the master holds). Their CELLS still render (pending/

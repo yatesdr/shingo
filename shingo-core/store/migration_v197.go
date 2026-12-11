@@ -7,27 +7,15 @@ import (
 	"shingocore/store/schema"
 )
 
-// v197 - the Global Parameter tab's pull store.
-//
-// The Robots page's fifth tab (right of Device Config) compares each
-// robot's global parameters — RoboKit #1400, RoboShop's Parameter
-// Configuration set — fleet-wide against a chosen master, read-only. This
-// is its persistence: ONE row per robot, the LATEST pull — the owner's
-// 2026-12-11 ruling ("it is the practice of storing unneeded data that I
-// don't want"; a verification tool keeps no pull history); the store's
-// SavePull upserts onto the unique index below.
-//
-// params carries the FULL flattened set (measured ~552 rows on SJV-SW600,
-// 561 on a divergent firmware) — deliberately not reduced to modified-only
-// rows: a parameter that differs between robots only through FIRMWARE-
-// DEFAULT drift is at its own default on every robot (nobody modified
-// anything) and would create no row at all in a modified-only store (the
-// live case: FG_ALAWYS_REPLAN, AMR-01 v3.4.8.6111 vs the fleet's .0011).
-// raw_sha256 hashes the response bytes at pull time, provenance only:
-// carried for the record, compared by nothing.
-//
-// PIN: TestSavePullKeepsLatestOnly (store/globalparams, docker) — three
-// saves leave one row carrying the newest INSERT's values.
+// v197 - the Global Parameter tab's pull store: ONE row per robot, the
+// LATEST pull — the owner asked for no stored history ("it is the
+// practice of storing unneeded data that I don't want"); SavePull upserts
+// onto the unique index. params is the FULL flattened #1400 set (measured
+// ~552 rows on SJV-SW600, 561 on a divergent firmware), not modified-only
+// rows: firmware-default drift is at its own default on every robot and
+// leaves no row in a modified-only store. raw_sha256 hashes the response
+// bytes at pull time, provenance only.
+// PIN: TestSavePullKeepsLatestOnly (store/globalparams, docker).
 func v197Up(tx *sql.Tx) error {
 	for _, s := range []string{
 		`CREATE TABLE IF NOT EXISTS robot_globalparams_pulls (

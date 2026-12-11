@@ -1,16 +1,11 @@
 // Package globalparamsstore persists the Global Parameter tab's pulls
-// (migration v197): ONE row per robot — the LATEST pull.
-//
-// GRAIN: robot, latest pull only (owner ruling 2026-12-11: the tab is a
-// verification tool and keeps no pull history — a new pull replaces the
-// robot's row; "it is the practice of storing unneeded data that I don't
-// want"). params is the FULL flattened set (the globalparams project's
-// option B: every value kept, so firmware-default drift is visible; a
-// modified-only store measured blind to it). raw_sha256 is the hash of the
-// RAW response bytes at pull time, provenance only.
-//
-// Pure SQL on *sql.DB; the read side reaches it through
-// store/globalparams.go (the robothours pattern).
+// (migration v197): ONE row per robot — the LATEST pull (the owner asked
+// for no stored history: "it is the practice of storing unneeded data
+// that I don't want"). params is the FULL flattened set — every value
+// kept, so firmware-default drift is visible; a modified-only store
+// measured blind to it. raw_sha256 is the hash of the RAW response bytes
+// at pull time, provenance only. Pure SQL on *sql.DB; the read side
+// reaches it through store/globalparams.go (the robothours pattern).
 package globalparamsstore
 
 import (
@@ -31,12 +26,12 @@ type Pull struct {
 	Params   json.RawMessage
 }
 
-// SavePull replaces this robot's pull — the latest only, by the owner's
-// 2026-12-11 no-history ruling. The upsert targets the unique index on
-// vehicle_id, so the one-row-per-robot invariant is held by the database,
-// not by caller discipline. PulledAt is the caller's stamp verbatim (the
-// v184 rule: a default here would silently date a pull at the store's
-// clock instead of the pull's).
+// SavePull replaces this robot's pull — the latest only, per the owner's
+// no-history decision. The upsert targets the unique index on vehicle_id,
+// so the one-row-per-robot invariant is held by the database, not by
+// caller discipline. PulledAt is the caller's stamp verbatim (the v184
+// rule: a default here would silently date a pull at the store's clock
+// instead of the pull's).
 func SavePull(ctx context.Context, db *sql.DB, p Pull) error {
 	_, err := db.ExecContext(ctx, `INSERT INTO robot_globalparams_pulls
 			(vehicle_id, pulled_at, raw_sha256, params)

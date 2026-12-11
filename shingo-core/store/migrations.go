@@ -227,9 +227,9 @@ func migrationList() []migration {
 // the check must not demand the new one of it. A migration that only alters
 // adds nothing.
 var tablesFrom = map[string]int{
-	"maintenance_setup":         195,
-	"maintenance_calls":         195,
-	"robot_globalparams_pulls":  197,
+	"maintenance_setup":        195,
+	"maintenance_calls":        195,
+	"robot_globalparams_pulls": 197,
 }
 
 // latestMigrationVersion is the highest version this build records: the last
@@ -283,11 +283,10 @@ func CheckDatabase(cfg *config.DatabaseConfig) (cur, target int, err error) {
 // and keeps the rest, schema_migrations with it: a dump from a newer point
 // release carries pg_attver column options an older one rejects.
 //
-// Every shipped table is required at every version this build takes, because
-// no migration above RetiredChain creates one — save a rename, and v197's
-// CREATE: tablesFrom holds the names both bring in, required only from their
-// version on (TestSchemaConvergesAcrossVintages asks check of each vintage it
-// walks up).
+// Every shipped table is required at every version this build takes, save
+// a rename and v197's CREATE: tablesFrom holds the names both bring in,
+// required only from their version on (TestSchemaConvergesAcrossVintages
+// asks check of each vintage it walks up).
 func checkTablesThere(q *sql.DB, cur int) error {
 	shipped, err := snapshotObjects(schema.Baseline)
 	if err != nil {

@@ -14,9 +14,9 @@ import (
 	deviceconfigstore "shingocore/store/deviceconfig"
 )
 
-// TestSavePullKeepsLatestOnly pins the owner's 2026-12-11 retention ruling,
-// applied to v184's deployed table by v198: the tab is a verification tool,
-// so the store keeps ONE row per robot — the latest pull. Two saves for the
+// TestSavePullKeepsLatestOnly pins the no-history decision, applied to
+// v184's deployed table by v198: the tab is a verification tool, so the
+// store keeps ONE row per robot — the latest pull. Two saves for the
 // same vehicle (the second with a LATER stamp) must leave one row carrying
 // the second's values; a regression back to append-only would add rows and
 // store data nobody reads. The config column's absence from the read is

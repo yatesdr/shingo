@@ -62,9 +62,7 @@ type ServiceAccess interface {
 	// DeviceConfigService is the Device Config tab's persistence door.
 	DeviceConfigService() *service.DeviceConfigService
 	// GlobalParamsService is the Global Parameter tab's persistence door,
-	// the same widening class (owner-ordered: the globalparams project's
-	// build order, Eric 2026-12-10 — verification round 1, slate-wolverine
-	// F6, asked for the citation; this is it).
+	// the same widening class as DeviceConfigService.
 	GlobalParamsService() *service.GlobalParamsService
 	HeartbeatService() *service.HeartbeatService
 
