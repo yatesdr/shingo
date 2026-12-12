@@ -15,6 +15,7 @@
     <button type="button" class="tab" data-tab="fleet" data-action="switchTab:fleet">Fleet</button>
     <button type="button" class="tab" data-tab="maintenance" data-action="switchTab:maintenance">Maintenance</button>
     <button type="button" class="tab" data-tab="deviceconfig" data-action="switchTab:deviceconfig">Device Config</button>
+    <button type="button" class="tab" data-tab="globalparams" data-action="switchTab:globalparams">Global Parameters</button>
   </div>
 
   <div class="tab-panel active" id="tab-robots">
@@ -288,9 +289,31 @@
 .dc-cell.dc-yellow { background: var(--dc-novalue); }
 .dc-cell.dc-blue { background: var(--dc-calibration); color: var(--dc-calibration-ink); }
 .dc-hidden { display: none; }
+/* ── Global Parameters tab (gp-*): rides the dc-scroll/dc-table shell for
+   the floor rules (sticky thead, border-separate — the v0.17.1 lesson),
+   with the Parameter column frozen the way the Device Config tab freezes
+   its lead columns. The dc-* state colours are REUSED with the tab's own
+   legend — dc-red = differs from master (or absent where the master has
+   it), dc-blue = at the robot's own default, dc-yellow = pending/no value;
+   in the Device Config tab the same blue means
+   device-specific/calibration — the gp legend says what it means HERE. */
+.gp-toolbar { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.gp-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.gp-status { font-size: var(--font-sm); color: var(--text-muted); }
+.gp-master { min-width: 8rem; }
+.gp-adv { font-size: var(--font-sm); color: var(--text-muted); display: inline-flex; align-items: center; gap: 4px; }
+.gp-table .gp-param { position: sticky; left: 0; z-index: var(--z-raised); width: 18rem; text-align: left; font-weight: var(--fw-normal); }
+.dc-table thead .gp-param { z-index: var(--z-sticky-over); }
+.gp-pulldate { font-weight: var(--fw-normal); font-size: var(--font-xs); color: var(--text-muted); }
+.gp-absent { color: var(--text-muted); text-align: center; }
+.gp-empty { color: var(--text-muted); text-align: left; }
+.gp-error { color: var(--text-muted); padding: 12px 0; }
 </style>
 <div class="tab-panel" id="tab-deviceconfig">
   <div id="deviceconfig-root"{{if .Authenticated}} data-can-edit="1"{{end}}></div>
+</div>
+<div class="tab-panel" id="tab-globalparams">
+  <div id="globalparams-root"{{if .Authenticated}} data-can-pull="1"{{end}}></div>
 </div>
 </div>
 

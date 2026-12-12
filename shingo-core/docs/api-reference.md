@@ -10,7 +10,7 @@ Base URL: `http://<host>:8083`
 
 <!-- generated: shingo-core/www/router.go routes -->
 
-256 routes (125 behind `requireAuth`, 7 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
+258 routes (126 behind `requireAuth`, 7 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
 
 ### Pages and forms
 
@@ -397,6 +397,8 @@ Base URL: `http://<host>:8083`
 | `POST` | `/api/robots/device-config/pull` | `apiRobotDeviceConfigPull` | login |
 | `GET` | `/api/robots/fleet` | `apiRobotsFleet` | public |
 | `POST` | `/api/robots/force-complete` | `apiRobotForceComplete` | login |
+| `GET` | `/api/robots/global-params` | `apiRobotGlobalParams` | public |
+| `POST` | `/api/robots/global-params/pull` | `apiRobotGlobalParamsPull` | login |
 | `GET` | `/api/robots/hours` | `apiRobotHours` | public |
 | `GET` | `/api/robots/lane-change` | `apiLaneChange` | public |
 | `GET` | `/api/robots/localization` | `apiLocalizationBoard` | public |

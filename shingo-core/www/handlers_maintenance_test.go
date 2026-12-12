@@ -320,9 +320,10 @@ func TestRobotHours_Endpoint(t *testing.T) {
 }
 
 // TestRobotsPage_TabsAndTheirDoors pins the Robots page's tabs (docs/ui-style-guide/22-tabs.md) and the
-// doors its tabs call: every tab button has its panel; every URL the Fleet and
-// Maintenance modules and the pop-up fetch is a route on the real router; and
-// the Diagnostics page no longer carries the E-Maint tab it moved from.
+// doors its tabs call: every tab button has its panel; every URL the Fleet,
+// Maintenance and Global Parameters modules and the pop-up fetch is a route on
+// the real router; and the Diagnostics page no longer carries the E-Maint tab
+// it moved from.
 func TestRobotsPage_TabsAndTheirDoors(t *testing.T) {
 	h, _ := testHandlersForPages(t)
 	router, ok := realRouterFor(t, h).(*chi.Mux)
@@ -334,8 +335,8 @@ func TestRobotsPage_TabsAndTheirDoors(t *testing.T) {
 	testutil.MustNoErr(t, err, "read robots.html")
 	tabRe := regexp.MustCompile(`class="tab[^"]*" data-tab="(\w+)" data-action="switchTab:(\w+)"`)
 	tabs := tabRe.FindAllStringSubmatch(string(page), -1)
-	if len(tabs) != 4 {
-		t.Fatalf("robots.html has %d tabs, want Robots, Fleet, Maintenance, Device Config", len(tabs))
+	if len(tabs) != 5 {
+		t.Fatalf("robots.html has %d tabs, want Robots, Fleet, Maintenance, Device Config, Global Parameters", len(tabs))
 	}
 	for _, m := range tabs {
 		if m[1] != m[2] {
@@ -397,9 +398,11 @@ func TestRobotsPage_TabsAndTheirDoors(t *testing.T) {
 		"/api/robots/maintenance/call-over": "POST",
 		"/api/robots/maintenance/release":   "POST",
 		"/api/robots/device-config/pull":    "POST",
+		"/api/robots/global-params":         "GET",
+		"/api/robots/global-params/pull":    "POST",
 	}
 	var src strings.Builder
-	for _, f := range []string{"static/pages/robots.js", "static/components/robot-fleet-tab.js", "static/components/robot-maintenance-tab.js", "static/components/robot-deviceconfig-tab.js", "templates/robots.html"} {
+	for _, f := range []string{"static/pages/robots.js", "static/components/robot-fleet-tab.js", "static/components/robot-maintenance-tab.js", "static/components/robot-deviceconfig-tab.js", "static/components/robot-globalparams-tab.js", "templates/robots.html"} {
 		b, err := os.ReadFile(f)
 		testutil.MustNoErr(t, err, "read "+f)
 		src.Write(b)

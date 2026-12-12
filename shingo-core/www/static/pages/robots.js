@@ -10,6 +10,7 @@ import { createBoard } from '/static/components/localization-board.js';
 import { loadEMaintReport, loadRobotHours } from '/static/components/robot-fleet-tab.js';
 import { addMaintenancePoint, callOver, loadMaintenance, regenerateKioskKey, release, removeMaintenancePoint, suggestPoints } from '/static/components/robot-maintenance-tab.js';
 import { loadDeviceConfig, pullFleetDeviceConfig, toggleDeviceConfigSection, toggleAllDeviceConfig, filterDeviceConfig } from '/static/components/robot-deviceconfig-tab.js';
+import { loadGlobalParams, pullFleetGlobalParams, compareGlobalParams, toggleAdvancedGlobalParams } from '/static/components/robot-globalparams-tab.js';
 
 var currentRobotVehicle = '';
 
@@ -181,6 +182,7 @@ function switchTab(key, el) {
   if (key === 'fleet') { loadEMaintReport(); loadRobotHours(); }
   if (key === 'maintenance') { maintenanceShown = true; loadMaintenance(); }
   if (key === 'deviceconfig') { loadDeviceConfig(); }
+  if (key === 'globalparams') { loadGlobalParams(); }
 }
 
 function refreshMaintenanceTab() {
@@ -197,6 +199,7 @@ function refreshMaintenanceTab() {
 delegateActions(document.body, {
     addMaintenancePoint,
     closeRobotModal,
+    compareGlobalParams,
     filterDeviceConfig,
     filterRobots,
     loadEMaintReport,
@@ -204,6 +207,7 @@ delegateActions(document.body, {
     release,
     openRobotModal,
     pullFleetDeviceConfig,
+    pullFleetGlobalParams,
     regenerateKioskKey,
     removeMaintenancePoint,
     robotControl,
@@ -212,6 +216,7 @@ delegateActions(document.body, {
     robotSetAvailability,
     suggestPoints,
     switchTab,
+    toggleAdvancedGlobalParams,
     toggleAllDeviceConfig,
     toggleDeviceConfigSection
 }, { events: ['click', 'change', 'input', 'blur', 'keydown', 'submit'] });
