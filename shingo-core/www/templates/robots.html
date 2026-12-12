@@ -297,11 +297,11 @@
    it), dc-blue = at the robot's own default, dc-yellow = pending/no value;
    in the Device Config tab the same blue means
    device-specific/calibration — the gp legend says what it means HERE. */
-.gp-toolbar { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.gp-toolbar { display: flex; flex-direction: row; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 10px; }
+.gp-controls { display: flex; flex-direction: column; gap: 6px; }
 .gp-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .gp-status { font-size: var(--font-sm); color: var(--text-muted); }
 .gp-master { min-width: 8rem; }
-.gp-adv { font-size: var(--font-sm); color: var(--text-muted); display: inline-flex; align-items: center; gap: 4px; }
 .gp-table .gp-param { position: sticky; left: 0; z-index: var(--z-raised); width: 18rem; text-align: left; font-weight: var(--fw-normal); }
 .dc-table thead .gp-param { z-index: var(--z-sticky-over); }
 .gp-pulldate { font-weight: var(--fw-normal); font-size: var(--font-xs); color: var(--text-muted); }

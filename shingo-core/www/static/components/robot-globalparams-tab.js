@@ -23,12 +23,13 @@
 //   grey —  the robot pulled fine and simply lacks the parameter
 //
 // Rows: one row per parameter modified on ANY robot; after Compare, also
-// rows where any robot differs from the master (values or presence). Rows
-// appear INCREMENTALLY during a pull — each POST returns that robot's full
-// set and the table re-renders as the fleet is walked, columns for robots
-// not yet pulled showing pending cells. Mismatch rows are a Compare-mode
-// view (Eric's decision): a pull resets the gate and the master to the
-// first robot that pulled.
+// rows where any robot differs from the master (values or presence). The
+// advanced flag never hides a qualifying row — it is hover-side metadata
+// only. Rows appear INCREMENTALLY during a pull — each POST returns that
+// robot's full set and the table re-renders as the fleet is walked,
+// columns for robots not yet pulled showing pending cells. Mismatch rows
+// are a Compare-mode view (Eric's decision): a pull resets the gate and
+// the master to the first robot that pulled.
 //
 // Float equality mirrors the Go rule (globalparams.Equal) and is PINNED
 // FROM BOTH SIDES — equal, cellState and rowShows are exported and driven
@@ -70,7 +71,6 @@ const attempted = new Set();
 let pulling = false;
 let master = '';      // the chosen master vehicle ("" until a pull/GET sets the default)
 let compared = false; // whether red formatting is applied (Compare-mode; a pull resets it)
-let showAdvanced = false;
 
 // ── the rules (exported for the node-under-Go pin) ───────────────────────
 
@@ -193,12 +193,6 @@ export function compareGlobalParams() {
   if (sel && sel.value) { master = sel.value; compared = true; render(); }
 }
 
-export function toggleAdvancedGlobalParams(el) {
-  const on = el && (el.checked === true || el.checked === 'true' || el.value === 'true');
-  showAdvanced = !!on;
-  render();
-}
-
 // pullAllowed is the double gate: the page says this visitor may drive robot
 // traffic (data-can-pull, signed in) AND the fleet backend can pull
 // (can_pull). Device Config's pattern — a signed-out visitor must not get a
@@ -300,7 +294,8 @@ function rowList() {
 
 function visibleRows(columns) {
   return rowList().filter(([k, meta]) => {
-    if (meta.advanced && !showAdvanced) return false;
+    // The advanced flag never filters here: a param modified from default
+    // (or mismatching the master) renders however it is flagged.
     // Only DATA-BEARING columns enter the row filter: a
     // pending or failed robot has no perRobot map, and a null row
     // in rowShows means "pulled and the param is missing" — feeding a
@@ -325,24 +320,24 @@ function render() {
   const masterOpts = (view.vehicles || []).map(v => '<option value="' + escapeHtml(v) + '"' +
     (v === master ? ' selected' : '') + '>' + escapeHtml(v) + '</option>').join('');
   let html = ''
-    + '<div class="gp-toolbar">'
-    +   '<div class="gp-row">'
-    +     '<button type="button" class="btn" data-action="pullFleetGlobalParams"'
-    +       (pullAllowed() && !pulling ? '' : ' disabled') + '>Pull fleet</button>'
-    +     '<span id="gp-pull-status" class="gp-status">' + escapeHtml(pullStatus(rows)) + '</span>'
-    +   '</div>'
-    +   '<div class="gp-row">' // the master controls, under Pull fleet
-    +     '<select id="gp-master" class="gp-master" aria-label="Master robot">' + masterOpts + '</select>'
-    +     '<button type="button" class="btn" data-action="compareGlobalParams">Compare</button>'
-    +     '<label class="gp-adv"><input type="checkbox" data-action-change="toggleAdvancedGlobalParams"'
-    +       (showAdvanced ? ' checked' : '') + '> Show advanced params</label>'
-    +   '</div>'
+    + '<div class="gp-toolbar">' // the legend first; the controls sit to its right
     +   '<div class="dc-legend">'
     +     '<div><span class="dc-cell dc-red">red</span> = differs from master (Compare)</div>'
     +     '<div><span class="dc-cell dc-blue">light blue</span> = at the robot&rsquo;s default value</div>'
     +     '<div>&ldquo;(Default)&rdquo; on a red cell = the value is that robot&rsquo;s own default — firmware default drift</div>'
     +     '<div><span class="dc-cell dc-yellow">yellow</span> = pull pending or no value from that robot</div>'
     +     '<div>grey — = the robot does not have this parameter</div>'
+    +   '</div>'
+    +   '<div class="gp-controls">'
+    +     '<div class="gp-row">'
+    +       '<button type="button" class="btn" data-action="pullFleetGlobalParams"'
+    +         (pullAllowed() && !pulling ? '' : ' disabled') + '>Pull fleet</button>'
+    +       '<span id="gp-pull-status" class="gp-status">' + escapeHtml(pullStatus(rows)) + '</span>'
+    +     '</div>'
+    +     '<div class="gp-row">'
+    +       '<select id="gp-master" class="gp-master" aria-label="Master robot">' + masterOpts + '</select>'
+    +       '<button type="button" class="btn" data-action="compareGlobalParams">Compare</button>'
+    +     '</div>'
     +   '</div>'
     + '</div>'
     + '<div class="dc-scroll"><table class="table-compact dc-table gp-table"><thead><tr><th class="gp-param">Parameter</th>'

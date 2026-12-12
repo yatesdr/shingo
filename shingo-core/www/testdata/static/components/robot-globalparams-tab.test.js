@@ -185,6 +185,17 @@ eq('no other data-bearing robot: no fabricated rows (F-A)',
 eq('empty rows map (all robots no-data): no rows (F-A)',
     tab.rowShows(rows([]), masterRow('AMR-02', row('False', 'False', 'bool')), true), false);
 
+// The advanced flag is display metadata only: it NEVER filters a row. A
+// modified param shows however it is flagged — an advanced-off filter
+// once hid eight modified lines (BackBasedOnRecPath, FG_DWA,
+// FG_AVOID_ADVANCED, ManualSlowDownDist, ManualStopDist,
+// EmergencyStopDist, RobotName, RobotNote), so the checkbox is gone.
+eq('advanced-flagged modified row shows (no Compare)',
+    tab.rowShows(rows([['AMR-02', { value: '1.5', default: '0.2', type: 'double', advanced: true }]]),
+        masterRow('AMR-02', row('1.5', '0.2')), false), true);
+eq('the advanced toggle is gone from the module surface',
+    typeof tab.toggleAdvancedGlobalParams, 'undefined');
+
 if (failures) {
     console.log('robot-globalparams-tab: ' + failures + ' failure(s)');
     process.exit(1);

@@ -16,6 +16,11 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+Deploy: no migration. Core only; the Edges are unchanged and need no install.
+
+- The Global Parameters tab lists every modified parameter, the advanced ones included: eight lines missing at the plant (BackBasedOnRecPath, FG_DWA, FG_AVOID_ADVANCED, ManualSlowDownDist, ManualStopDist, EmergencyStopDist, RobotName, RobotNote) sat behind a Show-advanced-params checkbox that is now gone
+- Pull fleet, the master dropdown and Compare sit to the right of the colour legend instead of above it
+
 ## v0.23.0 — 2026-12-12
 
 Deploy: Core v197–v198. Core only; the Edges are unchanged and need no install.
