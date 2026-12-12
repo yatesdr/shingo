@@ -16,6 +16,8 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+## v0.23.0 — 2026-12-12
+
 Deploy: Core v197–v198. Core only; the Edges are unchanged and need no install.
 
 - The Robots page has a fifth tab, Global Parameters, to the right of Device Config: each robot's global parameters (the set RoboShop's Parameter Configuration screen edits) pulled through the fleet and stored on Core — read-only, with no way to change a parameter from Core
