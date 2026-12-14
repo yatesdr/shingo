@@ -21,6 +21,23 @@ Deploy: no migration. Core only; the Edge is unchanged.
 - The Maintenance page's Release completes the robot's hold order at the fleet for real: the blockless completion is RDS's `/markComplete` verb — the empty `/addBlocks` it sent before left the order open, so the robot stood on its sg-maint mission after a release that looked done
 - The maintenance kiosk drops the call-over setup and the call history: the wall offers the call-over and the robots with their Release — the points and floors are managed on the tab, and who called what when is the tab's and the audit trail's business
 
+## v0.23.1 — 2026-12-12
+
+Deploy: no migration. Core only; the Edges are unchanged and need no install.
+
+- The Global Parameters tab lists every modified parameter, the advanced ones included: eight lines missing at the plant (BackBasedOnRecPath, FG_DWA, FG_AVOID_ADVANCED, ManualSlowDownDist, ManualStopDist, EmergencyStopDist, RobotName, RobotNote) sat behind a Show-advanced-params checkbox that is now gone
+- Pull fleet, the master dropdown and Compare sit to the right of the colour legend instead of above it
+
+## v0.23.0 — 2026-12-12
+
+Deploy: Core v197–v198. Core only; the Edges are unchanged and need no install.
+
+- The Robots page has a fifth tab, Global Parameters, to the right of Device Config: each robot's global parameters (the set RoboShop's Parameter Configuration screen edits) pulled through the fleet and stored on Core — read-only, with no way to change a parameter from Core
+- Pull fleet asks each robot in turn and the table grows as it goes: a row appears the moment any robot reports a parameter changed from its default, and a robot not yet pulled shows its cells filling in; the whole set is stored, not just the changed ones
+- Pick a robot as the master and press Compare: every value that differs from that robot's turns red — including values that differ only because the two robots' firmware defaults differ, which carry "(Default)" after the value; a robot sitting at its own default shows light blue
+- The compare works across firmware versions, where RoboShop's own parameter-comparison tool refuses (it would not compare AMR-01 against the rest of Springfield's fleet); and float drift of a few millionths is ignored, so a firmware's rounded 30 is not flagged as a change
+- No pull history is kept, for this tab or Device Config: a pull replaces that robot's previous row (the tabs are verification tools, not archives), and v198 prunes the Device Config pull rows accumulated since 2026-11-20 down to each robot's latest pull
+
 ## v0.22.0 — 2026-12-08
 
 Deploy: Core v194–v196; Edge v65 (the bin hold's loader side); Core and Edge in either order. Core v194 adds the bin hold's columns; Core v195 renames the cleaning tables to maintenance and drops the cleaning schedule (frequency, hours, opt-outs); Core v196 adds the kiosk key; Edge v65 adds the hold columns to its loader copy. Rollback: the steps the installer prints, `migrate down` with the previous binary.

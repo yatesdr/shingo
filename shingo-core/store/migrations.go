@@ -214,17 +214,22 @@ func migrationList() []migration {
 		{194, "bin_loaders.hold_loaded and dwell_minutes - a loader can hold its loaded carts until the operator pushes them, with the dwell as the safety net; the hold is the bin's lock", v194Up, v194Verify, v194Down},
 		{195, "cleaning becomes maintenance: the schedule dies (frequency, hours, opt-outs dropped), the setup keeps its move points and battery floor, and the mission record becomes a call-over log with who called and who released", v195Up, v195Verify, v195Down},
 		{196, "maintenance_setup.kiosk_key: the kiosk wall's write credential, accepted by the call-over and release doors as a session's alternative; empty is no key", v196Up, v196Verify, v196Down},
+		{197, "robot_globalparams_pulls - the Global Parameter tab's pull store: ONE row per robot, the LATEST pull (owner ruling 2026-12-11: a verification tool keeps no pull history) — params the FULL flattened #1400 set (default drift is only visible if every value is kept), raw_sha256 the pull-time response hash for provenance. Drafted as v185 on the branch; renumbered when the kiosk stream took v185-v196 (the v181-to-v184 lesson, again)", v197Up, v197Verify, v197Down},
+		{198, "robot_deviceconfig_pulls latest-only - the same 2026-12-11 ruling on v184's DEPLOYED table: prune each vehicle's older pull rows, pin one row per robot with a unique index (the store upsert's target), drop the now-dead vehicle_time index. Down restores the append-only SHAPE, not the pruned rows. Drafted as v186 on the branch; renumbered with v197", v198Up, v198Verify, v198Down},
 	}
 }
 
 // tablesFrom names the tables a migration above RetiredChain brings into the
-// shipped set by a RENAME TO (the baseline regenerated at the tip ships the
-// new name), with the version from which checkTablesThere requires them: a
-// vintage below the version rightly carries the old name, and the check must
-// not demand the new one of it. A migration that only alters adds nothing.
+// shipped set — by a RENAME TO (the baseline regenerated at the tip ships the
+// new name) or, since v197, by CREATE — with the version from which
+// checkTablesThere requires them: a vintage below the version rightly carries
+// the old name, or has not run the migration that creates the table yet, and
+// the check must not demand the new one of it. A migration that only alters
+// adds nothing.
 var tablesFrom = map[string]int{
-	"maintenance_setup": 195,
-	"maintenance_calls": 195,
+	"maintenance_setup":        195,
+	"maintenance_calls":        195,
+	"robot_globalparams_pulls": 197,
 }
 
 // latestMigrationVersion is the highest version this build records: the last
@@ -278,10 +283,10 @@ func CheckDatabase(cfg *config.DatabaseConfig) (cur, target int, err error) {
 // and keeps the rest, schema_migrations with it: a dump from a newer point
 // release carries pg_attver column options an older one rejects.
 //
-// Every shipped table is required at every version this build takes, because
-// no migration above RetiredChain creates one — save a rename: tablesFrom
-// holds the names renames moved, required only from their version on
-// (TestSchemaConvergesAcrossVintages asks check of each vintage it walks up).
+// Every shipped table is required at every version this build takes, save
+// a rename and v197's CREATE: tablesFrom holds the names both bring in,
+// required only from their version on (TestSchemaConvergesAcrossVintages
+// asks check of each vintage it walks up).
 func checkTablesThere(q *sql.DB, cur int) error {
 	shipped, err := snapshotObjects(schema.Baseline)
 	if err != nil {

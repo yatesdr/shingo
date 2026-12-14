@@ -61,6 +61,9 @@ type ServiceAccess interface {
 	FootprintService() *service.FootprintService
 	// DeviceConfigService is the Device Config tab's persistence door.
 	DeviceConfigService() *service.DeviceConfigService
+	// GlobalParamsService is the Global Parameter tab's persistence door,
+	// the same widening class as DeviceConfigService.
+	GlobalParamsService() *service.GlobalParamsService
 	HeartbeatService() *service.HeartbeatService
 
 	// ── Read-only state queries ────────────────────────────────────

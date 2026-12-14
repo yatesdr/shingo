@@ -279,16 +279,33 @@ func (a *Adapter) DownloadRobotMap(vehicleID, mapName string) ([]byte, error) {
 // cap a payload fetch.
 const modelFetchTimeout = 30 * time.Second
 
+// paramsFetchTimeout is what one #1400 global-parameter fetch is allowed.
+// Measured live at both plants: ~0.5 s, ~100 KB. Ten times the
+// measurement, same headroom rule as the model — a slow robot answers, a
+// capped timeout would turn a working pull into a robot fault.
+const paramsFetchTimeout = 10 * time.Second
+
 // ReadDeviceConfig implements fleet.DeviceConfigReader: raw #1500 bytes,
 // unaltered — the pull handler sanitizes credentials before storing.
 func (a *Adapter) ReadDeviceConfig(vehicleID string) ([]byte, error) {
 	return a.client.GetRobotModel(vehicleID, modelFetchTimeout)
 }
 
+// ReadGlobalParams fetches the #1400 response for one robot — the Global
+// Parameter tab's pull. Same charter as ReadDeviceConfig: read-only, on
+// demand, never a poll, bytes verbatim. No write sibling exists and none
+// ever will: the tab is read-only, period.
+func (a *Adapter) ReadGlobalParams(vehicleID string) ([]byte, error) {
+	return a.client.ListRobotParams(vehicleID, paramsFetchTimeout)
+}
+
 // The capability is compile-checked like its siblings (TableTurner,
-// LidarFrameReader): losing the method fails the build, rather than surfacing
-// as a runtime 501 from the handler's type assertion.
-var _ fleet.DeviceConfigReader = (*Adapter)(nil)
+// LidarFrameReader, DeviceConfigReader): losing the method fails the build,
+// rather than surfacing as a runtime 501 from the handler's type assertion.
+var (
+	_ fleet.DeviceConfigReader = (*Adapter)(nil)
+	_ fleet.GlobalParamsReader = (*Adapter)(nil)
+)
 
 func (a *Adapter) SetAvailability(vehicleID string, available bool) error {
 	dispatchType := "undispatchable_unignore"
