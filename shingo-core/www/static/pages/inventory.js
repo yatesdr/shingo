@@ -190,12 +190,13 @@ const DOUBT = {
 };
 
 // doubtReason is a doubt row's Reason cell: the reason's phrase, naming the
-// bin Core holds there when it holds another, how many parts a station
-// charged the bin that Core placed on no bin, and how many parts a catch-up
-// read late; where Core's two counts of a bin differ, the one its last count
-// and the parts since come to, beside the one Core keeps in Reads / Pack. A
-// bin that left inside the stretch left before the catch-up read its parts,
-// some of them made after it left: "left before", never "while".
+// bin Core holds there when it holds another, how many parts Core placed on no
+// bin that a station charged the bin, or charged another at the spot where
+// Core held it, and how many parts a catch-up read late; where Core's two
+// counts of a bin differ, the one its last count and the parts since come to,
+// beside the one Core keeps in Reads / Pack. A bin that left inside the
+// stretch left before the catch-up read its parts, some of them made after it
+// left: "left before", never "while".
 function doubtReason(d) {
   const parts = num(d.parts) + (d.parts === 1 ? ' part' : ' parts');
   if (d.reason === 'another_cart' && d.core_cart_label) return 'Core holds ' + d.core_cart_label + ' here';
@@ -232,8 +233,8 @@ function doubtHelp(marks) {
 // doubtHtml is the chip above the tables, "N doubtful": the bins whose count
 // makes their part's sum untrustworthy, that a station holds where Core does
 // not, that Core holds where the station holds none, that a station's
-// restore touched and no person has counted since, that a station charged
-// parts Core placed on no bin since its latest count, that a catch-up's
+// restore touched and no person has counted since, that has parts Core placed
+// on no bin since its latest count (doubtReason), that a catch-up's
 // parts read late leave in doubt, or whose two counts at Core differ. It opens
 // a short list in a card like the tables', Bin | Spot | Reason | Reads / Pack,
 // each row linking to its bin's recount door. '' when there are none.

@@ -55,6 +55,7 @@ While the Edge is down (about a minute and a half from step 4 to `shipping` in t
 **Restoring one Edge from a backup** (the swaps made since the backup are stranded): load the saved Edge database and start the Edge; in Core, cancel that station's open orders; count the bins at that station's spots.
 
 - Core counts every cart from the Edge's log (Edge v72); bin counts and ticks stop
+- A bin released empty reads below zero on the Bins page by the strokes made before the robot took it, whether the strokes or the RELEASE reached Core first; it read 0 where the strokes came first
 - A stroke's time on a bin's timeline is closer to the stroke, by up to 5 s
 - A cart with no count declared at Core gets no count correction from it: its position keeps its own count until a person counts the cart. Core v213 declares every cart's count at the upgrade, and every bin made since starts declared at 0 when it is created, so Core puts the Edge right for a new bin too
 - In poll mode (the sims, or a site set to `mode: poll`), a WarLink outage now stops counting as in stream mode: the PLC shows Disconnected and each counter unreadable on the station health strip, and the first read after it is a catch-up
@@ -117,6 +118,8 @@ While the Edge is down (about a minute and a half from step 4 to `shipping` in t
 - Inventory's doubtful bins sit behind one chip, "N doubtful", which opens a short list (Bin, Spot, Reason, Reads / Pack), each row linking to its bin, in place of a line of text
 - Inventory's doubtful list also names a bin whose count Core folds far below zero or over its range (marks at 20% of its pack each, `display.far_below_zero_pct` and `display.over_range_pct`, shown on the Reads / Pack ⓘ), and a bin a station holds at a position where Core retired it, holds no bin, or holds another bin, each linking to that bin; the page says bin throughout, never cart
 - Inventory's doubtful list also names a bin with parts Core could not place since the bin's last count ("19 parts not placed"), until the bin is counted again: parts a station counted on the bin, or parts it counted on another bin at the position where Core held this one. An emptied bin is not named for this, so parts counted on a bin after PULL PARTS LINESIDE emptied it are on no list
+- Inventory's doubtful list also names a bin whose two counts at Core differ, the one Core keeps and the one its last count and the parts since come to ("its last count and the parts since come to 500", beside 480 / 600 in Reads / Pack), until its next count, clear, load or release; Core corrects neither
+- Inventory no longer slows to many seconds as the station logs build up: it reads only the parts counted since each bin's last count, where it read every one kept. With 4 million, about 90 days' worth, its read took about 10 seconds and takes 0.3 to 1.3
 - Inventory's Lines table no longer shows a line by default for a bin on its way: a line shows by default when it is past its reorder point, has a doubtful bin, or has parts with no bin
 - Inventory's Lines table shows a spot drawing parts with no bin there and no bin of any part on its way, with those parts in its new Parts with no bin column, counted since a bin last came to or left the spot, and the spot named beside the line, linked to its node; a swap's or a changeover's gap, a bin on its way, never shows there
 - A hand move on Core's Bins page that another move beat twice says where the cart is now and to try again ("bin 12 was not moved: another move took it to Rack 3 first; try again"), or that it was retired or deleted, where it said the cart was already at the destination
@@ -187,6 +190,7 @@ While the Edge is down (about a minute and a half from step 4 to `shipping` in t
 - A lane dug open for an order that sets its bin down in that lane on the way stays held until that drop, where the dig's end could let another robot in ahead of it
 - Of two of Core's releases reaching one order's wait at once, the one turned away takes nothing (no slot, no lane, no plan change), where it kept what it had taken
 - A lane release retried after the fleet did not answer first asks the fleet whether the first try landed, so a robot already driving it is not given a second slot
+- A robot is no longer let into a lane for a bin behind one just set down there: Core gives the lane back once that bin is recorded in its slot, where it gave it back a moment before, and an order cancelled in that moment is refused with where its bin was set down
 - On a lane a dig holds, the stores the dig lets in go deepest first, where its order could drop at the mouth in front of its own store still coming to a deeper slot
 - A robot waiting at a lane's mark for its own dig is let in by the lane's normal turn, the lane checked as it stands then, where the dig's end sent it in on its own
 - A dig robot waiting at a lane's mark before its pickup is let in by its group's turn, where one turned away when it was created stood at its mark for good

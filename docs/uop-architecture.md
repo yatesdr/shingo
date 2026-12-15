@@ -215,7 +215,9 @@ counted. The first count of each counter after a close is flagged (m6_row 9) and
 count rule charges with that cart on the seat at its folded count, so a strict pack caps it. It also counts the parts the flagged rows
 after the declaration charged the cart on the Edge (`stationlog.Folded`'s `Flagged`; a first count after a close is not
 among the rows that count, nor is a catch-up at row 2): /inventory's doubtful list names such a cart, "19 parts not
-placed", until a count is declared after them.
+placed", until a count is declared after them. Parts the station drew at a seat on another cart than the one Core held
+there (row 4) are on the line of the cart Core held, in the same words (`stationlog.SeatParts`,
+`TestDoubt_ASeatsPartsListOnTheBinCoreHoldsThere`).
 
 **The stored count is the fold.** Core keeps each bin's count twice: the fold, worked out when asked, and the stored
 count (`bins.uop_remaining`) every other reader takes. Each writer of the stored count keeps the two one number, and a
