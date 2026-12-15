@@ -713,8 +713,9 @@ func expireWaits(tx *sql.Tx, station string, acks int64) error {
 // made or last moved (made_at) before keepDays ago, but every verdict its
 // cart's fold may count, however old, so the purge never changes a fold: all
 // of a cart never declared, and each after a declaration of the cart's latest
-// stay (precedes, in SQL). Fold starts from one of that stay's (laterThan
-// orders by stamp first), and PurgeOldDeclarations keeps them all. A
+// stay by the fold's own test (afterDeclarationSQL). Fold starts from one of
+// that stay's (laterThan orders by stamp first, then by rules the purge does
+// not ask, so it keeps for each), and PurgeOldDeclarations keeps them all. A
 // disagreement whose draws go on keeps its one correction. Two statements.
 // PIN: TestStationLog_VerdictPurgeKeepsTheLastDays
 // PIN: TestFold_ACartFoldsTheSameAfterThePurge, TestCorrection_ACorrectionIsDueOnce
@@ -727,9 +728,7 @@ func PurgeOldVerdicts(db *sql.DB, keepDays int, now time.Time) (int64, error) {
 		   AND NOT EXISTS (SELECT 1 FROM bin_declarations d
 		        WHERE d.bin_id = v.cart
 		          AND d.stamp = (SELECT max(o.stamp) FROM bin_declarations o WHERE o.bin_id = v.cart)
-		          AND CASE WHEN d.station_uid = v.station_uid
-		                   THEN (v.era, v.id) > (COALESCE(d.era, 0), COALESCE(d.anchor, 0))
-		                   ELSE ` + verdictStaySQL + ` > d.stamp END)`,
+		          AND ` + afterDeclarationSQL + `)`,
 		`DELETE FROM station_log_corrections WHERE made_at < $1`,
 	} {
 		res, err := db.Exec(q, cutoff)

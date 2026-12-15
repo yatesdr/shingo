@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 )
 
 // fold.go: a cart's count from its parts. Fold is the latest count declared
@@ -65,8 +66,7 @@ type querier interface {
 }
 
 // Fold is cart's count folded from its latest declaration and the verdicts
-// after it: at the declaration's station, the rows above its anchor; else
-// the rows of a stay that began after its stamp. Two statements (FoldCarts).
+// after it (afterDeclarationSQL). Two statements (FoldCarts).
 func Fold(q querier, cart int64) (Folded, error) {
 	fs, err := FoldCarts(q, []int64{cart})
 	if err != nil {
@@ -77,12 +77,13 @@ func Fold(q querier, cart int64) (Folded, error) {
 
 // FoldCarts is Fold for every cart in carts at once, each folded alone: two
 // statements whatever their number. A cart with no declaration and no verdict
-// folds to the zero Folded. The second statement reads the cart's flagged rows
-// (but a catch-up's, RowCatchUp) beside the ones it adds, after the
-// declaration by the same test, and a flagged draw's or hold's body from its
-// row of the log in a CASE, which should read the log for those rows and for
-// no other.
-// PIN: TestFold_ManyCartsFoldEachAsOne
+// folds to the zero Folded. The second statement reads the verdicts after each
+// cart's latest declaration (afterDeclarationSQL) and no older one: those it
+// adds, and the flagged ones (but a catch-up's, RowCatchUp), with a flagged
+// draw's or hold's body from its row of the log in a CASE, which should read
+// the log for those rows and for no other. A cart never declared starts below
+// every stay, so it reads all it has.
+// PIN: TestFold_TheReadTakesTheRowsAfterTheLatestCount, TestFold_ManyCartsFoldEachAsOne
 // PIN: TestInventoryLoop_FlaggedDrawsListTheBinUntilAPersonCountsIt
 func FoldCarts(q querier, carts []int64) (map[int64]Folded, error) {
 	out := make(map[int64]Folded, len(carts))
@@ -93,39 +94,57 @@ func FoldCarts(q querier, carts []int64) (map[int64]Folded, error) {
 	if err != nil {
 		return nil, err
 	}
+	var (
+		ids, eras, anchors, stamps []int64
+		stations                   []string
+	)
 	for _, cart := range carts {
+		if _, seen := out[cart]; seen {
+			continue
+		}
 		var f Folded
 		f.From, f.Declared = latestOf(decls[cart])
 		f.Count = f.From.Count
 		out[cart] = f
+		stamp := f.From.Stamp
+		if !f.Declared {
+			stamp = math.MinInt64
+		}
+		ids, stations = append(ids, cart), append(stations, f.From.Station)
+		eras, anchors, stamps = append(eras, f.From.Era), append(anchors, f.From.Anchor), append(stamps, stamp)
 	}
-	rows, err := q.Query(`SELECT v.cart, v.station_uid, v.era, v.id, v.kind, v.verdict, v.parts,
-		       `+verdictStaySQL+`,
-		       CASE WHEN v.verdict = $3 AND v.kind = ANY($4::text[]) THEN (SELECT s.body FROM station_log s
-		            WHERE s.station_uid = v.station_uid AND s.era = v.era AND s.id = v.id) END
-		FROM station_log_verdicts v
-		WHERE v.cart = ANY($1::bigint[])
-		  AND (v.verdict = ANY($2::text[]) AND v.parts <> 0 OR v.verdict = $3 AND v.m6_row IS DISTINCT FROM $5)
-		  AND `+CountsSQL("v"),
-		carts, []string{VerdictStands, VerdictChargedTo}, VerdictFlagged, []string{KindDraw, KindHoldCarried}, RowCatchUp)
+	// OFFSET 0 should keep the verdicts a probe per stay on the index: a plain
+	// join leaves the planner free to hash the whole table. Each array is read
+	// through a sub-select so the plan is costed for a few carts however many it
+	// folds: costed for hundreds, Postgres compiles it first, for about a second.
+	rows, err := q.Query(`SELECT d.cart, v.kind, v.verdict, v.parts, v.body
+		  FROM unnest((SELECT $1::bigint[]), (SELECT $2::text[]), (SELECT $3::bigint[]), (SELECT $4::bigint[]),
+		       (SELECT $5::bigint[])) AS d(cart, station_uid, era, anchor, stamp)
+		 CROSS JOIN LATERAL (`+staysSQL("d.cart")+`) stay
+		 CROSS JOIN LATERAL (SELECT v.kind, v.verdict, v.parts,
+		       CASE WHEN v.verdict = $7 AND v.kind = ANY($8::text[]) THEN (SELECT s.body FROM station_log s
+		            WHERE s.station_uid = v.station_uid AND s.era = v.era AND s.id = v.id) END AS body
+		  FROM station_log_verdicts v
+		 WHERE v.cart = d.cart AND `+verdictStaySQL+` = stay.stamp AND `+afterDeclarationSQL+`
+		   AND (v.verdict = ANY($6::text[]) AND v.parts <> 0 OR v.verdict = $7 AND v.m6_row IS DISTINCT FROM $9)
+		   AND `+CountsSQL("v")+` OFFSET 0) v`,
+		ids, stations, eras, anchors, stamps, []string{VerdictStands, VerdictChargedTo}, VerdictFlagged,
+		[]string{KindDraw, KindHoldCarried}, RowCatchUp)
 	if err != nil {
 		return nil, fmt.Errorf("fold %d carts: %w", len(carts), err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var (
-			cart, era, id, stay    int64
-			station, kind, verdict string
-			parts                  int
-			body                   []byte
+			cart          int64
+			kind, verdict string
+			parts         int
+			body          []byte
 		)
-		if err := rows.Scan(&cart, &station, &era, &id, &kind, &verdict, &parts, &stay, &body); err != nil {
+		if err := rows.Scan(&cart, &kind, &verdict, &parts, &body); err != nil {
 			return nil, fmt.Errorf("fold %d carts: %w", len(carts), err)
 		}
 		f := out[cart]
-		if f.Declared && !f.From.precedes(station, era, id, stay) {
-			continue
-		}
 		if verdict == VerdictFlagged {
 			f.Flagged += unplacedParts(kind, body)
 		} else {
@@ -180,9 +199,11 @@ func latestOf(ds []Declaration) (Declaration, bool) {
 }
 
 // precedes reports whether d was declared before the verdict at row (era, id)
-// of station, in the stay that began at stamp stay. PurgeOldVerdicts keeps
-// by the same test in SQL: a change here is a change there.
-// PIN: TestFold_ACartFoldsTheSameAfterThePurge
+// of station, in the stay that began at stamp stay: at d's own station a later
+// row, whatever its stay; anywhere else, or for a count at no row, a later
+// stay. afterDeclarationSQL is the same test in SQL: a change here is a change
+// there.
+// PIN: TestFold_TheBoundedReadCountsEveryCartAsTheWholeRead
 func (d Declaration) precedes(station string, era, id, stay int64) bool {
 	if d.Station != "" && station == d.Station {
 		return era > d.Era || (era == d.Era && id > d.Anchor)
@@ -190,11 +211,36 @@ func (d Declaration) precedes(station string, era, id, stay int64) bool {
 	return stay > d.Stamp
 }
 
+// afterDeclarationSQL is precedes in SQL, for verdict v and a declaration d (a
+// row with bin_declarations' station_uid, era, anchor and stamp; NULL or an
+// empty station is none): the fold's read takes the verdicts it passes, and
+// PurgeOldVerdicts keeps them. An OR of two ranges, each of which
+// idx_station_log_verdicts_cart_stay answers within one stay of a cart.
+// PIN: TestFold_TheBoundedReadCountsEveryCartAsTheWholeRead, TestFold_ACartFoldsTheSameAfterThePurge
+const afterDeclarationSQL = `(v.station_uid = d.station_uid AND (v.era, v.id) > (COALESCE(d.era, 0), COALESCE(d.anchor, 0))
+		OR v.station_uid IS DISTINCT FROM d.station_uid AND ` + verdictStaySQL + ` > d.stamp)`
+
+// staysSQL is the stamps of a cart's stays its verdicts name (verdictStaySQL),
+// latest first, each found from the one before it by a probe of
+// idx_station_log_verdicts_cart_stay, so a stay costs one probe whatever its
+// rows. FoldCarts asks for the rows after a count within each.
+// PIN: TestFold_TheReadTakesTheRowsAfterTheLatestCount
+func staysSQL(cart string) string {
+	latest := func(below string) string {
+		return `(SELECT ` + verdictStaySQL + ` FROM station_log_verdicts v WHERE v.cart = ` + cart + below + `
+			ORDER BY ` + verdictStaySQL + ` DESC LIMIT 1)`
+	}
+	return `WITH RECURSIVE down(stamp) AS (SELECT ` + latest("") + `
+		UNION ALL SELECT ` + latest(` AND `+verdictStaySQL+` < down.stamp`) + ` FROM down WHERE down.stamp IS NOT NULL)
+		SELECT stamp FROM down WHERE stamp IS NOT NULL`
+}
+
 // verdictStaySQL is the stamp a verdict v places its draw at against a
 // declaration made at no log row (Declaration.precedes' stay): the stamp its
 // cart's stay began (Verdict.StaySeq), else its told stamp, else 0. The fold,
 // the purge that must never change a fold, the cutover's count and the
-// catch-ups' listing read it, so they agree.
+// catch-ups' listing read it, so they agree; idx_station_log_verdicts_cart_stay
+// is on it.
 // PIN: TestFold_ADrawOnAnArrivalCountsAfterACountMadeBeforeIt
 const verdictStaySQL = `COALESCE(v.stay_seq, v.told, 0)`
 

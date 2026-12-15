@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"reflect"
 	"slices"
 	"sort"
@@ -731,9 +732,7 @@ func (w *judgedWorld) declare(cart int64, count int, op string, id int64) {
 // fold is cart's folded count.
 func (w *judgedWorld) fold(cart int64) stationlog.Folded {
 	w.t.Helper()
-	f, err := stationlog.Fold(w.db.DB, cart)
-	testutil.MustNoErr(w.t, err, "fold the cart")
-	return f
+	return foldBoth(w.t, w.db, cart)[cart]
 }
 
 // TestFold_AReleaseBehindOrAheadOfItsLogCountsEachStrokeOnce: a RELEASE of
@@ -1660,8 +1659,9 @@ func TestSeatDisagreements_OpenUntilADrawStandsOrAPersonCounts(t *testing.T) {
 }
 
 // TestFold_ManyCartsFoldEachAsOne: FoldCarts folds each cart as Fold folds it
-// alone, the carts read together: a declared cart drawn on, an undeclared one,
-// one with a declaration and no verdict, and one Core holds nothing for.
+// alone, the carts read together, one named twice counted once: a declared cart
+// drawn on, an undeclared one, one with a declaration and no verdict, and one
+// Core holds nothing for.
 func TestFold_ManyCartsFoldEachAsOne(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -1675,7 +1675,7 @@ func TestFold_ManyCartsFoldEachAsOne(t *testing.T) {
 	w.arrive(1802, undeclared, 3)
 	apply(t, db, w.station, w.page(4, w.draws(2, undeclared, 1802)...))
 	carts := []int64{declared, undeclared, idle, 999999}
-	many, err := stationlog.FoldCarts(db.DB, carts)
+	many, err := stationlog.FoldCarts(db.DB, append(carts, declared))
 	testutil.MustNoErr(t, err, "fold the carts together")
 	for _, c := range carts {
 		if one := w.fold(c); many[c] != one {
@@ -5070,5 +5070,238 @@ func TestCorrection_ABinMadeSinceTheUpgradeIsCorrectedWhenASplitChargesIt(t *tes
 	}
 	if f := w.fold(b); !f.Declared || f.From.Op != "created" || f.Count != 600 {
 		t.Errorf("B folds to %+v, want 600 from its creation's declaration of 0", f)
+	}
+}
+
+// foldDecl is a count declared for a cart, as bin_declarations holds it
+// (station "" for none; edge for a row the Edge named).
+type foldDecl struct {
+	count       int
+	station     string
+	era, anchor int64
+	stamp       int64
+	edge        bool
+}
+
+// foldRow is a verdict on a row of a station's log charging a cart, as
+// station_log_verdicts holds it; a stay or told of 0 is NULL.
+type foldRow struct {
+	station    string
+	era, id    int64
+	kind       string
+	row        any
+	verdict    string
+	parts      int
+	stay, told int64
+}
+
+// insertFold stores a cart's declarations, in order, and its verdicts, each
+// with a row of the log that charged the cart one part.
+func insertFold(t *testing.T, db *store.DB, cart int64, decls []foldDecl, vs []foldRow, declsFirst bool) {
+	t.Helper()
+	declare := func() {
+		for _, d := range decls {
+			_, err := db.Exec(`INSERT INTO bin_declarations (bin_id, count, op, station_uid, era, anchor, edge, stamp)
+				VALUES ($1, $2, 'cycle_count', NULLIF($3, ''), CASE WHEN $3 <> '' THEN $4::bigint END,
+				        CASE WHEN $3 <> '' THEN $5::bigint END, $6, $7)`,
+				cart, d.count, d.station, d.era, d.anchor, d.edge, d.stamp)
+			testutil.MustNoErr(t, err, "a declaration")
+		}
+	}
+	if declsFirst {
+		declare()
+	}
+	for _, v := range vs {
+		body := `{"count":1,"in":{},"out":{"kind":"charged","charge":1}}`
+		_, err := db.Exec(`INSERT INTO station_log (station_uid, era, id, kind, body) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+			v.station, v.era, v.id, v.kind, body)
+		testutil.MustNoErr(t, err, "a row of the log")
+		_, err = db.Exec(`INSERT INTO station_log_verdicts (station_uid, era, id, kind, m6_row, verdict, cart, parts, stay_seq, told)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9::bigint, 0), NULLIF($10::bigint, 0))`,
+			v.station, v.era, v.id, v.kind, v.row, v.verdict, cart, v.parts, v.stay, v.told)
+		testutil.MustNoErr(t, err, "a verdict")
+	}
+	if !declsFirst {
+		declare()
+	}
+}
+
+// foldBoth is each cart's fold, checked against the whole read's
+// (stationlog.WholeFoldForTest): the bounded read should count every cart as
+// it does.
+func foldBoth(t *testing.T, db *store.DB, carts ...int64) map[int64]stationlog.Folded {
+	t.Helper()
+	got, err := stationlog.FoldCarts(db.DB, carts)
+	testutil.MustNoErr(t, err, "fold the carts")
+	whole, err := stationlog.WholeFoldForTest(db.DB, carts)
+	testutil.MustNoErr(t, err, "fold the carts whole")
+	for _, c := range carts {
+		if got[c] != whole[c] {
+			t.Errorf("cart %d folds to %+v, and to %+v over every verdict it has: the read left out a row its count "+
+				"needs, or took one before it", c, got[c], whole[c])
+		}
+	}
+	return got
+}
+
+// TestFold_TheReadTakesTheRowsAfterTheLatestCount: which verdicts a cart's
+// count adds, one rule a case. At the count's own station a later row is after
+// it, whatever its stay; anywhere else, or for a count at no station, a later
+// stay is, whatever its row. Each case folds the same with its rows stored
+// before its counts and after them: a row that arrives late, or a count that
+// does, changes nothing.
+func TestFold_TheReadTakesTheRowsAfterTheLatestCount(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	draw := func(station string, era, id, stay int64) foldRow {
+		return foldRow{station, era, id, "draw", 3, stationlog.VerdictStands, -1, stay, stay}
+	}
+	for i, c := range []struct {
+		name    string
+		decls   []foldDecl
+		rows    []foldRow
+		first   []int64 // era 2 rows of station A that are a counter's first count since the close
+		count   int
+		added   int
+		flagged int
+	}{
+		{"at its station, the rows above its row", []foldDecl{{50, "A", 1, 10, 100, true}},
+			[]foldRow{draw("A", 1, 9, 100), draw("A", 1, 10, 100), draw("A", 1, 11, 100)}, nil, 49, 1, 0},
+		{"at its station, a later row of an earlier stay", []foldDecl{{50, "A", 1, 10, 100, false}},
+			[]foldRow{draw("A", 1, 12, 90)}, nil, 49, 1, 0},
+		{"at its station, an earlier row of a later stay", []foldDecl{{50, "A", 1, 10, 100, false}},
+			[]foldRow{draw("A", 1, 8, 150)}, nil, 50, 0, 0},
+		{"at another station, the later stays", []foldDecl{{50, "A", 1, 10, 100, true}},
+			[]foldRow{draw("B", 1, 5, 101), draw("B", 1, 500, 100), draw("B", 1, 501, 99)}, nil, 49, 1, 0},
+		{"at two stations, each by its own rule", []foldDecl{{50, "A", 1, 10, 100, false}},
+			[]foldRow{draw("A", 1, 11, 100), draw("A", 1, 12, 110), draw("B", 1, 11, 100), draw("B", 1, 12, 110)}, nil, 47, 3, 0},
+		{"at no station, the later stays", []foldDecl{{50, "", 0, 0, 100, false}},
+			[]foldRow{draw("A", 1, 900, 100), draw("A", 1, 1, 101), draw("B", 1, 1, 101)}, nil, 48, 2, 0},
+		{"at a station with no page yet, every row of its live eras", []foldDecl{{50, "A", 0, 0, 100, false}},
+			[]foldRow{draw("A", protocol.LogEraDrawsHistory, 7, 150), draw("A", 1, 1, 100)}, nil, 49, 1, 0},
+		{"the history rows of its station are before it", []foldDecl{{50, "A", 1, 2, 100, false}},
+			[]foldRow{draw("A", protocol.LogEraDrawsHistory, 900, 100), draw("A", protocol.LogEraReadingsHistory, 901, 100)},
+			nil, 50, 0, 0},
+		{"a later era is after it, whatever the row", []foldDecl{{50, "A", 1, 10, 100, false}},
+			[]foldRow{draw("A", 2, 1, 100), draw("A", 2, 2, 100)}, []int64{2}, 49, 1, 0},
+		{"an earlier era is before it, whatever the row", []foldDecl{{50, "A", 2, 3, 100, false}},
+			[]foldRow{draw("A", 1, 50, 100), draw("A", 2, 4, 100)}, nil, 49, 1, 0},
+		{"the highest row is the latest count, not the last to arrive",
+			[]foldDecl{{30, "A", 1, 20, 100, true}, {50, "A", 1, 10, 100, true}},
+			[]foldRow{draw("A", 1, 15, 100), draw("A", 1, 21, 100)}, nil, 29, 1, 0},
+		{"a later stay's count is the latest, whatever its row",
+			[]foldDecl{{30, "B", 1, 3, 101, true}, {50, "A", 1, 20, 100, true}},
+			[]foldRow{draw("A", 1, 25, 101), draw("B", 1, 4, 101), draw("B", 1, 2, 101)}, nil, 29, 1, 0},
+		{"of one stay's counts at two stations, the last written",
+			[]foldDecl{{30, "A", 1, 5, 100, true}, {50, "B", 1, 9, 100, true}},
+			[]foldRow{draw("A", 1, 6, 100), draw("B", 1, 10, 100)}, nil, 49, 1, 0},
+		{"a charge on the cart that arrived, by its arrival", []foldDecl{{50, "", 0, 0, 100, false}},
+			[]foldRow{{"A", 1, 1, "draw", 5, stationlog.VerdictChargedTo, -2, 120, 90},
+				{"A", 1, 2, "draw", 5, stationlog.VerdictChargedTo, -3, 90, 120}}, nil, 48, 1, 0},
+		{"a row with no stay, by its told stamp", []foldDecl{{50, "", 0, 0, 100, false}},
+			[]foldRow{{"A", 1, 1, "draw", 1, stationlog.VerdictStands, -1, 0, 120},
+				{"A", 1, 2, "draw", 1, stationlog.VerdictStands, -1, 0, 90},
+				{"A", 1, 3, "draw", 1, stationlog.VerdictStands, -1, 0, 0}}, nil, 49, 1, 0},
+		{"a hold carried on and parts captured off", []foldDecl{{50, "A", 1, 10, 100, true}},
+			[]foldRow{{"A", 1, 9, "hold_carried", 3, stationlog.VerdictStands, 4, 100, 100},
+				{"A", 1, 11, "hold_carried", 3, stationlog.VerdictStands, 4, 100, 100},
+				{"A", 1, 10, "capture", nil, stationlog.VerdictStands, -6, 0, 0},
+				{"A", 1, 12, "capture", nil, stationlog.VerdictStands, -6, 0, 0}}, nil, 48, 2, 0},
+		{"the flagged rows after it, not a catch-up's, and no waiting row", []foldDecl{{50, "A", 1, 10, 100, true}},
+			[]foldRow{{"A", 1, 9, "draw", 8, stationlog.VerdictFlagged, 0, 100, 100},
+				{"A", 1, 11, "draw", 8, stationlog.VerdictFlagged, 0, 100, 100},
+				{"A", 1, 12, "hold_carried", 4, stationlog.VerdictFlagged, 0, 100, 100},
+				{"A", 1, 13, "draw", stationlog.RowCatchUp, stationlog.VerdictFlagged, -5, 100, 100},
+				{"A", 1, 14, "draw", 7, stationlog.VerdictWaits, -1, 100, 100},
+				{"B", 1, 11, "draw", 8, stationlog.VerdictFlagged, 0, 100, 100}}, nil, 50, 0, 2},
+		{"no count declared, every row", nil,
+			[]foldRow{draw("A", 1, 1, 100), draw("B", 1, 1, 90), {"A", 1, 2, "draw", 1, stationlog.VerdictStands, -1, 0, 0},
+				draw("A", protocol.LogEraDrawsHistory, 1, 0)}, nil, -4, 4, 0},
+	} {
+		for _, declsFirst := range []bool{true, false} {
+			at := func(s string) string {
+				if s == "" {
+					return ""
+				}
+				return fmt.Sprintf("edge-after-%d-%t-%s.line", i, declsFirst, strings.ToLower(s))
+			}
+			decls, vs := slices.Clone(c.decls), slices.Clone(c.rows)
+			for j := range decls {
+				decls[j].station = at(decls[j].station)
+			}
+			for j := range vs {
+				vs[j].station = at(vs[j].station)
+			}
+			cart := int64(10*i + 1)
+			if declsFirst {
+				cart++
+			}
+			for _, id := range c.first {
+				_, err := db.Exec(`INSERT INTO station_log_first_since_close (station_uid, era, id) VALUES ($1, 2, $2)`, at("A"), id)
+				testutil.MustNoErr(t, err, "a first count since the close")
+			}
+			insertFold(t, db, cart, decls, vs, declsFirst)
+			if f := foldBoth(t, db, cart)[cart]; f.Count != c.count || f.Rows != c.added || f.Flagged != c.flagged ||
+				f.Declared != (len(decls) > 0) {
+				t.Errorf("%s (counts stored first: %t): the cart folds to %+v, want %d from %d rows with %d parts not placed",
+					c.name, declsFirst, f, c.count, c.added, c.flagged)
+			}
+		}
+	}
+}
+
+// TestFold_TheBoundedReadCountsEveryCartAsTheWholeRead: sixty carts with
+// counts and verdicts drawn at random (a fixed seed) over three stations, four
+// eras, few rows and few stamps, so ties are common: the bounded read and the
+// whole one give every cart the same fold. Half the rows should be before
+// their cart's count and half after, so neither answer is the trivial one.
+func TestFold_TheBoundedReadCountsEveryCartAsTheWholeRead(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	rng := rand.New(rand.NewPCG(47, 1))
+	pick := func(vs ...int64) int64 { return vs[rng.IntN(len(vs))] }
+	stations := []string{"edge-any-a.line", "edge-any-b.line", "edge-any-c.line"}
+	ids := map[string]int64{}
+	var carts []int64
+	total := 0
+	for cart := int64(1); cart <= 60; cart++ {
+		carts = append(carts, cart)
+		var decls []foldDecl
+		for n := rng.IntN(4); n > 0; n-- {
+			d := foldDecl{count: rng.IntN(100), stamp: pick(100, 101, 102, 103), edge: rng.IntN(2) == 0}
+			if rng.IntN(3) > 0 {
+				d.station, d.era, d.anchor = stations[rng.IntN(3)], pick(0, 1, 2), cart*20+pick(-10, 0, 10)
+			}
+			decls = append(decls, d)
+		}
+		var vs []foldRow
+		for n := 5 + rng.IntN(20); n > 0; n-- {
+			station, era := stations[rng.IntN(3)], pick(protocol.LogEraDrawsHistory, 1, 1, 2, 2)
+			id := cart*20 + int64(rng.IntN(20)) - 10
+			key := fmt.Sprint(station, era, "/", id)
+			if ids[key]++; ids[key] > 1 {
+				continue
+			}
+			v := foldRow{station, era, id, "draw", 3, stationlog.VerdictStands, -1 - rng.IntN(5), pick(0, 99, 100, 101, 102, 103, 104),
+				pick(0, 100, 102, 104)}
+			switch rng.IntN(6) {
+			case 0:
+				v.row, v.verdict, v.parts = 8, stationlog.VerdictFlagged, 0
+			case 1:
+				v.row, v.verdict = 5, stationlog.VerdictChargedTo
+			case 2:
+				v.kind, v.row = "capture", nil
+			}
+			vs = append(vs, v)
+		}
+		total += len(vs)
+		insertFold(t, db, cart, decls, vs, rng.IntN(2) == 0)
+	}
+	after := 0
+	for _, f := range foldBoth(t, db, carts...) {
+		after += f.Rows + f.Flagged
+	}
+	if after < total/4 || after > total*3/4 {
+		t.Errorf("%d of %d rows are after their cart's count: change the draw, since it no longer asks both answers", after, total)
 	}
 }
