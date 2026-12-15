@@ -11,7 +11,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strconv"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol/clock"
 	"shingocore/service"
@@ -74,14 +77,16 @@ func (h *Handlers) apiRunningDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(buildRunningDashboard(v, clock.Now().UTC())); err != nil {
+	if err := json.NewEncoder(w).Encode(buildRunningDashboard(v, clock.Now().UTC(), nil)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
 // buildRunningDashboard groups the loop's rows into the wall's view, pure so
-// the pins hold it without an engine.
-func buildRunningDashboard(v service.LoopView, now time.Time) runningDashboard {
+// the pins hold it without an engine. The overrides carry the dashboard
+// config's per-line hide and rename (the create form's cell picker): a hidden
+// line drops off the wall, a renamed line shows under its override.
+func buildRunningDashboard(v service.LoopView, now time.Time, overrides map[string]DashboardCellOverride) runningDashboard {
 	// The lead times by payload: a window whose count would run dry inside its
 	// own replenishment lead is amber even before the reorder point trips.
 	lead := map[string]float64{}
@@ -98,6 +103,9 @@ func buildRunningDashboard(v service.LoopView, now time.Time) runningDashboard {
 		if g == "" {
 			continue // stock no running line claims: the wall shows running lines
 		}
+		if ov, ok := overrides[g]; ok && ov.Hide {
+			continue
+		}
 		grp := groups[g]
 		if grp == nil {
 			grp = &runningGroup{Name: g}
@@ -111,9 +119,14 @@ func buildRunningDashboard(v service.LoopView, now time.Time) runningDashboard {
 		}
 	}
 	sort.Strings(names)
+	sort.Strings(names)
 	out := runningDashboard{GeneratedAt: now.Format(time.RFC3339)}
 	for _, name := range names {
-		out.Groups = append(out.Groups, *groups[name])
+		grp := *groups[name]
+		if ov, ok := overrides[name]; ok && ov.Name != "" {
+			grp.Name = ov.Name
+		}
+		out.Groups = append(out.Groups, grp)
 	}
 	return out
 }
@@ -171,4 +184,51 @@ func runningSlotFrom(r service.LoopRow) runningSlot {
 		s.State = "green"
 	}
 	return s
+}
+
+// DashboardCellOverride is one line's create-form override: hidden, or shown
+// under different words. The same shape the heartbeat's config carries, so
+// the create form builds both kinds' configs with one builder.
+type DashboardCellOverride struct {
+	Hide bool   `json:"hide,omitempty"`
+	Name string `json:"name,omitempty"`
+}
+
+// apiDashboardRunning is a dashboard instance's resolved read: the loop
+// grouped with the instance's config applied - hidden lines dropped, renamed
+// lines under their override. Public: the wall reads it unauthenticated, as
+// the heartbeat's cells read does. GET /api/dashboards/{id}/running
+func (h *Handlers) apiDashboardRunning(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid wall display id", http.StatusBadRequest)
+		return
+	}
+	d, err := h.engine.DashboardService().Get(id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if d == nil {
+		http.Error(w, "dashboard not found", http.StatusNotFound)
+		return
+	}
+	overrides := map[string]DashboardCellOverride{}
+	if len(d.Config) > 0 {
+		var cfg struct {
+			Cells map[string]DashboardCellOverride `json:"cells"`
+		}
+		if jerr := json.Unmarshal(d.Config, &cfg); jerr == nil {
+			overrides = cfg.Cells
+		}
+	}
+	v, lerr := h.engine.InventoryService().Loop(r.Context(), clock.Now(), h.engine.AppConfig().Sourceability.RateWindow)
+	if lerr != nil {
+		http.Error(w, "running dashboard: "+lerr.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(buildRunningDashboard(v, clock.Now().UTC(), overrides)); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 }

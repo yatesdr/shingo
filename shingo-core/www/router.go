@@ -204,6 +204,7 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 		// public like the kiosks it sits beside.
 		r.Get("/running", h.handleRunningDashboard)
 		r.Get("/api/running", h.apiRunningDashboard)
+
 		r.Get("/board", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/dashboards", http.StatusMovedPermanently)
 		})
@@ -323,6 +324,7 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			r.Get("/dashboards", h.apiListDashboards)
 			r.Get("/dashboards/{id}", h.apiGetDashboard)
 			r.Get("/dashboards/{id}/cells", h.apiDashboardCells) // per-dashboard heartbeat cells
+			r.Get("/dashboards/{id}/running", h.apiDashboardRunning) // per-dashboard running-dashboard rows
 			r.Get("/dashboards/{id}/node-report", h.apiDashboardNodeReport)
 
 			// Payloads & manifest

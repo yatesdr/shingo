@@ -50,7 +50,7 @@ func TestRunningDashboard_GroupsByProcess(t *testing.T) {
 		row("loader", "SNF2", "SMN_017", "74959-6SA0A.06", i(4792), 3600, 0, 3600, nil, nil, false, false),
 		row("loader", "", "SMN_030", "63144-6TA1A.10", i(10), 0, 0, 801, nil, nil, false, false),
 	}}
-	dash := buildRunningDashboard(v, clock.Now().UTC())
+	dash := buildRunningDashboard(v, clock.Now().UTC(), nil)
 	if len(dash.Groups) != 1 {
 		t.Fatalf("groups = %+v, want SNF2 alone (the ungrouped stock stays off)", dash.Groups)
 	}
@@ -84,7 +84,7 @@ func TestRunningDashboard_TheStatesReadTheTrigger(t *testing.T) {
 			v.Rows[i].LeadSeconds = f(1600.0)
 		}
 	}
-	dash := buildRunningDashboard(v, clock.Now().UTC())
+	dash := buildRunningDashboard(v, clock.Now().UTC(), nil)
 	g := dash.Groups[0]
 	states := map[string]string{}
 	for _, w := range g.Windows {
@@ -98,5 +98,26 @@ func TestRunningDashboard_TheStatesReadTheTrigger(t *testing.T) {
 	}
 	if states["ALN_010"] != "green" {
 		t.Errorf("ALN_010 with cover = %q, want green", states["ALN_010"])
+	}
+}
+
+// TestRunningDashboard_TheConfigFilters: the create form's overrides apply —
+// a hidden line drops off the wall, a renamed line shows under its override,
+// and the lines the config says nothing about show as they are.
+func TestRunningDashboard_TheConfigFilters(t *testing.T) {
+	t.Parallel()
+	v := service.LoopView{Rows: []service.LoopRow{
+		row("line", "SNF2", "ALN_001", "74959-6SA0A.06", i(3000), 0, 65, 3600, f(27.27), f(100000), false, false),
+		row("line", "SNF1", "ALN_005", "74379-6SA0A.06", i(150), 0, 22, 216, f(81.8), f(40000), false, false),
+	}}
+	dash := buildRunningDashboard(v, clock.Now().UTC(), map[string]DashboardCellOverride{
+		"SNF1": {Hide: true},
+		"SNF2": {Name: "Nut Farm 2"},
+	})
+	if len(dash.Groups) != 1 {
+		t.Fatalf("groups = %+v, want SNF2 only (SNF1 hidden)", dash.Groups)
+	}
+	if dash.Groups[0].Name != "Nut Farm 2" {
+		t.Errorf("group name = %q, want the override's rename", dash.Groups[0].Name)
 	}
 }

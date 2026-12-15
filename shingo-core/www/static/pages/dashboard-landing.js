@@ -187,7 +187,15 @@ function openModal(d) {
         const raw = d && d.config ? (typeof d.config === 'string' ? JSON.parse(d.config) : d.config) : {};
         existingCells = (raw && raw.cells) || {};
     } catch (_) { existingCells = {}; }
-    apiGet('/api/cells/catalog').then((list) => renderCells(list || [])).catch(() => renderCells([]));
+    // The Heartbeat picks the catalog cells; the Active Running Dashboard
+    // picks LINES (the running dashboard's groups, fetched live).
+    const pickRunning = d ? d.kind === 'active-running' : kindSelect.value === 'active-running';
+    const pickerFetch = pickRunning
+        ? fetch('/api/running', { signal: AbortSignal.timeout(20000) })
+            .then((r) => r.json())
+            .then((v) => (v.groups || []).map((g) => ({ cell_label: g.name })))
+        : apiGet('/api/cells/catalog');
+    pickerFetch.then((list) => renderCells(list || [])).catch(() => renderCells([]));
 
     function renderCells(cats) {
         cellsBox.innerHTML = '';
@@ -275,7 +283,7 @@ function openModal(d) {
     function syncKindUI() {
         const isNodeReport = kindSelect.value === 'node-report';
         const noStations = isNodeReport || kindSelect.value === 'active-running';
-        cellsField.style.display = kindSelect.value === 'heartbeat' ? '' : 'none';
+        cellsField.style.display = kindSelect.value === 'heartbeat' || kindSelect.value === 'active-running' ? '' : 'none';
         pickerBox.parentElement.style.display = noStations ? 'none' : '';
         loaderField.style.display = isNodeReport ? '' : 'none';
         grainField.style.display = isNodeReport ? '' : 'none';
@@ -291,7 +299,7 @@ function openModal(d) {
         if (!name) { toast('Name is required', 'warning'); return; }
         const kind = kindSelect.value;
         const payload = { name, kind, stations: kind !== 'node-report' && kind !== 'active-running' ? Array.from(selected) : [], enabled: enabledInput.checked };
-        if (kind === 'heartbeat') payload.config = buildConfig();
+        if (kind === 'heartbeat' || kind === 'active-running') payload.config = buildConfig();
         if (kind === 'node-report') {
             const lid = parseInt(loaderSelect.value, 10);
             if (!lid) { toast('Select a loader', 'warning'); return; }
@@ -309,7 +317,7 @@ function openModal(d) {
         if (!name) { toast('Name is required', 'warning'); return; }
         const kind = kindSelect.value;
         const payload = { name, kind, stations: kind !== 'node-report' && kind !== 'active-running' ? Array.from(selected) : [], enabled: enabledInput.checked };
-        if (kind === 'heartbeat') payload.config = buildConfig();
+        if (kind === 'heartbeat' || kind === 'active-running') payload.config = buildConfig();
         if (kind === 'node-report') {
             const lid = parseInt(loaderSelect.value, 10);
             if (!lid) { toast('Select a loader', 'warning'); return; }

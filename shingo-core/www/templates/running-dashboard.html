@@ -37,7 +37,7 @@
   </style>
   {{importMap "/static/pages/running-dashboard.js"}}
 </head>
-<body class="rd">
+<body class="rd"{{if .Dashboard}} data-dashboard-id="{{.Dashboard.ID}}"{{end}}>
   <header class="rd-header">
     <h1 class="rd-title">{{if .Dashboard}}{{.Dashboard.Name}}{{else}}Active Running Dashboard{{end}}</h1>
     <div class="rd-meta">

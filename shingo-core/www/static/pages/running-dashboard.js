@@ -88,7 +88,12 @@ function render(v) {
 
 async function load() {
   try {
-    const res = await fetch('/api/running', { signal: AbortSignal.timeout(20000) });
+    // As a wall display instance the page reads its own resolved rows (the
+    // instance's config applied - hidden lines dropped, renames in); standalone
+    // (the plain /running URL) it reads the unfiltered loop.
+    const dashId = document.body.getAttribute('data-dashboard-id');
+    const url = dashId ? '/api/dashboards/' + encodeURIComponent(dashId) + '/running' : '/api/running';
+    const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error(res.status);
     render(await res.json());
   } catch (err) {
