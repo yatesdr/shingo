@@ -1,4 +1,4 @@
--- Core's schema at v216 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v217 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
 -- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -2265,6 +2265,7 @@ INSERT INTO public.schema_migrations VALUES (213, now());
 INSERT INTO public.schema_migrations VALUES (214, now());
 INSERT INTO public.schema_migrations VALUES (215, now());
 INSERT INTO public.schema_migrations VALUES (216, now());
+INSERT INTO public.schema_migrations VALUES (217, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 
@@ -2869,6 +2870,8 @@ CREATE INDEX idx_station_log_reading_at ON public.station_log USING btree (stati
 CREATE INDEX idx_station_log_start ON public.station_log USING btree (station_uid, era, id) WHERE (kind = 'start'::text);
 
 CREATE INDEX idx_station_log_verdicts_cart ON public.station_log_verdicts USING btree (cart) WHERE (cart IS NOT NULL);
+
+CREATE INDEX idx_station_log_verdicts_cart_stay ON public.station_log_verdicts USING btree (cart, COALESCE(stay_seq, told, (0)::bigint), station_uid, era, id) WHERE (cart IS NOT NULL);
 
 CREATE INDEX idx_station_log_verdicts_cart_time ON public.station_log_verdicts USING btree (cart, decided_at DESC, era DESC, id DESC) WHERE (cart IS NOT NULL);
 

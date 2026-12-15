@@ -236,6 +236,7 @@ func migrationList() []migration {
 		{214, "a group's rows as the group pop-up keeps them: the ASRS switch and an off group's algorithm keys go, a group's physical children take depth 1, a LANE's own depth goes, the dead keys go; each change recorded in audit_log for down", v214Up, nil, v214Down},
 		{215, "a node's depth rules: a physical node with a parent has a depth (CHECK nodes_parented_has_depth), and no two slots of one lane share one (constraint trigger nodes_lane_depth_unique, deferred to commit); up refuses a database that breaks either, naming the nodes", v215Up, v215Verify, v215Down},
 		{216, "idx_station_log_verdicts_catch_up: the verdicts judged at row 2 (m6_row = 2), the rows the doubt list's catch-ups start from (stationlog.CatchUpBins); down drops it", v216Up, v216Verify, v216Down},
+		{217, "idx_station_log_verdicts_cart_stay: a cart's verdicts by the stamp of their stay, then station and log row, so a cart's count reads the verdicts after its latest declaration and not every one it had (stationlog.FoldCarts); down drops it", v217Up, v217Verify, v217Down},
 	}
 }
 

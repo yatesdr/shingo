@@ -2005,3 +2005,39 @@ func TestV216_UpAndDown(t *testing.T) {
 		}
 	}
 }
+
+// TestV217_UpAndDown: v217's index (idx_station_log_verdicts_cart_stay) is
+// there at this build, on the columns the fold's read asks for; down drops it
+// and leaves the cart's other indexes; up brings it back, twice without error.
+func TestV217_UpAndDown(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	const index = "idx_station_log_verdicts_cart_stay"
+	there := func() string {
+		return rowsOf(t, db.DB, `SELECT COALESCE((SELECT indexdef FROM pg_indexes WHERE indexname = '`+index+`'), '')`)[0]
+	}
+	const want = "CREATE INDEX " + index + " ON public.station_log_verdicts USING btree " +
+		"(cart, COALESCE(stay_seq, told, (0)::bigint), station_uid, era, id) WHERE (cart IS NOT NULL)"
+	if got := there(); got != want {
+		t.Fatalf("at this build %s is %q, want %q", index, got, want)
+	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 217), "down through 217")
+	if got := there(); got != "" {
+		t.Errorf("after down %s is there: %q", index, got)
+	}
+	for _, other := range []string{"idx_station_log_verdicts_cart", "idx_station_log_verdicts_cart_time"} {
+		if !schema.IndexExists(db, other) {
+			t.Errorf("down through 217 took %s, which v217 did not add", other)
+		}
+	}
+	for boot := 1; boot <= 2; boot++ {
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("up (boot %d): %v", boot, err)
+		}
+		up.Close()
+		if got := there(); got != want {
+			t.Errorf("boot %d: after up %s is %q, want %q", boot, index, got, want)
+		}
+	}
+}
