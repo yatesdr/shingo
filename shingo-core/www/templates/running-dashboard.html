@@ -39,7 +39,7 @@
 </head>
 <body class="rd">
   <header class="rd-header">
-    <h1 class="rd-title">Active Running Dashboard</h1>
+    <h1 class="rd-title">{{if .Dashboard}}{{.Dashboard.Name}}{{else}}Active Running Dashboard{{end}}</h1>
     <div class="rd-meta">
       <span class="rd-stamp" id="rd-stamp"></span>
       <span class="rd-clock" id="rd-clock"></span>

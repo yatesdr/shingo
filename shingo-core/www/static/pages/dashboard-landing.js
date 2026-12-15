@@ -20,6 +20,7 @@ const KINDS = [
     { value: 'task-board', label: 'Flight Board' },
     { value: 'robot-map', label: 'Robot Map' },
     { value: 'node-report', label: 'Node Report' },
+    { value: 'active-running', label: 'Active Running Dashboard' },
 ];
 const kindLabel = (k) => (KINDS.find((x) => x.value === k) || {}).label || k;
 
@@ -273,8 +274,9 @@ function openModal(d) {
 
     function syncKindUI() {
         const isNodeReport = kindSelect.value === 'node-report';
+        const noStations = isNodeReport || kindSelect.value === 'active-running';
         cellsField.style.display = kindSelect.value === 'heartbeat' ? '' : 'none';
-        pickerBox.parentElement.style.display = isNodeReport ? 'none' : '';
+        pickerBox.parentElement.style.display = noStations ? 'none' : '';
         loaderField.style.display = isNodeReport ? '' : 'none';
         grainField.style.display = isNodeReport ? '' : 'none';
     }
@@ -288,7 +290,7 @@ function openModal(d) {
         const name = nameInput.value.trim();
         if (!name) { toast('Name is required', 'warning'); return; }
         const kind = kindSelect.value;
-        const payload = { name, kind, stations: kind !== 'node-report' ? Array.from(selected) : [], enabled: enabledInput.checked };
+        const payload = { name, kind, stations: kind !== 'node-report' && kind !== 'active-running' ? Array.from(selected) : [], enabled: enabledInput.checked };
         if (kind === 'heartbeat') payload.config = buildConfig();
         if (kind === 'node-report') {
             const lid = parseInt(loaderSelect.value, 10);
@@ -306,7 +308,7 @@ function openModal(d) {
         const name = nameInput.value.trim();
         if (!name) { toast('Name is required', 'warning'); return; }
         const kind = kindSelect.value;
-        const payload = { name, kind, stations: kind !== 'node-report' ? Array.from(selected) : [], enabled: enabledInput.checked };
+        const payload = { name, kind, stations: kind !== 'node-report' && kind !== 'active-running' ? Array.from(selected) : [], enabled: enabledInput.checked };
         if (kind === 'heartbeat') payload.config = buildConfig();
         if (kind === 'node-report') {
             const lid = parseInt(loaderSelect.value, 10);

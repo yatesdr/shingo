@@ -18,10 +18,11 @@ import (
 // renders it: the platform is kind-agnostic, and adding a kind means
 // registering a renderer template here (and a matching branch in the page JS).
 var dashboardTemplates = map[string]string{
-	"task-board":  "dashboard-display.html",
-	"robot-map":   "dashboard-map.html",
-	"heartbeat":   "heartbeat.html",
-	"node-report": "dashboard-node-report.html",
+	"task-board":     "dashboard-display.html",
+	"robot-map":      "dashboard-map.html",
+	"heartbeat":      "heartbeat.html",
+	"node-report":    "dashboard-node-report.html",
+	"active-running": "running-dashboard.html",
 }
 
 // handleWallDisplay renders one wall display. By default it renders inside
