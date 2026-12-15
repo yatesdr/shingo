@@ -21,6 +21,7 @@ Deploy: no migration. Both installers are the moving part: rerun `install-core.s
 - The plant wiki displays on an installed system: the installers point the unit's `WIKI_DIR` at the checkout's `wiki/` folder (linked at `/opt/shingo/wiki`), so `/wiki` serves the repo's pages — edits pushed to GitHub reach the plant when the checkout syncs, no restart, and re-installs cannot clobber them
 - The operator board carries an Instructions button in the header — the one cyan on the screen — opening a section menu over the board; a section opens a small scrollable pop-up that reads the same repo's `wiki/Instructions/` pages, rendered by the Edge (`GET /instructions`, `GET /instructions/{name}`). A new `.md` in the repo is a new button, no code change; the pop-up's back returns to the menu, and the menu's Close is the way out
 
+- The Active Running Dashboard at `/running`: one wall page over every line - what each window is running, its count against the reorder point, how long until that reorder fires at the line's measured rate, and the supermarket slots feeding it with their UOP thresholds. Public like the kiosks; the colors are the inventory page's - red past the trigger, amber close, green clear
 ## v0.23.2 — 2026-12-15
 
 Deploy: no migration. Core only; the Edge is unchanged.

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Active Running Dashboard — Shingo</title>
+  {{template "clock-globals" .}}
+  <link rel="icon" type="image/svg+xml" href="{{assetURL "/static/favicon.svg"}}">
+  <link rel="stylesheet" href="{{assetURL "/static/shared/tokens.css"}}">
+  <link rel="stylesheet" href="{{assetURL "/static/shared/components.css"}}">
+  <link rel="stylesheet" href="{{assetURL "/static/style.css"}}">
+  <style>
+    /* The running dashboard's chrome — big, wall-readable, dark. One card per
+       line: what it is running, the windows' counts and their time until the
+       auto reorder fires, and the supermarket slots that feed them. */
+    body.rd { margin: 0; background: var(--bg); color: var(--text); font-size: 16px; }
+    .rd-header { display: flex; justify-content: space-between; align-items: center; padding: 0.9rem 1.5rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .rd-title { font-size: 1.5rem; font-weight: 700; margin: 0; }
+    .rd-meta { display: flex; align-items: center; gap: 1.25rem; font-variant-numeric: tabular-nums; }
+    .rd-clock { font-size: 1.3rem; }
+    .rd-stamp { color: var(--text-muted); font-size: 0.85rem; }
+    .rd-body { max-width: 1400px; margin: 0 auto; padding: 1rem 1.5rem 2rem; }
+    .rd-line { margin-bottom: 1.25rem; }
+    .rd-line > h2 { font-size: 1.35rem; font-weight: 700; margin: 0 0 0.5rem; }
+    .rd-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0.75rem 1rem; margin-bottom: 0.75rem; }
+    table.rd-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+    table.rd-table th { text-align: left; color: var(--text-muted); font-size: 0.75rem; letter-spacing: 1px; text-transform: uppercase; padding: 0.35rem 0.6rem; border-bottom: 1px solid var(--border); }
+    table.rd-table td { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); }
+    table.rd-table tr:last-child td { border-bottom: none; }
+    td.rd-num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+    .rd-part { font-weight: 600; }
+    .rd-due { color: var(--danger); font-weight: 700; }
+    .rd-soon { color: var(--warning); font-weight: 600; }
+    .rd-ok { color: var(--success); }
+    .rd-empty { color: var(--text-muted); }
+  </style>
+  {{importMap "/static/pages/running-dashboard.js"}}
+</head>
+<body class="rd">
+  <header class="rd-header">
+    <h1 class="rd-title">Active Running Dashboard</h1>
+    <div class="rd-meta">
+      <span class="rd-stamp" id="rd-stamp"></span>
+      <span class="rd-clock" id="rd-clock"></span>
+    </div>
+  </header>
+  <main class="rd-body" id="rd-body">
+    <p class="rd-empty">Loading…</p>
+  </main>
+  <script type="module">import "/static/pages/running-dashboard.js";</script>
+</body>
+</html>

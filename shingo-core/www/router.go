@@ -197,6 +197,13 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 		// The Maintenance tab's chromeless wall page: the same panel at its own
 		// URL for a shop-floor monitor, reads public like every kiosk.
 		r.Get("/maintenance-kiosk", h.handleMaintenanceKiosk)
+
+		// The Active Running Dashboard: what every line is running, how long
+		// until each window's auto reorder fires, and the supermarket slots
+		// that feed them — one wall page over the inventory loop, reads
+		// public like the kiosks it sits beside.
+		r.Get("/running", h.handleRunningDashboard)
+		r.Get("/api/running", h.apiRunningDashboard)
 		r.Get("/board", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/dashboards", http.StatusMovedPermanently)
 		})
