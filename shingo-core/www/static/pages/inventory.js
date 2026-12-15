@@ -171,8 +171,8 @@ function thrTitle(r) {
 // DOUBT is the doubt list's Reason cell for each reason (service.DoubtBin),
 // lower case but for Core and the Edge. The page says bin, never cart; the
 // reason codes keep the wire's spelling. A catch-up's three (late_on_bin,
-// late_on_none, left_unread) and unplaced name their parts (doubtReason); the
-// phrase here is the rest of the cell.
+// late_on_none, left_unread) and unplaced name their parts, and counts_apart
+// the bin's other count (doubtReason); the phrase here is the rest of the cell.
 const DOUBT = {
   below_zero: 'below zero',
   unconfirmed: 'not confirmed',
@@ -186,30 +186,37 @@ const DOUBT = {
   late_on_bin: 'read late put on this bin',
   late_on_none: 'read late put on no bin',
   left_unread: 'read late',
+  counts_apart: 'its last count and the parts since come to',
 };
 
 // doubtReason is a doubt row's Reason cell: the reason's phrase, naming the
 // bin Core holds there when it holds another, how many parts a station
 // charged the bin that Core placed on no bin, and how many parts a catch-up
-// read late. A bin that left inside the stretch left before the catch-up read
-// its parts, some of them made after it left: "left before", never "while".
+// read late; where Core's two counts of a bin differ, the one its last count
+// and the parts since come to, beside the one Core keeps in Reads / Pack. A
+// bin that left inside the stretch left before the catch-up read its parts,
+// some of them made after it left: "left before", never "while".
 function doubtReason(d) {
   const parts = num(d.parts) + (d.parts === 1 ? ' part' : ' parts');
   if (d.reason === 'another_cart' && d.core_cart_label) return 'Core holds ' + d.core_cart_label + ' here';
   if (d.reason === 'unplaced') return parts + ' not placed';
+  if (d.reason === 'counts_apart') {
+    const r = countReading(d.count, ratioOf(d.payload_code));
+    return DOUBT.counts_apart + ' ' + (r.split ? num(r.big) + ' (' + r.small + ')' : num(d.count));
+  }
   if (d.reason === 'late_on_bin' || d.reason === 'late_on_none') return parts + ' ' + DOUBT[d.reason];
   if (d.reason === 'left_unread') return 'left before ' + parts + (d.parts === 1 ? ' was ' : ' were ') + DOUBT.left_unread;
   return DOUBT[d.reason] || d.reason;
 }
 
 // doubtReads is a doubt row's Reads / Pack cell: the count its reason is
-// about (the fold past a mark, else Core's count: a catch-up's bins read
-// Core's) against its pack, as In bin / pack reads; a dash for a pack not
-// known, and for a seat's reason, a station's restore or parts not placed,
-// which read no count.
+// about (the fold past a mark, else Core's count: a catch-up's bins, and one
+// whose two counts differ, read Core's) against its pack, as In bin / pack
+// reads; a dash for a pack not known, and for a seat's reason, a station's
+// restore or parts not placed, which read no count.
 function doubtReads(d) {
   const n = d.reason === 'far_below_zero' || d.reason === 'over_range' ? d.count
-    : ['below_zero', 'unconfirmed', 'late_on_bin', 'late_on_none', 'left_unread'].includes(d.reason) ? d.uop : null;
+    : ['below_zero', 'unconfirmed', 'late_on_bin', 'late_on_none', 'left_unread', 'counts_apart'].includes(d.reason) ? d.uop : null;
   if (n == null) return '—';
   return d.pack ? inBinPack({ payload_code: d.payload_code, in_bin: n, pack: d.pack }) : counted(d.payload_code, n) + ' / —';
 }
@@ -226,10 +233,10 @@ function doubtHelp(marks) {
 // makes their part's sum untrustworthy, that a station holds where Core does
 // not, that Core holds where the station holds none, that a station's
 // restore touched and no person has counted since, that a station charged
-// parts Core placed on no bin since its latest count, or that a catch-up's
-// parts read late leave in doubt. It opens a short list
-// in a card like the tables', Bin | Spot | Reason | Reads / Pack, each row
-// linking to its bin's recount door. '' when there are none.
+// parts Core placed on no bin since its latest count, that a catch-up's
+// parts read late leave in doubt, or whose two counts at Core differ. It opens
+// a short list in a card like the tables', Bin | Spot | Reason | Reads / Pack,
+// each row linking to its bin's recount door. '' when there are none.
 // PIN: TestInventoryLoopJS (inventory.loop.test.js, the doubt chip)
 function doubtHtml(doubt, marks) {
   if (!doubt || !doubt.length) return '';

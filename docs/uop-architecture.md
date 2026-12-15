@@ -212,11 +212,22 @@ anchor. A verdict at the declaration's station is after it when its row is above
 cart's stay there began after the declaration's stamp. A row of an era Core closed counts on both sides of the close:
 the rows at or above it are ones the Edge's file lost, which it never sends again, and what they counted stays
 counted. The first count of each counter after a close is flagged (m6_row 9) and moves no cart. A draw charged to an arriving cart (row 5, or a catch-up at row 2, of the rest its split leaves) is charged what the
-count rule charges with that cart on the seat at its folded count, so a strict pack caps it. The fold is computed beside the live count
-(`bins.uop_remaining`), which the page apply moves by each counted draw. It also counts the parts the flagged rows
+count rule charges with that cart on the seat at its folded count, so a strict pack caps it. It also counts the parts the flagged rows
 after the declaration charged the cart on the Edge (`stationlog.Folded`'s `Flagged`; a first count after a close is not
 among the rows that count, nor is a catch-up at row 2): /inventory's doubtful list names such a cart, "19 parts not
 placed", until a count is declared after them.
+
+**The stored count is the fold.** Core keeps each bin's count twice: the fold, worked out when asked, and the stored
+count (`bins.uop_remaining`) every other reader takes. Each writer of the stored count keeps the two one number, and a
+new one that does not fails `TestBinCountWriters_EveryStoredCountIsTheFoldsOwn`: the page apply adds a draw where the
+bin's latest declaration precedes it; a declared count is written as declared, and at a row of a station's log folded
+from there, so a stroke after the row counts once whether the page or the count reaches Core first. That holds for a
+bin released empty too: its 0 stands at the RELEASE's row and the strokes made before the robot took it put it below
+zero. Opening /inventory folds every bin Core holds but the retired (`stationlog.FoldBins`, in one snapshot with the
+stored counts, so a page part-way through is read whole or not at all) and its doubtful list names each whose two
+counts differ, with both: "its last count and the parts since come to 500", and the stored count in Reads / Pack. It
+corrects neither. The line leaves at the bin's next count, clear, load or release. A bin with no declared count has no
+fold to compare.
 
 **The split.** A catch-up whose draw carries the seat's cart and count when its stop began (`cart_before`,
 `count_before`: c) splits its lump of L parts (`stationlog.splitOf`). n is the count of that cart's end: the latest of

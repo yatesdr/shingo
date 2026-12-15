@@ -423,8 +423,8 @@ func TestInventoryLoop_PartsWithNoCart(t *testing.T) {
 
 // TestInventoryLoop_DoubtReasons pins the doubt line's new reasons through
 // Loop, over Core's tables as K7 writes them: a cart declared 20 and drawn 31
-// folds to -11, under the mark of -10 on a pack of 100 though its live count
-// reads 5; one declared 100 with 11 made folds to 111, over 110; one declared
+// folds to -11, under the mark of -10 on a pack of 100 though its stored count
+// reads 5, and is named again for the two that differ; one declared 100 with 11 made folds to 111, over 110; one declared
 // 100 with 10 made, at its mark, is named for nothing. A seat holding a cart
 // Core retired, where Core holds none, names that cart; a seat holding a cart
 // where Core holds another names both; a seat holding none where Core holds
@@ -438,8 +438,8 @@ func TestInventoryLoop_DoubtReasons(t *testing.T) {
 	at := &nodes.Node{Name: "LOOP-DBT", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(at), "the node")
 	low := createTestBin(t, db, at.ID, "DBT-LOW", "P-DBT", 5)
-	high := createTestBin(t, db, at.ID, "DBT-HIGH", "P-DBT", 100)
-	edge := createTestBin(t, db, at.ID, "DBT-EDGE", "P-DBT", 100)
+	high := createTestBin(t, db, at.ID, "DBT-HIGH", "P-DBT", 111)
+	edge := createTestBin(t, db, at.ID, "DBT-EDGE", "P-DBT", 110)
 	gone := createTestBin(t, db, at.ID, "DBT-GONE", "P-DBT", 0)
 	held := createTestBin(t, db, at.ID, "DBT-HELD", "P-DBT", 40)
 	core := createTestBin(t, db, at.ID, "DBT-CORE", "P-DBT", 40)
@@ -492,7 +492,7 @@ func TestInventoryLoop_DoubtReasons(t *testing.T) {
 		got = append(got, item)
 	}
 	want := []string{"DBT-EMPTY empty_seat", "DBT-GONE retired", "DBT-HELD another_cart against DBT-CORE",
-		"DBT-HIGH over_range 111/110 of 100", "DBT-LOW far_below_zero -11/-10 of 100"} // the line's order: by node, then label
+		"DBT-HIGH over_range 111/110 of 100", "DBT-LOW far_below_zero -11/-10 of 100", "DBT-LOW counts_apart"} // the line's order: by node, then label
 	if strings.Join(got, "; ") != strings.Join(want, "; ") {
 		t.Errorf("the doubt line at the node: %q, want %q", got, want)
 	}
@@ -634,7 +634,8 @@ func TestInventoryLoop_FlaggedDrawsListTheBinUntilAPersonCountsIt(t *testing.T) 
 		t.Errorf("A folds to %+v, want 59 from the one draw that stood, and %d flagged that move no count", f, flagged)
 	}
 
-	_, err = db.Exec(`INSERT INTO bin_declarations (bin_id, count, op, station_uid, era, anchor, edge, stamp)
+	_, err = db.Exec(`WITH stored AS (UPDATE bins SET uop_remaining = 57 WHERE id = $1)
+		INSERT INTO bin_declarations (bin_id, count, op, station_uid, era, anchor, edge, stamp)
 		VALUES ($1, 57, 'cycle_count', $2, 1, $3, true, (SELECT max(seq) FROM bin_placements WHERE bin_id = $1))`,
 		a.ID, station, next-1)
 	testutil.MustNoErr(t, err, "a count the station declares at its row")
@@ -667,7 +668,7 @@ func TestInventoryLoop_AStationRestoredListsItsBinsUntilAPersonCountsThem(t *tes
 	at := &nodes.Node{Name: "LOOP-RST", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(at), "the node")
 	hit := createTestBin(t, db, at.ID, "RST-HIT", "P-RST", 40)
-	named := createTestBin(t, db, at.ID, "RST-NAMED", "P-RST", 40)
+	named := createTestBin(t, db, at.ID, "RST-NAMED", "P-RST", 30)
 	caught := createTestBin(t, db, at.ID, "RST-CAUGHT", "P-RST", 40)
 	below := createTestBin(t, db, at.ID, "RST-BELOW", "P-RST", 40)
 	gone := createTestBin(t, db, at.ID, "RST-GONE", "P-RST", 40)
@@ -814,14 +815,19 @@ func (l *catchUpLine) catchUp(cart, told int64, parts int, toldBefore *int64) {
 }
 
 // doubt is the doubt list's rows for carts, "label reason parts", in its
-// order: by the node each stands at, then label.
+// order: by the node each stands at, then label. One whose two counts differ
+// reads "label reason stored against folded".
 func (l *catchUpLine) doubt(carts ...int64) []string {
 	l.t.Helper()
 	v, err := NewInventoryService(l.db).Loop(context.Background(), time.Now(), 30*time.Minute, testMarks)
 	testutil.MustNoErr(l.t, err, "loop")
 	got := []string{}
 	for _, d := range v.Doubt {
-		if slices.Contains(carts, d.BinID) {
+		switch {
+		case !slices.Contains(carts, d.BinID):
+		case d.Reason == DoubtCountsApart:
+			got = append(got, fmt.Sprintf("%s %s %d against %d", d.Label, d.Reason, d.UOP, *d.Count))
+		default:
 			got = append(got, fmt.Sprintf("%s %s %d", d.Label, d.Reason, d.Parts))
 		}
 	}
@@ -1348,7 +1354,8 @@ func TestDoubt_ASeatsPartsListThroughAnUpgradePlacement(t *testing.T) {
 	t.Parallel()
 	l := newCatchUpLine(t, "edge-seat-parts-upgrade.line")
 	a, b := l.cart("CU-A", 2000), l.cart("CU-B", 2000)
-	_, err := l.db.Exec(`INSERT INTO bin_declarations (bin_id, count, op, stamp) VALUES ($1, 1900, 'cycle_count', 150)`, b)
+	_, err := l.db.Exec(`WITH stored AS (UPDATE bins SET uop_remaining = 1900 WHERE id = $1)
+		INSERT INTO bin_declarations (bin_id, count, op, stamp) VALUES ($1, 1900, 'cycle_count', 150)`, b)
 	testutil.MustNoErr(t, err, "B's count at 150")
 	l.arrive(200, b, "upgrade")
 	l.draw(a, 100, 12)
@@ -1366,7 +1373,8 @@ func TestDoubt_ASeatsPartsLeaveAtTheBinsNextCount(t *testing.T) {
 	l, a, b := staleSeat(t, "edge-seat-parts-count.line", true)
 	l.draw(a, 102, 12)
 	l.wants("12 parts drawn on A", []int64{b}, "CU-B unplaced 12")
-	_, err := l.db.Exec(`INSERT INTO bin_declarations (bin_id, count, op, station_uid, era, anchor, edge, stamp)
+	_, err := l.db.Exec(`WITH stored AS (UPDATE bins SET uop_remaining = 1900 WHERE id = $1)
+		INSERT INTO bin_declarations (bin_id, count, op, station_uid, era, anchor, edge, stamp)
 		VALUES ($1, 1900, 'cycle_count', $2, 1, $3, true, 102)`, b, l.station, l.next)
 	testutil.MustNoErr(t, err, "B's count at the station's next row")
 	l.wants("B counted", []int64{b})
@@ -1389,6 +1397,72 @@ func TestDoubt_ASeatsPartsLeaveAtTheBinsNextCount(t *testing.T) {
 	l.wants("a person counted B", []int64{b})
 	l.draw(a, 103, 2)
 	l.wants("a draw of the same stay after the person's count", []int64{b})
+}
+
+// TestDoubt_ABinWhoseTwoCountsDifferIsListedUntilItsNextCount: four bins of
+// 2,000 at no seat, and one at a seat drawn on by its station, each of whose
+// stored counts something other than Core's doors changed: the doubt list names
+// it with the stored count and the folded one, reading it changes neither, and
+// the line leaves at the bin's next count, clear, load or release. With the two
+// the same, through draws, counts and a release, it is named for nothing; an
+// emptied bin is named as one with a part is.
+func TestDoubt_ABinWhoseTwoCountsDifferIsListedUntilItsNextCount(t *testing.T) {
+	t.Parallel()
+	l := newCatchUpLine(t, "edge-counts-apart.line")
+	manifest := NewBinManifestService(l.db, EpochAnnounce{})
+	force := func(cart int64, n int) {
+		t.Helper()
+		_, err := l.db.Exec(`UPDATE bins SET uop_remaining = $2 WHERE id = $1`, cart, n)
+		testutil.MustNoErr(t, err, "force the stored count")
+	}
+	for _, next := range []struct {
+		name string
+		do   func(cart int64) error
+	}{
+		{"count", func(cart int64) error {
+			b, err := l.db.GetBin(cart)
+			testutil.MustNoErr(t, err, "read the bin")
+			_, err = newBinSvc(l.db).RecordCount(b, 1500, "counter")
+			return err
+		}},
+		{"clear", func(cart int64) error {
+			_, err := manifest.ClearForReuse(cart, nil, protocol.DeclaredByPerson)
+			return err
+		}},
+		{"load", func(cart int64) error {
+			n := int64(1200)
+			_, _, err := manifest.ReplaceAtLine(cart, `{"items":[]}`, "P-CU", &n, nil)
+			return err
+		}},
+		{"release", func(cart int64) error {
+			n, order := 700, createTestOrder(t, l.db, l.storage)
+			claimBinForTest(t, l.db, cart, order.ID)
+			return manifest.SyncOrClearForReleased(cart, order.ID, &n, protocol.DispositionReleasePartial, "operator")
+		}},
+	} {
+		cart := l.cart("CU-"+next.name, 2000)
+		l.wants(next.name+": the two the same", []int64{cart})
+		force(cart, 480)
+		named := fmt.Sprintf("CU-%s counts_apart 480 against 2000", next.name)
+		l.wants(next.name+": the two apart", []int64{cart}, named)
+		l.wants(next.name+": read again", []int64{cart}, named)
+		testutil.MustNoErr(t, next.do(cart), "the bin's "+next.name)
+		l.wants("after the bin's "+next.name, []int64{cart})
+	}
+
+	a := l.cart("CU-A", 2000)
+	l.arrive(100, a, "arrival")
+	l.told(100, a)
+	l.draw(a, 100, 12)
+	l.wants("12 parts drawn on A", []int64{a})
+	force(a, 2000)
+	l.wants("A's stored count lost the draw", []int64{a}, "CU-A counts_apart 2000 against 1988")
+	l.draw(a, 100, 5)
+	l.wants("5 more", []int64{a}, "CU-A counts_apart 1995 against 1983")
+	l.release(a, 0, 1983)
+	l.wants("A released empty", []int64{a})
+	force(a, 3)
+	l.wants("the emptied A apart", []int64{a}, "CU-A counts_apart 3 against 0")
 }
 
 // TestDoubt_ASeatWhereCoreHeldNoBinListsNoParts: Core lifted A, released

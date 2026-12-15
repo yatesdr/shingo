@@ -4,6 +4,7 @@ package service
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -820,9 +821,9 @@ func countedAt(t *testing.T, db *store.DB, station string, seat *nodes.Node, car
 // applied the rows before the release (ahead) or after it (behind), A's
 // generation stays and nothing is announced. Ahead, a partial of 10 is
 // written at 8, less the two strokes after the row Core already holds;
-// behind, at 10. An emptied A (ahead, through the source-node fallback) is
-// written at 0, as every emptied cart is. Each folds to its count less those
-// two, each once.
+// behind, at 10. An emptied A (through the source-node fallback) is written
+// the same way: at -2 ahead, at 0 behind. Each folds to its count less those
+// two, each once, and once Core has both its stored count is that fold.
 func TestRelease_AtItsLogRowTheCountStandsThereAndNothingBumps(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -837,7 +838,8 @@ func TestRelease_AtItsLogRowTheCountStandsThereAndNothingBumps(t *testing.T) {
 	}{
 		{name: "ahead", count: 10, written: 8},
 		{name: "behind", behind: true, count: 10, written: 10},
-		{name: "empty", fallback: true, count: 0, written: 0},
+		{name: "empty", fallback: true, count: 0, written: -2},
+		{name: "emptybehind", behind: true, fallback: true, count: 0, written: 0},
 	} {
 		station := "edge-atrow-" + c.name + ".line"
 		seat := ownedSeat(t, db, "ATROW-"+strings.ToUpper(c.name), station)
@@ -884,6 +886,93 @@ func TestRelease_AtItsLogRowTheCountStandsThereAndNothingBumps(t *testing.T) {
 			t.Errorf("%s: A folds to %+v, want %d from the count at %s's row 3 and the two strokes after it",
 				c.name, f, c.count-2, station)
 		}
+		if stored := binRemaining(t, db, a.ID); stored != f.Count {
+			t.Errorf("%s: A is stored at %d and folds to %d: one bin, two counts", c.name, stored, f.Count)
+		}
+	}
+}
+
+// TestRelease_AClearBehindALaterCountStaysAtZeroAndIsNamed: the station
+// released cart A empty at row 1 of its log and a person counted 30 on it at
+// row 2; Core applied the page before the release. A's latest count is the
+// person's, so it folds to 30, and the release has just emptied it: a cleared
+// bin is not written back to 30. It stays at 0, and the doubt list names it
+// with both numbers until its next clear.
+func TestRelease_AClearBehindALaterCountStaysAtZeroAndIsNamed(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	manifest := announcingService(db)
+	binSvc := NewBinService(db, manifest)
+	const station = "edge-clearlate.line"
+	seat := ownedSeat(t, db, "CLEARLATE-SEAT", station)
+	setApplied(t, db, station, 1, 0)
+	a := createTestBin(t, db, sd.StorageNode.ID, "BIN-CLEARLATE", "PART-A", 20)
+	_, err := binSvc.MoveByHand(placedBinAt(t, db, a.ID), seat.ID)
+	testutil.MustNoErr(t, err, "A set down at the seat by hand")
+	landed := placementsOf(t, db, a.ID)[0].Seq
+	order := createTestOrder(t, db, sd.StorageNode.ID)
+	claimBinForTest(t, db, a.ID, order.ID)
+	zero, thirty := 0, 30
+	if out := countedAt(t, db, station, seat, a.ID, landed, 1, stationRow{kind: stationlog.KindRelease},
+		stationRow{kind: stationlog.KindCount, count: &thirty, by: "counter"}); out != stationlog.Stored {
+		t.Fatalf("the page: %v, want stored", out)
+	}
+	if got := binRemaining(t, db, a.ID); got != 30 {
+		t.Fatalf("the person's count left A at %d, want 30", got)
+	}
+	testutil.MustNoErr(t, manifest.SyncOrClearForReleasedNoOwnerFenced(a.ID, order.ID, &zero, "operator",
+		&ReleaseFence{Station: station, Log: &LogAnchor{Station: station, Era: 1, ID: 1}}), "the release")
+	if got := binRemaining(t, db, a.ID); got != 0 {
+		t.Errorf("the release left the emptied A at %d, want 0", got)
+	}
+	named := func() string {
+		v, err := NewInventoryService(db).Loop(context.Background(), time.Now(), 30*time.Minute, testMarks)
+		testutil.MustNoErr(t, err, "loop")
+		out := ""
+		for _, d := range v.Doubt {
+			if d.BinID == a.ID && d.Count != nil {
+				out += fmt.Sprintf("%s %d against %d;", d.Reason, d.UOP, *d.Count)
+			}
+		}
+		return out
+	}
+	if got := named(); got != "counts_apart 0 against 30;" {
+		t.Errorf("the doubt list says %q of A, want its two counts, 0 against 30", got)
+	}
+	_, err = manifest.ClearForReuse(a.ID, nil, protocol.DeclaredByPerson)
+	testutil.MustNoErr(t, err, "a person clears A")
+	if got := named(); got != "" {
+		t.Errorf("after A's next clear the doubt list still says %q of it", got)
+	}
+}
+
+// TestRecordProducedBin_AtItsLogRowStrokesAfterTheRowCountOnce: a station's
+// full cart A, released at row 1 of its log with 97 made, reaches Core after
+// the page that charged A one part at row 2 (a cart being filled is charged
+// nothing past its RELEASE, so this is the rule, not an ordinary swap). The
+// three counts the record declares stand at row 1, and A is written folded
+// from the last of them: 99 of the declared 100.
+func TestRecordProducedBin_AtItsLogRowStrokesAfterTheRowCountOnce(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	manifest := announcingService(db)
+	binSvc := NewBinService(db, manifest)
+	const station = "edge-madeatrow.line"
+	seat := ownedSeat(t, db, "MADEATROW-SEAT", station)
+	setApplied(t, db, station, 1, 0)
+	a := createTestBin(t, db, sd.StorageNode.ID, "BIN-MADEATROW", "PART-A", 20)
+	_, err := binSvc.MoveByHand(placedBinAt(t, db, a.ID), seat.ID)
+	testutil.MustNoErr(t, err, "A set down at the seat by hand")
+	logAt(t, db, station, seat, a.ID, placementsOf(t, db, a.ID)[0].Seq, 1, "release", "draw")
+	testutil.MustNoErr(t, manifest.RecordProducedBin(a.ID, `{"items":[]}`, sd.Payload.Code, 97, "",
+		&DeclaredFull{Pack: 100, DeclaredQty: 100, CalledBy: "operator-7"},
+		&LogAnchor{Station: station, Era: 1, ID: 1}), "the record")
+	f, err := stationlog.Fold(db.DB, a.ID)
+	testutil.MustNoErr(t, err, "fold A")
+	if stored := binRemaining(t, db, a.ID); stored != 99 || f.Count != 99 || f.From.Count != 100 || f.From.Anchor != 1 {
+		t.Errorf("A is stored at %d and folds to %+v, want both 99: 100 at row 1, less the stroke after it", stored, f)
 	}
 }
 
@@ -967,8 +1056,8 @@ func TestRecordCount_AtItsLogRowStrokesAfterTheRowCountOnce(t *testing.T) {
 // row 3 (ConfirmClaimAtLogRowTx) whether Core applied the rows before it
 // (ahead) or after it (behind): declared there, A's generation kept, nothing
 // announced. Ahead, a partial of 10 is written at 8; behind, at 10; an emptied
-// A at 0. Each folds to its count less the two strokes after the row, once,
-// and row 6 takes one more. With no row the claim declares at Core, bumps and
+// A at -2 and at 0. Each folds to its count less the two strokes after the
+// row, once, row 6 takes one more, and its stored count is that fold. With no row the claim declares at Core, bumps and
 // announces, as ConfirmClaimTx does.
 func TestConfirmClaim_AtItsLogRowTheCountStandsThereAndNothingBumps(t *testing.T) {
 	t.Parallel()
@@ -983,7 +1072,8 @@ func TestConfirmClaim_AtItsLogRowTheCountStandsThereAndNothingBumps(t *testing.T
 	}{
 		{name: "ahead", count: 10, written: 8},
 		{name: "behind", behind: true, count: 10, written: 10},
-		{name: "empty", count: 0, written: 0},
+		{name: "empty", count: 0, written: -2},
+		{name: "emptybehind", behind: true, count: 0, written: 0},
 		{name: "norow", noRow: true, count: 10, written: 10},
 	} {
 		station := "edge-claimrow-" + c.name + ".line"
@@ -1050,8 +1140,9 @@ func TestConfirmClaim_AtItsLogRowTheCountStandsThereAndNothingBumps(t *testing.T
 				c.name, f, c.count-2, station)
 		}
 		logAt(t, db, station, seat, a.ID, landed, 6, "draw")
-		if f, err := stationlog.Fold(db.DB, a.ID); err != nil || f.Count != c.count-3 {
-			t.Errorf("%s: after row 6 A folds to %+v (%v), want %d", c.name, f, err, c.count-3)
+		if f, err := stationlog.Fold(db.DB, a.ID); err != nil || f.Count != c.count-3 || binRemaining(t, db, a.ID) != f.Count {
+			t.Errorf("%s: after row 6 A is stored at %d and folds to %+v (%v), want both %d", c.name,
+				binRemaining(t, db, a.ID), f, err, c.count-3)
 		}
 	}
 }
@@ -1418,9 +1509,9 @@ func waitWaiting(t *testing.T, db *store.DB, n int, what string) {
 // waits for that row holding no lock on the cart: another transaction takes
 // the cart's row NOWAIT. A page counting the cart then gets it, and the two
 // wait for each other in the house order, station rows then bins, never in a
-// cycle. Each door commits once the page ends. The doors in packages this one
-// cannot import keep the same pin on the same harness (DeclaresAfterTheStation):
-// a hand, a home's clear and a booked CLEAR, an applier's capture clear.
+// cycle. Each door commits once the page ends, the cart's stored count its
+// fold. The doors in packages this one cannot import keep the same pin on
+// DeclaresAfterTheStation: a hand, a home's clear, a booked CLEAR, a capture's.
 func TestDeclaration_EveryDoorAtCoreWaitsForTheStationBeforeItHoldsTheCart(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1496,7 +1587,66 @@ func TestDeclaration_EveryDoorAtCoreWaitsForTheStationBeforeItHoldsTheCart(t *te
 			if err := testdb.DeclaresAfterTheStation(t, db, station, b.ID, d.name, d.door(t, b)); err != nil {
 				t.Errorf("%s after the page: %v", d.name, err)
 			}
+			f, err := stationlog.Fold(db.DB, b.ID)
+			testutil.MustNoErr(t, err, "fold the cart")
+			if stored := binRemaining(t, db, b.ID); !f.Declared || stored != f.Count {
+				t.Errorf("%s stored %d on a cart that folds to %+v: one bin, two counts", d.name, stored, f)
+			}
 		})
+	}
+}
+
+// TestLoopFolds_ABinPartWayThroughAPageIsNotNamed: cart A (40) stands at a
+// seat of a station on the log while a page of two draws on it is applied. The
+// page has written A's verdicts and its count and holds bin_declarations when
+// the bins' folds are read: the read has A's stored count and waits for its
+// declarations, and the page commits under it. The read is one snapshot, so A
+// is 40 by both counts, or 38 by both, and never named.
+func TestLoopFolds_ABinPartWayThroughAPageIsNotNamed(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	binSvc := NewBinService(db, announcingService(db))
+	const station = "edge-midpage.line"
+	seat := ownedSeat(t, db, "MIDPAGE-SEAT", station)
+	setApplied(t, db, station, 1, 0)
+	a := createTestBin(t, db, sd.StorageNode.ID, "BIN-MIDPAGE", "PART-A", 20)
+	_, err := binSvc.MoveByHand(placedBinAt(t, db, a.ID), seat.ID)
+	testutil.MustNoErr(t, err, "A set down at the seat by hand")
+	_, err = binSvc.RecordCount(placedBinAt(t, db, a.ID), 40, "counter")
+	testutil.MustNoErr(t, err, "A counted at 40")
+	type read struct {
+		folds map[int64]stationlog.Folded
+		apart []stationlog.CountApart
+		err   error
+	}
+	got := make(chan read, 1)
+	page := stationlog.DecodePage(station, logPageOf(t, seat, a.ID, placementsOf(t, db, a.ID)[0].Seq, 1,
+		[]stationRow{{kind: stationlog.KindDraw}, {kind: stationlog.KindDraw}}))
+	res, err := db.ApplyLogPage(page, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`LOCK TABLE bin_declarations IN ACCESS EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		go func() {
+			folds, apart, err := db.LoopFolds()
+			got <- read{folds, apart, err}
+		}()
+		waitWaiting(t, db, 1, "the bins' folds")
+		return nil
+	})
+	testutil.MustNoErr(t, err, "apply the page")
+	if res.Outcome != stationlog.Stored {
+		t.Fatalf("the page: %+v, want stored", res)
+	}
+	r := <-got
+	testutil.MustNoErr(t, r.err, "the bins' folds")
+	if n := r.folds[a.ID].Count; len(r.apart) != 0 || n != 40 {
+		t.Errorf("read while the page was applied, A folds to %d and the bins named are %+v; want 40, as it was stored, and none", n, r.apart)
+	}
+	folds, apart, err := db.LoopFolds()
+	testutil.MustNoErr(t, err, "the bins' folds after the page")
+	if n := folds[a.ID].Count; len(apart) != 0 || n != 38 || binRemaining(t, db, a.ID) != 38 {
+		t.Errorf("after the page A folds to %d and the bins named are %+v; want 38, as stored, and none", n, apart)
 	}
 }
 

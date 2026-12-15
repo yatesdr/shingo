@@ -652,7 +652,7 @@ func (r *corePin) checkpoint(cp string) {
 // cart with any. The line lists such a cart among the loop's bins
 // (LoopBins); this reads every script cart's, wherever it stands.
 func (r *corePin) flagged(v func(string, any)) {
-	folds, err := r.db.LoopFolds(r.carts)
+	folds, _, err := r.db.LoopFolds()
 	mustNil(r.t, err, "the carts' folds")
 	for _, id := range r.carts {
 		if n := folds[id].Flagged; n > 0 {

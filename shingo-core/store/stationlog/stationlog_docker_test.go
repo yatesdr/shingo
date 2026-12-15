@@ -1687,6 +1687,57 @@ func TestFold_ManyCartsFoldEachAsOne(t *testing.T) {
 	}
 }
 
+// TestFoldBins_NamesABinWhoseTwoCountsDiffer: every bin Core holds is folded,
+// and one whose stored count is not its fold is named with both, above its fold
+// or below, wherever it stands and whether or not it has a part. A page's draws
+// name nothing. A bin with no declared count is folded and not compared, and a
+// retired one is neither.
+func TestFoldBins_NamesABinWhoseTwoCountsDiffer(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	w := newJudgedWorld(t, db, "edge-apart.line", "APART-SEAT")
+	drawn, stored, empty, undeclared, retired := w.cart("PART-A"), w.cart("PART-A"), w.cart(""), w.cart("PART-A"), w.cart("PART-A")
+	for cart, n := range map[int64]int{drawn: 40, stored: 12, empty: 0, retired: 9} {
+		w.declare(cart, n, audit.OpSetForProduction, 0)
+		w.setCount(cart, n)
+	}
+	w.setCount(undeclared, 7)
+	_, err := db.Exec(`UPDATE bins SET node_id = $2, label = 'APART-1' WHERE id = $1`, drawn, w.nodeID)
+	testutil.MustNoErr(t, err, "the drawn bin at the seat")
+	w.arrive(1850, drawn, 0)
+	apply(t, db, w.station, w.page(1, w.draws(3, drawn, 1850)...))
+	read := func(when string, want ...stationlog.CountApart) map[int64]stationlog.Folded {
+		t.Helper()
+		folds, apart, err := stationlog.FoldBins(db.DB)
+		testutil.MustNoErr(t, err, "fold the bins")
+		if !slices.Equal(apart, want) {
+			t.Errorf("%s: the bins whose two counts differ are %+v, want %+v", when, apart, want)
+		}
+		return folds
+	}
+	folds := read("after a page of three draws")
+	if folds[drawn].Count != 37 || w.count(drawn) != 37 || folds[stored].Count != 12 || folds[undeclared].Declared {
+		t.Errorf("the folds are %+v, want the drawn bin at 37, as stored, 12, and no count for the undeclared one", folds)
+	}
+	w.setCount(drawn, 50)
+	w.setCount(stored, 10)
+	w.setCount(empty, -4)
+	w.setCount(retired, 3)
+	_, err = db.Exec(`UPDATE bins SET status = 'retired' WHERE id = $1`, retired)
+	testutil.MustNoErr(t, err, "retire a bin")
+	folds = read("three stored counts forced apart",
+		stationlog.CountApart{ID: drawn, Label: "APART-1", Node: w.node, PayloadCode: "PART-A", Stored: 50, Folded: 37},
+		stationlog.CountApart{ID: stored, PayloadCode: "PART-A", Stored: 10, Folded: 12},
+		stationlog.CountApart{ID: empty, Stored: -4})
+	if _, ok := folds[retired]; ok || len(folds) != 4 {
+		t.Errorf("%d bins folded, the retired one among them: %v; want the other four", len(folds), ok)
+	}
+	if w.count(drawn) != 50 || w.fold(drawn).Count != 37 {
+		t.Errorf("the read left the drawn bin stored at %d and folded at %d, want 50 and 37: it corrects neither",
+			w.count(drawn), w.fold(drawn).Count)
+	}
+}
+
 // TestCorrection_ACountMovesInPlaceUntilItIsSent: cart B, declared 30, is at
 // the seat; each of two pages charges B a catch-up (B the one cart that
 // arrived in its stretch) and a draw stands on B, so Core holds 28 as of row

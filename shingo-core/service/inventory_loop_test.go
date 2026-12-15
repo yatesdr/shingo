@@ -622,6 +622,47 @@ func TestBuildLoopView_SuggestionNeedsACompletedL1(t *testing.T) {
 	t.Logf("PIN inventory-2/suggestion-one-l1 suggested=%d", *r.Suggested)
 }
 
+// TestBuildLoopView_TwoCountsThatDiffer pins the doubt line's item for a bin
+// whose stored count is not its fold: an item of its own with both numbers,
+// the stored one as the bin's count, with the pack of a bin the loop holds and
+// none for one it does not, beside any other reason the bin has; it marks the
+// line row where the bin stands. With none, nothing is listed.
+func TestBuildLoopView_TwoCountsThatDiffer(t *testing.T) {
+	t.Parallel()
+	in := LoopInputsRead{
+		Bins: []inventory.LoopBin{
+			{ID: 71, Label: "C71", Node: "ALN_071", PayloadCode: "P-APT", UOP: 480, Confirmed: true, Pack: 600},
+			{ID: 72, Label: "C72", Node: "ALN_072", PayloadCode: "P-APT", UOP: -3, Confirmed: true, Pack: 600},
+		},
+		Folds: map[int64]stationlog.Folded{71: {Count: 500, Declared: true}, 72: {Count: 0, Declared: true}},
+		Marks: LoopMarks{FarBelowZeroPct: 20, OverRangePct: 20},
+		Claims: []inventory.LoopClaim{{ProcessID: "SNF3", CoreNodeName: "ALN_071", PayloadCode: "P-APT",
+			Role: loaders.RoleConsume, Pack: 600, ReorderPoint: 20}},
+	}
+	if v := BuildLoopView(in); len(v.Doubt) != 1 || v.Doubt[0].Reason != DoubtBelowZero || rowFor(t, v, "ALN_071").Look {
+		t.Fatalf("no two counts differ: doubt = %+v, want C72 below zero only", v.Doubt)
+	}
+	in.Apart = []stationlog.CountApart{
+		{ID: 71, Label: "C71", Node: "ALN_071", PayloadCode: "P-APT", Stored: 480, Folded: 500},
+		{ID: 72, Label: "C72", Node: "ALN_072", PayloadCode: "P-APT", Stored: -3, Folded: 0},
+		{ID: 73, Label: "C73", Node: "SMN_073", Stored: 3, Folded: 0},
+	}
+	v := BuildLoopView(in)
+	fold, none := 500, 0
+	want := []DoubtBin{
+		{BinID: 71, Label: "C71", Node: "ALN_071", PayloadCode: "P-APT", UOP: 480, Pack: 600, Reason: DoubtCountsApart, Count: &fold},
+		{BinID: 72, Label: "C72", Node: "ALN_072", PayloadCode: "P-APT", UOP: -3, Pack: 600, Reason: DoubtBelowZero},
+		{BinID: 72, Label: "C72", Node: "ALN_072", PayloadCode: "P-APT", UOP: -3, Pack: 600, Reason: DoubtCountsApart, Count: &none},
+		{BinID: 73, Label: "C73", Node: "SMN_073", UOP: 3, Reason: DoubtCountsApart, Count: &none},
+	}
+	if !reflect.DeepEqual(v.Doubt, want) {
+		t.Errorf("doubt = %+v, want %+v", v.Doubt, want)
+	}
+	if !rowFor(t, v, "ALN_071").Look {
+		t.Error("the line row where C71 stands is not marked")
+	}
+}
+
 // TestBuildLoopView_StrokesNotPlaced pins the doubt line's item for a bin a
 // station charged parts Core placed on no cart since its latest count (its
 // fold's Flagged): an item of its own naming how many, with the bin's pack,

@@ -599,7 +599,7 @@ func DeclarePersonsCountTx(tx *sql.Tx, c stationlog.PersonsCount) (int, bool, er
 		"service/bin_service.go:DeclarePersonsCountTx", nil, c.Payload, c.By, uopCtx); err != nil {
 		return 0, false, fmt.Errorf("audit bin %d's count at %s's row %d/%d: %w", c.Cart, c.Station, c.Era, c.ID, err)
 	}
-	n, err := foldAtLogRowTx(tx, c.Cart, c.Count)
+	n, err := foldAtLogRowTx(tx, c.Cart, c.Count, false)
 	return n, err == nil, err
 }
 
@@ -706,7 +706,7 @@ func (s *BinService) recordCount(b *bins.Bin, actualUOP int, actor string, log *
 		}
 	}
 	if atRow {
-		if _, err := foldAtLogRowTx(tx, b.ID, actualUOP); err != nil {
+		if _, err := foldAtLogRowTx(tx, b.ID, actualUOP, false); err != nil {
 			return nil, err
 		}
 	}

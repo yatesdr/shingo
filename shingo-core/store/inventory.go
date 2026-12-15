@@ -5,6 +5,7 @@ package store
 // don't need to change.
 
 import (
+	"database/sql"
 	"time"
 
 	"shingocore/store/audit"
@@ -61,10 +62,17 @@ func (db *DB) LoopNoCart(seats []stationlog.Seat) (map[string]int, error) {
 	return stationlog.NoCartSince(db.DB, seats)
 }
 
-// LoopFolds folds the carts' counts at once (stationlog.FoldCarts), for the
-// doubt line's marks and its parts not placed.
-func (db *DB) LoopFolds(carts []int64) (map[int64]stationlog.Folded, error) {
-	return stationlog.FoldCarts(db.DB, carts)
+// LoopFolds folds every bin's count at once, and names the bins whose stored
+// count is not their fold (stationlog.FoldBins), for the doubt line's marks,
+// its parts not placed and its two counts that differ. One snapshot: a bin
+// part-way through a page's apply is read before it or after it.
+// PIN: TestLoopFolds_ABinPartWayThroughAPageIsNotNamed (service)
+func (db *DB) LoopFolds() (folds map[int64]stationlog.Folded, apart []stationlog.CountApart, err error) {
+	err = ReadSnapshot(db.DB, func(tx *sql.Tx) error {
+		folds, apart, err = stationlog.FoldBins(tx)
+		return err
+	})
+	return folds, apart, err
 }
 
 // LoopSeatDisagreements reads the seats whose station holds a cart Core does

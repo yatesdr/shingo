@@ -661,7 +661,10 @@ func (s *BinManifestService) Confirm(binID int64, producedAt string) error {
 // confirmTx is Confirm's body against a caller-provided tx, so a produce
 // finalize can set-and-confirm atomically (see RecordProducedBin). Writes the
 // OpManifestConfirmed audit row; loaded_at resolves to producedAt when present,
-// server time when blank. at anchors the count it declares (nil: none).
+// server time when blank. at anchors the count it declares (nil: none), and
+// the bin is then written folded from it (foldAtLogRowTx): the produce record's
+// last write, so its count is the fold of all three it declares.
+// PIN: TestRecordProducedBin_AtItsLogRowStrokesAfterTheRowCountOnce
 func (s *BinManifestService) confirmTx(tx *sql.Tx, binID int64, producedAt string, at *LogAnchor) error {
 	before, err := readBinUOPInTx(tx, binID)
 	if err != nil {
@@ -685,9 +688,13 @@ func (s *BinManifestService) confirmTx(tx *sql.Tx, binID int64, producedAt strin
 		return err
 	}
 	uopCtx.Log = at
-	return audit.AppendBinUOP(tx, binID, before, uop,
+	if err := audit.AppendBinUOP(tx, binID, before, uop,
 		audit.OpManifestConfirmed, "service/bin_manifest.go:Confirm",
-		nil, payloadCode, "", uopCtx)
+		nil, payloadCode, "", uopCtx); err != nil || at == nil {
+		return err
+	}
+	_, err = foldAtLogRowTx(tx, binID, uop, false)
+	return err
 }
 
 // RecordProducedBin writes a produced bin's manifest and confirms it in one
@@ -1189,8 +1196,8 @@ func (s *BinManifestService) ClearAndClaim(binID, orderID int64) error {
 // clearAndClaimTx is ClearAndClaim's body against a caller-provided tx, so the
 // claim can commit in the SAME transaction as the reservation confirm. at is
 // the row of a station's log the clear is declared at, nil for none
-// (ConfirmClaimAtLogRowTx): at a row nothing bumps, and the carrier stays at
-// 0, as every emptied carrier is.
+// (ConfirmClaimAtLogRowTx): at a row nothing bumps, and the carrier is written
+// folded from its 0 (foldAtLogRowTx).
 func (s *BinManifestService) clearAndClaimTx(tx *sql.Tx, binID, orderID int64, at *LogAnchor) error {
 	before, err := readBinUOPInTx(tx, binID)
 	if err != nil {
@@ -1234,7 +1241,11 @@ func (s *BinManifestService) clearAndClaimTx(tx *sql.Tx, binID, orderID int64, a
 	declared, err := audit.AppendBinUOPDeclared(tx, binID, before, 0,
 		audit.OpClearAndClaim, "service/bin_manifest.go:ClearAndClaim",
 		&orderID, "", "", uopCtx)
-	if err != nil || at != nil {
+	if err != nil {
+		return err
+	}
+	if at != nil {
+		_, err = foldAtLogRowTx(tx, binID, 0, true)
 		return err
 	}
 	// Dispatch claiming a carrier for an order: lifecycle on the wire — the
@@ -1314,7 +1325,7 @@ func (s *BinManifestService) syncUOPAndClaimTx(tx *sql.Tx, binID, orderID int64,
 		_, err = s.bumpEpoch(tx, binID, protocol.DeclaredByLifecycle, declared)
 		return err
 	}
-	_, err = foldAtLogRowTx(tx, binID, remainingUOP)
+	_, err = foldAtLogRowTx(tx, binID, remainingUOP, false)
 	return err
 }
 
@@ -1402,10 +1413,10 @@ func (s *BinManifestService) ConfirmClaimTx(tx *sql.Tx, binID, orderID int64, re
 // row of its log, at (the Material page's: protocol.OrderRequest.LogEra and
 // LogID, under the order's station); nil, one naming no station, or one Core
 // cannot count at (countsAtLogRowTx) takes ConfirmClaimTx's path. A count at a
-// row is declared there, bumps nothing and announces nothing; a partial is
-// written folded from it (foldAtLogRowTx), so a stroke after the row counts
-// once, and an emptied carrier is written at 0. Dispatch's takeHandTx claims
-// with the order's row (countRowOf).
+// row is declared there, bumps nothing and announces nothing; a partial, or an
+// emptied carrier's 0, is written folded from it (foldAtLogRowTx), so a stroke
+// after the row counts once whichever reaches Core first. Dispatch's takeHandTx
+// claims with the order's row (countRowOf).
 // PIN: TestConfirmClaim_AtItsLogRowTheCountStandsThereAndNothingBumps
 // PIN: TestConfirmClaim_ARowCountsWhereItsStationCountsFromItsLogForItsCart
 // PIN: TestPersonsCount_AClaimAndThePageDeclareTheCountOnce
@@ -1551,7 +1562,7 @@ func bumpedReleaseRow(declared *LogAnchor, fence *ReleaseFence) *LogAnchor {
 // at the lift (audit.OpLifted). One at the release's log row
 // (ReleaseFence.atLogRow), where Core counts the station from its log there
 // (countsAtLogRowTx), declares the count at the row, bumps nothing and writes
-// a partial folded from it (foldAtLogRowTx). Any other bumps as an unfenced
+// it folded from there (foldAtLogRowTx). Any other bumps as an unfenced
 // release does: a no-bump write would apply the in-flight windows a second
 // time.
 // PIN: TestRelease_AFencedReleaseBumpsNothingAndMovesTheCursor
@@ -1640,14 +1651,17 @@ func countsAtLogRowTx(tx *sql.Tx, binID int64, at *LogAnchor, kind string) (bool
 // station's log at declared: a stroke above the row that Core applied and
 // judged before the count reached it is kept, once, and one at or below the
 // row is inside the count. A later declaration (a higher row, a later stay)
-// is the one folded from. It returns the count written: two statements, three
-// when the fold moves it.
-func foldAtLogRowTx(tx *sql.Tx, binID int64, declared int) (int, error) {
+// is the one folded from, but for a cart just cleared (emptied): its contents
+// are gone, so it stays at 0 where its fold starts from another count, and
+// /inventory's doubt list names it (stationlog.FoldBins). It returns the count
+// written: two statements, three when the fold moves it.
+// PIN: TestRelease_AClearBehindALaterCountStaysAtZeroAndIsNamed
+func foldAtLogRowTx(tx *sql.Tx, binID int64, declared int, emptied bool) (int, error) {
 	f, err := stationlog.Fold(tx, binID)
 	if err != nil {
 		return 0, fmt.Errorf("fold bin %d from its count at a log row: %w", binID, err)
 	}
-	if !f.Declared || f.Count == declared {
+	if !f.Declared || f.Count == declared || (emptied && f.From.Count != 0) {
 		return declared, nil
 	}
 	if _, err := tx.Exec(`UPDATE bins SET uop_remaining=$2, updated_at=NOW() WHERE id=$1`, binID, f.Count); err != nil {
@@ -1818,10 +1832,16 @@ func (s *BinManifestService) syncOrClearForReleased(binID, orderID int64, remain
 				return err
 			}
 		}
+		written := 0
+		if atRow != nil {
+			if written, err = foldAtLogRowTx(tx, binID, 0, true); err != nil {
+				return err
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("commit clear-for-released bin %d%s: %w", binID, errSuffix, err)
 		}
-		logRelease(binID, orderID, currentEpoch, fenced, atRow, *remainingUOP, 0, 0)
+		logRelease(binID, orderID, currentEpoch, fenced, atRow, *remainingUOP, 0, written)
 		if bumps {
 			s.notifyBinChanged(binID)
 		}
@@ -1893,7 +1913,7 @@ func (s *BinManifestService) syncOrClearForReleased(binID, orderID int64, remain
 		}
 	}
 	if atRow != nil {
-		if written, err = foldAtLogRowTx(tx, binID, written); err != nil {
+		if written, err = foldAtLogRowTx(tx, binID, written, false); err != nil {
 			return err
 		}
 	}
@@ -1911,9 +1931,9 @@ func (s *BinManifestService) syncOrClearForReleased(binID, orderID int64, remain
 
 // logRelease is the release's one line, fenced, at its log row (atRow) or
 // neither: the bin, its generation at the release, the count declared, the
-// drift applied past a stream fence, and the count written, which for a
-// partial at a log row is folded from it. An unfenced release bumped the
-// generation in its transaction.
+// drift applied past a stream fence, and the count written, which at a log
+// row is folded from it. An unfenced release bumped the generation in its
+// transaction.
 func logRelease(binID, orderID, epoch int64, fenced bool, atRow *LogAnchor, declared, drift, written int) {
 	switch {
 	case fenced:

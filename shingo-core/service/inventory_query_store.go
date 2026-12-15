@@ -33,7 +33,8 @@ type InventoryQueryStore interface {
 	// The /inventory page's reads (inventory_loop.go): the monitored
 	// bindings, the bins in the loop, the running claims, the lines' node
 	// rates, the live orders not yet delivered, the parts the lines' seats
-	// logged with no cart, the bins' folded counts, the seats that disagree
+	// logged with no cart, the bins' folded counts and the bins whose stored
+	// count is not their fold, the seats that disagree
 	// with Core, the parts drawn at those seats on another cart, the bins an
 	// era close touched that no person has counted since, the bins catch-ups
 	// left in doubt, and the calculator's inputs for every part at once.
@@ -43,7 +44,7 @@ type InventoryQueryStore interface {
 	LoopNodeRates(rateWindow time.Duration) (sourceability.NodeRates, error)
 	LoopLiveOrders() ([]inventory.LiveOrder, error)
 	LoopNoCart(seats []stationlog.Seat) (map[string]int, error)
-	LoopFolds(carts []int64) (map[int64]stationlog.Folded, error)
+	LoopFolds() (map[int64]stationlog.Folded, []stationlog.CountApart, error)
 	LoopSeatDisagreements() ([]stationlog.SeatDisagreement, error)
 	LoopSeatParts() (map[int64]int, error)
 	LoopRestored() ([]stationlog.RestoredBin, error)

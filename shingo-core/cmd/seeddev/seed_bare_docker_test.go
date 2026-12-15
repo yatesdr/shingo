@@ -120,7 +120,7 @@ func TestSeedCore_NoBinStartsFromACountDeclaredAtNoStation(t *testing.T) {
 	if len(ids) == 0 {
 		t.Fatal("the fixture seeds no bin, so this checks nothing: give testdata/seed-fixture.yaml a bin")
 	}
-	folds, err := db.LoopFolds(ids)
+	folds, _, err := db.LoopFolds()
 	testutil.MustNoErr(t, err, "fold the seeded bins")
 	for _, id := range ids {
 		if f := folds[id]; f.Declared && f.From.Station == "" {

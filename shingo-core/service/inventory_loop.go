@@ -22,10 +22,10 @@ import (
 // claim of the running styles at a line (Lines; a line is an Edge process).
 //
 // NO STATEMENT PER ROW, but one per catch-up a split charged: LoopBindings,
-// SystemUOPForPayload (two), LoopBins, LoopFolds (two), LoopSeatDisagreements
-// (two), LoopSeatParts (three), LoopRestored (the bins a station's restore
-// touched), LoopCatchUps (three), LoopClaims, LoopNodeRates, the live orders
-// not yet delivered, LoopNoCart and the calculator's inputs.
+// SystemUOPForPayload (two), LoopBins, LoopFolds (three, in one snapshot),
+// LoopSeatDisagreements (two), LoopSeatParts (three), LoopRestored (the bins a
+// station's restore touched), LoopCatchUps (three), LoopClaims, LoopNodeRates,
+// the live orders not yet delivered, LoopNoCart and the calculator's inputs.
 
 // Loop row states (a supermarket position's).
 const (
@@ -201,6 +201,12 @@ const (
 	DoubtLateOnBin  = "late_on_bin"
 	DoubtLateOnNone = "late_on_none"
 	DoubtLeftUnread = "left_unread"
+	// DoubtCountsApart: its stored count (DoubtBin.UOP) is not its folded
+	// count (DoubtBin.Count), the two Core keeps of every bin. Neither is
+	// written: the line leaves at the bin's next count, clear, load or release,
+	// each of which sets the two to one number. An empty bin is named too.
+	// PIN: TestDoubt_ABinWhoseTwoCountsDifferIsListedUntilItsNextCount
+	DoubtCountsApart = "counts_apart"
 )
 
 // DoubtBin is a bin whose count makes its part's sum untrustworthy (Reason):
@@ -210,9 +216,9 @@ const (
 // where Core holds no cart or CoreCart, or retired; held by Core at a seat
 // whose station holds none; touched by a station's restore and not counted
 // since; with Parts not placed since its latest declared count, its own or
-// its seat's (DoubtUnplaced); or left in doubt by a catch-up's Parts read
-// late. Pack is its part's pack for a bin the loop holds, whatever the
-// reason; 0 for one it does not hold.
+// its seat's (DoubtUnplaced); left in doubt by a catch-up's Parts read
+// late; or stored at a UOP that is not its folded Count (DoubtCountsApart).
+// Pack is its part's pack, 0 for a bin the loop does not hold.
 type DoubtBin struct {
 	BinID         int64  `json:"bin_id"`
 	Label         string `json:"label"`
@@ -255,11 +261,7 @@ func (s *InventoryService) Loop(ctx context.Context, now time.Time, rateWindow t
 	if err != nil {
 		return LoopView{}, err
 	}
-	carts := make([]int64, len(bins))
-	for i, b := range bins {
-		carts[i] = b.ID
-	}
-	folds, err := st.LoopFolds(carts)
+	folds, apart, err := st.LoopFolds()
 	if err != nil {
 		return LoopView{}, err
 	}
@@ -310,7 +312,7 @@ func (s *InventoryService) Loop(ctx context.Context, now time.Time, rateWindow t
 		return LoopView{}, err
 	}
 	return BuildLoopView(LoopInputsRead{
-		Bindings: bindings, Sums: sums.Counts, Bins: bins, Folds: folds, Seats: seats, SeatParts: seatParts,
+		Bindings: bindings, Sums: sums.Counts, Bins: bins, Folds: folds, Apart: apart, Seats: seats, SeatParts: seatParts,
 		Restored: restored, CatchUps: catchUps, Marks: marks, Claims: claims, LineRates: lineRates, Live: live, NoCart: noCart, Leads: leads,
 	}), nil
 }
@@ -335,10 +337,12 @@ type LoopInputsRead struct {
 	Bins     []inventory.LoopBin
 	// Folds is each bin's folded count by its id, with the parts Core did
 	// not place since the count it starts from, a catch-up's apart
-	// (LoopFolds); Seats the seats
-	// whose station holds a cart Core does not hold there, or none where Core
-	// holds one; Marks the count marks the folds are read against.
+	// (LoopFolds); Apart the bins whose stored count is not their fold, read
+	// with them; Seats the seats whose station holds a cart Core does not hold
+	// there, or none where Core holds one; Marks the count marks the folds are
+	// read against.
 	Folds map[int64]stationlog.Folded
+	Apart []stationlog.CountApart
 	Seats []stationlog.SeatDisagreement
 	// SeatParts is the parts stations charged another cart where Core held
 	// the bin, by its id, since its latest count (LoopSeatParts).
@@ -429,6 +433,10 @@ func indexLoop(in LoopInputsRead) loopIndex {
 			idx.addDoubt(DoubtBin{BinID: b.ID, Label: b.Label, Node: b.Node, PayloadCode: b.PayloadCode, UOP: b.UOP,
 				Pack: b.Pack, Reason: DoubtUnplaced, Parts: parts})
 		}
+	}
+	for _, b := range in.Apart {
+		idx.addDoubt(DoubtBin{BinID: b.ID, Label: b.Label, Node: b.Node, PayloadCode: b.PayloadCode, UOP: b.Stored,
+			Pack: pack[b.ID], Reason: DoubtCountsApart, Count: &b.Folded})
 	}
 	for _, s := range in.Seats {
 		if s.SeatCart == 0 { // an empty seat: the item is Core's cart there

@@ -222,6 +222,31 @@ const listRows = (html) => (html.match(/<tbody>([\s\S]*)<\/tbody>/) || ['', ''])
     check('read late: bin, never cart', !/cart/i.test(list), list);
 }
 
+{
+    // A bin whose two counts at Core differ: what its last count and the parts
+    // since come to in the phrase, the count Core keeps against its pack in its
+    // reads; a dash for the pack of a bin out of the loop. In units where the
+    // part counts above 1.
+    ctx.view = { uop_ratios: { 'P-8': 8 } };
+    const list = call('doubtHtml', [
+        { bin_id: 26, label: 'C26', node: 'ALN_017', payload_code: 'P-1', uop: 480, count: 1500, pack: 2000, reason: 'counts_apart' },
+        { bin_id: 27, label: 'C27', node: 'SMN_034', payload_code: '', uop: 0, count: -2, reason: 'counts_apart' },
+        { bin_id: 28, label: 'C28', node: 'ALN_018', payload_code: 'P-8', uop: 400, count: 404, pack: 800, reason: 'counts_apart' },
+    ]);
+    ctx.view = null;
+    const rows = listRows(list).map(cells);
+    check('two counts that differ: both numbers, the one Core keeps in its reads',
+        JSON.stringify(rows) === JSON.stringify([
+            ['C26', 'ALN_017', 'its last count and the parts since come to 1,500', '480 / 2,000'],
+            ['C27', 'SMN_034', 'its last count and the parts since come to -2', '0 / —'],
+            ['C28', 'ALN_018', 'its last count and the parts since come to 50 (404 parts)', '50 / 100 400 / 800 parts']]),
+        JSON.stringify(rows));
+    check('two counts that differ: each row links to its bin, the chip counts the rows',
+        listRows(list).every((tr, i) => tr.includes('href="/bins?open=' + (26 + i) + '"'))
+        && /<button[^>]*>3 doubtful<\/button>/.test(list), list);
+    check('two counts that differ: bin, never cart', !/cart/i.test(list), list);
+}
+
 console.log('inventory: durations');
 {
     check('47 min', call('dur', 2820) === '47 min', call('dur', 2820));
