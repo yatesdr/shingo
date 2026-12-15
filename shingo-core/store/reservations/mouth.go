@@ -541,8 +541,9 @@ func ReleaseOccupancy(db Execer, owner, nodeID int64) error {
 	return nil
 }
 
-// ReleaseAllOccupancy drops every occupancy row an order holds: an order that
-// has ended is inside no lane.
+// ReleaseAllOccupancy drops every occupancy row an order holds: an order whose
+// robot the fleet refused is inside no lane. A set-down's release is
+// store.ReleaseOccupancySetDown, which keeps a lane whose cart is not recorded.
 func ReleaseAllOccupancy(db Execer, owner int64) error {
 	_, err := db.Exec(
 		`DELETE FROM reservations WHERE order_id=$1 AND resource_kind=`+OccupancyKindSQL(), owner)
@@ -555,7 +556,7 @@ func ReleaseAllOccupancy(db Execer, owner int64) error {
 // ReleaseOccupancyForLane drops owner's occupancy on one lane, as its robot
 // leaves that corridor. An order can be inside two corridors across its plan,
 // and leaving one says nothing about the other (ReleaseAllOccupancy is for an
-// order finished with every lane).
+// order whose robot never went).
 func ReleaseOccupancyForLane(db Execer, owner, laneID int64) error {
 	_, err := db.Exec(
 		`DELETE FROM reservations

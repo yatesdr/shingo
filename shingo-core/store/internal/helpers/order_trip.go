@@ -41,6 +41,27 @@ SELECT o.id,
 FROM orders o
 WHERE o.id = ANY($1::bigint[])`
 
+// CartOwedInLaneSQL is true when order (an SQL expression for an order id) has a
+// cart to set down in lane (one for a lane's node id) that is not recorded
+// there: a row of the order drops in a slot of the lane and the cart's bin
+// stands anywhere else. It is asked of a lane whose occupancy the order holds,
+// and no other robot is let into that lane meanwhile, so a cart that is not on
+// its slot was not recorded there: it is on its way, or it stands there
+// unrecorded. The claim is not asked: a cart whose claim another order took is
+// no more recorded for it, and the settle that fails the order reads the same
+// row to know the cart never landed (engine's takenSinceItsLanding).
+// PIN: TestLaneOccupancy_HeldUntilTheCartSetDownIsRecorded
+func CartOwedInLaneSQL(order, lane string) string {
+	return `EXISTS (
+		SELECT 1 FROM order_bins owed
+		  JOIN orders owed_o ON owed_o.id = owed.order_id
+		  JOIN bins owed_b ON owed_b.id = owed.bin_id
+		  CROSS JOIN LATERAL (SELECT ` + StepNodeSQL("owed_o", "owed.drop_step") + ` AS name) owed_at
+		  JOIN nodes owed_slot ON owed_slot.parent_id = ` + lane + ` AND ` + atDotNameSQL("owed_slot", "owed_at.name") + `
+		 WHERE owed.order_id = ` + order + ` AND owed.drop_step IS NOT NULL
+		   AND owed_b.node_id IS DISTINCT FROM owed_slot.id)`
+}
+
 // atDotNameSQL is true when node n is the node name (an SQL text expression)
 // names, as nodes.GetByDotName resolves it: a name with no dot, whole; else
 // the child named after the first dot under a parent named before it. Node

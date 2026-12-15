@@ -340,6 +340,26 @@ that failed silently would declare an occupied corridor empty to the next entran
 The SQL itself is permissive (no unique index on occupancy rows): at most one
 inside rests on the caller's read plus the write succeeding.
 
+**A lane is given back once the cart set down in it is recorded.** Until then the
+slot reads empty, and a pull for a cart behind it would be sent in past a cart
+standing in its way. So a finished dropoff block records the cart first
+(`handleStoreBlockCompleted`), then calls `ReleaseLaneOccupancy`, and that release
+keeps the row of a lane where the order still has a cart to record
+(`store.ReleaseOccupancySetDown`;
+`TestLaneOccupancy_HeldUntilTheCartSetDownIsRecorded`). Every way the order can go
+from there gives the lane back:
+
+| After the last block | What gives the lane back |
+|---|---|
+| the cart was recorded | the block's own release, whatever happens to the order next: finished, cancelled, failed, its robot swapped (`TestStoreBlock_TheLaneIsFreedOnceItsCartIsRecorded`) |
+| Core restarted before the release | the poller reports the finished block again |
+| the record could not be written, and the fleet finishes the order | the settle places the cart and releases (`releaseSettledLanes`) |
+| the record could not be written, and the order is cancelled or fails | the status write, with the order's other holds (`TerminalizeOrder`) |
+| the settle could not write it either | the completion net, else the order's confirm (`TestStoreBlock_ACartItCouldNotRecordKeepsTheLaneUntilTheSettle`) |
+
+A hand the fleet refuses takes back the rows it took (`undoLaneOccupancy`): its
+robot never went.
+
 ## Admission vs. ordering — the distinction to get right
 
 These look alike in a `queue_cause` histogram and are not alike at all.

@@ -206,7 +206,20 @@ block's location (`resolvePickupBinRow`, reading the step's node through
 `domain.StepNode`) and that still stands there. A pickup at a node where the plan
 grew a pickup after its rows were written lifts the one cart the order has
 claimed there and writes that lift's row (`RecordAppendedLift`). A block no row
-names lifts nothing: the cart moves to its drop at whole-order FINISHED.
+names lifts nothing: the cart moves to its drop when it is set down there.
+
+### When a set-down is recorded
+
+A dropoff block that finishes records the cart at its slot then, in two cases:
+a drop the order is not finished at (a swap's store, a staging stop), which keeps
+the order's claim (`ApplyIntermediateStore`), and a final drop into a lane's slot,
+which is the order's delivery of that cart, claim handed off with it
+(`landFinalInLane`). A lane is read by every other robot bound for it, so the
+record and the lane change together ([lanes.md](lanes.md), "Occupancy is a
+separate fact"). A final drop anywhere else is recorded at whole-order FINISHED
+(`handleOrderDelivered`), whose settle also places any cart a block could not
+record and passes over one that is already at its drop, or that another order has
+taken since (`takenSinceItsLanding`).
 
 ---
 

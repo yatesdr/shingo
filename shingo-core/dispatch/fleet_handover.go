@@ -32,7 +32,7 @@ func (d *Dispatcher) commitToFleet(order *orders.Order, req fleet.CreateOrderReq
 	}
 	if err := d.handoverToFleet(order, req, actor); err != nil {
 		if !IsConcurrentTransition(err) {
-			d.ReleaseLaneOccupancy(order.ID)
+			d.undoLaneOccupancy(order.ID)
 		}
 		return err
 	}

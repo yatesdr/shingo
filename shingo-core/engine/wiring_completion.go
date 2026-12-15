@@ -2,7 +2,8 @@
 //
 // handleOrderDelivered runs when fleet reports FINISHED. It sends the
 // delivered notification and moves the order's carts to their drops
-// immediately so telemetry is accurate. handleOrderCompleted runs when
+// immediately so telemetry is accurate; a cart its dropoff block recorded is
+// there already (handleStoreBlockCompleted). handleOrderCompleted runs when
 // Edge confirms receipt and advances compound orders. Both settle the
 // order's carts, read with the order (settleCarts / completionNet): one
 // arrival for one cart or several; the completion path is idempotent
@@ -204,7 +205,19 @@ func (e *Engine) applyBinArrivalForOrder(order *orders.Order) *ArrivalRefusal {
 	if rs := e.settleCarts(order, finals); len(rs) > 0 {
 		return rs[0]
 	}
+	e.releaseSettledLanes(order.ID)
 	return nil
+}
+
+// releaseSettledLanes gives back a lane whose cart its dropoff block could not
+// record (handleStoreBlockCompleted), once a settle has. A cart the settle could
+// not place either keeps it until the completion net places it or the order
+// ends. The order's delivered event, which follows, re-asks the lane.
+// PIN: TestStoreBlock_ACartItCouldNotRecordKeepsTheLaneUntilTheSettle
+func (e *Engine) releaseSettledLanes(orderID int64) {
+	if e.dispatcher != nil {
+		e.dispatcher.ReleaseLaneOccupancy(orderID)
+	}
 }
 
 // noteEvictedGhosts announces the bins a placement displaced, in the journal
@@ -245,7 +258,8 @@ func (e *Engine) noteEvictedGhosts(evicted []int64, what string, byBinID int64, 
 }
 
 // settleCarts places each of the order's carts at its last drop (finals,
-// domain.Order.FinalDrops), at delivery time, all or nothing.
+// domain.Order.FinalDrops), all or nothing: every cart at delivery time, and one
+// set down in a lane at its dropoff block (landFinalInLane).
 //
 // It returns one refusal per cart the claim guard declined (arrival_guard.go).
 // A two-cart order can be refused for SOME of its carts, which is why this is a
@@ -279,11 +293,12 @@ func (e *Engine) settleCarts(order *orders.Order, finals []domain.Cart) []*Arriv
 			continue
 		}
 		// Already there is not a placement. Asked before ownership: a cart at its
-		// drop is a finished delivery whoever holds the claim (an intermediate
-		// set-down recorded at its block, or a repeated `delivered`). Skipping
-		// strands no claim: TerminalizeOrderWithReason releases them all.
+		// drop is a finished delivery whoever holds the claim (a set-down recorded
+		// at its block, or a repeated `delivered`), and so is one another order
+		// has taken since (takenSinceItsLanding). Skipping strands no claim:
+		// TerminalizeOrderWithReason releases them all.
 		// PIN: TestMultiBinSettle_LandedBinGetsNoInstruction
-		if binAlreadyAt(guardBin, destNode.ID) {
+		if binAlreadyAt(guardBin, destNode.ID) || e.takenSinceItsLanding(order, guardBin, destNode) {
 			continue
 		}
 		if r := e.recordArrivalRefusal(refuseArrival(order, guardBin, destNode.ID, arrivalSiteDelivery)); r != nil {
@@ -450,6 +465,9 @@ func (e *Engine) completionNet(order *orders.Order, finals []domain.Cart) {
 			e.logFn("engine: order %d bin %d get for the completion net: %v", order.ID, c.BinID, err)
 			continue
 		}
+		if e.takenSinceItsLanding(order, bin, destNode) {
+			continue
+		}
 		// The net's question — is there anything left to re-apply? — is answered
 		// by reapplyRefused, which documents itself (the terminal cut, the arrived
 		// check, then the claim guard).
@@ -476,5 +494,6 @@ func (e *Engine) completionNet(order *orders.Order, finals []domain.Cart) {
 		return
 	}
 	e.settled(order, instructions, fromNodeIDs, dests, evictedGhosts, "completion")
+	e.releaseSettledLanes(order.ID)
 	e.logFn("engine: order %d completion: %d cart(s) moved", order.ID, len(instructions))
 }

@@ -286,15 +286,28 @@ func (d *Dispatcher) takeLaneOccupancyByID(orderID, laneID int64) (took bool, er
 	return took, nil
 }
 
-// ReleaseLaneOccupancy records that an order is out of every lane it occupied,
-// on dropoff completion: the drop end's release, since an order that places
-// into a lane never takes the pickup path. It releases all the order's rows
-// (a dig leg has left its source lane by placing elsewhere). The exit release
-// is HandleTransitForLaneGate's; terminalization is ReleaseByOrder's.
+// ReleaseLaneOccupancy gives back the lanes an order's robot has finished with
+// at a set-down: the drop end's release, since an order that places into a lane
+// never takes the pickup path. It drops all the order's rows (a dig leg has left
+// its source lane by placing elsewhere) but the row of a lane where the order's
+// cart is set down and not recorded, or still to be set down
+// (store.ReleaseOccupancySetDown): until the record has the cart its slot reads
+// empty, and a pull for a cart behind it would be let in. So the caller records
+// the cart first, and calls again when the order settles. The exit release is
+// HandleTransitForLaneGate's; terminalization is ReleaseByOrder's.
 // PIN: TestLaneOccupancy_EndsWhenTheRobotLeavesTheLane
+// PIN: TestLaneOccupancy_HeldUntilTheCartSetDownIsRecorded
 func (d *Dispatcher) ReleaseLaneOccupancy(orderID int64) {
+	if err := d.db.ReleaseOccupancySetDown(orderID); err != nil {
+		log.Printf("lanegate: %v", err)
+	}
+}
+
+// undoLaneOccupancy takes back every row an order's hand took for a robot the
+// fleet then refused: nothing entered, so no cart is owed and every row goes.
+func (d *Dispatcher) undoLaneOccupancy(orderID int64) {
 	if err := reservations.ReleaseAllOccupancy(d.db.DB, orderID); err != nil {
-		log.Printf("lanegate: release occupancy for order %d: %v", orderID, err)
+		log.Printf("lanegate: undo occupancy for order %d: %v", orderID, err)
 	}
 }
 

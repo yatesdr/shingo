@@ -123,6 +123,21 @@ func (db *DB) ListHeldLegParentsInLane(laneID int64) ([]int64, error) {
 	return out, rows.Err()
 }
 
+// ReleaseOccupancySetDown drops the occupancy rows of an order that has set a
+// cart down, except on a lane where the order's cart is still to be recorded
+// (helpers.CartOwedInLaneSQL). One statement, so the row and the record it waits
+// for are read together. A row it keeps goes at the next call once the cart is
+// recorded, or with the order (reservations.ReleaseByOrder).
+// PIN: TestLaneOccupancy_HeldUntilTheCartSetDownIsRecorded
+func (db *DB) ReleaseOccupancySetDown(orderID int64) error {
+	if _, err := db.DB.Exec(`DELETE FROM reservations r
+		 WHERE r.order_id = $1 AND r.resource_kind = `+reservations.OccupancyKindSQL()+`
+		   AND NOT `+helpers.CartOwedInLaneSQL("r.order_id", "r.node_id"), orderID); err != nil {
+		return fmt.Errorf("release occupancy of order %d at its set-down: %w", orderID, err)
+	}
+	return nil
+}
+
 // GetSlotDepth returns the depth for a node, or 0 if not set.
 func (db *DB) GetSlotDepth(nodeID int64) (int, error) {
 	return nodes.GetSlotDepth(db.DB, nodeID)

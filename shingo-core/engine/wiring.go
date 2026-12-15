@@ -379,8 +379,8 @@ func (e *Engine) wireEventHandlers() {
 	// further down, immediately after the handleBlockCompleted subscription,
 	// because it must observe the mouth row that handler releases. See there.
 
-	// Per-block completion: a pickup moves its cart to _TRANSIT, an
-	// intermediate dropoff lands its cart (handleBlockCompleted), routed by
+	// Per-block completion: a pickup moves its cart to _TRANSIT, a dropoff
+	// mid-order or into a lane lands its cart (handleBlockCompleted), routed by
 	// what the order's record says each block was sent to do.
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, BlockCompletedEvent]) {
 		e.handleBlockCompleted(evt.Payload)

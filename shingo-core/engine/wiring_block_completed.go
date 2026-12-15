@@ -1,13 +1,12 @@
 // wiring_block_completed.go: the EventBlockCompleted handler. The poller and
 // the simulator fire it when one block of a running order finishes. What a
-// block was is read from Core's own record (orders.block_actions, written as
-// the blocks were sent), not from its binTask; an order sent before the
-// record existed is read by its block names for life (legacyBlockAction). A
-// pickup moves its row's cart to _TRANSIT, freeing the source slot; an
-// intermediate dropoff lands its cart at the slot (handleStoreBlockCompleted);
-// the final delivery waits for the whole order (handleOrderDelivered); a wait
-// counts its step. Replays are safe: BinService.Lift moves nothing for a bin
-// already at _TRANSIT, and the tote hook runs only on a lift that moved one.
+// block was is read from Core's own record (finishedAction). A pickup moves its
+// row's cart to _TRANSIT, freeing the source slot; a dropoff mid-order, or into
+// a lane, lands its cart at the slot and gives the lane back
+// (handleStoreBlockCompleted); a final delivery anywhere else waits for the
+// whole order (handleOrderDelivered); a wait counts its step. Replays are safe:
+// BinService.Lift moves nothing for a bin already at _TRANSIT, and the tote hook
+// runs only on a lift that moved one.
 
 package engine
 
@@ -27,8 +26,8 @@ import (
 // handleBlockCompleted is called from wiring.go's EventBlockCompleted
 // subscription. Routes the block by what Core sent it to do (finishedAction)
 // and drives the corresponding bin lifecycle transition: pickups free the
-// source slot (→ _TRANSIT), intermediate storage dropoffs record the bin at its
-// slot immediately.
+// source slot (→ _TRANSIT), dropoffs mid-order or into a lane record the bin at
+// its slot immediately.
 func (e *Engine) handleBlockCompleted(ev BlockCompletedEvent) {
 	// The order, read once for the leg, the count and the record below. nil
 	// when it cannot be read: the leg is still recorded, without its robot.
@@ -401,30 +400,29 @@ func (e *Engine) appendedLift(order *orders.Order, loc string, claimed []*bins.B
 	return b, pick, from, true
 }
 
-// handleStoreBlockCompleted lands a cart at its slot the moment an
-// intermediate dropoff block finishes, the store dual of the pickup's
-// _TRANSIT move. Without it a cart stored mid-order stays on _TRANSIT until
-// the whole order finishes: the slot reads empty, a mid-flight cancel strands
-// the cart, and another order can store into the occupied slot. Only a
-// set-down a row names, with its cart in hand (resolveDropoffBin), lands
-// here; the final delivery is left to handleOrderDelivered, which also tells
-// the Edge. A replay is a no-op: a cart already set down is not in hand.
-// PIN: TestHandleStoreBlockCompleted_RecordsIntermediateStore
-// PIN: TestHandleStoreBlockCompleted_SkipsFinalDelivery
+// handleStoreBlockCompleted is a finished dropoff block: it records the cart
+// where it was set down, then gives back the lane. In that order: a lane freed
+// with its cart unrecorded reads empty at that slot, and the pass that follows
+// this event would let a pull in for a cart behind it. The release keeps the
+// lane when the cart could not be recorded here (Dispatcher.ReleaseLaneOccupancy),
+// and the order's settle records it and asks again (applyBinArrivalForOrder).
+// PIN: TestStoreBlock_TheLaneIsFreedOnceItsCartIsRecorded
+// PIN: TestStoreBlock_ACartItCouldNotRecordKeepsTheLaneUntilTheSettle
 func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent) {
 	order, err := e.db.GetOrder(ev.OrderID)
 	if err != nil || order == nil {
 		return
 	}
 	location := strings.TrimSpace(ev.Location)
+	e.recordSetDown(order, ev, location)
 	// Release the order's inbound hold on the drop lane as soon as the dropoff
-	// completes, before the delivery-node return below, or a simple store's
-	// final drop (drop == delivery) would never release it early. A no-op when
-	// the gate is off or the drop is not into a lane.
+	// completes: a simple store's final drop has no later block to release it
+	// at. A no-op when the gate is off or the drop is not into a lane.
 	e.dispatcher.ReleaseInboundLaneForOrder(ev.OrderID, location)
-	// The leg has placed its bin, so it is out of the lane it was working. The
-	// exit release rides the pickup (HandleTransitForLaneGate); this one is for
-	// an order that places into a lane, which never takes the pickup path for it.
+	// The robot has set its cart down, so it is out of the lane it was working.
+	// The exit release rides the pickup (HandleTransitForLaneGate); this one is
+	// for an order that places into a lane, which never takes the pickup path
+	// for it.
 	e.dispatcher.ReleaseLaneOccupancy(ev.OrderID)
 	// The lane just freed, so re-drive the parent now: a leg's occupancy ends
 	// at its dropoff but the order ends later, and this is what puts a second
@@ -436,9 +434,30 @@ func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent) {
 			e.logFn("engine: advance compound %d after a leg cleared its lane: %v", *order.ParentOrderID, err)
 		}
 	}
-	if location == "" || location == strings.TrimSpace(order.DeliveryNode) {
-		// The final delivery is recorded at whole-order FINISHED, and its
-		// landing with it (applyArrival writes it in that move's transaction).
+}
+
+// recordSetDown lands a cart at its slot the moment its dropoff block finishes,
+// the store dual of the pickup's _TRANSIT move. Without it a cart stays on
+// _TRANSIT until the whole order finishes: the slot reads empty, a mid-flight
+// cancel strands the cart, and another order can store into the occupied slot
+// or be sent past it. Two kinds of set-down land here:
+//
+//   - a final drop into a lane's slot (landFinalInLane), because other robots
+//     read that lane: the order's delivery, its claim handed off with it;
+//   - a drop the order is not finished at, its claim kept
+//     (ApplyIntermediateStore), and only a set-down a row names with its cart in
+//     hand (resolveDropoffBin).
+//
+// A final delivery anywhere else is left to handleOrderDelivered, whose settle
+// announces it to the Edge with the order's end. A replay is a no-op: a cart
+// already set down is at its slot, or not in hand.
+// PIN: TestHandleStoreBlockCompleted_RecordsIntermediateStore
+// PIN: TestHandleStoreBlockCompleted_SkipsFinalDelivery
+func (e *Engine) recordSetDown(order *orders.Order, ev BlockCompletedEvent, location string) {
+	if location == "" {
+		return
+	}
+	if location == strings.TrimSpace(order.DeliveryNode) && e.landFinalInLane(order, location) {
 		return
 	}
 
@@ -467,10 +486,10 @@ func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent) {
 			order.ID, location, domain.TransitNodeName, terr)
 		return
 	}
-	// Intermediate, not final — the early-return above already sent every drop
-	// at the delivery node down the whole-order FINISHED path. So the order is
-	// coming back for this bin and keeps its claim; handing it off here is what
-	// stranded these bins at _TRANSIT (see ApplyIntermediateStore).
+	// Not the delivery: landFinalInLane or the order's FINISHED settle has every
+	// drop at the delivery node. So the order may come back for this bin and
+	// keeps its claim; handing it off here is what stranded these bins at
+	// _TRANSIT (see ApplyIntermediateStore).
 	evicted, err := e.binService.ApplyIntermediateStore(binID, destNode.ID, staged, nil, order.ID)
 	if err != nil {
 		e.logFn("transit: order %d intermediate store arrival bin %d -> %s: %v", order.ID, binID, ev.Location, err)
@@ -506,6 +525,69 @@ func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent) {
 		// order's: for a single_robot swap's fresh carrier on the line it is
 		// the only bind (docs/order-lifecycle.md, "Departed legs and cell-done").
 	}
+}
+
+// landFinalInLane settles, at its dropoff block, the cart an order set down at
+// its delivery node when that node is a lane's slot: the settle FINISHED runs
+// (settleCarts), for that cart, so the slot's record, the order's claim on the
+// cart and its hold on the slot change together and before the lane is given
+// back. The order's own FINISHED then finds the cart at its drop. It reports
+// whether the set-down is dealt with: recorded here, refused or failed here, or
+// left to FINISHED because the delivery node is not in a lane. false is a
+// set-down in a lane that is not the cart's last (finalCartAt), which the caller
+// records as one the order may come back from.
+func (e *Engine) landFinalInLane(order *orders.Order, location string) bool {
+	node, err := e.db.GetNodeByDotName(location)
+	if err != nil || node == nil {
+		e.logFn("transit: order %d final dropoff @ %s — node lookup failed: %v", order.ID, location, err)
+		return true
+	}
+	lane, err := e.db.LaneOf(node)
+	if err != nil {
+		e.logFn("transit: order %d final dropoff @ %s — its lane could not be read: %v", order.ID, location, err)
+		return true
+	}
+	if lane == nil {
+		return true
+	}
+	cart, ok := e.finalCartAt(order, location)
+	if !ok {
+		return false
+	}
+	e.settleCarts(order, []domain.Cart{cart})
+	return true
+}
+
+// finalCartAt is the cart the order leaves at location, when the finished block
+// there can only be that set-down: the one row dropping there is a cart's last
+// drop, wherever Core's record has the cart (its lift may have gone unseen, and
+// FINISHED would place it from there too). With several rows dropping there the
+// cart in hand says which (resolveDropoffBin), and a cart that drops there twice
+// is not named.
+func (e *Engine) finalCartAt(order *orders.Order, location string) (domain.Cart, bool) {
+	rows := order.CartsSettingDownAt(location)
+	if len(rows) == 0 {
+		return domain.Cart{}, false
+	}
+	bin := rows[0].BinID
+	if len(rows) > 1 {
+		var ok bool
+		if bin, ok = e.resolveDropoffBin(order, location); !ok {
+			return domain.Cart{}, false
+		}
+	}
+	times := 0
+	for _, r := range rows {
+		if r.BinID == bin {
+			times++
+		}
+	}
+	for _, f := range order.FinalDrops() {
+		if times == 1 && f.BinID == bin && strings.TrimSpace(domain.StepNode(order, *f.DropStep)) == location {
+			return f, true
+		}
+	}
+	return domain.Cart{}, false
 }
 
 // lineRebindUnannouncedAction is the recovery_actions verb for a line placement

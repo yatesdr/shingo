@@ -477,7 +477,7 @@ func blockRecordPins() []pinCase {
 			"store finish b1-2 LINE1-IN load -> lift A | steps_done 1 | A@_TRANSIT[store]",
 			"store finish b1-3 LINE1-IN Spin_inverse_90 -> none | steps_done 1 | A@_TRANSIT[store]",
 			"store finish b2 PINGQ-GRP-WAIT Wait -> none | steps_done 2 | A@_TRANSIT[store]",
-			"store finish b3 PINGQ-S1 JackUnload -> none | steps_done 3 | A@_TRANSIT[store]",
+			"store finish b3 PINGQ-S1 JackUnload -> none | steps_done 3 | A@PINGQ-S1",
 			"store finished -> delivered | steps_done 3 | A@PINGQ-S1",
 		)},
 		{name: "manual move", run: pinManualMove, want: pinLines(
@@ -494,7 +494,7 @@ func blockRecordPins() []pinCase {
 			"store create b3 PINGS-S1 JackUnload",
 			"store finish b1 LINE1-IN JackLoad -> lift A | steps_done 1 | A@_TRANSIT[store]",
 			"store finish b2 PINGS-GRP-WAIT Wait -> none | steps_done 2 | A@_TRANSIT[store]",
-			"store finish b3 PINGS-S1 JackUnload -> none | steps_done 3 | A@_TRANSIT[store]",
+			"store finish b3 PINGS-S1 JackUnload -> none | steps_done 3 | A@PINGS-S1",
 			"store finished -> delivered | steps_done 3 | A@PINGS-S1",
 		)},
 		{name: "gated retrieve", run: pinGatedRetrieve, want: pinLines(
