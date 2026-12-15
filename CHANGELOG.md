@@ -16,6 +16,11 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+Deploy: no migration. Core only; the Edge is unchanged.
+
+- The Maintenance page's Release completes the robot's hold order at the fleet for real: the blockless completion is RDS's `/markComplete` verb — the empty `/addBlocks` it sent before left the order open, so the robot stood on its sg-maint mission after a release that looked done
+- The maintenance kiosk drops the call-over setup and the call history: the wall offers the call-over and the robots with their Release — the points and floors are managed on the tab, and who called what when is the tab's and the audit trail's business
+
 ## v0.23.1 — 2026-12-12
 
 Deploy: no migration. Core only; the Edges are unchanged and need no install.

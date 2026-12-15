@@ -8,7 +8,7 @@ Reference for the Seer RDS Core HTTP API endpoints used by Shingo. Extracted fro
 
 <!-- generated: shingo-core/rds endpoints -->
 
-26 endpoints through 26 `rds` client funcs; the fleet adapter reaches 26 of the funcs (26 endpoints). **Adapter** is `yes` when `shingo-core/fleet/seerrds` calls the func, directly or through another `rds` func (the poller included).
+27 endpoints through 27 `rds` client funcs; the fleet adapter reaches 27 of the funcs (27 endpoints). **Adapter** is `yes` when `shingo-core/fleet/seerrds` calls the func, directly or through another `rds` func (the poller included).
 
 | Endpoint | Method | `rds` func | Adapter |
 |---|---|---|---|
@@ -26,6 +26,7 @@ Reference for the Seer RDS Core HTTP API endpoints used by Shingo. Extracted fro
 | `/isFire` | GET | `Client.GetFireAlarmStatus` | yes |
 | `/lock` | POST | `Client.PreemptControl` | yes |
 | `/manualFinished` | POST | `Client.ManualFinish` | yes |
+| `/markComplete` | POST | `Client.MarkComplete` | yes |
 | `/orderDetails` | GET | `Client.GetOrderDetails` | yes |
 | `/ping` | GET | `Client.Ping` | yes |
 | `/redoFailedOrder` | POST | `Client.RedoFailed` | yes |
