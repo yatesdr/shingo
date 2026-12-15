@@ -14,12 +14,15 @@ import (
 	deviceconfigstore "shingocore/store/deviceconfig"
 )
 
-// TestLatestPullsReturnsNewestPerVehicle pins the read the whole tab hangs
-// on: DISTINCT ON picks each vehicle's NEWEST row, one row per vehicle,
-// ordered by vehicle. A regression shows each robot a stale config with no
-// error, the failure the tab exists to catch. The config column's absence
-// from the read is structural (Pull has no field for it).
-func TestLatestPullsReturnsNewestPerVehicle(t *testing.T) {
+// TestSavePullKeepsLatestOnly pins the no-history decision, applied to
+// v184's deployed table by v198: the tab is a verification tool, so the
+// store keeps ONE row per robot — the latest pull. Two saves for the
+// same vehicle (the second with a LATER stamp) must leave one row carrying
+// the second's values; a regression back to append-only would add rows and
+// store data nobody reads. The config column's absence from the read is
+// structural (Pull has no field for it): the matrix path cannot drag the
+// big column even by mistake.
+func TestSavePullKeepsLatestOnly(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	ctx := context.Background()
@@ -34,6 +37,14 @@ func TestLatestPullsReturnsNewestPerVehicle(t *testing.T) {
 			Vehicle: v, PulledAt: old.Add(time.Hour), ModelMD5: "new",
 			Params: json.RawMessage(`[{"ident":"fresh"}]`),
 		}, []byte(`{"row":"new"}`)), "save new "+v)
+	}
+
+	for _, v := range []string{"AMR-01", "AMR-02"} {
+		var n int
+		testutil.MustNoErr(t, db.DB.QueryRow(`SELECT count(*) FROM robot_deviceconfig_pulls WHERE vehicle_id = $1`, v).Scan(&n), "count "+v)
+		if n != 1 {
+			t.Fatalf("rows for %s = %d, want 1 (latest pull only — no history is kept)", v, n)
+		}
 	}
 
 	rows, err := deviceconfigstore.LatestPulls(ctx, db.DB)

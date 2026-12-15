@@ -1,4 +1,4 @@
--- Core's schema at v196 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v198 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
 -- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -1418,7 +1418,7 @@ CREATE TABLE public.robot_deviceconfig_pulls (
     config jsonb NOT NULL
 );
 
-COMMENT ON TABLE public.robot_deviceconfig_pulls IS 'The Device Config tab''s pull history (v184): one append-only row per robot per pull. params is the flattened leaf set the matrix reads (a tab open never re-parses a robot''s whole model); config is the SANITIZED whole model: credential values are SHA-256 fingerprints before either column is written, because a robot''s live model carries a wifi password in the clear. model_md5 hashes the raw bytes at pull time, kept as provenance only: the fleet''s status envelope model_md5 matches no robot''s file, so it is not a staleness signal and nothing reads this column for one.';
+COMMENT ON TABLE public.robot_deviceconfig_pulls IS 'The Device Config tab''s pull store (v184, latest-only since v198): ONE row per robot — the latest pull; a pull replaces the robot''s row (owner ruling 2026-12-11: a verification tool keeps no pull history). params is the flattened leaf set the matrix reads (a tab open never re-parses a robot''s whole model); config is the SANITIZED whole model: credential values are SHA-256 fingerprints before either column is written, because a robot''s live model carries a wifi password in the clear. model_md5 hashes the raw bytes at pull time, kept as provenance only: the fleet''s status envelope model_md5 matches no robot''s file, so it is not a staleness signal and nothing reads this column for one.';
 
 CREATE SEQUENCE public.robot_deviceconfig_pulls_id_seq
     START WITH 1
@@ -1428,6 +1428,25 @@ CREATE SEQUENCE public.robot_deviceconfig_pulls_id_seq
     CACHE 1;
 
 ALTER SEQUENCE public.robot_deviceconfig_pulls_id_seq OWNED BY public.robot_deviceconfig_pulls.id;
+
+CREATE TABLE public.robot_globalparams_pulls (
+    id bigint NOT NULL,
+    vehicle_id text NOT NULL,
+    pulled_at timestamp with time zone DEFAULT now() NOT NULL,
+    raw_sha256 text NOT NULL,
+    params jsonb NOT NULL
+);
+
+COMMENT ON TABLE public.robot_globalparams_pulls IS 'The Global Parameter tab''s pull store (v197): ONE row per robot — the latest pull; a pull replaces the robot''s row (the 2026-12-11 no-history ruling, applied to Device Config by v198). params is the FULL flattened #1400 set — every value kept, not just modified ones, because a parameter that differs between robots only through firmware-default drift is at its own default on every robot and would leave no row in a modified-only store. raw_sha256 hashes the response bytes at pull time, provenance only: carried for the record, compared by nothing.';
+
+CREATE SEQUENCE public.robot_globalparams_pulls_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.robot_globalparams_pulls_id_seq OWNED BY public.robot_globalparams_pulls.id;
 
 CREATE TABLE public.robot_hours (
     hour timestamp with time zone NOT NULL,
@@ -1833,6 +1852,8 @@ ALTER TABLE ONLY public.robot_confidence_samples ALTER COLUMN id SET DEFAULT nex
 
 ALTER TABLE ONLY public.robot_deviceconfig_pulls ALTER COLUMN id SET DEFAULT nextval('public.robot_deviceconfig_pulls_id_seq'::regclass);
 
+ALTER TABLE ONLY public.robot_globalparams_pulls ALTER COLUMN id SET DEFAULT nextval('public.robot_globalparams_pulls_id_seq'::regclass);
+
 ALTER TABLE ONLY public.scene_areas ALTER COLUMN id SET DEFAULT nextval('public.scene_areas_id_seq'::regclass);
 
 ALTER TABLE ONLY public.scene_diffs ALTER COLUMN id SET DEFAULT nextval('public.scene_diffs_id_seq'::regclass);
@@ -2058,6 +2079,8 @@ INSERT INTO public.schema_migrations VALUES (193, now());
 INSERT INTO public.schema_migrations VALUES (194, now());
 INSERT INTO public.schema_migrations VALUES (195, now());
 INSERT INTO public.schema_migrations VALUES (196, now());
+INSERT INTO public.schema_migrations VALUES (197, now());
+INSERT INTO public.schema_migrations VALUES (198, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 
@@ -2128,6 +2151,8 @@ SELECT pg_catalog.setval('public.robot_confidence_low_id_seq', 1, false);
 SELECT pg_catalog.setval('public.robot_confidence_samples_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.robot_deviceconfig_pulls_id_seq', 1, false);
+
+SELECT pg_catalog.setval('public.robot_globalparams_pulls_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.scene_areas_id_seq', 1, false);
 
@@ -2385,6 +2410,9 @@ ALTER TABLE ONLY public.robot_confidence_daily
 ALTER TABLE ONLY public.robot_deviceconfig_pulls
     ADD CONSTRAINT robot_deviceconfig_pulls_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.robot_globalparams_pulls
+    ADD CONSTRAINT robot_globalparams_pulls_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.robot_hours
     ADD CONSTRAINT robot_hours_pkey PRIMARY KEY (hour, vehicle_id);
 
@@ -2578,7 +2606,9 @@ CREATE INDEX idx_robot_confidence_samples_time ON ONLY public.robot_confidence_s
 
 CREATE INDEX idx_robot_confidence_samples_vehicle_time ON ONLY public.robot_confidence_samples USING btree (vehicle_id, sampled_at);
 
-CREATE INDEX idx_robot_deviceconfig_pulls_vehicle_time ON public.robot_deviceconfig_pulls USING btree (vehicle_id, pulled_at DESC);
+CREATE UNIQUE INDEX idx_robot_deviceconfig_pulls_vehicle ON public.robot_deviceconfig_pulls USING btree (vehicle_id);
+
+CREATE UNIQUE INDEX idx_robot_globalparams_pulls_vehicle ON public.robot_globalparams_pulls USING btree (vehicle_id);
 
 CREATE INDEX idx_robot_lidar_hours_hour ON public.robot_lidar_hours USING btree (hour);
 

@@ -78,6 +78,7 @@ func (e *Engine) InventoryDeltaService() *service.InventoryDeltaService {
 func (e *Engine) DashboardService() *service.DashboardService       { return e.dashboardService }
 func (e *Engine) FootprintService() *service.FootprintService       { return e.footprintService }
 func (e *Engine) DeviceConfigService() *service.DeviceConfigService { return e.deviceConfigService }
+func (e *Engine) GlobalParamsService() *service.GlobalParamsService { return e.globalParamsService }
 func (e *Engine) HeartbeatService() *service.HeartbeatService       { return e.heartbeatService }
 func (e *Engine) EventBus() *EventBus                               { return e.Events }
 func (e *Engine) Notifier() *notify.Notifier                        { return e.notifier }
